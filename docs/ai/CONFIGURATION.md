@@ -88,7 +88,8 @@ Root defaults below are not the installation's effective values:
 | Parameter | Default | Effect |
 | --- | --- | --- |
 | maxConcurrentIssues | 10 | New execution slots; lowering does not cancel existing work |
-| modelResponseIdleMs | 300 seconds | Continuous model inactivity; paused during tools |
+| modelResponseIdleMs | 300 seconds | Continuous assistant inactivity outside tools and context compaction |
+| modelCompactionTimeoutMs | 180 seconds | Total time for one context compaction, including split summaries and retries; captured at compaction start, even on a reused session |
 | workspaceRetentionMs | 7 days | From resolvedAt, followed by safety checks |
 | workspaceHighWaterBytes / workspaceTargetBytes | 20 / 16 GiB | Issue-root capacity trigger, excluding shared Git; not a disk quota |
 | workspaceMaintenanceIntervalMs | 15 minutes | Delay from listen or from the end of the last pass; zero disables automatic passes |

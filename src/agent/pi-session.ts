@@ -54,6 +54,7 @@ export interface StartPiSessionOptions {
   workFiles?: IssueWorkFileStore;
   systemPrompt: string;
   modelResponseIdleMs?: number;
+  modelCompactionTimeoutMs?: number;
   onEvent: (event: JsonAgentSessionEvent) => void;
 }
 
@@ -257,49 +258,73 @@ function assertExtensionToolNames(extensions: ReadonlyArray<{ path: string; tool
 
 type JsonMessageUpdateEvent = Extract<JsonAgentSessionEvent, { type: "message_update" }>;
 
+type WatchdogTimeout = "model_response_idle_timeout" | "model_compaction_timeout";
+
 export class AgentResponseWatchdog {
+  private phase: "stopped" | "response" | "compaction" = "stopped";
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly activeTools = new Set<string>();
   private readonly idleMs: () => number;
-  private readonly onTimeout: () => void;
+  private readonly onTimeout: (code: WatchdogTimeout) => void;
+  private readonly compactionMs: number | undefined;
 
   /** A function is read on every arm so a changed application parameter reaches existing sessions. */
-  constructor(idleMs: number | (() => number), onTimeout: () => void) {
+  constructor(idleMs: number | (() => number), onTimeout: (code: WatchdogTimeout) => void, compactionMs?: number) {
     if (typeof idleMs === "number" && (!Number.isSafeInteger(idleMs) || idleMs <= 0)) throw new Error("invalid_model_response_idle_timeout");
+    if (compactionMs !== undefined && (!Number.isSafeInteger(compactionMs) || compactionMs <= 0)) throw new Error("invalid_model_compaction_timeout");
+    this.compactionMs = compactionMs;
     this.idleMs = typeof idleMs === "number" ? () => idleMs : idleMs;
     this.onTimeout = onTimeout;
   }
 
   start(): void {
-    this.arm();
+    this.phase = "response";
+    this.armResponse();
   }
 
   observe(event: JsonAgentSessionEvent): void {
-    if (event.type === "agent_start") this.arm();
-    else if (event.type === "message_start" && event.message.role === "assistant") this.arm();
-    else if (event.type === "message_update") this.arm();
-    else if (event.type === "message_end" && event.message.role === "assistant") this.clear();
-    else if (event.type === "tool_execution_start") {
-      this.activeTools.add(event.toolCallId);
+    if (this.phase === "stopped") return;
+    if (event.type === "tool_execution_start") this.activeTools.add(event.toolCallId);
+    else if (event.type === "tool_execution_end") this.activeTools.delete(event.toolCallId);
+
+    if (this.phase === "compaction") {
+      // Summary retries (including split-turn summaries) share one deadline, not a fresh idle window.
+      if (event.type === "compaction_end") {
+        this.phase = "response";
+        this.armResponse();
+      }
+      return;
+    }
+    if (event.type === "compaction_start") {
+      this.phase = "compaction";
+      this.arm(this.compactionMs ?? applicationParameters().modelCompactionTimeoutMs, "model_compaction_timeout");
+    } else if (event.type === "agent_start" || event.type === "message_update" || (event.type === "message_start" && event.message.role === "assistant") || event.type === "tool_execution_end") {
+      this.armResponse();
+    } else if ((event.type === "message_end" && event.message.role === "assistant") || event.type === "tool_execution_start") this.clear();
+    else if (event.type === "agent_end" || event.type === "agent_settled") {
+      // Pi may compact after agent_end, still inside the same managed prompt.
+      this.activeTools.clear();
       this.clear();
-    } else if (event.type === "tool_execution_end") {
-      this.activeTools.delete(event.toolCallId);
-      if (!this.activeTools.size) this.arm();
-    } else if (event.type === "agent_end" || event.type === "agent_settled") this.stop();
+    }
   }
 
   stop(): void {
+    this.phase = "stopped";
     this.activeTools.clear();
     this.clear();
   }
 
-  private arm(): void {
+  private armResponse(): void {
+    if (this.activeTools.size) this.clear();
+    else this.arm(this.idleMs(), "model_response_idle_timeout");
+  }
+
+  private arm(ms: number, code: WatchdogTimeout): void {
     this.clear();
-    if (this.activeTools.size) return;
     this.timer = setTimeout(() => {
-      this.timer = undefined;
-      this.onTimeout();
-    }, this.idleMs());
+      this.stop();
+      this.onTimeout(code);
+    }, ms);
     this.timer.unref?.();
   }
 
@@ -582,13 +607,16 @@ export class PiSessionRuntime {
       await session.bindExtensions({});
       // Extensions may register tools while binding (for example in session_start); recheck protected names.
       assertExtensionToolNames(resourceLoader.getExtensions().extensions);
-      let rejectIdle: ((error: Error) => void) | undefined;
+      let rejectPrompt: ((error: Error) => void) | undefined;
       let modelResponseFailed = false;
-      const watchdog = new AgentResponseWatchdog(options.modelResponseIdleMs ?? (() => applicationParameters().modelResponseIdleMs), () => {
-        const error = new Error("model_response_idle_timeout");
-        rejectIdle?.(error);
-        void session.abort().catch(() => undefined);
-      });
+      const watchdog = new AgentResponseWatchdog(
+        options.modelResponseIdleMs ?? (() => applicationParameters().modelResponseIdleMs),
+        (code) => {
+          rejectPrompt?.(new Error(code));
+          void session.abort().catch(() => undefined);
+        },
+        options.modelCompactionTimeoutMs,
+      );
       const unsubscribe = session.subscribe((event) => {
         const wireEvent = toWireEvent(event);
         if (wireEvent.type === "message_end" && wireEvent.message.role === "assistant") modelResponseFailed = wireEvent.message.stopReason === "error";
@@ -600,7 +628,7 @@ export class PiSessionRuntime {
             saved = persistNestedQuery(options.manager, wireEvent);
           } catch (cause) {
             const failure = new Error("agent_query_result_persist_failed", { cause });
-            rejectIdle?.(failure);
+            rejectPrompt?.(failure);
             void session.abort().catch(() => undefined);
             throw failure;
           }
@@ -625,11 +653,12 @@ export class PiSessionRuntime {
           signal?.throwIfAborted();
           modelResponseFailed = false;
           if (command) await session.sendCustomMessage({ customType: "issue-context", content: message, display: false }, { triggerTurn: false });
-          const idle = new Promise<never>((_resolve, reject) => {
-            rejectIdle = reject;
+          const promptFailure = new Promise<never>((_resolve, reject) => {
+            rejectPrompt = reject;
           });
           const abort = () => {
-            void session.abort().catch((error: unknown) => rejectIdle?.(error instanceof Error ? error : new Error("agent_abort_failed")));
+            watchdog.stop();
+            void session.abort().catch((error: unknown) => rejectPrompt?.(error instanceof Error ? error : new Error("agent_abort_failed")));
           };
           signal?.throwIfAborted();
           signal?.addEventListener("abort", abort, { once: true });
@@ -638,7 +667,7 @@ export class PiSessionRuntime {
           dmsRound = queries;
           let failure: unknown;
           try {
-            await Promise.race([session.prompt(command ?? message, images.length ? { images } : undefined), idle]);
+            await Promise.race([session.prompt(command ?? message, images.length ? { images } : undefined), promptFailure]);
             // Pi resolves after its retry policy settles, including terminal model errors.
             if (modelResponseFailed) throw new Error("model_response_failed");
           } catch (error) {
@@ -646,7 +675,7 @@ export class PiSessionRuntime {
             throw error;
           } finally {
             signal?.removeEventListener("abort", abort);
-            rejectIdle = undefined;
+            rejectPrompt = undefined;
             watchdog.stop();
             dmsRound = undefined;
             try {

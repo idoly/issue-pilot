@@ -137,6 +137,7 @@ export const issuePilotConfig = /* @__PURE__ */ deepFreeze({
   parameters: {
     maxConcurrentIssues: 10,
     modelResponseIdleMs: 5 * 60 * 1000,
+    modelCompactionTimeoutMs: 3 * 60 * 1000,
     workspaceRetentionMs: 7 * 24 * 60 * 60 * 1000,
     workspaceHighWaterBytes: 20 * gibibyte,
     workspaceTargetBytes: 16 * gibibyte,

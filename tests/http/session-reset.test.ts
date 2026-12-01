@@ -88,8 +88,12 @@ test("reset preserves the old transcript and files, binds an empty session, and 
     const stale = await f.app.inject({ method: "POST", url: endpoint + "/reset-session", headers, payload: { expectedSessionId: f.manager.getSessionId() } });
     assert.equal(stale.statusCode, 409);
     assert.equal((await readdir(f.root)).filter((name) => name.startsWith(".session-")).length, 2);
+    await f.db.db.update(issueWorkspaces).set({ status: "failed", lastError: "model_compaction_timeout" }).where(eq(issueWorkspaces.issueId, f.issue.id));
     const repeated = await f.app.inject({ method: "POST", url: endpoint + "/reset-session", headers, payload: { expectedSessionId: manager.getSessionId() } });
     assert.equal(repeated.statusCode, 200);
+    const [workspace] = await f.db.db.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, f.issue.id));
+    assert.equal(workspace!.status, "ready");
+    assert.equal(workspace!.lastError, null);
     assert.equal((await f.app.inject({ method: "GET", url: endpoint + "/sessions", headers })).json().length, 3);
   } finally {
     await f.cleanup();

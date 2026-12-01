@@ -105,6 +105,8 @@ const messages: ErrorTexts = {
   // Agent execution and messages
   agent_message_scope_changed: "历史排队消息的处理范围已变更，已停止恢复。请核对历史输入后重试，或按当前范围重新发送。",
   model_response_failed: "模型响应中断，处理未完成。已有对话和文件已保留，请核对结果后重试处理。",
+  model_response_idle_timeout: "等待模型输出超时，本轮已停止。请先核对已完成的操作，再决定是否重试。",
+  model_compaction_timeout: "上下文压缩超时，本轮已停止。已有对话和文件已保留，请先核对已完成的操作。",
   agent_run_failed: "处理未完成：发生了未识别的错误。已有对话和文件已保留，请核对结果后重试处理。",
   agent_message_too_long: `消息超过 ${sharedConfig.limits.agentMessageChars.toLocaleString()} 字符上限，请分段发送。`,
   invalid_agent_message: "消息内容无效，请输入文字后重新发送。",

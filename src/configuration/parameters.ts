@@ -23,6 +23,7 @@ export const applicationParameterBounds: ApplicationParameterBounds = Object.fre
   numbers: Object.freeze({
     maxConcurrentIssues: { minimum: 1, maximum: 64 },
     modelResponseIdleMs: { minimum: 10_000, maximum: day },
+    modelCompactionTimeoutMs: { minimum: 10_000, maximum: 30 * 60 * 1000 },
     workspaceRetentionMs: { minimum: hour, maximum: 365 * day },
     // Zero disables high-water release.
     workspaceHighWaterBytes: { minimum: 0, maximum: Number.MAX_SAFE_INTEGER },

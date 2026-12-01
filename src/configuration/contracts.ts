@@ -79,6 +79,7 @@ export type AgentNetworkMode = "open" | "allowlist";
 export interface ApplicationParameters {
   maxConcurrentIssues: number;
   modelResponseIdleMs: number;
+  modelCompactionTimeoutMs: number;
   workspaceRetentionMs: number;
   workspaceHighWaterBytes: number;
   workspaceTargetBytes: number;

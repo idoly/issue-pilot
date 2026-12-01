@@ -15,6 +15,7 @@ import { hostMcpPid } from "../helpers/mcp-process.ts";
 import { IssueWorkFileStore } from "../../src/workspace/work-files.ts";
 import type { PiModelRuntime } from "../../src/agent/model-runtime.ts";
 import { errorChain } from "../../src/diagnostics.ts";
+import { applicationParameters, installApplicationParameters } from "../../src/configuration/parameters.ts";
 
 test("creates a private Pi session file before the first Agent prompt", async () => {
   const root = await mkdtemp(join(tmpdir(), "issue-pilot-session-"));
@@ -259,6 +260,65 @@ test("times out only while waiting for model output", (t) => {
   assert.equal(timeouts, 1);
   watchdog.stop();
   assert.throws(() => new AgentResponseWatchdog(0, () => undefined), /invalid_model_response_idle_timeout/);
+});
+
+test("the compaction deadline is absolute and only a live prompt can arm it", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const errors: string[] = [];
+  const watchdog = new AgentResponseWatchdog(20, (code) => errors.push(code), 100);
+  const start = { type: "compaction_start", reason: "threshold" } as const;
+  const end = { type: "compaction_end", reason: "threshold", result: undefined, aborted: false, willRetry: false } as const;
+  watchdog.start();
+  watchdog.observe({ type: "agent_end", messages: [], willRetry: false }); // Pi can compact after its low-level loop ends.
+  watchdog.observe(start);
+  t.mock.timers.tick(99);
+  watchdog.observe({ type: "summarization_retry_attempt_start", source: "compaction", reason: "threshold" });
+  watchdog.observe(start); // A repeat is not a new budget.
+  t.mock.timers.tick(1);
+  assert.deepEqual([...errors], ["model_compaction_timeout"]);
+  watchdog.observe(end); // A late event after timeout must not rearm.
+  t.mock.timers.tick(200);
+  assert.equal(errors.length, 1);
+
+  watchdog.start();
+  watchdog.observe(start);
+  t.mock.timers.tick(90);
+  watchdog.observe(end);
+  t.mock.timers.tick(19); // Old compaction deadline passed; fresh response wait is still live.
+  assert.equal(errors.length, 1);
+  t.mock.timers.tick(1);
+  assert.deepEqual([...errors], ["model_compaction_timeout", "model_response_idle_timeout"]);
+  watchdog.start();
+  watchdog.observe(start);
+  watchdog.stop();
+  watchdog.observe(end);
+  t.mock.timers.tick(200);
+  assert.equal(errors.length, 2);
+});
+
+test("a live watchdog captures the saved timeout once per compaction, not once per session or retry", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const original = applicationParameters();
+  t.after(() => installApplicationParameters(original));
+  const errors: string[] = [];
+  const watchdog = new AgentResponseWatchdog(20, (code) => errors.push(code));
+  const start = { type: "compaction_start", reason: "threshold" } as const;
+  installApplicationParameters({ ...original, modelCompactionTimeoutMs: 40_000 });
+  watchdog.start();
+  watchdog.observe(start);
+  t.mock.timers.tick(10_000);
+  installApplicationParameters({ ...original, modelCompactionTimeoutMs: 12_000 });
+  watchdog.observe({ type: "summarization_retry_attempt_start", source: "compaction", reason: "threshold" });
+  t.mock.timers.tick(29_999);
+  assert.deepEqual([...errors], []);
+  t.mock.timers.tick(1);
+  assert.deepEqual([...errors], ["model_compaction_timeout"]);
+  watchdog.start();
+  watchdog.observe(start);
+  t.mock.timers.tick(11_999);
+  assert.equal(errors.length, 1);
+  t.mock.timers.tick(1);
+  assert.deepEqual([...errors], ["model_compaction_timeout", "model_compaction_timeout"]);
 });
 
 test("maps the current user to Git author and committer environment", () => {

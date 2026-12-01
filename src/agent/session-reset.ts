@@ -107,7 +107,13 @@ export async function resetIssueSession(
       await transaction
         .update(issueWorkspaces)
         .set({ status: "ready", releasedAt: null, lastError: null, updatedAt: new Date() })
-        .where(and(eq(issueWorkspaces.issueId, issue.id), eq(issueWorkspaces.runtimeReady, true), inArray(issueWorkspaces.lastError, ["model_response_failed", "model_response_idle_timeout"])));
+        .where(
+          and(
+            eq(issueWorkspaces.issueId, issue.id),
+            eq(issueWorkspaces.runtimeReady, true),
+            inArray(issueWorkspaces.lastError, ["model_response_failed", "model_response_idle_timeout", "model_compaction_timeout"]),
+          ),
+        );
     });
   } catch (error) {
     try {

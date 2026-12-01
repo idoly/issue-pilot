@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { EventEmitter, once } from "node:events";
-import { setImmediate as turn } from "node:timers/promises";
+import { setImmediate as turn, setTimeout as delay } from "node:timers/promises";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -499,6 +499,51 @@ test("keeps updated Git identities across native Bash calls and rejects invalid 
     await f.close();
   }
 });
+
+for (const outcome of ["complete", "timeout", "cancel"] as const)
+  test(`Pi threshold compaction has its own deadline and remains cancellable: ${outcome}`, { timeout: 8000 }, async () => {
+    const f = await fixture("off", {
+      modelResponseIdleMs: 150,
+      modelCompactionTimeoutMs: outcome === "timeout" ? 300 : 3000,
+      runtime: { settings: { compaction: { enabled: true, keepRecentTokens: 100 } } },
+    });
+    const manager = f.options.manager;
+    let managed;
+    try {
+      // Above 64k minus the reserve, with enough history for Pi's real cut-point selector.
+      for (let i = 0; i < 6; i++) {
+        manager.appendMessage({ role: "user", content: "Synthetic history. ".repeat(50), timestamp: Date.now() });
+        const previous = fauxAssistantMessage("Previous answer");
+        manager.appendMessage({ ...previous, provider: "codemode-fixture", model: "fixture", usage: { ...previous.usage, input: 50000, totalTokens: 50000 } });
+      }
+      const controller = new AbortController();
+      let summarySignal: AbortSignal | undefined;
+      f.faux.setResponses([
+        async (_context, options) => {
+          summarySignal = options?.signal;
+          if (outcome === "cancel") queueMicrotask(() => controller.abort());
+          await delay(outcome === "complete" ? 350 : 4000, undefined, { signal: summarySignal });
+          return fauxAssistantMessage("History summary.");
+        },
+        fauxAssistantMessage("Continued from summary."),
+      ]);
+      managed = await f.runtime.start(f.options);
+      const prompt = managed.prompt("Continue.", [], undefined, controller.signal);
+      if (outcome === "timeout") await assert.rejects(prompt, { message: "model_compaction_timeout" });
+      else await prompt;
+      assert.ok(f.events.some((event) => event.type === "compaction_start" && event.reason === "threshold"));
+      assert.ok(summarySignal);
+      if (outcome === "complete") assert.equal(managed.session.getLastAssistantText(), "Continued from summary.");
+      else assert.equal(summarySignal.aborted, true);
+      const saved = SessionManager.open(manager.getSessionFile()!)
+        .getEntries()
+        .filter((entry) => entry.type === "compaction");
+      assert.equal(saved.length, outcome === "complete" ? 1 : 0);
+    } finally {
+      await managed?.stop();
+      await f.close();
+    }
+  });
 
 for (const withTool of [false, true])
   test(`keeps the model response timeout active after ${withTool ? "native tool result" : "user"} messages`, { timeout: 5_000 }, async () => {

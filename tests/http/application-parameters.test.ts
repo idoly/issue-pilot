@@ -23,6 +23,7 @@ test("applies saved application parameters without reserving Issues or closing s
     assert.deepEqual(initial.overrides, {});
     assert.deepEqual(initial.values, applicationParameterDefaults);
     assert.equal(initial.values.networkMode, "open");
+    assert.equal(initial.values.modelCompactionTimeoutMs, 180_000);
     assert.equal(initial.bounds.numbers.maxConcurrentIssues.maximum, 64);
     assert.equal(initial.bounds.listEntries, 100);
 
@@ -32,6 +33,7 @@ test("applies saved application parameters without reserving Issues or closing s
     const overrides = {
       maxConcurrentIssues: 3,
       modelResponseIdleMs: 60_000,
+      modelCompactionTimeoutMs: 90_000,
       workspaceHighWaterBytes: 4 * 1024 ** 3,
       workspaceTargetBytes: 2 * 1024 ** 3,
       workspaceMaintenanceIntervalMs: 60_000,
@@ -46,6 +48,7 @@ test("applies saved application parameters without reserving Issues or closing s
     assert.equal(state.revision, 1);
     assert.deepEqual(state.overrides, overrides);
     assert.deepEqual(state.values, { ...applicationParameterDefaults, ...overrides });
+    assert.equal(applicationParameters().modelCompactionTimeoutMs, 90_000);
     assert.deepEqual(f.engine.concurrencyUpdates, [3]);
     assert.equal(f.engine.isRunning(running), true);
     assert.deepEqual(f.engine.closedSessions, []);
@@ -62,6 +65,8 @@ test("applies saved application parameters without reserving Issues or closing s
     const invalid = [
       { expectedRevision: 1, overrides: { maxConcurrentIssues: 0 } },
       { expectedRevision: 1, overrides: { modelResponseIdleMs: 1 } },
+      { expectedRevision: 1, overrides: { modelCompactionTimeoutMs: 9_999 } },
+      { expectedRevision: 1, overrides: { modelCompactionTimeoutMs: 1_800_001 } },
       { expectedRevision: 1, overrides: { workspaceHighWaterBytes: 1, workspaceTargetBytes: 1 } },
       { expectedRevision: 1, overrides: { workspaceMaintenanceIntervalMs: 30_000 } },
       { expectedRevision: 1, overrides: { dingtalkAttachmentHosts: ["not a host"] } },
@@ -177,23 +182,26 @@ test("parameter editor protects the search configuration and saves both revision
   }
 });
 
-test("restores the saved network mode on startup and clears it back to the project default", async () => {
+test("restores saved network and compaction settings on startup and can clear both overrides", async () => {
   const f = await createApiFixture();
   let restarted: Awaited<ReturnType<typeof buildApi>> | undefined;
   try {
-    const saved = await f.app.inject({ method: "PUT", url: "/api/config/parameters", headers, payload: { expectedRevision: 0, overrides: { networkMode: "allowlist" } } });
+    const overrides = { networkMode: "allowlist", modelCompactionTimeoutMs: 240_000 };
+    const saved = await f.app.inject({ method: "PUT", url: "/api/config/parameters", headers, payload: { expectedRevision: 0, overrides } });
     assert.equal(saved.statusCode, 200, saved.body);
     assert.equal(applicationParameters().networkMode, "allowlist");
     await f.stop();
     restarted = await buildApi({ stateRoot: f.root, databaseFile: f.databaseFile, engine: f.engine, modelCatalog, logger: false });
     const state = (await restarted.inject({ method: "GET", url: "/api/config/parameters" })).json();
     assert.equal(state.revision, 1);
-    assert.deepEqual(state.overrides, { networkMode: "allowlist" });
+    assert.deepEqual(state.overrides, overrides);
+    assert.equal(applicationParameters().modelCompactionTimeoutMs, 240_000);
     assert.equal(state.values.networkMode, "allowlist");
     assert.equal(applicationParameters().networkMode, "allowlist");
     const cleared = await restarted.inject({ method: "PUT", url: "/api/config/parameters", headers, payload: { expectedRevision: 1, overrides: {} } });
     assert.equal(cleared.statusCode, 200, cleared.body);
     assert.equal(cleared.json().values.networkMode, "open");
+    assert.equal(applicationParameters().modelCompactionTimeoutMs, 180_000);
     assert.equal(applicationParameters().networkMode, "open");
   } finally {
     await restarted?.close();

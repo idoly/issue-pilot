@@ -22,6 +22,7 @@ const admin: Person = { subject: "alice", name: "Alice", email: "alice@example.t
 const defaults: ApplicationParameters = {
   maxConcurrentIssues: 10,
   modelResponseIdleMs: 300_000,
+  modelCompactionTimeoutMs: 180_000,
   workspaceRetentionMs: 168 * 3_600_000,
   workspaceHighWaterBytes: 20 * 1024 ** 3,
   workspaceTargetBytes: 16 * 1024 ** 3,
@@ -85,6 +86,24 @@ test("shows defaults in their display units and saves only values that differ fr
     },
   });
   await waitFor(() => expect((screen.getByLabelText("同时运行的工单") as HTMLInputElement).value).toBe("4"));
+});
+
+test("edits the compaction deadline in seconds independently of response idle time and can restore the default", async () => {
+  state.user = () => admin;
+  const existing = { modelResponseIdleMs: 120_000 };
+  state.load.mockResolvedValue(parameterState(existing, 2));
+  state.save.mockImplementation(async (input) => parameterState(input.overrides, input.expectedRevision + 1));
+  render(() => <ApplicationParametersView />);
+  const field = await screen.findByLabelText("上下文压缩超时");
+  expect(field).toHaveProperty("value", "180");
+  const save = screen.getByRole("button", { name: "保存参数" });
+  await fireEvent.input(field, { target: { value: "90" } });
+  fireEvent.click(save);
+  await waitFor(() => expect(state.save).toHaveBeenLastCalledWith({ expectedRevision: 2, overrides: { ...existing, modelCompactionTimeoutMs: 90_000 } }));
+  await waitFor(() => expect(save).toHaveProperty("disabled", false));
+  await fireEvent.input(field, { target: { value: "180" } });
+  fireEvent.click(save);
+  await waitFor(() => expect(state.save).toHaveBeenLastCalledWith({ expectedRevision: 3, overrides: existing }));
 });
 
 for (const highWaterBytes of [10 * 1024 ** 2 + 1, Number.MAX_SAFE_INTEGER])

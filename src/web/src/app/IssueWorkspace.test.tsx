@@ -179,10 +179,14 @@ it("explains why queued intent from an earlier scope was not replayed", () => {
   expect(screen.getByRole("button", { name: "重试处理" })).toBeTruthy();
 });
 
-it("offers an explicit retry after a failed model response", () => {
-  const failed: IssueDetail = { ...issue, status: "open", workspaceStatus: "failed", workspace: { ...issue.workspace, status: "failed", retryable: true, lastError: "model_response_failed" } };
+it.each([
+  ["model_response_failed", "模型响应中断，处理未完成。已有对话和文件已保留，请核对结果后重试处理。"],
+  ["model_response_idle_timeout", "等待模型输出超时，本轮已停止。请先核对已完成的操作，再决定是否重试。"],
+  ["model_compaction_timeout", "上下文压缩超时，本轮已停止。已有对话和文件已保留，请先核对已完成的操作。"],
+])("explains %s and offers an explicit retry", (code, message) => {
+  const failed: IssueDetail = { ...issue, status: "open", workspaceStatus: "failed", workspace: { ...issue.workspace, status: "failed", retryable: true, lastError: code } };
   render(() => <Workspace issue={failed} onOpenSource={() => {}} onUpdated={async () => {}} onCreatedFollowUp={() => {}} />);
-  expect(screen.getByRole("alert").textContent).toBe("模型响应中断，处理未完成。已有对话和文件已保留，请核对结果后重试处理。");
+  expect(screen.getByRole("alert").textContent).toBe(message);
   // The failed round stays visible in the header instead of the plain "open" business status.
   expect(document.querySelector(".issue-heading-meta .ui-badge")!.textContent).toBe("执行失败");
   expect(screen.getByRole("button", { name: "重试处理" })).toBeTruthy();

@@ -1136,20 +1136,25 @@ try {
   await page.getByRole("option", { name: "域名白名单", exact: true }).click();
   const allowedDomains = parameters.getByRole("textbox", { name: "Agent 网络基础白名单" });
   await allowedDomains.fill("gitlab.example.test:443");
-  const saveNetworkMode = async () => {
+  const compactionTimeout = parameters.getByRole("textbox", { name: "上下文压缩超时", exact: true });
+  assert.equal(await compactionTimeout.inputValue(), "180");
+  await compactionTimeout.fill("90");
+  const submitParameters = async () => {
     const saved = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith("/api/config/parameters"));
     await saveParameters.click();
     const response = await saved;
     assert.equal(response.status(), 200);
     return response.json();
   };
-  const restrictedNetwork = await saveNetworkMode();
+  const restrictedNetwork = await submitParameters();
+  assert.equal(restrictedNetwork.values.modelCompactionTimeoutMs, 90_000);
   assert.equal(restrictedNetwork.values.networkMode, "allowlist");
   assert.deepEqual(restrictedNetwork.values.networkAllowedDomains, ["gitlab.example.test:443"]);
   await networkMode.click();
   await page.getByRole("option", { name: "开放网络", exact: true }).click();
   assert.equal(await allowedDomains.count(), 0);
-  const openNetwork = await saveNetworkMode();
+  const openNetwork = await submitParameters();
+  assert.equal(openNetwork.values.modelCompactionTimeoutMs, 90_000);
   assert.equal(openNetwork.values.networkMode, "open");
   assert.deepEqual(openNetwork.values.networkAllowedDomains, ["gitlab.example.test:443"]);
 

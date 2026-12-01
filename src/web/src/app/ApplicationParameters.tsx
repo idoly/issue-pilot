@@ -31,7 +31,8 @@ const units = {
 };
 const numberFields: Array<{ key: NumberKey; label: string; unit: keyof typeof units; note: string; minimum?: number }> = [
   { key: "maxConcurrentIssues", label: "同时运行的工单", unit: "count", note: "调高放行队列，调低不中断运行" },
-  { key: "modelResponseIdleMs", label: "模型响应超时", unit: "seconds", note: "无输出即超时，下次计时生效" },
+  { key: "modelResponseIdleMs", label: "模型响应超时", unit: "seconds", note: "等待助手输出，不含工具执行和上下文压缩" },
+  { key: "modelCompactionTimeoutMs", label: "上下文压缩超时", unit: "seconds", note: "单次压缩总时限，含分段和重试；下次压缩生效" },
   { key: "workspaceRetentionMs", label: "工作区保留时长", unit: "hours", note: "已解决工单到期可回收" },
   { key: "workspaceHighWaterBytes", label: "磁盘高水位", unit: "mib", note: "超限按占用回收，0 关闭", minimum: 0 },
   { key: "workspaceTargetBytes", label: "回收目标", unit: "mib", note: "回收到此值以下，须低于高水位", minimum: 0 },
