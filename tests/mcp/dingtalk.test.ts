@@ -32,6 +32,16 @@ test("file field mappings resolve exact names or IDs and reject ambiguity", () =
   assert.throws(() => resolveDingtalkColumns([...fields, { id: "duplicate", name: "另一个标题", type: "text" }], { title: "另一个标题" }), /dingtalk_fields_changed/);
 });
 
+test("reporter note aliases preserve exact matching, preference precedence and explicit skips", () => {
+  const canonical = { id: "canonical", name: "提出人备注", type: "text" };
+  const alias = { id: "alternate", name: "提单人备注", type: "text" };
+  const fields = [alias, canonical];
+  assert.equal(resolveDingtalkColumns(fields, {}).reporterNote, canonical.id);
+  assert.equal(resolveDingtalkColumns(fields, { reporterNote: alias.id }).reporterNote, alias.id);
+  assert.equal(resolveDingtalkColumns(fields, { reporterNote: "" }).reporterNote, "");
+  assert.equal(resolveDingtalkColumns([alias, { ...alias, id: "duplicate" }], {}).reporterNote, "");
+});
+
 test("an explicitly cleared column is skipped instead of falling back to auto-detection", () => {
   const fields = [
     { id: "title", name: "序号", type: "text" },

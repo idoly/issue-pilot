@@ -99,6 +99,30 @@ test("direct record import includes the reporter note, ignores personnel and use
   }
 });
 
+test("imports plain text from 提单人备注 without selecting other notes or rewriting a duplicate Issue", async () => {
+  const f = await fixture();
+  try {
+    f.state.fields = [...fields, { fieldId: "reporter", fieldName: "提单人备注", type: "text" }, { fieldId: "developer", fieldName: "开发备注", type: "richText" }];
+    Object.assign(f.state.row.cells, { reporter: "补充的复现条件", developer: "另一列的备注" });
+    const first = await f.submit();
+    assert.equal(first.json().status, "created");
+    const ids = f.state.calls.find((call) => call.name === "query_records")!.input.fieldIds as string[];
+    assert.ok(ids.includes("reporter"));
+    assert.ok(!ids.includes("developer"));
+    const [issue] = await f.database.db.select({ description: issues.description }).from(issues);
+    assert.match(issue!.description, /### 提出人备注\n\n补充的复现条件\n\n钉钉来源：/);
+    assert.doesNotMatch(issue!.description, /另一列的备注/);
+    f.state.row.cells.reporter = "修改后的备注";
+    const again = await f.submit();
+    assert.equal(again.json().status, "existing");
+    assert.equal(again.json().issueKey, first.json().issueKey);
+    assert.deepEqual(await f.database.db.select({ description: issues.description }).from(issues), [issue]);
+    assert.equal(f.state.calls.filter((call) => call.name === "query_records").length, 1);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("MCP dingtalk_import dispatches the same single-record workflow and duplicate result", async () => {
   const f = await fixture(),
     client = new Client({ name: "dingtalk-import-fixture", version: "1" });

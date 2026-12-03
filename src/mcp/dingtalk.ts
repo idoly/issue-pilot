@@ -87,7 +87,7 @@ const suggested: Record<keyof DingtalkColumns, string[]> = {
   description: ["工单描述", "任务描述", "问题描述", "描述", "详情"],
   number: ["序号", "工单编号", "编号"],
   attachments: ["附件"],
-  reporterNote: ["提出人备注"],
+  reporterNote: ["提出人备注", "提单人备注"],
 };
 export function resolveDingtalkColumns(fields: DingtalkField[], requested: Partial<DingtalkColumns>): DingtalkColumns {
   return Object.fromEntries(
