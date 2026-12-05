@@ -104,6 +104,12 @@
   min-height: 0;
   flex-direction: column;
 }
+.repository-management > .user-management-header {
+  flex-wrap: wrap;
+}
+.repository-management > .user-management-header > strong {
+  white-space: nowrap;
+}
 .repository-management > :not(.settings-table-scroll) {
   flex-shrink: 0;
 }
@@ -113,6 +119,9 @@
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+.repository-toolbar > .repository-search {
+  width: 200px;
 }
 .repository-toolbar > .ui-select {
   width: 108px;
@@ -380,6 +389,9 @@
   .personal-credential-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .repository-toolbar > .repository-search {
+    flex: 1 1 100%;
+  }
   .personal-credential-summary > div {
     padding: 12px;
   }
@@ -534,11 +546,25 @@
 .parameters-grid {
   display: grid;
   min-height: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 12px 20px;
+  gap: 18px;
   overflow: auto;
   padding: 16px clamp(12px, 2vw, 20px) 20px;
+}
+.parameter-group {
+  display: grid;
+  gap: 10px;
+}
+.parameter-group > h3 {
+  margin: 0;
+  color: var(--text-2);
+  font: 600 12px / 16px var(--app-font);
+}
+.parameter-group-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
 }
 .parameters-grid label {
   display: grid;
@@ -609,7 +635,7 @@
   font: 14px / 20px var(--app-font);
 }
 @media (max-width: 720px) {
-  .parameters-grid,
+  .parameter-group-fields,
   .parameter-section {
     grid-template-columns: minmax(0, 1fr);
   }

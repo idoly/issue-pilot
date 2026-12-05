@@ -58,6 +58,19 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
+test("groups numeric parameters by what they affect and shows each field in its group", async () => {
+  state.user = () => admin;
+  state.load.mockResolvedValue(parameterState());
+  render(() => <ApplicationParametersView />);
+  await screen.findByLabelText("同时运行的工单");
+  const groups = ["执行", "查询超时", "工作区回收"].map((name) => [name, [...screen.getByRole("region", { name }).querySelectorAll("input")].map((input) => input.getAttribute("aria-label"))]);
+  expect(groups).toEqual([
+    ["执行", ["同时运行的工单", "模型响应超时", "上下文压缩超时"]],
+    ["查询超时", ["SLS 连接超时", "MCP 调用超时", "DMS 查询超时", "SLS 查询超时"]],
+    ["工作区回收", ["工作区保留时长", "磁盘高水位", "回收目标", "维护周期"]],
+  ]);
+});
+
 test("shows defaults in their display units and saves only values that differ from the project defaults", async () => {
   const [user] = createSignal<Person | null>(admin);
   state.user = user;

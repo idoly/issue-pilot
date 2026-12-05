@@ -1018,6 +1018,22 @@ try {
   assert.ok(await list.evaluate((node) => node.scrollHeight === node.clientHeight && node.offsetWidth === node.clientWidth));
   await selectGroup("全部");
   assert.deepEqual(repositoryListRequests, ["/api/repositories"]);
+  const usage = repositories.getByRole("radiogroup", { name: "使用状态" });
+  const searchRepositories = repositories.getByRole("textbox", { name: "搜索仓库" });
+  await list.getByText("Repository 299", { exact: true }).waitFor({ state: "attached" });
+  await usage.getByRole("radio", { name: "在用" }).click();
+  assert.equal(await list.getByText("Repository 299", { exact: true }).count(), 0);
+  await list.getByText(mdmRepositories[0], { exact: true }).waitFor();
+  await usage.getByRole("radio", { name: "未使用" }).click();
+  await list.getByText("Repository 299", { exact: true }).waitFor({ state: "attached" });
+  assert.equal(await list.getByText(mdmRepositories[0], { exact: true }).count(), 0);
+  await usage.getByRole("radio", { name: "全部" }).click();
+  // Address search matches too.
+  await searchRepositories.fill("repo-042");
+  await list.getByText("Repository 42", { exact: true }).waitFor();
+  assert.equal(await list.getByText(mdmRepositories[0], { exact: true }).count(), 0);
+  await searchRepositories.clear();
+  await list.getByText(mdmRepositories[0], { exact: true }).waitFor();
   await add.click();
   const registration = page.getByRole("dialog", { name: "登记仓库" });
   const customGroupRepo = "git@example.test:digital-biz-projects/mdm/custom-group-fixture.git";
@@ -1049,7 +1065,7 @@ try {
   const settingsViewport = { width: 520, height: 540 };
   await page.setViewportSize(settingsViewport);
   await scrollToEnd(list);
-  for (const control of [group, add]) {
+  for (const control of [searchRepositories, usage, group, add]) {
     const box = await control.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= settingsViewport.width);
   }
@@ -1119,6 +1135,7 @@ try {
   const parameters = parametersPanel.getByRole("region", { name: "参数表单" });
   const saveParameters = parametersPanel.getByRole("button", { name: "保存参数" });
   await saveParameters.waitFor();
+  assert.deepEqual(await parameters.locator(".parameter-group > h3").allTextContents(), ["执行", "查询超时", "工作区回收"]);
   await assertHiddenScrollbar(parametersPanel);
   const lastParameter = parameters.getByRole("combobox", { name: "工单搜索" });
   for (const viewport of [settingsViewport, { width: 1280, height: 800 }]) {
@@ -1131,6 +1148,7 @@ try {
     const formBounds = await parameters.boundingBox();
     const lastParameterBounds = await lastParameter.boundingBox();
     assert.ok(lastParameterBounds.y >= formBounds.y && lastParameterBounds.y + lastParameterBounds.height <= formBounds.y + formBounds.height + 1);
+    if (process.env.ISSUE_PILOT_BROWSER_ARTIFACTS) await page.screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, `parameters-${viewport.width}.png`), fullPage: true });
   }
   const networkMode = parameters.getByRole("combobox", { name: "工单网络访问" });
   assert.equal(await networkMode.textContent(), "开放网络");

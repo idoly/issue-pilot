@@ -43,6 +43,17 @@ const numberFields: Array<{ key: NumberKey; label: string; unit: keyof typeof un
   { key: "slsExecutionMs", label: "SLS 查询超时", unit: "seconds", note: "单次 CLI 查询" },
 ];
 const listKeys = ["dingtalkAttachmentHosts", "networkAllowedDomains"] as const satisfies readonly ListKey[];
+// Numeric fields are grouped by what a change affects; each field belongs to exactly one group.
+const numberField = (key: NumberKey) => {
+  const field = numberFields.find((candidate) => candidate.key === key);
+  if (!field) throw new Error(`unknown_parameter_field:${key}`);
+  return field;
+};
+const numberGroups = [
+  { title: "执行", fields: (["maxConcurrentIssues", "modelResponseIdleMs", "modelCompactionTimeoutMs"] as const).map(numberField) },
+  { title: "查询超时", fields: (["capabilityConnectionMs", "mcpExecutionMs", "dmsExecutionMs", "slsExecutionMs"] as const).map(numberField) },
+  { title: "工作区回收", fields: (["workspaceRetentionMs", "workspaceHighWaterBytes", "workspaceTargetBytes", "workspaceMaintenanceIntervalMs"] as const).map(numberField) },
+];
 const emptySearchDraft = { enabled: false, accountId: "", token: "", clearToken: false };
 
 function parse(text: string, divisor: number, bounds: { minimum: number; maximum: number }): number | null {
@@ -232,25 +243,34 @@ export function ApplicationParametersView() {
           }
         >
           <div class="parameters-grid" role="region" aria-label="参数表单" tabindex={0} onInput={() => setSaved(false)}>
-            <For each={numberFields}>
-              {(field) => (
-                <label>
-                  <span>
-                    {field.label}
-                    <small id={`parameter-note-${field.key}`}>
-                      （{units[field.unit].name}；{field.note}）
-                    </small>
-                  </span>
-                  <Input
-                    aria-label={field.label}
-                    aria-describedby={`parameter-note-${field.key}`}
-                    inputmode={field.unit === "count" ? "numeric" : "decimal"}
-                    value={numbers()[field.key] ?? ""}
-                    placeholder={`例如 ${units[field.unit].example}`}
-                    disabled={busy()}
-                    onValueChange={(value) => setNumbers((current) => ({ ...current, [field.key]: value }))}
-                  />
-                </label>
+            <For each={numberGroups}>
+              {(group) => (
+                <section class="parameter-group" aria-label={group.title}>
+                  <h3>{group.title}</h3>
+                  <div class="parameter-group-fields">
+                    <For each={group.fields}>
+                      {(field) => (
+                        <label>
+                          <span>
+                            {field.label}
+                            <small id={`parameter-note-${field.key}`}>
+                              （{units[field.unit].name}；{field.note}）
+                            </small>
+                          </span>
+                          <Input
+                            aria-label={field.label}
+                            aria-describedby={`parameter-note-${field.key}`}
+                            inputmode={field.unit === "count" ? "numeric" : "decimal"}
+                            value={numbers()[field.key] ?? ""}
+                            placeholder={`例如 ${units[field.unit].example}`}
+                            disabled={busy()}
+                            onValueChange={(value) => setNumbers((current) => ({ ...current, [field.key]: value }))}
+                          />
+                        </label>
+                      )}
+                    </For>
+                  </div>
+                </section>
               )}
             </For>
             <section class="parameter-section" aria-labelledby="parameter-network-title">

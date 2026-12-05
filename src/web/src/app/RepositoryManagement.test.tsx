@@ -56,6 +56,32 @@ it("keeps a large repository directory in a keyboard-focusable list region", asy
   expect(within(list).getAllByRole("row")).toHaveLength(301);
   expect(within(list).queryByRole("button", { name: "登记仓库" })).toBeNull();
 });
+it("filters by usage and by a name or address search, and says when nothing matches", async () => {
+  state.user = () => ({ ...alice, role: "product" });
+  state.load.mockResolvedValue([
+    { ...repository, id: "used", name: "Used repo", url: "git@example.test:used.git", services: [{ key: "svc", name: "svc" }] },
+    { ...repository, id: "idle", name: "Idle repo", url: "git@example.test:idle.git" },
+  ]);
+  render(() => <RepositoryManagement />);
+  const list = await screen.findByRole("region", { name: "仓库列表" });
+  await within(list).findByText("Used repo");
+  expect(within(list).getAllByRole("row")).toHaveLength(3);
+  const usage = screen.getByRole("radiogroup", { name: "使用状态" });
+  fireEvent.click(within(usage).getByRole("radio", { name: "在用" }));
+  await waitFor(() => expect(within(list).queryByText("Idle repo")).toBeNull());
+  expect(within(list).getByText("Used repo")).toBeTruthy();
+  fireEvent.click(within(usage).getByRole("radio", { name: "未使用" }));
+  await waitFor(() => expect(within(list).queryByText("Used repo")).toBeNull());
+  expect(within(list).getByText("Idle repo")).toBeTruthy();
+  fireEvent.click(within(usage).getByRole("radio", { name: "全部" }));
+  const search = screen.getByRole("textbox", { name: "搜索仓库" });
+  // The address matches as well as the name.
+  fireEvent.input(search, { target: { value: "used.git" } });
+  await waitFor(() => expect(within(list).queryByText("Idle repo")).toBeNull());
+  expect(within(list).getByText("Used repo")).toBeTruthy();
+  fireEvent.input(search, { target: { value: "missing" } });
+  await waitFor(() => expect(within(list).getByText("没有匹配的仓库")).toBeTruthy());
+});
 it("retains full long names, addresses and service labels for truncated display", async () => {
   state.user = () => alice;
   const name = "example-docking-a-very-long-repository-name";

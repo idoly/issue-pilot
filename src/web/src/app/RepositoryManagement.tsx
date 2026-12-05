@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { Button, Input, Modal, Select, Skeleton } from "../ui";
+import { Button, Input, Modal, Segmented, Select, Skeleton } from "../ui";
+import { Search } from "../ui/icons";
 import { canManageDevelopmentConfiguration } from "../../../domain/contracts";
 import { deleteRepository, loadRepositories, registerRepository, updateRepository, type ManagedRepository } from "../data/client";
 import { createLatestTask } from "../data/latest";
@@ -17,17 +18,30 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
   const { currentUser, refreshConfiguration, refreshCatalog } = useApplicationResources();
   const [rows, setRows] = createSignal<ManagedRepository[]>([]);
   const [group, setGroup] = createSignal("");
+  const [usage, setUsage] = createSignal<"all" | "used" | "unused">("all");
+  const [query, setQuery] = createSignal("");
   const groupOptions = createMemo(() => [...new Set(rows().map((row) => row.group))].sort((a, b) => a.localeCompare(b)).map((value) => ({ value, label: value === "other" ? "其他" : value })));
   const sortedRows = createMemo(() => [...rows()].sort((left, right) => addressPrefix(left.url).localeCompare(addressPrefix(right.url)) || left.url.localeCompare(right.url)));
   const visibleRows = createMemo(() => {
-    const selected = group();
-    return selected ? sortedRows().filter((row) => row.group === selected) : sortedRows();
+    const selected = group(),
+      needle = query().trim().toLowerCase(),
+      mode = usage();
+    return sortedRows().filter(
+      (row) =>
+        (!selected || row.group === selected) &&
+        (mode === "all" || (mode === "used" ? row.services.length > 0 : row.services.length === 0)) &&
+        (!needle || row.name.toLowerCase().includes(needle) || row.url.toLowerCase().includes(needle)),
+    );
   });
+  const filtered = () => Boolean(group() || usage() !== "all" || query().trim());
   // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.
   let list: HTMLDivElement | undefined;
-  createEffect(group, () => {
-    if (list) list.scrollTop = 0;
-  });
+  createEffect(
+    () => `${group()}\u0000${usage()}\u0000${query()}`,
+    () => {
+      if (list) list.scrollTop = 0;
+    },
+  );
   const [loading, setLoading] = createSignal(true);
   // A load failure hides the table; an action or shared-refresh failure keeps the loaded rows visible.
   const [loadError, setLoadError] = createSignal("");
@@ -87,6 +101,8 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
       setActionError("");
       setRows([]);
       setGroup("");
+      setUsage("all");
+      setQuery("");
       if (identity.split(":")[0]) void load();
       else setLoading(false);
     },
@@ -165,6 +181,17 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
       <header class="user-management-header">
         <strong>仓库</strong>
         <div class="repository-toolbar">
+          <Input class="repository-search" aria-label="搜索仓库" placeholder="搜索名称或地址" allowClear prefix={<Search size={14} />} value={query()} onValueChange={setQuery} />
+          <Segmented
+            aria-label="使用状态"
+            value={usage()}
+            options={[
+              { value: "all", label: "全部" },
+              { value: "used", label: "在用" },
+              { value: "unused", label: "未使用" },
+            ]}
+            onChange={setUsage}
+          />
           <Select aria-label="仓库分组" value={group()} options={[{ value: "", label: "全部" }, ...groupOptions()]} onChange={setGroup} />
           <Show when={canEdit()}>
             <Button size="small" type="primary" disabled={saving()} onClick={() => edit()}>
@@ -216,7 +243,7 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
                   each={visibleRows()}
                   fallback={
                     <tr>
-                      <td colspan={4}>{group() ? "此分组暂无仓库" : "暂无仓库"}</td>
+                      <td colspan={4}>{filtered() ? "没有匹配的仓库" : "暂无仓库"}</td>
                     </tr>
                   }
                 >
