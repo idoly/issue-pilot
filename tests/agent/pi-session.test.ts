@@ -621,7 +621,8 @@ test("rejects configured models that are not currently available", async () => {
         systemPrompt: "",
         onEvent: () => undefined,
       }),
-      /configured_model_unavailable/,
+      // A stable code reaches the Issue as its failure reason; the model is only in the logged cause.
+      (error: unknown) => error instanceof Error && error.message === "configured_model_unavailable" && error.cause instanceof Error && error.cause.message.includes("/"),
     );
   } finally {
     await rm(root, { recursive: true, force: true });

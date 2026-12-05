@@ -107,6 +107,8 @@ const messages: ErrorTexts = {
   model_response_idle_timeout: "等待模型输出超时，本轮已停止。请先核对已完成的操作，再决定是否重试。",
   model_compaction_timeout: "上下文压缩超时，本轮已停止。已有对话和文件已保留，请先核对已完成的操作。",
   agent_run_failed: "处理未完成：发生了未识别的错误。已有对话和文件已保留，请核对结果后重试处理。",
+  configured_model_not_found: "处理未开始：工单所用的模型已不在模型目录中。请凭证所属人在「配置 → 用户 → 我的凭证」更换模型（使用共享模型时请联系管理员），然后重试处理。",
+  configured_model_unavailable: "处理未开始：工单所用的模型当前没有可用的提供方或密钥。请检查「配置 → 用户 → 我的凭证」中的模型和 API Key，然后重试处理。",
   agent_message_too_long: `消息超过 ${sharedConfig.limits.agentMessageChars.toLocaleString()} 字符上限，请分段发送。`,
   invalid_agent_message: "消息内容无效，请输入文字后重新发送。",
   agent_message_outcome_unknown: "无法确认这条消息是否已执行。请先查看对话和结果，再决定是否重发。",

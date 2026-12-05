@@ -496,9 +496,10 @@ export class PiSessionRuntime {
     const modelRuntime = await runtime.load();
     await modelRuntime.refresh({ providers: [context.model.provider], allowNetwork: false });
     const model = modelRuntime.getModel(context.model.provider, context.model.modelId);
-    if (!model) throw new Error(`configured_model_not_found:${context.model.provider}/${context.model.modelId}`);
+    // The code reaches the Issue as its failure reason; the model stays in the logged cause.
+    if (!model) throw new Error("configured_model_not_found", { cause: new Error(`${context.model.provider}/${context.model.modelId}`) });
     if (!modelRuntime.getAvailableSnapshot().some((candidate) => candidate.provider === model.provider && candidate.id === model.id)) {
-      throw new Error(`configured_model_unavailable:${model.provider}/${model.id}`);
+      throw new Error("configured_model_unavailable", { cause: new Error(`${model.provider}/${model.id}`) });
     }
 
     const agentDirectory = options.agentDirectory ?? getAgentDir();
