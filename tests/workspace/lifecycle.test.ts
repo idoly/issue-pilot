@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { OperationError } from "../../src/operation-error.ts";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
+import { renameSync } from "node:fs";
 import { access, lstat, mkdir, mkdtemp, readFile, readlink, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1259,11 +1260,11 @@ test("releases clean workspaces while preserving attachments, sessions, and bran
     // The injected database is the lifecycle's transaction boundary; fail its next transaction once.
     const runTransaction = database.db.transaction.bind(database.db);
     let transactionFailure: Error | undefined;
-    database.db.transaction = (async (operation) => {
+    database.db.transaction = ((...args: Parameters<typeof runTransaction>) => {
       const failure = transactionFailure;
       transactionFailure = undefined;
       if (failure) throw failure;
-      return runTransaction(operation);
+      return runTransaction(...args);
     }) as typeof database.db.transaction;
     transactionFailure = new Error("simulated_restore_transaction_failure");
     await assert.rejects(
@@ -1656,14 +1657,14 @@ test("converts a ready test analysis to a development defect while preserving Is
     const mutableDatabase = database.db as typeof database.db & { transaction: typeof database.db.transaction };
     const transaction = mutableDatabase.transaction.bind(mutableDatabase);
     let failFinalize = true;
-    mutableDatabase.transaction = (async (operation: Parameters<typeof database.db.transaction>[0]) => {
+    mutableDatabase.transaction = ((...args: Parameters<typeof transaction>) => {
       if (failFinalize) {
         failFinalize = false;
         // Rollback must also work with the remote unavailable after preparation.
-        await rename(remote, `${remote}.offline`);
+        renameSync(remote, `${remote}.offline`);
         throw new Error("simulated_conversion_transaction_failure");
       }
-      return transaction(operation);
+      return transaction(...args);
     }) as typeof database.db.transaction;
     await assert.rejects(lifecycle.convertIssueToDevelopment(issue!.id), (error: unknown) => error instanceof WorkspaceConversionRefusal && error.code === "simulated_conversion_transaction_failure");
     mutableDatabase.transaction = transaction;
@@ -1860,15 +1861,15 @@ test("migrates ready development scopes while preserving retained changes and ro
     const mutableDatabase = database.db as typeof database.db & { transaction: typeof database.db.transaction };
     const transaction = mutableDatabase.transaction.bind(mutableDatabase);
     let failFinalize = true;
-    mutableDatabase.transaction = (async (operation: Parameters<typeof database.db.transaction>[0]) => {
+    mutableDatabase.transaction = ((operation: Parameters<typeof database.db.transaction>[0], config?: Parameters<typeof database.db.transaction>[1]) => {
       if (failFinalize) {
         failFinalize = false;
-        return transaction(async (transaction) => {
-          await operation(transaction);
+        return transaction((transaction) => {
+          operation(transaction);
           throw new Error("simulated_scope_migration_transaction_failure");
-        });
+        }, config);
       }
-      return transaction(operation);
+      return transaction(operation, config);
     }) as typeof database.db.transaction;
     await assert.rejects(
       transitions.apply(
@@ -2096,7 +2097,7 @@ test("automatic release reports a failed rollback separately from ordinary block
   context.mock.method(
     database,
     "transaction",
-    async () => {
+    () => {
       throw new Error("release_write_failed");
     },
     { times: 1 },

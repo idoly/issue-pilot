@@ -48,7 +48,7 @@ Native browser EventSource does not send the page-selected subject header. In "g
 | GET .../attachments/:attachmentId | Original verified for mode, size, hash and path; active current user |
 | GET /api/workspaces/stats | Last sampled statistics without waiting. refresh=true requires an active current user and starts a full scan at most once per root `http.workspaceStatisticsRefreshIntervalMs` (30 s); earlier refreshes return 429 workspace_statistics_refresh_too_frequent |
 
-Issue comments are retired: there is no comment write route, detail has no comments field and inbound MCP exposes none. [Migration 0081](../../drizzle/0081_drop_issue_comments.sql) dropped the issue_comments table and its rows.
+Issue comments are retired: there is no comment write route, detail has no comments field and inbound MCP exposes none. [Migration 0081](../../drizzle/20261118000000_0081_drop_issue_comments/migration.sql) dropped the issue_comments table and its rows.
 
 Configuration, users, repositories, MCP, capability switches, pins and statistics have separate owners. Do not infer bodies/permissions or impose one concurrency mechanism on all endpoints. Admin PUT /api/config/agent replaces the shared model, runtime and optional key update; it requires `expectedRevision` from GET /api/config `agent.revision`, checks it after Issue reservation but before closing sessions, and returns `{ ok: true, revision }`. A stale draft gets `configuration_changed`; the Web keeps it and offers a reload.
 

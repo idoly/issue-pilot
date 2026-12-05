@@ -58,18 +58,20 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
 
   app.delete<{ Params: { key: string } }>("/api/issues/:key", async (request, reply) => {
     await requireAdmin(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     await runScopeExclusive(async () => {
       await workspaces.deleteIssue(issue.id, async () => {
         await requireAdmin(database, request);
-        await requireIssue(database, issue.key);
+        requireIssue(database, issue.key);
       });
     });
     return reply.code(204).send();
   });
   const serializeIssueSummaryRow = (row: IssueSummaryRow): IssueExecutionItem => serializeIssueSummary(row, engine.getRunState(row.issue.id));
-  const readIssueSummary = async (issueId: string, reader?: DatabaseReader) => {
-    const row = (await issueSummaryQuery(reader ?? database.db).where(eq(issues.id, issueId)))[0];
+  const readIssueSummary = (issueId: string, reader?: DatabaseReader) => {
+    const row = issueSummaryQuery(reader ?? database.db)
+      .where(eq(issues.id, issueId))
+      .get();
     if (!row) throw new DomainError("issue_not_found", "not_found");
     return serializeIssueSummaryRow(row);
   };
@@ -120,7 +122,7 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
     });
     let summary: IssueExecutionItem;
     try {
-      summary = await readIssueSummary(issue.id);
+      summary = readIssueSummary(issue.id);
     } catch (cause) {
       throw new IssueCreatedError("issue_created_summary_unavailable", issue.key, { cause });
     }
@@ -129,7 +131,7 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
 
   app.patch<{ Params: { key: string } }>("/api/issues/:key", async (request) => {
     await ensureCurrentSubject(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     const { input, attachments: pendingAttachments } = await readIssueInput(stateRoot, request);
     const failures: unknown[] = [];
     try {
@@ -138,7 +140,7 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
       return await runScopeExclusive(() =>
         runIssueExclusive(engine, [issue.id], async (reservation) => {
           const editor = edit.expectedResetVersion ? await requireDeveloperUser(database, request) : await requireCurrentUser(database, request);
-          const currentIssue = await requireIssue(database, issue.key);
+          const currentIssue = requireIssue(database, issue.key);
           await applyIssueEdit({
             database: database.db,
             stateRoot,
@@ -151,7 +153,7 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
             onFinalizeError: (error) => request.log.error({ issueKey: issue.key, code: errorCode(error) }, "attachment_finalize_failed"),
           });
           try {
-            return await readIssueSummary(issue.id);
+            return readIssueSummary(issue.id);
           } catch (cause) {
             throw new OperationError("issue_edit_summary_unavailable", "committed", { cause });
           }
@@ -169,7 +171,7 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
     await ensureCurrentSubject(database, request);
     const requestedKeys = parseRelatedIssueKeys(record(request.body));
     await runScopeExclusive(async () => {
-      const issue = await requireIssue(database, request.params.key);
+      const issue = requireIssue(database, request.params.key);
       const [existingRelations, requestedRows] = await Promise.all([
         database.db.select().from(issueRelations).where(eq(issueRelations.issueId, issue.id)),
         requestedKeys.length ? database.db.select({ id: issues.id, key: issues.key }).from(issues).where(inArray(issues.key, requestedKeys)) : [],
@@ -177,7 +179,7 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
       const reservationIds = [issue.id, ...existingRelations.map(({ relatedIssueId }) => relatedIssueId), ...requestedRows.map(({ id }) => id)];
       await runIssueExclusive(engine, reservationIds, async (reservation) => {
         const editor = await requireCurrentUser(database, request);
-        const currentIssue = await requireIssue(database, issue.key);
+        const currentIssue = requireIssue(database, issue.key);
         const [[workspace], currentRelations] = await Promise.all([
           database.db.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, currentIssue.id)).limit(1),
           database.db
@@ -198,7 +200,7 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
         if (currentIds.length === requestedIds.length && currentIds.every((id, index) => id === requestedIds[index])) return;
         const mayRunAgent = canWriteIssueCode(editor, await issueEnvironmentKind(database, currentIssue));
         await reservation.closeSession(currentIssue.id);
-        await updateIssueRelations(database.db, currentIssue.id, currentIds, requestedIds);
+        updateIssueRelations(database.db, currentIssue.id, currentIds, requestedIds);
         if (mayRunAgent) reservation.enqueue(currentIssue.id);
       });
     });
@@ -207,7 +209,7 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
 
   app.patch<{ Params: { key: string } }>("/api/issues/:key/status", async (request) => {
     await ensureCurrentSubject(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     const targetStatus = choice(record(request.body).status, "status", MANUAL_ISSUE_STATUSES);
     if (targetStatus === "open") {
       const reopened = await workspaces.reopenIssue(issue.id, () => ensureCurrentSubject(database, request));
@@ -215,35 +217,39 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
     }
     return runIssueExclusive(engine, [issue.id], async (reservation) => {
       await ensureCurrentSubject(database, request);
-      const currentIssue = await requireIssue(database, issue.key);
+      const currentIssue = requireIssue(database, issue.key);
       if (currentIssue.status !== "pending") throw new DomainError("invalid_issue_status_transition", "conflict");
       await reservation.closeSession(issue.id);
-      const updatedIssue = await transitionIssue(database.db, issue.id, { from: ["pending"], to: "resolved", resolvedAt: new Date() });
+      const updatedIssue = transitionIssue(database.db, issue.id, { from: ["pending"], to: "resolved", resolvedAt: new Date() });
       if (!updatedIssue) throw new DomainError("invalid_issue_status_transition", "conflict");
       return readIssueSummary(updatedIssue.id);
     });
   });
 
   app.get<{ Params: { key: string } }>("/api/issues/:key", async (request, _reply) => {
-    const { issue, summary, repositoryRows, attachmentRows, workspaceRows, ccRows, sessionRows, reporterRows, relatedIssueRows, scopeHistory, collaboratingServices } = await readSnapshot(
+    const { issue, summary, repositoryRows, attachmentRows, workspaceRows, ccRows, sessionRows, reporterRows, relatedIssueRows, scopeHistory, collaboratingServices } = readSnapshot(
       database.db,
-      async (reader) => {
-        const issue = await requireIssue({ db: reader }, request.params.key);
-        const [summary, repositoryRows, attachmentRows, workspaceRows, ccRows, sessionRows, reporterRows, relatedIssueRows, scopeHistory, collaboratingServices] = await Promise.all([
-          readIssueSummary(issue.id, reader),
-          reader.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue.id)),
-          reader.select().from(issueAttachments).where(eq(issueAttachments.issueId, issue.id)),
-          reader.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, issue.id)),
-          reader.select({ person: subjects }).from(issueCcRecipients).innerJoin(subjects, eq(issueCcRecipients.subject, subjects.subject)).where(eq(issueCcRecipients.issueId, issue.id)),
-          reader.select().from(agentSessions).where(eq(agentSessions.issueId, issue.id)),
-          reader.select().from(subjects).where(eq(subjects.subject, issue.reporterSubject)),
-          issueSummaryQuery(reader)
-            .innerJoin(issueRelations, eq(issueRelations.relatedIssueId, issues.id))
-            .where(eq(issueRelations.issueId, issue.id))
-            .orderBy(asc(issueRelations.createdAt), asc(issueRelations.relatedIssueId)),
-          scopeTransitions.history(issue.id, reader),
-          participatingServices(reader, issue),
-        ]);
+      (reader) => {
+        const issue = requireIssue({ db: reader }, request.params.key);
+        const summary = readIssueSummary(issue.id, reader);
+        const repositoryRows = reader.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue.id)).all();
+        const attachmentRows = reader.select().from(issueAttachments).where(eq(issueAttachments.issueId, issue.id)).all();
+        const workspaceRows = reader.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, issue.id)).all();
+        const ccRows = reader
+          .select({ person: subjects })
+          .from(issueCcRecipients)
+          .innerJoin(subjects, eq(issueCcRecipients.subject, subjects.subject))
+          .where(eq(issueCcRecipients.issueId, issue.id))
+          .all();
+        const sessionRows = reader.select().from(agentSessions).where(eq(agentSessions.issueId, issue.id)).all();
+        const reporterRows = reader.select().from(subjects).where(eq(subjects.subject, issue.reporterSubject)).all();
+        const relatedIssueRows = issueSummaryQuery(reader)
+          .innerJoin(issueRelations, eq(issueRelations.relatedIssueId, issues.id))
+          .where(eq(issueRelations.issueId, issue.id))
+          .orderBy(asc(issueRelations.createdAt), asc(issueRelations.relatedIssueId))
+          .all();
+        const scopeHistory = scopeTransitions.history(issue.id, reader);
+        const collaboratingServices = participatingServices(reader, issue);
         return { issue, summary, repositoryRows, attachmentRows, workspaceRows, ccRows, sessionRows, reporterRows, relatedIssueRows, scopeHistory, collaboratingServices };
       },
     );

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -39,7 +40,7 @@ test("release validates artifacts before stopping, then switches source and Web 
     await git(["init", "-b", "main", live]);
     await fixtureFile(live, ".gitignore", "/node_modules/\n/src/web/dist/\n/data/\n");
     await fixtureFile(live, "package.json", '{"type":"module"}');
-    await fixtureFile(live, "drizzle/meta/_journal.json", '{"entries":[{"tag":"fixture","when":1}]}');
+    await fixtureFile(live, "drizzle/20260101000000_0000_fixture/migration.sql", "SELECT 1;\n");
     await fixtureFile(live, "src/http/dependency-patches.ts", "export async function verifyRuntimeDependencyPatches() {}");
     await fixtureFile(live, "release-revision.txt", "old");
     await fixtureFile(
@@ -93,7 +94,9 @@ else:
     const head = await git(["-C", candidate, "rev-parse", "HEAD"]);
     await mkdir(path.join(live, "data"));
     const db = new DatabaseSync(path.join(live, "data/db.sqlite"));
-    db.exec("CREATE TABLE __drizzle_migrations (created_at INTEGER); INSERT INTO __drizzle_migrations VALUES (1);");
+    db.exec(
+      "CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash TEXT, created_at NUMERIC, name TEXT, applied_at TEXT); INSERT INTO __drizzle_migrations (hash, created_at, name) VALUES ('h', 1, '20260101000000_0000_fixture');",
+    );
     db.close();
     for (const checkout of [live, candidate]) await mkdir(path.join(checkout, "node_modules"));
     await generation(live, "old");
@@ -101,6 +104,21 @@ else:
     const run = (mode: string) => exec("bash", [release, "--root", live, "--candidate", candidate, "--revision", head], { env: { ...env, TEST_RELEASE_MODE: mode, TMPDIR: sandbox } });
 
     await assert.rejects(run("lock-changed"), /Candidate changes the host operation lock/);
+    // Records written before drizzle 1.0 hold only the SQL hash; the migrator then upgrades its table, a schema change.
+    const legacy = new DatabaseSync(path.join(live, "data/db.sqlite"));
+    legacy.exec("ALTER TABLE __drizzle_migrations DROP COLUMN name; ALTER TABLE __drizzle_migrations DROP COLUMN applied_at");
+    legacy.prepare("UPDATE __drizzle_migrations SET hash = ?").run(createHash("sha256").update("SELECT 1;\n").digest("hex"));
+    legacy.close();
+    await assert.rejects(
+      run("ok"),
+      (error: { stdout?: string; stderr?: string }) => /Schema changes pending: 1 \(migration bookkeeping upgrade\)/.test(error.stdout ?? "") && /pass --checkpoint/.test(error.stderr ?? ""),
+    );
+    await assert.rejects(readFile(trace), { code: "ENOENT" });
+    const upgraded = new DatabaseSync(path.join(live, "data/db.sqlite"));
+    upgraded.exec(
+      "ALTER TABLE __drizzle_migrations ADD COLUMN name TEXT; ALTER TABLE __drizzle_migrations ADD COLUMN applied_at TEXT; UPDATE __drizzle_migrations SET name = '20260101000000_0000_fixture'",
+    );
+    upgraded.close();
     await fixtureFile(candidate, "src/web/dist/index.html", '<script src="/assets/index-badABCDE.js"></script>');
     await assert.rejects(run("ok"), /web_manifest_html_mismatch/);
     await assert.rejects(readFile(trace), { code: "ENOENT" });

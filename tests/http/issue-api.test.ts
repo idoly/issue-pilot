@@ -421,7 +421,7 @@ test("serializes retries, status transitions and messages with one Issue reserva
       assert.equal(comment.statusCode, 404);
       const detail = JSON.parse((await fixture.app.inject({ method: "GET", url: `/api/issues/${issue.id}` })).body) as Record<string, unknown>;
       assert.equal(Object.hasOwn(detail, "comments"), false);
-      assert.deepEqual((await history.client.execute("SELECT name FROM sqlite_master WHERE name LIKE '%comment%'")).rows, []);
+      assert.deepEqual(history.client.prepare("SELECT name FROM sqlite_master WHERE name LIKE '%comment%'").all(), []);
     } finally {
       await history.close();
     }

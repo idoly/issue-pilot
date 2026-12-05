@@ -99,8 +99,8 @@ test("service configuration and generated descriptions share one source without 
     assert.doesNotMatch(other.context, /Shared DMS|代码基准分支|访问配置/);
     assert.deepEqual(other.deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dms, { databases: [unresolvedTarget] });
     assert.equal((await f.app.inject({ method: "GET", url: "/api/resources" })).statusCode, 404);
-    const dev = String((await db.client.execute("select id from environments where key='dev'")).rows[0]!.id);
-    const prod = String((await db.client.execute("select id from environments where key='prod'")).rows[0]!.id);
+    const dev = String(db.client.prepare("select id from environments where key='dev'").get()!.id);
+    const prod = String(db.client.prepare("select id from environments where key='prod'").get()!.id);
     const services = await listEnvironmentServices(db.db, dev);
     const [issue] = await db.db
       .insert(issues)

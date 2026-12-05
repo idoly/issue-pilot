@@ -1,15 +1,16 @@
 import { registerTestRepositories } from "../helpers/repositories.ts";
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import { eq } from "drizzle-orm";
-import { migrate } from "drizzle-orm/libsql/migrator";
+import { migrate } from "drizzle-orm/node-sqlite/migrator";
 
 import { openDatabase } from "../../src/db/client.ts";
-import { migrateThrough } from "./migration-fixture.ts";
+import { migrateBefore, migrateThrough } from "./migration-fixture.ts";
+import { failsWith } from "../helpers/sqlite.ts";
 import { environments, serviceDeploymentRepositories, serviceDeployments, serviceRepositories, services, subjects } from "../../src/db/schema.ts";
 import { configuredCapabilities } from "../../src/domain/contracts.ts";
 
@@ -18,82 +19,73 @@ test("preserves issue, CC, and session data when removing unused metadata", asyn
   const file = join(root, "issues.db");
   const migrations = join(root, "migrations");
   const migrationSource = resolve("drizzle");
-  const journal = JSON.parse(await readFile(join(migrationSource, "meta", "_journal.json"), "utf8")) as { entries: Array<{ tag: string }>; [key: string]: unknown };
-  assert.deepEqual(
-    journal.entries.slice(31).map(({ tag }) => tag),
-    [
-      "0031_remove_unused_issue_metadata",
-      "0032_remove_redundant_pi_session_id",
-      "0033_repository_deployment_branches",
-      "0034_issue_repository_workspace_names",
-      "0035_issue_deployment_scope",
-      "0036_issue_status_resolution",
-      "0037_managed_users",
-      "0038_global_agent_configuration",
-      "0039_dms_database_targets",
-      "0040_dms_schema_selector",
-      "0041_related_issues",
-      "0042_issue_pins",
-      "0043_issue_scope_transitions",
-      "0044_db_database_targets",
-      "0045_user_roles_credentials",
-      "0046_user_git_ssh_only",
-      "0047_repository_catalog",
-      "0048_capability_switches",
-      "0049_mcp_services",
-      "0050_resource_catalog",
-      "0051_issue_service_scopes",
-      "0052_deployment_capabilities",
-      "0053_inline_capability_credentials",
-      "0054_personal_production_credentials",
-      "0055_mcp_stdio",
-      "0056_agent_codemode",
-      "0057_agent_runtime",
-      "0058_management_role",
-      "0059_retire_native_adapters",
-      "0060_dingtalk_issue_imports",
-      "0061_flat_issue_attachment_names",
-      "0062_retire_production_data",
-      "0063_page_configuration",
-      "0064_shared_sls_credentials",
-      "0065_shared_dms_credentials",
-      "0066_shared_agent_api_key",
-      "0067_personal_model_credentials",
-      "0068_dbhub_targets",
-      "0069_application_parameters",
-      "0070_issue_type_guard",
-      "0071_repository_groups",
-      "0072_sls_scope_identity",
-      "0073_index_issue_recovery",
-      "0074_issue_search_configuration",
-      "0075_derive_dbhub_connections",
-      "0076_issue_data_publication",
-      "0077_workspace_release_state",
-      "0078_issue_detail_revision",
-      "0079_global_agent_revision",
-      "0080_closed_domain_guards",
-      "0081_drop_issue_comments",
-      "0082_retire_private_secrets",
-      "0083_redundant_trigger_cleanup",
-    ],
-  );
-  const previousJournal = {
-    ...journal,
-    entries: journal.entries.slice(
-      0,
-      journal.entries.findIndex(({ tag }) => tag === "0031_remove_unused_issue_metadata"),
-    ),
-  };
-  await mkdir(join(migrations, "meta"), { recursive: true });
-  await Promise.all([
-    writeFile(join(migrations, "meta", "_journal.json"), JSON.stringify(previousJournal)),
-    ...previousJournal.entries.map(({ tag }) => copyFile(join(migrationSource, `${tag}.sql`), join(migrations, `${tag}.sql`))),
+  // Folder names start with a UTC timestamp followed by the historical tag, so name order is migration order.
+  const migrationTags = (await readdir(migrationSource, { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort((left, right) => left.localeCompare(right))
+    .map((name) => name.replace(/^\d{14}_/, ""));
+  assert.deepEqual(migrationTags.slice(31), [
+    "0031_remove_unused_issue_metadata",
+    "0032_remove_redundant_pi_session_id",
+    "0033_repository_deployment_branches",
+    "0034_issue_repository_workspace_names",
+    "0035_issue_deployment_scope",
+    "0036_issue_status_resolution",
+    "0037_managed_users",
+    "0038_global_agent_configuration",
+    "0039_dms_database_targets",
+    "0040_dms_schema_selector",
+    "0041_related_issues",
+    "0042_issue_pins",
+    "0043_issue_scope_transitions",
+    "0044_db_database_targets",
+    "0045_user_roles_credentials",
+    "0046_user_git_ssh_only",
+    "0047_repository_catalog",
+    "0048_capability_switches",
+    "0049_mcp_services",
+    "0050_resource_catalog",
+    "0051_issue_service_scopes",
+    "0052_deployment_capabilities",
+    "0053_inline_capability_credentials",
+    "0054_personal_production_credentials",
+    "0055_mcp_stdio",
+    "0056_agent_codemode",
+    "0057_agent_runtime",
+    "0058_management_role",
+    "0059_retire_native_adapters",
+    "0060_dingtalk_issue_imports",
+    "0061_flat_issue_attachment_names",
+    "0062_retire_production_data",
+    "0063_page_configuration",
+    "0064_shared_sls_credentials",
+    "0065_shared_dms_credentials",
+    "0066_shared_agent_api_key",
+    "0067_personal_model_credentials",
+    "0068_dbhub_targets",
+    "0069_application_parameters",
+    "0070_issue_type_guard",
+    "0071_repository_groups",
+    "0072_sls_scope_identity",
+    "0073_index_issue_recovery",
+    "0074_issue_search_configuration",
+    "0075_derive_dbhub_connections",
+    "0076_issue_data_publication",
+    "0077_workspace_release_state",
+    "0078_issue_detail_revision",
+    "0079_global_agent_revision",
+    "0080_closed_domain_guards",
+    "0081_drop_issue_comments",
+    "0082_retire_private_secrets",
+    "0083_redundant_trigger_cleanup",
   ]);
-
-  const { db, client, close } = openDatabase(file);
+  const database = openDatabase(file);
+  const { db, client, close } = database;
   try {
-    await migrate(db, { migrationsFolder: migrations });
-    await client.execute("pragma foreign_keys = on");
+    await migrateBefore(database, migrations, "0031_remove_unused_issue_metadata");
+    const applied = client.prepare("select count(*) count from __drizzle_migrations").get()!.count;
+    client.exec("pragma foreign_keys = on");
     const now = Date.now();
     for (const statement of [
       "insert into subjects (subject, display_name, created_at, updated_at) values ('reporter', 'Reporter', 1, 1), ('recipient', 'Recipient', 1, 1)",
@@ -107,49 +99,102 @@ test("preserves issue, CC, and session data when removing unused metadata", asyn
       "insert into issue_history (id, issue_id, actor_subject, action, changes, created_at) values ('history', 'issue', 'reporter', 'created', '{}', 3)",
       "insert into issue_pilot_sessions (issue_id, pi_session_id, session_file, workspace_path, created_at, updated_at) values ('issue', 'pi-session', '/sessions/issue.jsonl', '/workspaces/issue', 4, 4)",
     ])
-      await client.execute(statement);
+      client.prepare(statement).run();
 
-    await assert.rejects(migrate(db, { migrationsFolder: migrationSource }), /issue_recovery_state_invalid/);
-    assert.equal((await client.execute("select count(*) count from __drizzle_migrations")).rows[0]!.count, previousJournal.entries.length);
-    await client.execute("insert into issue_workspaces (issue_id, status, created_at, updated_at) values ('issue', 'failed', 1, 1)");
-    await client.execute("update issues set status = 'pending' where id = 'issue'");
-    await migrate(db, { migrationsFolder: migrationSource });
+    assert.throws(() => migrate(db, { migrationsFolder: migrationSource }), failsWith(/issue_recovery_state_invalid/));
+    assert.equal(client.prepare("select count(*) count from __drizzle_migrations").get()!.count, applied);
+    client.exec("insert into issue_workspaces (issue_id, status, created_at, updated_at) values ('issue', 'failed', 1, 1)");
+    client.exec("update issues set status = 'pending' where id = 'issue'");
+    migrate(db, { migrationsFolder: migrationSource });
 
-    assert.deepEqual((await client.execute("select key, title, status from issues")).rows, [{ key: "ISSUE-20260809-001", title: "Preserved", status: "open" }]);
-    assert.deepEqual((await client.execute("select day, last_value from issue_key_sequences")).rows, [{ day: "20260809", last_value: 1 }]);
-    assert.deepEqual((await client.execute("select issue_id, subject from issue_cc_recipients")).rows, [{ issue_id: "issue", subject: "recipient" }]);
-    assert.deepEqual((await client.execute("select issue_id, session_file, workspace_path from issue_pilot_sessions")).rows, [
-      { issue_id: "issue", session_file: "/sessions/issue.jsonl", workspace_path: "/workspaces/issue" },
-    ]);
-    assert.deepEqual((await client.execute("select id, workspace_name from issue_repositories")).rows, [{ id: "issue-repository", workspace_name: "orders-api" }]);
-    await assert.rejects(
-      client.execute(
+    assert.deepEqual(
+      client
+        .prepare("select key, title, status from issues")
+        .all()
+        .map((row) => ({ ...row })),
+      [{ key: "ISSUE-20260809-001", title: "Preserved", status: "open" }],
+    );
+    assert.deepEqual(
+      client
+        .prepare("select day, last_value from issue_key_sequences")
+        .all()
+        .map((row) => ({ ...row })),
+      [{ day: "20260809", last_value: 1 }],
+    );
+    assert.deepEqual(
+      client
+        .prepare("select issue_id, subject from issue_cc_recipients")
+        .all()
+        .map((row) => ({ ...row })),
+      [{ issue_id: "issue", subject: "recipient" }],
+    );
+    assert.deepEqual(
+      client
+        .prepare("select issue_id, session_file, workspace_path from issue_pilot_sessions")
+        .all()
+        .map((row) => ({ ...row })),
+      [{ issue_id: "issue", session_file: "/sessions/issue.jsonl", workspace_path: "/workspaces/issue" }],
+    );
+    assert.deepEqual(
+      client
+        .prepare("select id, workspace_name from issue_repositories")
+        .all()
+        .map((row) => ({ ...row })),
+      [{ id: "issue-repository", workspace_name: "orders-api" }],
+    );
+    assert.throws(() =>
+      client.exec(
         "insert into issue_repositories (id, issue_id, url, base_branch, working_branch, local_path, workspace_name, commit_before, created_at, updated_at) values ('duplicate-workspace', 'issue', 'git@example.test:team/other.git', 'develop', 'hotfix-other', '/state/workspaces/issue-20260809-001/orders-api', 'orders-api', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 1, 1)",
       ),
     );
-    assert.equal((await client.execute("select name from sqlite_master where type = 'table' and name = 'issue_history'")).rows.length, 0);
+    assert.equal(client.prepare("select name from sqlite_master where type = 'table' and name = 'issue_history'").all().length, 0);
     assert.equal(
-      (await client.execute("pragma table_info('issues')")).rows.some((column) => column.name === "version"),
+      client
+        .prepare("pragma table_info('issues')")
+        .all()
+        .some((column) => column.name === "version"),
       false,
     );
     assert.equal(
-      (await client.execute("pragma table_info('issue_cc_recipients')")).rows.some((column) => column.name === "created_at"),
+      client
+        .prepare("pragma table_info('issue_cc_recipients')")
+        .all()
+        .some((column) => column.name === "created_at"),
       false,
     );
     assert.equal(
-      (await client.execute("pragma table_info('issue_pilot_sessions')")).rows.some((column) => column.name === "pi_session_id"),
+      client
+        .prepare("pragma table_info('issue_pilot_sessions')")
+        .all()
+        .some((column) => column.name === "pi_session_id"),
       false,
     );
     assert.equal(
-      (await client.execute("pragma table_info('service_deployments')")).rows.some((column) => column.name === "base_branch"),
+      client
+        .prepare("pragma table_info('service_deployments')")
+        .all()
+        .some((column) => column.name === "base_branch"),
       false,
     );
-    assert.deepEqual((await client.execute("select provider, model, thinking_level from global_agent_configuration")).rows, [
-      { provider: "enterprise-ai", model: "engineering-model", thinking_level: "high" },
-    ]);
-    assert.deepEqual((await client.execute("select config from service_deployments")).rows, [{ config: "{}" }]);
     assert.deepEqual(
-      (await client.execute("select name from sqlite_master where type = 'trigger' and name like '%deployment%' order by name")).rows.map((row) => row.name),
+      client
+        .prepare("select provider, model, thinking_level from global_agent_configuration")
+        .all()
+        .map((row) => ({ ...row })),
+      [{ provider: "enterprise-ai", model: "engineering-model", thinking_level: "high" }],
+    );
+    assert.deepEqual(
+      client
+        .prepare("select config from service_deployments")
+        .all()
+        .map((row) => ({ ...row })),
+      [{ config: "{}" }],
+    );
+    assert.deepEqual(
+      client
+        .prepare("select name from sqlite_master where type = 'trigger' and name like '%deployment%' order by name")
+        .all()
+        .map((row) => row.name),
       [
         "issues_deployment_required_insert",
         "issues_deployment_required_update",
@@ -160,20 +205,35 @@ test("preserves issue, CC, and session data when removing unused metadata", asyn
       ],
     );
     assert.deepEqual(
-      (await client.execute("select name from sqlite_master where type = 'trigger' and name like '%resolution_state%' order by name")).rows.map((row) => row.name),
+      client
+        .prepare("select name from sqlite_master where type = 'trigger' and name like '%resolution_state%' order by name")
+        .all()
+        .map((row) => row.name),
       ["issues_resolution_state_insert", "issues_resolution_state_update"],
     );
-    assert.deepEqual((await client.execute("select id, alias from service_repositories order by id")).rows, [
-      { id: "orders-api", alias: "orders-api" },
-      { id: "orders-web", alias: "orders-web" },
-    ]);
-    assert.deepEqual((await client.execute("select deployment_id, repository_id, base_branch from service_deployment_repositories order by repository_id")).rows, [
-      { deployment_id: "test-deployment", repository_id: "orders-api", base_branch: "develop" },
-      { deployment_id: "test-deployment", repository_id: "orders-web", base_branch: "develop" },
-    ]);
-    await assert.rejects(client.execute("insert into issue_cc_recipients (issue_id, subject) values ('issue', 'recipient')"));
-    await assert.rejects(client.execute("insert into issue_cc_recipients (issue_id, subject) values ('missing', 'recipient')"));
-    assert.equal((await client.execute("pragma foreign_key_check")).rows.length, 0);
+    assert.deepEqual(
+      client
+        .prepare("select id, alias from service_repositories order by id")
+        .all()
+        .map((row) => ({ ...row })),
+      [
+        { id: "orders-api", alias: "orders-api" },
+        { id: "orders-web", alias: "orders-web" },
+      ],
+    );
+    assert.deepEqual(
+      client
+        .prepare("select deployment_id, repository_id, base_branch from service_deployment_repositories order by repository_id")
+        .all()
+        .map((row) => ({ ...row })),
+      [
+        { deployment_id: "test-deployment", repository_id: "orders-api", base_branch: "develop" },
+        { deployment_id: "test-deployment", repository_id: "orders-web", base_branch: "develop" },
+      ],
+    );
+    assert.throws(() => client.exec("insert into issue_cc_recipients (issue_id, subject) values ('issue', 'recipient')"));
+    assert.throws(() => client.exec("insert into issue_cc_recipients (issue_id, subject) values ('missing', 'recipient')"));
+    assert.equal(client.prepare("pragma foreign_key_check").all().length, 0);
   } finally {
     await close();
     await rm(root, { recursive: true, force: true });
@@ -185,19 +245,12 @@ test("migrates each configured DMS database into the explicit target collection"
   const file = join(root, "issues.db");
   const migrations = join(root, "migrations");
   const migrationSource = resolve("drizzle");
-  const journal = JSON.parse(await readFile(join(migrationSource, "meta", "_journal.json"), "utf8")) as { entries: Array<{ tag: string }>; [key: string]: unknown };
-  const dmsMigrationIndex = journal.entries.findIndex(({ tag }) => tag === "0039_dms_database_targets");
-  const previousJournal = { ...journal, entries: journal.entries.slice(0, dmsMigrationIndex) };
-  await mkdir(join(migrations, "meta"), { recursive: true });
-  await Promise.all([
-    writeFile(join(migrations, "meta", "_journal.json"), JSON.stringify(previousJournal)),
-    ...previousJournal.entries.map(({ tag }) => copyFile(join(migrationSource, `${tag}.sql`), join(migrations, `${tag}.sql`))),
-  ]);
-  const { db, client, close } = openDatabase(file);
+  const database = openDatabase(file);
+  const { db, client, close } = database;
   try {
-    await migrate(db, { migrationsFolder: migrations });
-    await client.execute("insert into environments (id, key, name, kind, created_at, updated_at) values ('environment', 'test', 'Test', 'test', 1, 1)");
-    await client.execute("insert into services (id, key, name, description, created_at, updated_at) values ('service', 'orders', 'Orders', '', 1, 1)");
+    await migrateBefore(database, migrations, "0039_dms_database_targets");
+    client.exec("insert into environments (id, key, name, kind, created_at, updated_at) values ('environment', 'test', 'Test', 'test', 1, 1)");
+    client.exec("insert into services (id, key, name, description, created_at, updated_at) values ('service', 'orders', 'Orders', '', 1, 1)");
     const previousDms = {
       url: "https://dms.example.test/sse",
       authorization: "Bearer token",
@@ -208,21 +261,20 @@ test("migrates each configured DMS database into the explicit target collection"
       databaseId: "123",
       databaseLabel: "orders",
     };
-    await client.execute({
-      sql: "insert into service_deployments (id, service_id, environment_id, config, created_at, updated_at) values ('deployment', 'service', 'environment', ?, 1, 1)",
-      args: [JSON.stringify({ dms: previousDms })],
-    });
-    await migrate(db, { migrationsFolder: migrationSource });
-    const [row] = (await client.execute("select config from service_deployments where id = 'deployment'")).rows;
+    client
+      .prepare("insert into service_deployments (id, service_id, environment_id, config, created_at, updated_at) values ('deployment', 'service', 'environment', ?, 1, 1)")
+      .run(JSON.stringify({ dms: previousDms }));
+    migrate(db, { migrationsFolder: migrationSource });
+    const [row] = client.prepare("select config from service_deployments where id = 'deployment'").all();
     const stored = JSON.parse(String(row!.config));
     assert.equal(stored.dms.authorization, undefined);
     assert.equal(stored.dms.url, undefined);
-    const shared = (await client.execute("SELECT shared_dms_credentials FROM application_settings WHERE id=1")).rows[0]!;
+    const shared = client.prepare("SELECT shared_dms_credentials FROM application_settings WHERE id=1").get()!;
     assert.deepEqual(JSON.parse(String(shared.shared_dms_credentials)), { url: previousDms.url, authorization: previousDms.authorization });
     assert.ok(!("connectionId" in stored.dms));
     const target = stored.dms.databases[0];
     assert.deepEqual(target, { instanceAlias: "ORDERS-PROD", schemaName: "orders", instanceId: "456", instanceHost: "db.example.test", instancePort: "3306", databaseId: "123" });
-    assert.equal((await client.execute("select count(*) count from sqlite_master where name = '_dms_database_targets_guard'")).rows[0]!.count, 0);
+    assert.equal(client.prepare("select count(*) count from sqlite_master where name = '_dms_database_targets_guard'").get()!.count, 0);
   } finally {
     await close();
     await rm(root, { recursive: true, force: true });
@@ -234,26 +286,19 @@ test("refuses to guess an incomplete DMS database scope during migration", async
   const file = join(root, "issues.db");
   const migrations = join(root, "migrations");
   const migrationSource = resolve("drizzle");
-  const journal = JSON.parse(await readFile(join(migrationSource, "meta", "_journal.json"), "utf8")) as { entries: Array<{ tag: string }>; [key: string]: unknown };
-  const dmsMigrationIndex = journal.entries.findIndex(({ tag }) => tag === "0039_dms_database_targets");
-  const previousJournal = { ...journal, entries: journal.entries.slice(0, dmsMigrationIndex) };
-  await mkdir(join(migrations, "meta"), { recursive: true });
-  await Promise.all([
-    writeFile(join(migrations, "meta", "_journal.json"), JSON.stringify(previousJournal)),
-    ...previousJournal.entries.map(({ tag }) => copyFile(join(migrationSource, `${tag}.sql`), join(migrations, `${tag}.sql`))),
-  ]);
-  const { db, client, close } = openDatabase(file);
+  const database = openDatabase(file);
+  const { db, client, close } = database;
   try {
-    await migrate(db, { migrationsFolder: migrations });
-    await client.execute("insert into environments (id, key, name, kind, created_at, updated_at) values ('environment', 'test', 'Test', 'test', 1, 1)");
-    await client.execute("insert into services (id, key, name, description, created_at, updated_at) values ('service', 'orders', 'Orders', '', 1, 1)");
-    await client.execute({
-      sql: "insert into service_deployments (id, service_id, environment_id, config, created_at, updated_at) values ('deployment', 'service', 'environment', ?, 1, 1)",
-      args: [JSON.stringify({ dms: { url: "https://dms.example.test/sse", authorization: "Bearer token" } })],
-    });
-    await assert.rejects(migrate(db, { migrationsFolder: migrationSource }), /CHECK constraint failed/);
-    assert.equal((await client.execute("select count(*) count from __drizzle_migrations")).rows[0]!.count, previousJournal.entries.length);
-    assert.deepEqual(JSON.parse(String((await client.execute("select config from service_deployments")).rows[0]!.config)), {
+    await migrateBefore(database, migrations, "0039_dms_database_targets");
+    const applied = client.prepare("select count(*) count from __drizzle_migrations").get()!.count;
+    client.exec("insert into environments (id, key, name, kind, created_at, updated_at) values ('environment', 'test', 'Test', 'test', 1, 1)");
+    client.exec("insert into services (id, key, name, description, created_at, updated_at) values ('service', 'orders', 'Orders', '', 1, 1)");
+    client
+      .prepare("insert into service_deployments (id, service_id, environment_id, config, created_at, updated_at) values ('deployment', 'service', 'environment', ?, 1, 1)")
+      .run(JSON.stringify({ dms: { url: "https://dms.example.test/sse", authorization: "Bearer token" } }));
+    assert.throws(() => migrate(db, { migrationsFolder: migrationSource }), failsWith(/CHECK constraint failed/));
+    assert.equal(client.prepare("select count(*) count from __drizzle_migrations").get()!.count, applied);
+    assert.deepEqual(JSON.parse(String(client.prepare("select config from service_deployments").get()!.config)), {
       dms: { url: "https://dms.example.test/sse", authorization: "Bearer token" },
     });
   } finally {
@@ -266,30 +311,21 @@ test("migrates each native MySQL configuration into an explicit target collectio
   const root = await mkdtemp(join(tmpdir(), "issue-pilot-db-target-migration-"));
   const file = join(root, "issues.db");
   const migrations = join(root, "migrations");
-  const migrationSource = resolve("drizzle");
-  const journal = JSON.parse(await readFile(join(migrationSource, "meta", "_journal.json"), "utf8")) as { entries: Array<{ tag: string }>; [key: string]: unknown };
-  const migrationIndex = journal.entries.findIndex(({ tag }) => tag === "0044_db_database_targets");
-  const previousJournal = { ...journal, entries: journal.entries.slice(0, migrationIndex) };
-  await mkdir(join(migrations, "meta"), { recursive: true });
-  await Promise.all([
-    writeFile(join(migrations, "meta", "_journal.json"), JSON.stringify(previousJournal)),
-    ...previousJournal.entries.map(({ tag }) => copyFile(join(migrationSource, `${tag}.sql`), join(migrations, `${tag}.sql`))),
-  ]);
-  const { db, client, close } = openDatabase(file);
+  const database = openDatabase(file);
+  const { client, close } = database;
   try {
-    await migrate(db, { migrationsFolder: migrations });
-    await client.execute("insert into environments (id, key, name, kind, created_at, updated_at) values ('environment', 'test', 'Test', 'test', 1, 1)");
-    await client.execute("insert into services (id, key, name, description, created_at, updated_at) values ('service', 'orders', 'Orders', '', 1, 1)");
+    await migrateBefore(database, migrations, "0044_db_database_targets");
+    client.exec("insert into environments (id, key, name, kind, created_at, updated_at) values ('environment', 'test', 'Test', 'test', 1, 1)");
+    client.exec("insert into services (id, key, name, description, created_at, updated_at) values ('service', 'orders', 'Orders', '', 1, 1)");
     const previousDb = { url: "mysql://db.example.test:3306/orders", username: "reader", password: "db-secret" };
-    await client.execute({
-      sql: "insert into service_deployments (id, service_id, environment_id, config, created_at, updated_at) values ('deployment', 'service', 'environment', ?, 1, 1)",
-      args: [JSON.stringify({ db: previousDb })],
-    });
+    client
+      .prepare("insert into service_deployments (id, service_id, environment_id, config, created_at, updated_at) values ('deployment', 'service', 'environment', ?, 1, 1)")
+      .run(JSON.stringify({ db: previousDb }));
     // Stop before 0082: this case verifies the 0044 conversion, and 0082 later removes the retired db key.
-    await migrateThrough({ db, client, close }, join(root, "through-before-secret-retirement"), "0081_drop_issue_comments");
-    const [row] = (await client.execute("select config from service_deployments where id = 'deployment'")).rows;
+    await migrateThrough(database, join(root, "through-before-secret-retirement"), "0081_drop_issue_comments");
+    const [row] = client.prepare("select config from service_deployments where id = 'deployment'").all();
     assert.deepEqual(JSON.parse(String(row!.config)), { db: { databases: [previousDb] } });
-    assert.equal((await client.execute("select count(*) count from sqlite_master where name = '_db_database_targets_guard'")).rows[0]!.count, 0);
+    assert.equal(client.prepare("select count(*) count from sqlite_master where name = '_db_database_targets_guard'").get()!.count, 0);
   } finally {
     await close();
     await rm(root, { recursive: true, force: true });
@@ -301,26 +337,19 @@ test("refuses to migrate an incomplete native MySQL configuration", async () => 
   const file = join(root, "issues.db");
   const migrations = join(root, "migrations");
   const migrationSource = resolve("drizzle");
-  const journal = JSON.parse(await readFile(join(migrationSource, "meta", "_journal.json"), "utf8")) as { entries: Array<{ tag: string }>; [key: string]: unknown };
-  const migrationIndex = journal.entries.findIndex(({ tag }) => tag === "0044_db_database_targets");
-  const previousJournal = { ...journal, entries: journal.entries.slice(0, migrationIndex) };
-  await mkdir(join(migrations, "meta"), { recursive: true });
-  await Promise.all([
-    writeFile(join(migrations, "meta", "_journal.json"), JSON.stringify(previousJournal)),
-    ...previousJournal.entries.map(({ tag }) => copyFile(join(migrationSource, `${tag}.sql`), join(migrations, `${tag}.sql`))),
-  ]);
-  const { db, client, close } = openDatabase(file);
+  const database = openDatabase(file);
+  const { db, client, close } = database;
   try {
-    await migrate(db, { migrationsFolder: migrations });
-    await client.execute("insert into environments (id, key, name, kind, created_at, updated_at) values ('environment', 'test', 'Test', 'test', 1, 1)");
-    await client.execute("insert into services (id, key, name, description, created_at, updated_at) values ('service', 'orders', 'Orders', '', 1, 1)");
-    await client.execute({
-      sql: "insert into service_deployments (id, service_id, environment_id, config, created_at, updated_at) values ('deployment', 'service', 'environment', ?, 1, 1)",
-      args: [JSON.stringify({ db: { url: "mysql://db.example.test:3306/orders", username: "reader" } })],
-    });
-    await assert.rejects(migrate(db, { migrationsFolder: migrationSource }), /CHECK constraint failed/);
-    assert.equal((await client.execute("select count(*) count from __drizzle_migrations")).rows[0]!.count, previousJournal.entries.length);
-    assert.deepEqual(JSON.parse(String((await client.execute("select config from service_deployments")).rows[0]!.config)), { db: { url: "mysql://db.example.test:3306/orders", username: "reader" } });
+    await migrateBefore(database, migrations, "0044_db_database_targets");
+    const applied = client.prepare("select count(*) count from __drizzle_migrations").get()!.count;
+    client.exec("insert into environments (id, key, name, kind, created_at, updated_at) values ('environment', 'test', 'Test', 'test', 1, 1)");
+    client.exec("insert into services (id, key, name, description, created_at, updated_at) values ('service', 'orders', 'Orders', '', 1, 1)");
+    client
+      .prepare("insert into service_deployments (id, service_id, environment_id, config, created_at, updated_at) values ('deployment', 'service', 'environment', ?, 1, 1)")
+      .run(JSON.stringify({ db: { url: "mysql://db.example.test:3306/orders", username: "reader" } }));
+    assert.throws(() => migrate(db, { migrationsFolder: migrationSource }), failsWith(/CHECK constraint failed/));
+    assert.equal(client.prepare("select count(*) count from __drizzle_migrations").get()!.count, applied);
+    assert.deepEqual(JSON.parse(String(client.prepare("select config from service_deployments").get()!.config)), { db: { url: "mysql://db.example.test:3306/orders", username: "reader" } });
   } finally {
     await close();
     await rm(root, { recursive: true, force: true });
@@ -332,37 +361,34 @@ test("refuses to install resolution triggers over inconsistent Issue state", asy
   const file = join(root, "issues.db");
   const migrations = join(root, "migrations");
   const migrationSource = resolve("drizzle");
-  const journal = JSON.parse(await readFile(join(migrationSource, "meta", "_journal.json"), "utf8")) as { entries: Array<{ tag: string }>; [key: string]: unknown };
-  const resolutionMigrationIndex = journal.entries.findIndex(({ tag }) => tag === "0036_issue_status_resolution");
-  assert.notEqual(resolutionMigrationIndex, -1);
-  const previousJournal = { ...journal, entries: journal.entries.slice(0, resolutionMigrationIndex) };
-  await mkdir(join(migrations, "meta"), { recursive: true });
-  await Promise.all([
-    writeFile(join(migrations, "meta", "_journal.json"), JSON.stringify(previousJournal)),
-    ...previousJournal.entries.map(({ tag }) => copyFile(join(migrationSource, `${tag}.sql`), join(migrations, `${tag}.sql`))),
-  ]);
-
-  const { db, client, close } = openDatabase(file);
+  const database = openDatabase(file);
+  const { db, client, close } = database;
   try {
-    await migrate(db, { migrationsFolder: migrations });
-    await client.execute("insert into subjects (subject, display_name, created_at, updated_at) values ('reporter', 'Reporter', 1, 1)");
-    await client.execute("insert into environments (id, key, name, kind, created_at, updated_at) values ('environment', 'test', 'Test', 'test', 1, 1)");
-    await client.execute("insert into services (id, key, name, description, created_at, updated_at) values ('service', 'orders', 'Orders', '', 1, 1)");
-    await client.execute("insert into service_deployments (id, service_id, environment_id, config, created_at, updated_at) values ('deployment', 'service', 'environment', '{}', 1, 1)");
-    await client.execute(
-      "insert into issues (id, key, title, type, status, service_id, environment_id, reporter_subject, created_at, updated_at) values ('issue', 'ISSUE-20260809-002', 'Invalid resolution', 'smart_analysis', 'resolved', 'service', 'environment', 'reporter', 1, 1)",
-    );
+    await migrateBefore(database, migrations, "0036_issue_status_resolution");
+    const applied = client.prepare("select count(*) count from __drizzle_migrations").get()!.count;
+    client.exec("insert into subjects (subject, display_name, created_at, updated_at) values ('reporter', 'Reporter', 1, 1)");
+    client.exec("insert into environments (id, key, name, kind, created_at, updated_at) values ('environment', 'test', 'Test', 'test', 1, 1)");
+    client.exec("insert into services (id, key, name, description, created_at, updated_at) values ('service', 'orders', 'Orders', '', 1, 1)");
+    client.exec("insert into service_deployments (id, service_id, environment_id, config, created_at, updated_at) values ('deployment', 'service', 'environment', '{}', 1, 1)");
+    client
+      .prepare(
+        "insert into issues (id, key, title, type, status, service_id, environment_id, reporter_subject, created_at, updated_at) values ('issue', 'ISSUE-20260809-002', 'Invalid resolution', 'smart_analysis', 'resolved', 'service', 'environment', 'reporter', 1, 1)",
+      )
+      .run();
 
-    await assert.rejects(migrate(db, { migrationsFolder: migrationSource }), /issue_resolution_state_invalid/);
-    assert.equal((await client.execute("select name from sqlite_master where type = 'trigger' and name like '%resolution_state%'")).rows.length, 0);
-    assert.equal((await client.execute("select name from sqlite_temp_master where name like '_issue_resolution_state_check%'")).rows.length, 0);
-    assert.equal((await client.execute("select count(*) count from __drizzle_migrations")).rows[0]!.count, previousJournal.entries.length);
+    assert.throws(() => migrate(db, { migrationsFolder: migrationSource }), failsWith(/issue_resolution_state_invalid/));
+    assert.equal(client.prepare("select name from sqlite_master where type = 'trigger' and name like '%resolution_state%'").all().length, 0);
+    assert.equal(client.prepare("select name from sqlite_temp_master where name like '_issue_resolution_state_check%'").all().length, 0);
+    assert.equal(client.prepare("select count(*) count from __drizzle_migrations").get()!.count, applied);
 
-    await client.execute("update issues set resolved_at = 1 where id = 'issue'");
-    await client.execute("insert into issue_workspaces (issue_id, status, created_at, updated_at) values ('issue', 'ready', 1, 1)");
-    await migrate(db, { migrationsFolder: migrationSource });
+    client.exec("update issues set resolved_at = 1 where id = 'issue'");
+    client.exec("insert into issue_workspaces (issue_id, status, created_at, updated_at) values ('issue', 'ready', 1, 1)");
+    migrate(db, { migrationsFolder: migrationSource });
     assert.deepEqual(
-      (await client.execute("select name from sqlite_master where type = 'trigger' and name like '%resolution_state%' order by name")).rows.map((row) => row.name),
+      client
+        .prepare("select name from sqlite_master where type = 'trigger' and name like '%resolution_state%' order by name")
+        .all()
+        .map((row) => row.name),
       ["issues_resolution_state_insert", "issues_resolution_state_update"],
     );
   } finally {
@@ -376,13 +402,25 @@ test("creates a private SQLite database with JSON, dates, transactions, and fore
   const file = join(root, "issues.db");
   const { db, client, close } = openDatabase(file);
   try {
-    await migrate(db, { migrationsFolder: resolve("drizzle") });
-    assert.deepEqual((await client.execute("pragma busy_timeout")).rows, [{ timeout: 5_000 }]);
-    await db.transaction(async (transaction) => {
-      await transaction.insert(subjects).values({ subject: "demo-owner", displayName: "Owner", email: "owner@example.com" });
-      await transaction.insert(environments).values({ key: "test", name: "Test", kind: "test" });
+    migrate(db, { migrationsFolder: resolve("drizzle") });
+    assert.deepEqual(
+      client
+        .prepare("pragma busy_timeout")
+        .all()
+        .map((row) => ({ ...row })),
+      [{ timeout: 5_000 }],
+    );
+    db.transaction((transaction) => {
+      transaction.insert(subjects).values({ subject: "demo-owner", displayName: "Owner", email: "owner@example.com" }).run();
+      transaction.insert(environments).values({ key: "test", name: "Test", kind: "test" }).run();
     });
-    assert.deepEqual((await client.execute("pragma busy_timeout")).rows, [{ timeout: 5_000 }]);
+    assert.deepEqual(
+      client
+        .prepare("pragma busy_timeout")
+        .all()
+        .map((row) => ({ ...row })),
+      [{ timeout: 5_000 }],
+    );
     const [environment] = await db.select().from(environments);
     assert.ok(environment?.createdAt instanceof Date);
     const [prod] = await db.insert(environments).values({ key: "prod", name: "Prod", kind: "prod" }).returning();
@@ -397,37 +435,38 @@ test("creates a private SQLite database with JSON, dates, transactions, and fore
         config: {},
       })
       .returning();
-    await assert.rejects(
-      client.execute({
-        sql: "insert into issues (id, key, title, type, reporter_subject, environment_id, created_at, updated_at) values (?, ?, ?, 'smart_analysis', ?, ?, ?, ?)",
-        args: ["invalid-scope", "ISSUE-20260805-001", "Invalid scope", "demo-owner", environment!.id, Date.now(), Date.now()],
-      }),
+    assert.throws(
+      () =>
+        client
+          .prepare("insert into issues (id, key, title, type, reporter_subject, environment_id, created_at, updated_at) values (?, ?, ?, 'smart_analysis', ?, ?, ?, ?)")
+          .run("invalid-scope", "ISSUE-20260805-001", "Invalid scope", "demo-owner", environment!.id, Date.now(), Date.now()),
       /issue_scope_required/,
     );
-    await client.execute({
-      sql: "insert into issues (id, key, title, type, reporter_subject, service_id, environment_id, created_at, updated_at) values (?, ?, ?, 'smart_analysis', ?, ?, ?, ?, ?)",
-      args: ["valid-scope", "ISSUE-20260805-002", "Valid scope", "demo-owner", service!.id, environment!.id, Date.now(), Date.now()],
-    });
-    await assert.rejects(
-      client.execute({
-        sql: "insert into issues (id, key, title, type, status, reporter_subject, service_id, environment_id, created_at, updated_at) values (?, ?, ?, 'smart_analysis', 'resolved', ?, ?, ?, ?, ?)",
-        args: ["invalid-resolution", "ISSUE-20260805-004", "Invalid resolution", "demo-owner", service!.id, environment!.id, Date.now(), Date.now()],
-      }),
+    client
+      .prepare("insert into issues (id, key, title, type, reporter_subject, service_id, environment_id, created_at, updated_at) values (?, ?, ?, 'smart_analysis', ?, ?, ?, ?, ?)")
+      .run("valid-scope", "ISSUE-20260805-002", "Valid scope", "demo-owner", service!.id, environment!.id, Date.now(), Date.now());
+    assert.throws(
+      () =>
+        client
+          .prepare(
+            "insert into issues (id, key, title, type, status, reporter_subject, service_id, environment_id, created_at, updated_at) values (?, ?, ?, 'smart_analysis', 'resolved', ?, ?, ?, ?, ?)",
+          )
+          .run("invalid-resolution", "ISSUE-20260805-004", "Invalid resolution", "demo-owner", service!.id, environment!.id, Date.now(), Date.now()),
       /issue_resolution_state_invalid/,
     );
-    await assert.rejects(client.execute({ sql: "update issues set status = 'resolved' where id = ?", args: ["valid-scope"] }), /issue_resolution_state_invalid/);
-    await client.execute({ sql: "update issues set status = 'resolved', resolved_at = ? where id = ?", args: [Date.now(), "valid-scope"] });
-    await assert.rejects(client.execute({ sql: "update issues set status = 'open' where id = ?", args: ["valid-scope"] }), /issue_resolution_state_invalid/);
-    await client.execute({ sql: "update issues set status = 'open', resolved_at = null where id = ?", args: ["valid-scope"] });
-    await assert.rejects(client.execute({ sql: "update issues set service_id = null where id = ?", args: ["valid-scope"] }), /issue_scope_required/);
-    await assert.rejects(
-      client.execute({
-        sql: "insert into issues (id, key, title, type, reporter_subject, service_id, environment_id, created_at, updated_at) values (?, ?, ?, 'smart_analysis', ?, ?, ?, ?, ?)",
-        args: ["missing-deployment", "ISSUE-20260805-003", "Missing deployment", "demo-owner", service!.id, prod!.id, Date.now(), Date.now()],
-      }),
+    assert.throws(() => client.prepare("update issues set status = 'resolved' where id = ?").run("valid-scope"), /issue_resolution_state_invalid/);
+    client.prepare("update issues set status = 'resolved', resolved_at = ? where id = ?").run(Date.now(), "valid-scope");
+    assert.throws(() => client.prepare("update issues set status = 'open' where id = ?").run("valid-scope"), /issue_resolution_state_invalid/);
+    client.prepare("update issues set status = 'open', resolved_at = null where id = ?").run("valid-scope");
+    assert.throws(() => client.prepare("update issues set service_id = null where id = ?").run("valid-scope"), /issue_scope_required/);
+    assert.throws(
+      () =>
+        client
+          .prepare("insert into issues (id, key, title, type, reporter_subject, service_id, environment_id, created_at, updated_at) values (?, ?, ?, 'smart_analysis', ?, ?, ?, ?, ?)")
+          .run("missing-deployment", "ISSUE-20260805-003", "Missing deployment", "demo-owner", service!.id, prod!.id, Date.now(), Date.now()),
       /issue_deployment_required/,
     );
-    await assert.rejects(client.execute({ sql: "update issues set environment_id = ? where id = ?", args: [prod!.id, "valid-scope"] }), /issue_deployment_required/);
+    assert.throws(() => client.prepare("update issues set environment_id = ? where id = ?").run(prod!.id, "valid-scope"), /issue_deployment_required/);
     const deploymentIsUsed = (error: unknown) => {
       let cause = error;
       while (cause && typeof cause === "object") {
@@ -453,10 +492,10 @@ test("creates a private SQLite database with JSON, dates, transactions, and fore
     await db.insert(serviceRepositories).values({ serviceId: service!.id, alias: "second", url: "git@example.test:second.git" });
     await assert.rejects(db.insert(serviceRepositories).values({ serviceId: service!.id, alias: "second", url: "git@example.test:third.git" }));
     assert.equal((await db.select().from(serviceRepositories)).length, 2);
-    assert.equal((await client.execute("pragma foreign_key_check")).rows.length, 0);
-    const applicationTables = await client.execute("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name != '__drizzle_migrations' order by name");
+    assert.equal(client.prepare("pragma foreign_key_check").all().length, 0);
+    const applicationTables = client.prepare("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name != '__drizzle_migrations' order by name").all();
     assert.deepEqual(
-      applicationTables.rows.map((row) => row.name),
+      applicationTables.map((row) => row.name),
       [
         "application_settings",
         "capability_switches",
@@ -486,9 +525,9 @@ test("creates a private SQLite database with JSON, dates, transactions, and fore
         "user_preferences",
       ],
     );
-    const issueColumns = await client.execute("pragma table_info('issues')");
+    const issueColumns = client.prepare("pragma table_info('issues')").all();
     assert.deepEqual(
-      issueColumns.rows.map((column) => column.name),
+      issueColumns.map((column) => column.name),
       [
         "id",
         "key",
@@ -507,45 +546,45 @@ test("creates a private SQLite database with JSON, dates, transactions, and fore
         "detail_revision",
       ],
     );
-    const subjectColumns = await client.execute("pragma table_info('subjects')");
+    const subjectColumns = client.prepare("pragma table_info('subjects')").all();
     assert.deepEqual(
-      subjectColumns.rows.map((column) => column.name),
+      subjectColumns.map((column) => column.name),
       ["subject", "display_name", "email", "created_at", "updated_at", "active", "role", "is_admin", "revision"],
     );
     assert.equal((await db.select().from(subjects).where(eq(subjects.subject, "demo-owner")))[0]!.active, true);
-    const serviceRepositoryColumns = await client.execute("pragma table_info('service_repositories')");
+    const serviceRepositoryColumns = client.prepare("pragma table_info('service_repositories')").all();
     assert.deepEqual(
-      serviceRepositoryColumns.rows.map((column) => column.name),
+      serviceRepositoryColumns.map((column) => column.name),
       ["id", "service_id", "alias", "url", "created_at", "updated_at"],
     );
-    const deploymentColumns = await client.execute("pragma table_info('service_deployments')");
+    const deploymentColumns = client.prepare("pragma table_info('service_deployments')").all();
     assert.deepEqual(
-      deploymentColumns.rows.map((column) => column.name),
+      deploymentColumns.map((column) => column.name),
       ["id", "service_id", "environment_id", "config", "created_at", "updated_at"],
     );
-    const deploymentRepositoryColumns = await client.execute("pragma table_info('service_deployment_repositories')");
+    const deploymentRepositoryColumns = client.prepare("pragma table_info('service_deployment_repositories')").all();
     assert.deepEqual(
-      deploymentRepositoryColumns.rows.map((column) => column.name),
+      deploymentRepositoryColumns.map((column) => column.name),
       ["deployment_id", "repository_id", "base_branch", "created_at", "updated_at"],
     );
-    const repositoryColumns = await client.execute("pragma table_info('issue_repositories')");
+    const repositoryColumns = client.prepare("pragma table_info('issue_repositories')").all();
     assert.deepEqual(
-      repositoryColumns.rows.map((column) => column.name),
+      repositoryColumns.map((column) => column.name),
       ["id", "issue_id", "url", "base_branch", "working_branch", "local_path", "commit_before", "created_at", "updated_at", "workspace_name"],
     );
-    const relationColumns = await client.execute("pragma table_info('issue_relations')");
+    const relationColumns = client.prepare("pragma table_info('issue_relations')").all();
     assert.deepEqual(
-      relationColumns.rows.map((column) => column.name),
+      relationColumns.map((column) => column.name),
       ["issue_id", "related_issue_id", "created_at"],
     );
-    const pinColumns = await client.execute("pragma table_info('issue_pins')");
+    const pinColumns = client.prepare("pragma table_info('issue_pins')").all();
     assert.deepEqual(
-      pinColumns.rows.map((column) => column.name),
+      pinColumns.map((column) => column.name),
       ["subject", "issue_id", "created_at"],
     );
-    const transitionColumns = await client.execute("pragma table_info('issue_scope_transitions')");
+    const transitionColumns = client.prepare("pragma table_info('issue_scope_transitions')").all();
     assert.deepEqual(
-      transitionColumns.rows.map((column) => column.name),
+      transitionColumns.map((column) => column.name),
       [
         "id",
         "issue_id",
@@ -562,14 +601,14 @@ test("creates a private SQLite database with JSON, dates, transactions, and fore
         "created_at",
       ],
     );
-    const workspaceColumns = await client.execute("pragma table_info('issue_workspaces')");
+    const workspaceColumns = client.prepare("pragma table_info('issue_workspaces')").all();
     assert.deepEqual(
-      workspaceColumns.rows.map((column) => column.name),
+      workspaceColumns.map((column) => column.name),
       ["issue_id", "status", "runtime_ready", "last_error", "created_at", "updated_at", "released_at"],
     );
-    const sessionColumns = await client.execute("pragma table_info('issue_pilot_sessions')");
+    const sessionColumns = client.prepare("pragma table_info('issue_pilot_sessions')").all();
     assert.deepEqual(
-      sessionColumns.rows.map((column) => column.name),
+      sessionColumns.map((column) => column.name),
       ["issue_id", "session_file", "workspace_path", "created_at", "updated_at"],
     );
     assert.equal((await stat(file)).mode & 0o777, 0o600);

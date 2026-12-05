@@ -99,12 +99,13 @@ export function installApplicationParameters(values: ApplicationParameters): voi
   current = values;
 }
 
-export async function loadApplicationParameterState(database: Pick<Database, "select">): Promise<ApplicationParameterState> {
-  const [row] = await database
+export function loadApplicationParameterState(database: Pick<Database, "select">): ApplicationParameterState {
+  const [row] = database
     .select({ overrides: applicationSettings.parameters, revision: applicationSettings.parametersRevision })
     .from(applicationSettings)
     .where(eq(applicationSettings.id, 1))
-    .limit(1);
+    .limit(1)
+    .all();
   // Stored values passed the same validation; a failure here means the row was edited outside the application,
   // which is state damage rather than a client error.
   let overrides: ApplicationParameterOverrides;
@@ -117,10 +118,11 @@ export async function loadApplicationParameterState(database: Pick<Database, "se
   return { revision: row?.revision ?? 0, overrides, values: resolveApplicationParameters(overrides), defaults: applicationParameterDefaults, bounds: applicationParameterBounds };
 }
 
-export async function saveApplicationParameters(database: Pick<Database, "insert">, overrides: ApplicationParameterOverrides, revision: number): Promise<void> {
+export function saveApplicationParameters(database: Pick<Database, "insert">, overrides: ApplicationParameterOverrides, revision: number): void {
   const values = { parameters: { ...overrides }, parametersRevision: revision };
-  await database
+  database
     .insert(applicationSettings)
     .values({ id: 1, ...values })
-    .onConflictDoUpdate({ target: applicationSettings.id, set: values });
+    .onConflictDoUpdate({ target: applicationSettings.id, set: values })
+    .run();
 }

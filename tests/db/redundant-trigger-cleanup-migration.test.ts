@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import { openDatabase } from "../../src/db/client.ts";
 import { migrateBefore, migrateThrough } from "./migration-fixture.ts";
+import { failsWith, writeBatch } from "../helpers/sqlite.ts";
 
 test("drops redundant retired-type triggers and replaces the production-data guard with a closed work-mode set", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-trigger-cleanup-"));
@@ -15,28 +16,29 @@ test("drops redundant retired-type triggers and replaces the production-data gua
   const transition = (id: string, from: string, to: string) =>
     `INSERT INTO issue_scope_transitions (id, issue_id, actor_subject, action, from_service_key, from_service_name, from_work_mode, to_service_key, to_service_name, to_work_mode, plan_hash, repositories, created_at)
      VALUES ('${id}', 'issue', 'owner', 'rebind', 'orders', 'Orders', '${from}', 'orders', 'Orders', '${to}', 'plan-${id}', '[]', 1)`;
-  const triggerNames = async () => (await client.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name")).rows.map((row) => row.name);
+  const triggerNames = async () =>
+    client
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name")
+      .all()
+      .map((row) => row.name);
   try {
     await migrateBefore(database, path.join(root, "before-trigger-cleanup"), "0083_redundant_trigger_cleanup");
-    await client.batch(
-      [
-        "INSERT INTO subjects (subject, role, active, created_at, updated_at) VALUES ('owner', 'developer', 1, 1, 1)",
-        "INSERT INTO environments (id, key, name, kind, created_at, updated_at) VALUES ('test', 'test', 'Test', 'test', 1, 1)",
-        "INSERT INTO services (id, key, name, created_at, updated_at) VALUES ('orders', 'orders', 'Orders', 1, 1)",
-        "INSERT INTO service_deployments (id, service_id, environment_id, config, created_at, updated_at) VALUES ('deployment', 'orders', 'test', '{}', 1, 1)",
-        "INSERT INTO issues (id, key, title, type, service_id, environment_id, reporter_subject, created_at, updated_at) VALUES ('issue', 'ISSUE-20261117-001', 'Issue', 'smart_analysis', 'orders', 'test', 'owner', 1, 1)",
-        transition("valid", "production_analysis", "test_analysis"),
-        // Before 0083 the retired-mode trigger only rejects production_data, so an unknown value is still accepted.
-        transition("legacy", "legacy_mode", "test_analysis"),
-      ],
-      "write",
-    );
+    writeBatch(client, [
+      "INSERT INTO subjects (subject, role, active, created_at, updated_at) VALUES ('owner', 'developer', 1, 1, 1)",
+      "INSERT INTO environments (id, key, name, kind, created_at, updated_at) VALUES ('test', 'test', 'Test', 'test', 1, 1)",
+      "INSERT INTO services (id, key, name, created_at, updated_at) VALUES ('orders', 'orders', 'Orders', 1, 1)",
+      "INSERT INTO service_deployments (id, service_id, environment_id, config, created_at, updated_at) VALUES ('deployment', 'orders', 'test', '{}', 1, 1)",
+      "INSERT INTO issues (id, key, title, type, service_id, environment_id, reporter_subject, created_at, updated_at) VALUES ('issue', 'ISSUE-20261117-001', 'Issue', 'smart_analysis', 'orders', 'test', 'owner', 1, 1)",
+      transition("valid", "production_analysis", "test_analysis"),
+      // Before 0083 the retired-mode trigger only rejects production_data, so an unknown value is still accepted.
+      transition("legacy", "legacy_mode", "test_analysis"),
+    ]);
     assert.ok((await triggerNames()).includes("issues_retired_type_insert"));
     assert.ok((await triggerNames()).includes("scope_transitions_retired_mode_insert"));
 
     // Existing out-of-set rows block the upgrade instead of being rewritten.
-    await assert.rejects(migrateThrough(database, folder, "0083_redundant_trigger_cleanup"), /CHECK constraint failed/);
-    await client.execute("UPDATE issue_scope_transitions SET from_work_mode = 'production_analysis' WHERE id = 'legacy'");
+    await assert.rejects(migrateThrough(database, folder, "0083_redundant_trigger_cleanup"), failsWith(/CHECK constraint failed/));
+    client.exec("UPDATE issue_scope_transitions SET from_work_mode = 'production_analysis' WHERE id = 'legacy'");
     await migrateThrough(database, folder, "0083_redundant_trigger_cleanup");
 
     const triggers = await triggerNames();
@@ -60,19 +62,16 @@ test("drops redundant retired-type triggers and replaces the production-data gua
       ["UPDATE issue_scope_transitions SET to_work_mode = 'production_data' WHERE id = 'valid'", "invalid_issue_work_mode"],
       ["UPDATE issues SET type = 'request' WHERE id = 'issue'", "invalid_issue_type"],
     ] as const)
-      await assert.rejects(client.execute(statement), new RegExp(message), statement);
+      assert.throws(() => client.prepare(statement).run(), new RegExp(message), statement);
 
-    await client.batch(
-      [
-        transition("closed", "production_analysis", "test_analysis"),
-        transition("development", "development_fix", "development_feature"),
-        "UPDATE issue_scope_transitions SET to_work_mode = 'test_analysis' WHERE id = 'valid'",
-      ],
-      "write",
-    );
-    assert.equal((await client.execute("SELECT count(*) AS count FROM issue_scope_transitions")).rows[0]!.count, 4);
-    assert.equal((await client.execute("PRAGMA integrity_check")).rows[0]!.integrity_check, "ok");
-    assert.equal((await client.execute("PRAGMA foreign_key_check")).rows.length, 0);
+    writeBatch(client, [
+      transition("closed", "production_analysis", "test_analysis"),
+      transition("development", "development_fix", "development_feature"),
+      "UPDATE issue_scope_transitions SET to_work_mode = 'test_analysis' WHERE id = 'valid'",
+    ]);
+    assert.equal(client.prepare("SELECT count(*) AS count FROM issue_scope_transitions").get()!.count, 4);
+    assert.equal(client.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
+    assert.equal(client.prepare("PRAGMA foreign_key_check").all().length, 0);
   } finally {
     database.close();
     await rm(root, { recursive: true, force: true });

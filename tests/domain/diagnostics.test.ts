@@ -12,8 +12,9 @@ test("matches a stable error code exactly or in its code:detail form across the 
   assert.equal(hasErrorCode(new Error("unmanaged_issue_state:workspaces/issue-20261113-001"), "unmanaged_issue_state"), true);
   assert.equal(hasErrorCode(new Error("issue_root_missing_extra"), "issue_root_missing"), false);
   assert.equal(hasErrorCode(new Error("xissue_root_missing"), "issue_root_missing"), false);
-  assert.equal(hasErrorCode(new Error("SQLITE_CONSTRAINT: issue_deployment_required"), "issue_deployment_required"), true);
-  assert.equal(hasErrorCode(new Error("SQLITE_CONSTRAINT: other_trigger"), "issue_deployment_required"), false);
+  // node:sqlite reports a trigger's RAISE message as the bare code.
+  assert.equal(hasErrorCode(new Error("x", { cause: new Error("issue_deployment_required") }), "issue_deployment_required"), true);
+  assert.equal(hasErrorCode(new Error("SQLITE_CONSTRAINT: issue_deployment_required"), "issue_deployment_required"), false);
   assert.equal(hasErrorCode(new AggregateError([new Error("outer"), new Error("workspace_release_rollback_failed")], "wrapper"), "workspace_release_rollback_failed"), true);
   assert.equal(hasErrorCode(new Error("outer", { cause: new Error("agent_session_file_missing") }), "agent_session_file_missing"), true);
   assert.equal(hasErrorCode("plain_code", "plain_code"), true);
@@ -44,7 +45,7 @@ test("logging aggregate failures does not serialize private nested errors", asyn
 });
 
 test("resource disposal failures retain both errors for classification and database redaction", async () => {
-  const databaseFailure = new DrizzleQueryError("insert into credentials values (?)", ["fixture-secret"], Object.assign(new Error("constraint failed"), { code: "SQLITE_CONSTRAINT" }));
+  const databaseFailure = new DrizzleQueryError("insert into credentials values (?)", ["fixture-secret"], Object.assign(new Error("constraint failed"), { code: "ERR_SQLITE_ERROR", errcode: 2067 }));
   const cleanup = new Error("cleanup_failed");
   const failure = new SuppressedError(cleanup, databaseFailure, "resource_cleanup_failed");
   assert.ok(errorChain(failure).includes(databaseFailure));
@@ -58,7 +59,7 @@ test("resource disposal failures retain both errors for classification and datab
 
 test("logs owned codes and known system codes without trusting arbitrary nested messages", async () => {
   const errno = Object.assign(new Error("ENOENT: no such file or directory, open '/private/fixture-path'"), { code: "ENOENT" });
-  const sqlite = new DrizzleQueryError("update issues set title = ?", ["fixture-secret"], Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" }));
+  const sqlite = new DrizzleQueryError("update issues set title = ?", ["fixture-secret"], Object.assign(new Error("database is locked"), { code: "ERR_SQLITE_ERROR", errcode: 5 }));
   const failure = new AggregateError(
     [
       new DomainError("agent_failed", "internal", { cause: errno }),

@@ -75,20 +75,17 @@ test("development baselines derive only from production and reject independent o
     const database = openDatabase(f.databaseFile);
     try {
       const [row] = await database.db.select().from(services).where(eq(services.key, "branches"));
-      const dev = await database.client.execute({
-        sql: "SELECT d.id,d.environment_id FROM service_deployments d JOIN environments e ON e.id=d.environment_id WHERE d.service_id=? AND e.kind='dev'",
-        args: [row!.id],
-      });
+      const dev = database.client.prepare("SELECT d.id,d.environment_id FROM service_deployments d JOIN environments e ON e.id=d.environment_id WHERE d.service_id=? AND e.kind='dev'").get(row!.id)!;
       assert.equal(
         (
           await database.db
             .select()
             .from(serviceDeploymentRepositories)
-            .where(eq(serviceDeploymentRepositories.deploymentId, String(dev.rows[0]!.id)))
+            .where(eq(serviceDeploymentRepositories.deploymentId, String(dev.id)))
         ).length,
         0,
       );
-      const loaded = await loadDeploymentRepositories(database.db, { serviceId: row!.id, environmentId: String(dev.rows[0]!.environment_id) });
+      const loaded = await loadDeploymentRepositories(database.db, { serviceId: row!.id, environmentId: String(dev.environment_id) });
       assert.equal(loaded.repositories[0]!.baseBranch, "release/production");
     } finally {
       await database.close();

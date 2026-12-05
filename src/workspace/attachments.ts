@@ -176,22 +176,28 @@ export async function removeWrittenAttachments(objectKeys: string[]): Promise<vo
   if (failures.length) throw new OperationError("attachment_rollback_failed", "unknown", { cause: new AggregateError(failures, "attachment_rollback_failed") });
 }
 
-export async function retireAttachments(
+export function retireAttachments(
   transaction: Pick<Database, "insert" | "delete">,
   issueId: string,
   attachments: Array<Pick<typeof issueAttachments.$inferSelect, "id" | "objectKey" | "size" | "sha256">>,
-): Promise<void> {
+): void {
   if (!attachments.length) return;
-  await transaction.insert(retiredIssueAttachments).values(attachments.map(({ id, objectKey, size, sha256 }) => ({ id, issueId, objectKey, size, sha256 })));
-  await transaction.delete(issueAttachments).where(
-    and(
-      eq(issueAttachments.issueId, issueId),
-      inArray(
-        issueAttachments.id,
-        attachments.map(({ id }) => id),
+  transaction
+    .insert(retiredIssueAttachments)
+    .values(attachments.map(({ id, objectKey, size, sha256 }) => ({ id, issueId, objectKey, size, sha256 })))
+    .run();
+  transaction
+    .delete(issueAttachments)
+    .where(
+      and(
+        eq(issueAttachments.issueId, issueId),
+        inArray(
+          issueAttachments.id,
+          attachments.map(({ id }) => id),
+        ),
       ),
-    ),
-  );
+    )
+    .run();
 }
 
 /** Only process recorded retirements while the caller holds the Issue reservation. */
@@ -270,15 +276,10 @@ export async function publishPendingAttachments(stateRoot: string, issueKey: str
 }
 
 /** Register originals inside the Issue transaction; the caller removes writtenObjectKeys if it rolls back. */
-export async function insertPublishedAttachments(
-  executor: AttachmentWriter,
-  issueId: string,
-  uploadedBy: string,
-  published: PublishedAttachment[],
-): Promise<Array<ReturnType<typeof serializeAttachment>>> {
+export function insertPublishedAttachments(executor: AttachmentWriter, issueId: string, uploadedBy: string, published: PublishedAttachment[]): Array<ReturnType<typeof serializeAttachment>> {
   const createdAttachments: Array<ReturnType<typeof serializeAttachment>> = [];
   for (const { pending, objectKey } of published) {
-    const [attachment] = await executor
+    const [attachment] = executor
       .insert(issueAttachments)
       .values({
         issueId,
@@ -289,7 +290,8 @@ export async function insertPublishedAttachments(
         sha256: pending.sha256,
         uploadedBy,
       })
-      .returning();
+      .returning()
+      .all();
     createdAttachments.push(serializeAttachment(attachment!));
   }
   return createdAttachments;

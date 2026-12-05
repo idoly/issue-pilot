@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { migrate } from "drizzle-orm/libsql/migrator";
+import { migrate } from "drizzle-orm/node-sqlite/migrator";
 import { openDatabase, type DatabaseConnection } from "../../src/db/client.ts";
 import { environments, mcpServices, serviceDeployments, services } from "../../src/db/schema.ts";
-import { migrateThrough } from "./migration-fixture.ts";
+import { migrateBefore, migrateThrough } from "./migration-fixture.ts";
 
 const target = { host: "db.example.test", port: 3306, username: "reader@example", password: " literal p@ss:/?#% ", database: "orders" };
 const migrationOptions = { migrationsFolder: path.resolve("drizzle") };
@@ -16,19 +16,8 @@ async function withOldSchema(run: (database: DatabaseConnection, root: string) =
   const folder = path.join(root, "migrations");
   const database = openDatabase(path.join(root, "issues.db"));
   try {
-    const journal = JSON.parse(await readFile("drizzle/meta/_journal.json", "utf8"));
-    const previous = {
-      ...journal,
-      entries: journal.entries.slice(
-        0,
-        journal.entries.findIndex((entry: { tag: string }) => entry.tag === "0068_dbhub_targets"),
-      ),
-    };
-    await mkdir(path.join(folder, "meta"), { recursive: true });
-    await writeFile(path.join(folder, "meta/_journal.json"), JSON.stringify(previous));
-    for (const { tag } of previous.entries) await copyFile(`drizzle/${tag}.sql`, path.join(folder, `${tag}.sql`));
-    await migrate(database.db, { migrationsFolder: folder });
-    await database.client.execute("PRAGMA foreign_keys = ON");
+    await migrateBefore(database, folder, "0068_dbhub_targets");
+    database.client.exec("PRAGMA foreign_keys = ON");
     await database.db.insert(environments).values([
       { id: "prod", key: "prod", name: "Production", kind: "prod" },
       { id: "test", key: "test", name: "Test", kind: "test" },
@@ -44,15 +33,15 @@ async function withOldSchema(run: (database: DatabaseConnection, root: string) =
 
 async function insertDeployment(database: DatabaseConnection, environment: string, config: unknown): Promise<void> {
   await database.db.insert(serviceDeployments).values({ id: environment, serviceId: "service", environmentId: environment, config: {} });
-  await database.client.execute({ sql: "UPDATE service_deployments SET config = ? WHERE id = ?", args: [JSON.stringify(config), environment] });
+  database.client.prepare("UPDATE service_deployments SET config = ? WHERE id = ?").run(JSON.stringify(config), environment);
 }
 
 async function state(database: DatabaseConnection) {
   return {
-    deployments: (await database.client.execute("SELECT * FROM service_deployments ORDER BY id")).rows,
-    services: (await database.client.execute("SELECT * FROM services ORDER BY id")).rows,
-    connections: (await database.client.execute("SELECT * FROM mcp_services ORDER BY id")).rows,
-    migrations: (await database.client.execute("SELECT * FROM __drizzle_migrations ORDER BY id")).rows,
+    deployments: database.client.prepare("SELECT * FROM service_deployments ORDER BY id").all(),
+    services: database.client.prepare("SELECT * FROM services ORDER BY id").all(),
+    connections: database.client.prepare("SELECT * FROM mcp_services ORDER BY id").all(),
+    migrations: database.client.prepare("SELECT * FROM __drizzle_migrations ORDER BY id").all(),
   };
 }
 
@@ -88,15 +77,15 @@ test("DBHub migration preserves target order, literal credentials, unrelated dat
     assert.deepEqual(after.connections, before.connections);
     await migrateThrough(database, through, "0081_drop_issue_comments");
     assert.deepEqual(await state(database), after);
-    assert.equal((await database.client.execute("PRAGMA integrity_check")).rows[0]!.integrity_check, "ok");
-    assert.deepEqual((await database.client.execute("PRAGMA foreign_key_check")).rows, []);
+    assert.equal(database.client.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
+    assert.deepEqual(database.client.prepare("PRAGMA foreign_key_check").all(), []);
   });
 });
 
 test("empty historical MySQL arrays are removed without creating an active development configuration", async () => {
   await withOldSchema(async (database) => {
     await insertDeployment(database, "dev", { mysql: [], archivedDevelopment: { branch: "historical" } });
-    await migrate(database.db, migrationOptions);
+    migrate(database.db, migrationOptions);
     const [row] = (await state(database)).deployments;
     assert.deepEqual(JSON.parse(String(row!.config)), { archivedDevelopment: { branch: "historical" } });
   });
@@ -121,14 +110,17 @@ for (const [index, config] of invalidConfigurations.entries())
       await insertDeployment(database, "prod", { mysql: [target] });
       await insertDeployment(database, "test", config);
       const before = await state(database);
-      await assert.rejects(migrate(database.db, migrationOptions), (error) => {
-        assert.doesNotMatch(String(error), /literal p@ss/);
-        return true;
-      });
+      assert.throws(
+        () => migrate(database.db, migrationOptions),
+        (error) => {
+          assert.doesNotMatch(String(error), /literal p@ss/);
+          return true;
+        },
+      );
       assert.deepEqual(await state(database), before);
-      assert.deepEqual((await database.client.execute("SELECT name FROM sqlite_master WHERE name = '__dbhub_migration_guard'")).rows, []);
-      await database.client.execute({ sql: "UPDATE service_deployments SET config = ? WHERE id = 'test'", args: [JSON.stringify({ mysql: [target] })] });
-      await migrate(database.db, migrationOptions);
+      assert.deepEqual(database.client.prepare("SELECT name FROM sqlite_master WHERE name = '__dbhub_migration_guard'").all(), []);
+      database.client.prepare("UPDATE service_deployments SET config = ? WHERE id = 'test'").run(JSON.stringify({ mysql: [target] }));
+      migrate(database.db, migrationOptions);
       assert.equal((await state(database)).services[0]!.revision, 4);
     });
   });
@@ -142,7 +134,7 @@ for (const cause of ["development-target", "historical-command"] as const)
           .insert(mcpServices)
           .values({ id: "mysql-historical", name: "Historical", url: "", transport: "stdio", deploymentId: "prod", enabled: true, stdio: { command: "/unknown/command", args: [], env: {} } });
       const before = await state(database);
-      await assert.rejects(migrate(database.db, migrationOptions));
+      assert.throws(() => migrate(database.db, migrationOptions));
       assert.deepEqual(await state(database), before);
     });
   });

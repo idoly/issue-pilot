@@ -7,8 +7,8 @@ import { AGENT_CODEMODE_MODES, AGENT_THINKING_LEVELS, type AgentConfiguration, t
 import { DomainError } from "../domain/errors.ts";
 import type { AgentModelCatalog } from "../agent/model-runtime.ts";
 
-export async function loadGlobalAgentConfiguration(database: Pick<Database, "select">): Promise<AgentConfiguration> {
-  const [configuration] = await database.select().from(globalAgentConfiguration).where(eq(globalAgentConfiguration.id, 1)).limit(1);
+export function loadGlobalAgentConfiguration(database: Pick<Database, "select">): AgentConfiguration {
+  const [configuration] = database.select().from(globalAgentConfiguration).where(eq(globalAgentConfiguration.id, 1)).limit(1).all();
   if (!configuration) throw new Error("global_agent_configuration_missing");
   return {
     provider: configuration.provider,
@@ -35,14 +35,14 @@ export interface ResolvedAgentModel {
  * selection with another source's key.
  */
 export async function resolveAgentModel(database: Pick<Database, "select">, personal?: PersonalModelCredentials | null): Promise<ResolvedAgentModel> {
-  const shared = await loadGlobalAgentConfiguration(database);
+  const shared = loadGlobalAgentConfiguration(database);
   if (personal) return { configuration: selectAgentConfiguration(shared, personal), apiKey: personal.apiKey };
-  return { configuration: shared, apiKey: await loadSharedAgentApiKey(database) };
+  return { configuration: shared, apiKey: loadSharedAgentApiKey(database) };
 }
 
 // The shared API key belongs to the global provider and is never part of the projected configuration.
-export async function loadSharedAgentApiKey(database: Pick<Database, "select">): Promise<string> {
-  const [configuration] = await database.select({ apiKey: globalAgentConfiguration.apiKey }).from(globalAgentConfiguration).where(eq(globalAgentConfiguration.id, 1)).limit(1);
+export function loadSharedAgentApiKey(database: Pick<Database, "select">): string {
+  const [configuration] = database.select({ apiKey: globalAgentConfiguration.apiKey }).from(globalAgentConfiguration).where(eq(globalAgentConfiguration.id, 1)).limit(1).all();
   if (!configuration) throw new Error("global_agent_configuration_missing");
   return configuration.apiKey;
 }
@@ -77,19 +77,20 @@ export async function ensureGlobalAgentConfiguration(database: Database, modelCa
 }
 
 /** Shared model edits carry this revision; it advances with every saved change to the singleton. */
-export async function loadGlobalAgentRevision(database: Pick<Database, "select">): Promise<number> {
-  const [configuration] = await database.select({ revision: globalAgentConfiguration.revision }).from(globalAgentConfiguration).where(eq(globalAgentConfiguration.id, 1)).limit(1);
+export function loadGlobalAgentRevision(database: Pick<Database, "select">): number {
+  const [configuration] = database.select({ revision: globalAgentConfiguration.revision }).from(globalAgentConfiguration).where(eq(globalAgentConfiguration.id, 1)).limit(1).all();
   if (!configuration) throw new Error("global_agent_configuration_missing");
   return configuration.revision;
 }
 
 /** Saves only over the expected revision and returns the next one; callers check it first, before disposing sessions. */
-export async function saveGlobalAgentConfiguration(database: Pick<Database, "update">, configuration: AgentConfiguration, expectedRevision: number, apiKey?: string): Promise<number> {
-  const [updated] = await database
+export function saveGlobalAgentConfiguration(database: Pick<Database, "update">, configuration: AgentConfiguration, expectedRevision: number, apiKey?: string): number {
+  const [updated] = database
     .update(globalAgentConfiguration)
     .set({ ...configuration, ...(apiKey === undefined ? {} : { apiKey }), revision: expectedRevision + 1, updatedAt: new Date() })
     .where(and(eq(globalAgentConfiguration.id, 1), eq(globalAgentConfiguration.revision, expectedRevision)))
-    .returning({ revision: globalAgentConfiguration.revision });
+    .returning({ revision: globalAgentConfiguration.revision })
+    .all();
   if (!updated) throw new DomainError("configuration_changed", "conflict");
   return updated.revision;
 }

@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdir, stat } from "node:fs/promises";
+import fsPromises, { readdir, stat } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import type { InStatement, TransactionMode } from "@libsql/client";
 import { eq } from "drizzle-orm";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { openDatabase } from "../../src/db/client.ts";
 import { issues, subjects } from "../../src/db/schema.ts";
 import { createApiFixture, createIssue, createService, issuePayload, json } from "./fixture.ts";
+import { writeBatch } from "../helpers/sqlite.ts";
 
 const config = "/api/config/parameters";
 const parameterInput = (issueSearch: Record<string, unknown>) => ({ expectedRevision: 0, overrides: {}, issueSearch });
@@ -38,21 +40,30 @@ test("first refresh publishes the index only after committing its first page", a
     const issue = await createIssue(f.app, "first-page");
     const saved = await f.app.inject({ method: "PUT", url: config, headers: admin, payload: parameterInput({ enabled: true, accountId, apiToken: token, expectedRevision: 0 }) });
     assert.equal(saved.statusCode, 200, saved.body);
-    const prototype = Object.getPrototypeOf(db.client) as typeof db.client;
-    const batch = prototype.batch;
-    t.mock.method(prototype, "batch", async function (this: typeof db.client, statements: InStatement[], mode?: TransactionMode) {
-      if (statements.some((statement) => typeof statement !== "string" && statement.sql.startsWith("INSERT INTO issue_vectors"))) {
+    const rename = fsPromises.rename;
+    let staged: unknown;
+    t.mock.method(fsPromises, "rename", async (from: string, to: string) => {
+      if (to === join(f.root, "vectors.db")) {
+        // Publication waits here with the first page already committed to the staged file.
+        const stagedIndex = new DatabaseSync(from, { readOnly: true });
+        try {
+          staged = stagedIndex.prepare("SELECT count(*) AS count FROM issue_vectors").get()?.count;
+        } finally {
+          stagedIndex.close();
+        }
         entered();
         await released;
       }
-      return batch.call(this, statements, mode);
+      return rename(from, to);
     });
+    syncBuiltinESMExports();
     indexing = Promise.resolve(f.app.inject({ method: "POST", url: refresh, headers: admin, payload: {} }));
     await Promise.race([writing, indexing.then((response) => assert.fail(response.body))]);
     const query = () => f.app.inject({ method: "POST", url: search, headers: admin, payload: { query: "first Issue" } });
     const during = await query();
     assert.equal(during.statusCode, 409, during.body);
     assert.deepEqual(during.json(), { error: "issue_search_index_required" });
+    assert.equal(staged, 1);
     resume();
     const done = await indexing;
     assert.equal(done.statusCode, 200, done.body);
@@ -65,6 +76,7 @@ test("first refresh publishes the index only after committing its first page", a
     resume();
     await Promise.resolve(indexing).catch(() => undefined);
     t.mock.restoreAll();
+    syncBuiltinESMExports();
     db.close();
     await f.cleanup();
   }
@@ -157,7 +169,7 @@ test("optional global search projects no secret and refreshes only new or edited
     .update(issues)
     .set({ title: "支付状态同步延迟" })
     .where(eq(issues.key, String(payment.id)));
-  await db.client.execute("PRAGMA foreign_keys = ON");
+  db.client.exec("PRAGMA foreign_keys = ON");
   await db.db.delete(issues).where(eq(issues.key, exportKey));
   assert.deepEqual(await query(), []);
   assert.deepEqual(await index(), { indexed: 1, removed: 1, nextCursor: null });
@@ -226,7 +238,7 @@ test("indexes complete long descriptions, reuses unchanged chunks and ranks each
   assert.deepEqual(batches.at(-1), [`${title}\n\n更正后的短描述`]);
   const vectors = openDatabase(join(f.root, "vectors.db"));
   try {
-    assert.equal((await vectors.client.execute("SELECT count(*) AS count FROM issue_vectors")).rows[0]?.count, 2);
+    assert.equal(vectors.client.prepare("SELECT count(*) AS count FROM issue_vectors").get()?.count, 2);
   } finally {
     vectors.close();
   }
@@ -250,18 +262,18 @@ test("search passes more than forty stale candidates without repeating embedding
   await f.app.inject({ method: "PUT", url: config, headers: admin, payload: parameterInput({ enabled: true, accountId, apiToken: token, expectedRevision: 0 }) });
   await createService(f.app, "Stale candidates");
   for (let i = 0; i < 46; i++) await createIssue(f.app, "stale-candidates", "test", i === 45 ? "Still current" : "Changed issue");
-  await vectors.client.execute("CREATE TABLE issue_vectors (issue_id TEXT NOT NULL, chunk INTEGER NOT NULL, digest TEXT NOT NULL, embedding BLOB NOT NULL, PRIMARY KEY(issue_id, chunk))");
+  vectors.client.exec("CREATE TABLE issue_vectors (issue_id TEXT NOT NULL, chunk INTEGER NOT NULL, digest TEXT NOT NULL, embedding BLOB NOT NULL, PRIMARY KEY(issue_id, chunk))");
   const rows = await db.db.select().from(issues);
   const valid = rows.find(({ title }) => title === "Still current")!;
-  await vectors.client.batch(
+  writeBatch(
+    vectors.client,
     rows.map((row) => {
       const embedding = Buffer.alloc(1024 * 4);
       embedding.writeFloatLE(1, row.id === valid.id ? 4 : 0);
       return { sql: "INSERT INTO issue_vectors VALUES (?, 0, ?, ?)", args: [row.id, createHash("sha256").update([row.title, row.description].join("\n\n").trim()).digest("hex"), embedding] };
     }),
-    "write",
   );
-  await db.client.execute({ sql: "UPDATE issues SET description = 'Edited after indexing' WHERE id <> ?", args: [valid.id] });
+  db.client.prepare("UPDATE issues SET description = 'Edited after indexing' WHERE id <> ?").run(valid.id);
   const query = async () => {
     const result = await f.app.inject({ method: "POST", url: search, headers: admin, payload: { query: "find current" } });
     assert.equal(result.statusCode, 200, result.body);
@@ -275,10 +287,13 @@ test("search passes more than forty stale candidates without repeating embedding
   await Promise.all([query(), query()]);
   assert.equal(calls, 3);
   assert.deepEqual(
-    (await vectors.client.execute("SELECT name FROM sqlite_master WHERE type = 'table'")).rows.map(({ name }) => name),
+    vectors.client
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map(({ name }) => name),
     ["issue_vectors"],
   );
-  assert.equal((await vectors.client.execute("SELECT count(*) AS total FROM issue_vectors")).rows[0]?.total, 46);
+  assert.equal(vectors.client.prepare("SELECT count(*) AS total FROM issue_vectors").get()?.total, 46);
 });
 
 test("credential changes reuse the index, invalid responses keep existing vectors, and disabling aborts a query", async (t) => {

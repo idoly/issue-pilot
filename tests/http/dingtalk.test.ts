@@ -511,13 +511,13 @@ test("import cleanup failures take precedence over cancellation without exposing
 test("source binding failure rolls back Issue and files and permits retry", async () => {
   const f = await fixture();
   try {
-    await f.database.client.execute("CREATE TRIGGER fail_dingtalk_import BEFORE INSERT ON dingtalk_issue_imports BEGIN SELECT RAISE(ABORT, 'fixture-private-failure'); END");
+    f.database.client.exec("CREATE TRIGGER fail_dingtalk_import BEFORE INSERT ON dingtalk_issue_imports BEGIN SELECT RAISE(ABORT, 'fixture-private-failure'); END");
     const failed = await f.submit();
     assert.equal(failed.statusCode, 500);
     assert.doesNotMatch(failed.body, /fixture-private-failure/);
     assert.deepEqual(await f.database.db.select().from(issues), []);
     assert.deepEqual(await readdir(path.join(f.root, "workspaces")), []);
-    await f.database.client.execute("DROP TRIGGER fail_dingtalk_import");
+    f.database.client.exec("DROP TRIGGER fail_dingtalk_import");
     assert.equal((await f.submit()).json().status, "created");
   } finally {
     await f.cleanup();

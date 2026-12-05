@@ -84,7 +84,7 @@ export async function resetIssueSession(
   issue: { id: string; key: string },
   actor: string,
   expectedSessionId: string,
-  edit?: (transaction: Parameters<Parameters<Database["transaction"]>[0]>[0]) => Promise<void>,
+  edit?: (transaction: Parameters<Parameters<Database["transaction"]>[0]>[0]) => void,
 ) {
   const root = issueRoot(stateRoot, issue.key);
   const [binding] = await database.select().from(agentSessions).where(eq(agentSessions.issueId, issue.id)).limit(1);
@@ -100,11 +100,11 @@ export async function resetIssueSession(
     manager.appendCustomEntry(resetEntry, { previousFile: path.basename(binding.sessionFile), actor, resetAt: new Date().toISOString() });
     // The binding below commits with FULL sync; make the new transcript durable first.
     await syncSessionFile(file);
-    await database.transaction(async (transaction) => {
-      await edit?.(transaction);
-      await transaction.update(agentSessions).set({ sessionFile: file, workspacePath: root, updatedAt: new Date() }).where(eq(agentSessions.issueId, issue.id));
-      await transitionIssue(transaction, issue.id, { from: ISSUE_STATUSES, to: "open" });
-      await transaction
+    database.transaction((transaction) => {
+      edit?.(transaction);
+      transaction.update(agentSessions).set({ sessionFile: file, workspacePath: root, updatedAt: new Date() }).where(eq(agentSessions.issueId, issue.id)).run();
+      transitionIssue(transaction, issue.id, { from: ISSUE_STATUSES, to: "open" });
+      transaction
         .update(issueWorkspaces)
         .set({ status: "ready", releasedAt: null, lastError: null, updatedAt: new Date() })
         .where(
@@ -113,7 +113,8 @@ export async function resetIssueSession(
             eq(issueWorkspaces.runtimeReady, true),
             inArray(issueWorkspaces.lastError, ["model_response_failed", "model_response_idle_timeout", "model_compaction_timeout"]),
           ),
-        );
+        )
+        .run();
     });
   } catch (error) {
     try {

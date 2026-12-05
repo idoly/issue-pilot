@@ -231,7 +231,7 @@ function createApplicationMcpServer(context: ApiRouteContext, request: Pick<Fast
       );
     }
     if (name === "issue_conversation") {
-      const row = await requireIssue(context.database, key);
+      const row = requireIssue(context.database, key);
       const [binding] = await context.database.db.select().from(agentSessions).where(eq(agentSessions.issueId, row.id)).limit(1);
       let transcript = [] as ReturnType<typeof sessionTranscript>;
       if (binding) transcript = sessionTranscript(await openBoundSession(binding.sessionFile, issueRoot(context.stateRoot, row.key)), row.id);

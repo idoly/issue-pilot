@@ -1,8 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, open, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { createClient, type Client, type InStatement } from "@libsql/client";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { asc, eq, gt, inArray, sql } from "drizzle-orm";
 import { readInBatches, type Database } from "../db/client.ts";
 import { DomainError } from "../domain/errors.ts";
@@ -47,6 +46,41 @@ function digest(content: string): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
+type Statement = { sql: string; args: SQLInputValue[] };
+
+/** One page of vector changes commits together. */
+function writeStatements(client: DatabaseSync, statements: Statement[]): void {
+  client.exec("BEGIN IMMEDIATE");
+  try {
+    for (const { sql, args } of statements) client.prepare(sql).run(...args);
+    client.exec("COMMIT");
+  } catch (error) {
+    try {
+      client.exec("ROLLBACK");
+    } catch (rollback) {
+      throw new AggregateError([error, rollback], "issue_search_index_rollback_failed");
+    }
+    throw error;
+  }
+}
+
+/** Stored embeddings are little-endian float32 bytes; copying also aligns them for Float32Array. */
+function floats(bytes: Uint8Array): Float32Array {
+  return new Float32Array(new Uint8Array(bytes).buffer);
+}
+
+function cosineDistance(query: Float32Array, queryNorm: number, stored: Float32Array): number {
+  let dot = 0;
+  let norm = 0;
+  for (let index = 0; index < query.length; index++) {
+    dot += query[index]! * stored[index]!;
+    norm += stored[index]! * stored[index]!;
+  }
+  return 1 - dot / (queryNorm * Math.sqrt(norm));
+}
+
+const byteOrder = (left: string, right: string) => (left < right ? -1 : left > right ? 1 : 0);
+
 export class IssueSearchIndexRequired extends DomainError {
   constructor() {
     super("issue_search_index_required", "conflict");
@@ -72,20 +106,21 @@ export class IssueSearchIndex {
     });
   }
 
-  private async openExisting(): Promise<Client | undefined> {
+  private async openExisting(): Promise<DatabaseSync | undefined> {
     const info = await this.indexInfo();
     if (!info) return undefined;
     if (!info.isFile() || info.nlink !== 1 || (info.mode & 0o077) !== 0) throw new Error("invalid_issue_search_index");
-    return createClient({ url: pathToFileURL(this.file).href, timeout: 5_000 });
+    return new DatabaseSync(this.file, { timeout: 5_000 });
   }
 
-  private async publishFirstPage(statements: InStatement[], signal: AbortSignal, verify: () => Promise<void>): Promise<void> {
+  private async publishFirstPage(statements: Statement[], signal: AbortSignal, verify: () => Promise<void>): Promise<void> {
     const staged = `${this.file}.${randomUUID()}.tmp`;
     await (await open(staged, "ax", 0o600)).close();
     try {
-      const client = createClient({ url: pathToFileURL(staged).href, timeout: 5_000 });
+      const client = new DatabaseSync(staged, { timeout: 5_000 });
       try {
-        await client.batch([createVectors, ...statements], "write");
+        client.exec(createVectors);
+        writeStatements(client, statements);
       } finally {
         client.close();
       }
@@ -102,9 +137,11 @@ export class IssueSearchIndex {
     }
   }
 
-  private async removeDeleted(client: Client, signal: AbortSignal, verify: () => Promise<void>): Promise<number> {
-    const { rows } = await client.execute("SELECT DISTINCT issue_id FROM issue_vectors");
-    const ids = rows.map((row) => String(row.issue_id));
+  private async removeDeleted(client: DatabaseSync, signal: AbortSignal, verify: () => Promise<void>): Promise<number> {
+    const ids = client
+      .prepare("SELECT DISTINCT issue_id FROM issue_vectors")
+      .all()
+      .map((row) => String(row.issue_id));
     const live = new Set(await readInBatches(ids, (batch) => this.database.select({ id: issues.id }).from(issues).where(inArray(issues.id, batch))).then((rows) => rows.map(({ id }) => id)));
     const deleted = ids.filter((id) => !live.has(id));
     if (!deleted.length) return 0;
@@ -113,7 +150,7 @@ export class IssueSearchIndex {
     for (let i = 0; i < deleted.length; i += PAGE_SIZE) {
       signal.throwIfAborted();
       const args = deleted.slice(i, i + PAGE_SIZE);
-      await client.execute({ sql: `DELETE FROM issue_vectors WHERE issue_id IN (${args.map(() => "?").join(",")})`, args });
+      client.prepare(`DELETE FROM issue_vectors WHERE issue_id IN (${args.map(() => "?").join(",")})`).run(...args);
     }
     return deleted.length;
   }
@@ -130,9 +167,8 @@ export class IssueSearchIndex {
         .limit(PAGE_SIZE + 1);
       const page = rows.slice(0, PAGE_SIZE);
       const ids = page.map(({ id }) => id);
-      const saved =
-        existing && ids.length ? await existing.execute({ sql: `SELECT DISTINCT issue_id, digest FROM issue_vectors WHERE issue_id IN (${ids.map(() => "?").join(",")})`, args: ids }) : undefined;
-      const indexed = new Map(saved?.rows.map((row) => [row.issue_id, row.digest]));
+      const saved = existing && ids.length ? existing.prepare(`SELECT DISTINCT issue_id, digest FROM issue_vectors WHERE issue_id IN (${ids.map(() => "?").join(",")})`).all(...ids) : [];
+      const indexed = new Map(saved.map((row) => [row.issue_id, row.digest]));
       let inspected = 0;
       let chunkCount = 0;
       const changed: Array<{ id: string; chunks: string[]; hash: string }> = [];
@@ -159,7 +195,7 @@ export class IssueSearchIndex {
         }
         await verify();
         signal.throwIfAborted();
-        const statements: InStatement[] = [];
+        const statements: Statement[] = [];
         let vectorIndex = 0;
         for (const row of changed) {
           statements.push({ sql: "DELETE FROM issue_vectors WHERE issue_id = ?", args: [row.id] });
@@ -167,7 +203,7 @@ export class IssueSearchIndex {
             statements.push({ sql: "INSERT INTO issue_vectors (issue_id, chunk, digest, embedding) VALUES (?, ?, ?, ?)", args: [row.id, chunk, row.hash, vectors[vectorIndex++]!] });
           }
         }
-        if (existing) await existing.batch(statements, "write");
+        if (existing) writeStatements(existing, statements);
         else await this.publishFirstPage(statements, signal, verify);
       }
       const removed = !after && existing ? await this.removeDeleted(existing, signal, verify) : 0;
@@ -181,24 +217,27 @@ export class IssueSearchIndex {
     const client = await this.openExisting();
     if (!client) throw new IssueSearchIndexRequired();
     try {
-      if (!(await client.execute("SELECT 1 FROM issue_vectors LIMIT 1")).rows.length) return [];
+      if (!client.prepare("SELECT 1 FROM issue_vectors LIMIT 1").get()) return [];
       await verify();
       signal.throwIfAborted();
       const [vector] = await issueEmbeddings(settings, { query }, signal, this.fetchEmbeddings);
       signal.throwIfAborted();
-      // Compute distances once. SQLite assigns consecutive rowids in SELECT order; only IDs/digests
-      // are materialized, and closing this connection removes the temporary ranking.
-      await client.execute({
-        sql: "CREATE TEMP TABLE ranked_issues AS SELECT issue_id, digest FROM issue_vectors GROUP BY issue_id, digest ORDER BY MIN(vector_distance_cos(embedding, ?)), issue_id, digest",
-        args: [vector!],
-      });
+      // Rank each indexed document version by its closest chunk; ties keep the index's byte order.
+      const target = floats(vector!);
+      const targetNorm = Math.sqrt(target.reduce((sum, value) => sum + value * value, 0));
+      const closest = new Map<string, { issueId: string; digest: string; distance: number }>();
+      for (const row of client.prepare("SELECT issue_id, digest, embedding FROM issue_vectors").iterate()) {
+        const candidate = { issueId: String(row.issue_id), digest: String(row.digest), distance: cosineDistance(target, targetNorm, floats(row.embedding as Uint8Array)) };
+        const key = `${candidate.issueId}\0${candidate.digest}`;
+        const best = closest.get(key);
+        if (!best || candidate.distance < best.distance) closest.set(key, candidate);
+      }
+      const ranked = [...closest.values()].sort((left, right) => left.distance - right.distance || byteOrder(left.issueId, right.issueId) || byteOrder(left.digest, right.digest));
       const hits: IssueSearchHit[] = [];
-      let position = 0;
-      while (hits.length < 10) {
+      for (let position = 0; hits.length < 10 && position < ranked.length; position += 40) {
         await verify();
         signal.throwIfAborted();
-        const candidates = await client.execute({ sql: "SELECT rowid AS position, issue_id, digest FROM temp.ranked_issues WHERE rowid > ? ORDER BY rowid LIMIT 40", args: [position] });
-        if (!candidates.rows.length) break;
+        const candidates = ranked.slice(position, position + 40);
         const rows = await this.database
           .select({ ...documentFields, key: issues.key, status: issues.status, assignee: sql<string | null>`coalesce(${subjects.displayName}, ${issues.assigneeSubject})` })
           .from(issues)
@@ -206,16 +245,15 @@ export class IssueSearchIndex {
           .where(
             inArray(
               issues.id,
-              candidates.rows.map((row) => String(row.issue_id)),
+              candidates.map((candidate) => candidate.issueId),
             ),
           );
         const current = new Map(rows.map((row) => [row.id, row]));
-        for (const candidate of candidates.rows) {
-          const issue = current.get(String(candidate.issue_id));
+        for (const candidate of candidates) {
+          const issue = current.get(candidate.issueId);
           if (issue && digest(document(issue)) === candidate.digest) hits.push({ key: issue.key, title: issue.title, status: issue.status, assignee: issue.assignee });
           if (hits.length === 10) break;
         }
-        position = Number(candidates.rows.at(-1)!.position);
       }
       return hits;
     } finally {

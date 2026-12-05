@@ -95,14 +95,14 @@ test("DBHub connections derive from authoritative deployment targets without dup
       repeatedConnections,
       connections.map((connection) => ({ ...connection, updatedAt: deploymentsBeforeFailure.find(({ id }) => id === connection.deploymentId)!.updatedAt })),
     );
-    await database.client.execute("CREATE TRIGGER fail_dbhub_insert BEFORE UPDATE ON service_deployments BEGIN SELECT RAISE(ABORT, 'fixture_failure'); END");
+    database.client.exec("CREATE TRIGGER fail_dbhub_insert BEFORE UPDATE ON service_deployments BEGIN SELECT RAISE(ABORT, 'fixture_failure'); END");
     const changed = structuredClone(withTargets);
     changed.deployments.find((row) => row.environmentKey === "prod")!.dbhub![0]!.port = 5433;
     const failed = await f.app.inject({ method: "PATCH", url: `/api/services/${service.key}`, headers, payload: { expectedRevision: 3, ...changed } });
     assert.equal(failed.statusCode, 500);
     assert.deepEqual(await loadMcpConnections(database.db), repeatedConnections);
     assert.deepEqual(await database.db.select().from(serviceDeployments), deploymentsBeforeFailure);
-    await database.client.execute("DROP TRIGGER fail_dbhub_insert");
+    database.client.exec("DROP TRIGGER fail_dbhub_insert");
     const cleared = await f.app.inject({ method: "PATCH", url: `/api/services/${service.key}`, headers, payload: { expectedRevision: 3, ...input } });
     assert.equal(cleared.statusCode, 200, cleared.body);
     assert.equal((await loadMcpConnections(database.db)).length, 0);
@@ -192,7 +192,7 @@ test("DBHub migration removes generated copies and preserves explicit connection
     await database.db
       .insert(mcpServices)
       .values({ id: "dbhub-uncertain", name: "Explicit evidence", deploymentId: generated[0]!.deploymentId, transport: "streamable_http", url: "https://fixture.test/mcp", enabled: true });
-    await database.client.execute(await readFile(new URL("../../drizzle/0075_derive_dbhub_connections.sql", import.meta.url), "utf8"));
+    database.client.exec(await readFile(new URL("../../drizzle/20261112000000_0075_derive_dbhub_connections/migration.sql", import.meta.url), "utf8"));
     assert.deepEqual(
       (await database.db.select().from(mcpServices)).map(({ id }) => id),
       ["dbhub-uncertain"],
@@ -202,8 +202,8 @@ test("DBHub migration removes generated copies and preserves explicit connection
       (await loadMcpConnections(database.db)).filter(({ id }) => id !== "dbhub-uncertain"),
       generated,
     );
-    assert.deepEqual((await database.client.execute("PRAGMA foreign_key_check")).rows, []);
-    assert.equal((await database.client.execute("PRAGMA integrity_check")).rows[0]!.integrity_check, "ok");
+    assert.deepEqual(database.client.prepare("PRAGMA foreign_key_check").all(), []);
+    assert.equal(database.client.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
   } finally {
     database.close();
     await f.cleanup();

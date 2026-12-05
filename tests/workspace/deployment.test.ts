@@ -51,13 +51,13 @@ test("loads deployment branches in service repository order and rejects incomple
     await database.db
       .delete(serviceDeploymentRepositories)
       .where(and(eq(serviceDeploymentRepositories.deploymentId, deployment!.id), eq(serviceDeploymentRepositories.repositoryId, repositories[1]!.id)));
-    await assert.rejects(loadDeploymentRepositories(database.db, { serviceId: service!.id, environmentId: prod!.id }), /deployment_repository_branches_invalid/);
+    assert.throws(() => loadDeploymentRepositories(database.db, { serviceId: service!.id, environmentId: prod!.id }), /deployment_repository_branches_invalid/);
 
     await database.db.insert(serviceDeploymentRepositories).values([
       { deploymentId: deployment!.id, repositoryId: repositories[1]!.id, baseBranch: "release" },
       { deploymentId: deployment!.id, repositoryId: repositories[2]!.id, baseBranch: "main" },
     ]);
-    await assert.rejects(loadDeploymentRepositories(database.db, { serviceId: service!.id, environmentId: prod!.id }), /deployment_repository_branches_invalid/);
+    assert.throws(() => loadDeploymentRepositories(database.db, { serviceId: service!.id, environmentId: prod!.id }), /deployment_repository_branches_invalid/);
   } finally {
     await database.close();
     await rm(root, { recursive: true, force: true });

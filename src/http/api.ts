@@ -171,7 +171,7 @@ export async function buildApi(options: ApiOptions = {}): Promise<FastifyInstanc
     const database = await openApplicationDatabase(databaseFile);
     connection = database;
     // Install saved parameters before any owner starts so startup work already uses them.
-    const parameters = (await loadApplicationParameterState(database.db)).values;
+    const parameters = loadApplicationParameterState(database.db).values;
     installApplicationParameters(parameters);
     app.log.info({ durationMs: Math.round(performance.now() - databaseStartedAt) }, "Opened application database");
 
@@ -275,7 +275,7 @@ export async function buildApi(options: ApiOptions = {}): Promise<FastifyInstanc
     // Liveness plus a lock-free probe of the open database connection; it does not check models or external services.
     app.get("/health", async (_request, reply) => {
       try {
-        await database.client.execute("SELECT 1");
+        database.client.prepare("SELECT 1").get();
         return { ok: true };
       } catch (error) {
         app.log.error(errorDiagnostic(error));

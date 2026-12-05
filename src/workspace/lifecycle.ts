@@ -101,7 +101,7 @@ function refuseWith(Refusal: new (reason: string, options?: ErrorOptions) => Wor
 
 type Issue = typeof issues.$inferSelect;
 type IssueWorkspace = typeof issueWorkspaces.$inferSelect;
-type TransitionAudit = (writer: Pick<Database, "insert">, now: Date) => Promise<void>;
+type TransitionAudit = (writer: Pick<Database, "insert">, now: Date) => void;
 type IssueRepository = typeof issueRepositories.$inferSelect;
 /** Every Issue owns exactly one Workspace; row readers refuse a missing one instead of passing null downstream. */
 type IssueRow = { issue: Issue; workspace: IssueWorkspace; environmentKind: typeof environments.$inferSelect.kind };
@@ -489,10 +489,10 @@ export class WorkspaceLifecycleManager {
       issue,
       target,
       async ({ prepared, repositories, existingRepositories, names }) => {
-        return this.database.transaction(async (transaction) => {
+        return this.database.transaction((transaction) => {
           const now = new Date();
           const existingByUrl = new Map(existingRepositories.map((repository) => [repository.url, repository]));
-          await replaceIssueRepositoryRows(
+          replaceIssueRepositoryRows(
             transaction,
             issue.id,
             existingRepositories,
@@ -509,16 +509,18 @@ export class WorkspaceLifecycleManager {
             }),
             now,
           );
-          await transaction
+          transaction
             .update(agentSessions)
             .set({ workspacePath: issueRoot(this.stateRoot, issue.key), updatedAt: now })
-            .where(eq(agentSessions.issueId, issue.id));
-          const [updatedWorkspace] = await transaction
+            .where(eq(agentSessions.issueId, issue.id))
+            .run();
+          const [updatedWorkspace] = transaction
             .update(issueWorkspaces)
             .set({ status: "ready", runtimeReady: true, releasedAt: null, lastError: null, updatedAt: now })
             .where(and(eq(issueWorkspaces.issueId, issue.id), eq(issueWorkspaces.status, "ready")))
-            .returning({ issueId: issueWorkspaces.issueId });
-          const [updated] = await transaction
+            .returning({ issueId: issueWorkspaces.issueId })
+            .all();
+          const [updated] = transaction
             .update(issues)
             .set({ serviceId: target.serviceId, environmentId: target.environmentId, updatedAt: now })
             .where(
@@ -531,9 +533,10 @@ export class WorkspaceLifecycleManager {
                 inArray(issues.status, ["open", "pending"]),
               ),
             )
-            .returning();
+            .returning()
+            .all();
           if (!updatedWorkspace || !updated) throw new WorkspaceScopeMigrationRefusal("scope_transition_plan_stale");
-          await recordTransition?.(transaction, now);
+          recordTransition?.(transaction, now);
           return updated;
         });
       },
@@ -565,9 +568,9 @@ export class WorkspaceLifecycleManager {
         issue,
         developmentEnvironment.id,
         async ({ prepared, repositories, existingRepositories, names }) => {
-          return this.database.transaction(async (transaction) => {
+          return this.database.transaction((transaction) => {
             const now = new Date();
-            await replaceIssueRepositoryRows(
+            replaceIssueRepositoryRows(
               transaction,
               issue.id,
               existingRepositories,
@@ -584,22 +587,25 @@ export class WorkspaceLifecycleManager {
               }),
               now,
             );
-            await transaction
+            transaction
               .update(agentSessions)
               .set({ workspacePath: issueRoot(this.stateRoot, issue.key), updatedAt: now })
-              .where(eq(agentSessions.issueId, issue.id));
-            const [updatedWorkspace] = await transaction
+              .where(eq(agentSessions.issueId, issue.id))
+              .run();
+            const [updatedWorkspace] = transaction
               .update(issueWorkspaces)
               .set({ status: "ready", runtimeReady: true, releasedAt: null, lastError: null, updatedAt: now })
               .where(and(eq(issueWorkspaces.issueId, issue.id), eq(issueWorkspaces.status, "ready")))
-              .returning({ issueId: issueWorkspaces.issueId });
-            const [converted] = await transaction
+              .returning({ issueId: issueWorkspaces.issueId })
+              .all();
+            const [converted] = transaction
               .update(issues)
               .set({ environmentId: developmentEnvironment.id, type: "defect_fix", updatedAt: now })
               .where(and(eq(issues.id, issue.id), eq(issues.environmentId, issue.environmentId), eq(issues.type, "smart_analysis"), inArray(issues.status, ["open", "pending"])))
-              .returning();
+              .returning()
+              .all();
             if (!updatedWorkspace || !converted) throw new WorkspaceConversionRefusal("issue_changed_during_conversion");
-            await recordTransition?.(transaction, now);
+            recordTransition?.(transaction, now);
             return converted;
           });
         },
@@ -661,17 +667,18 @@ export class WorkspaceLifecycleManager {
 
     await reservation.closeSession(issue.id);
     try {
-      const reopened = await this.projects.restoreDevelopmentWorkspace(issue, repositories, names, commits, (prepared) =>
-        this.database.transaction(async (transaction) => {
+      const reopened = await this.projects.restoreDevelopmentWorkspace(issue, repositories, names, commits, async (prepared) =>
+        this.database.transaction((transaction) => {
           const now = new Date();
           for (const [index, repository] of repositories.entries()) {
-            await transaction
+            transaction
               .update(issueRepositories)
               .set({ localPath: prepared[index]!.workspacePath, workspaceName: names.get(repository.url)!, updatedAt: now })
-              .where(eq(issueRepositories.id, repository.id));
+              .where(eq(issueRepositories.id, repository.id))
+              .run();
           }
-          await transaction.update(issueWorkspaces).set({ status: "ready", runtimeReady: true, releasedAt: null, lastError: null, updatedAt: now }).where(eq(issueWorkspaces.issueId, issue.id));
-          const reopened = await transitionIssue(transaction, issue.id, { from: ["resolved"], to: "open", resolvedAt: null, updatedAt: now });
+          transaction.update(issueWorkspaces).set({ status: "ready", runtimeReady: true, releasedAt: null, lastError: null, updatedAt: now }).where(eq(issueWorkspaces.issueId, issue.id)).run();
+          const reopened = transitionIssue(transaction, issue.id, { from: ["resolved"], to: "open", resolvedAt: null, updatedAt: now });
           if (!reopened) throw new WorkspaceRestoreRefusal("invalid_issue_status_transition");
           return reopened;
         }),
@@ -684,7 +691,7 @@ export class WorkspaceLifecycleManager {
   }
 
   private async markReopened(issue: Issue): Promise<Issue> {
-    const reopened = await transitionIssue(this.database, issue.id, { from: ["resolved"], to: "open", resolvedAt: null });
+    const reopened = transitionIssue(this.database, issue.id, { from: ["resolved"], to: "open", resolvedAt: null });
     if (!reopened) throw new WorkspaceRestoreRefusal("invalid_issue_status_transition");
     return reopened;
   }
@@ -723,8 +730,8 @@ export class WorkspaceLifecycleManager {
         // No Git operation runs at the temporary location or publishes the private branch.
         await rename(root, staged);
         try {
-          await this.database.transaction(async (transaction) => {
-            await transaction.delete(issues).where(eq(issues.id, issueId));
+          this.database.transaction((transaction) => {
+            transaction.delete(issues).where(eq(issues.id, issueId)).run();
           });
         } catch (error) {
           try {
@@ -816,15 +823,16 @@ export class WorkspaceLifecycleManager {
 
   private async markReleased(issueId: string, repositories: IssueRepository[]): Promise<void> {
     const names = issueRepositoryWorkspaceNames(repositories);
-    await this.database.transaction(async (transaction) => {
+    this.database.transaction((transaction) => {
       const now = new Date();
       for (const repository of repositories) {
-        await transaction
+        transaction
           .update(issueRepositories)
           .set({ localPath: null, workspaceName: names.get(repository.url)!, updatedAt: now })
-          .where(eq(issueRepositories.id, repository.id));
+          .where(eq(issueRepositories.id, repository.id))
+          .run();
       }
-      await transaction.update(issueWorkspaces).set({ status: "stopped", runtimeReady: false, releasedAt: now, lastError: null, updatedAt: now }).where(eq(issueWorkspaces.issueId, issueId));
+      transaction.update(issueWorkspaces).set({ status: "stopped", runtimeReady: false, releasedAt: now, lastError: null, updatedAt: now }).where(eq(issueWorkspaces.issueId, issueId)).run();
     });
   }
 

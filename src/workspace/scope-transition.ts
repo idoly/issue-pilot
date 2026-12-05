@@ -86,7 +86,7 @@ export class IssueScopeTransitionManager {
     if (!targetService || !targetEnvironment) throw new ScopeTransitionRefusal("scope_transition_target_not_found");
 
     // The deployment owner declares its operator-correctable conflicts; no local code catalog is needed.
-    const targetDeployment = await loadIssueDeployments(this.database, { id: current.issue.id, serviceId: targetService.id, environmentId: targetEnvironment.id });
+    const targetDeployment = loadIssueDeployments(this.database, { id: current.issue.id, serviceId: targetService.id, environmentId: targetEnvironment.id });
 
     const [currentRows, currentRepositoryDefinitions] = await Promise.all([
       this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, current.issue.id)),
@@ -144,13 +144,14 @@ export class IssueScopeTransitionManager {
     return { planHash: hashPlan(planWithoutHash), ...planWithoutHash };
   }
 
-  async history(issueId: string, reader: DatabaseReader = this.database): Promise<ScopeTransitionHistoryItem[]> {
-    const rows = await reader
+  history(issueId: string, reader: DatabaseReader = this.database): ScopeTransitionHistoryItem[] {
+    const rows = reader
       .select({ transition: issueScopeTransitions, actor: subjects })
       .from(issueScopeTransitions)
       .innerJoin(subjects, eq(subjects.subject, issueScopeTransitions.actorSubject))
       .where(eq(issueScopeTransitions.issueId, issueId))
-      .orderBy(desc(issueScopeTransitions.createdAt), desc(issueScopeTransitions.id));
+      .orderBy(desc(issueScopeTransitions.createdAt), desc(issueScopeTransitions.id))
+      .all();
     return rows.map(({ transition, actor }) => ({
       id: transition.id,
       action: transition.action,
@@ -217,9 +218,9 @@ export class IssueScopeTransitionManager {
     ]);
     if (!targetService || !targetEnvironment) throw new ScopeTransitionRefusal("scope_transition_plan_stale");
     await reservation.closeSession(issueId);
-    const updated = await this.database.transaction(async (transaction) => {
+    const updated = this.database.transaction((transaction) => {
       const now = new Date();
-      const [changed] = await transaction
+      const [changed] = transaction
         .update(issues)
         .set({
           serviceId: targetService.id,
@@ -228,11 +229,12 @@ export class IssueScopeTransitionManager {
           updatedAt: now,
         })
         .where(and(eq(issues.id, issueId), eq(issues.updatedAt, new Date(expectation.expectedIssueUpdatedAt))))
-        .returning();
+        .returning()
+        .all();
       if (!changed) throw new ScopeTransitionRefusal("scope_transition_plan_stale");
-      await transaction.delete(issueRepositories).where(eq(issueRepositories.issueId, issueId));
-      await transaction.update(issueWorkspaces).set({ status: "not_created", runtimeReady: false, releasedAt: null, lastError: null, updatedAt: now }).where(eq(issueWorkspaces.issueId, issueId));
-      await this.transitionAudit(issueId, actorSubject, plan)(transaction, now);
+      transaction.delete(issueRepositories).where(eq(issueRepositories.issueId, issueId)).run();
+      transaction.update(issueWorkspaces).set({ status: "not_created", runtimeReady: false, releasedAt: null, lastError: null, updatedAt: now }).where(eq(issueWorkspaces.issueId, issueId)).run();
+      this.transitionAudit(issueId, actorSubject, plan)(transaction, now);
       return changed;
     });
     if (updated.status !== "resolved") reservation.enqueue(issueId);
@@ -240,25 +242,28 @@ export class IssueScopeTransitionManager {
   }
 
   private transitionAudit(issueId: string, actorSubject: string, plan: ScopeTransitionPlan) {
-    return async (writer: Pick<Database, "insert">, createdAt: Date): Promise<void> => {
-      await writer.insert(issueScopeTransitions).values({
-        issueId,
-        actorSubject,
-        action: plan.action,
-        fromServiceKey: plan.current.service.key,
-        fromServiceName: plan.current.service.name,
-        fromWorkMode: plan.current.workMode,
-        toServiceKey: plan.target.service.key,
-        toServiceName: plan.target.service.name,
-        toWorkMode: plan.target.workMode,
-        planHash: plan.planHash,
-        repositories: {
-          retained: plan.repositories.retained.map(({ url }) => url),
-          added: plan.repositories.added.map(({ url }) => url),
-          removed: plan.repositories.removed.map(({ url }) => url),
-        },
-        createdAt,
-      });
+    return (writer: Pick<Database, "insert">, createdAt: Date): void => {
+      writer
+        .insert(issueScopeTransitions)
+        .values({
+          issueId,
+          actorSubject,
+          action: plan.action,
+          fromServiceKey: plan.current.service.key,
+          fromServiceName: plan.current.service.name,
+          fromWorkMode: plan.current.workMode,
+          toServiceKey: plan.target.service.key,
+          toServiceName: plan.target.service.name,
+          toWorkMode: plan.target.workMode,
+          planHash: plan.planHash,
+          repositories: {
+            retained: plan.repositories.retained.map(({ url }) => url),
+            added: plan.repositories.added.map(({ url }) => url),
+            removed: plan.repositories.removed.map(({ url }) => url),
+          },
+          createdAt,
+        })
+        .run();
     };
   }
 

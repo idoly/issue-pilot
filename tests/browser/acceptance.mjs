@@ -1751,8 +1751,8 @@ try {
   assert.deepEqual(unexpected, []);
   const inspection = openDatabase(databaseFile);
   try {
-    assert.equal((await inspection.client.execute("PRAGMA integrity_check")).rows[0].integrity_check, "ok");
-    assert.deepEqual((await inspection.client.execute("PRAGMA foreign_key_check")).rows, []);
+    assert.equal(inspection.client.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+    assert.deepEqual(inspection.client.prepare("PRAGMA foreign_key_check").all(), []);
   } finally {
     inspection.close();
   }

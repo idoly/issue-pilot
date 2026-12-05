@@ -68,7 +68,7 @@ Name signals, memos and effects clearly so diagnostics and rerun attribution can
 - Host Node/npm, Java/Maven, Python and shared libraries are read-only to Issues. Do not inject a project .venv or create one by default. Project dependencies, build products and npm/Maven writable caches remain Issue-local; administrators maintain shared tools.
 - Each attachment has one durable 0400 regular original verified against DB size/hash. Writes belong to Issue transactions. Preparation reads originals; explicit editing creates ordinary work files. Pasted images belong to Pi messages.
 - Query exports atomically replace ordinary work files and retain old content on failure. Retired output snapshots/publication/download layers must not return. Migration indexes are offline evidence, not runtime aliases.
-- Runtime manifests/wrappers/clean checkouts are generated, but abnormal/unknown state still requires inspection. Published migration SQL/journal entries are immutable; normal startup never adopts legacy directories or repairs drift.
+- Runtime manifests/wrappers/clean checkouts are generated, but abnormal/unknown state still requires inspection. Published migration SQL is immutable (each lives in `drizzle/<UTC timestamp>_<tag>/migration.sql`); normal startup never adopts legacy directories or repairs drift.
 
 ### Sessions and Web
 

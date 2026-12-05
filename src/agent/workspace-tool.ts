@@ -144,11 +144,11 @@ async function updateBoundBranch(database: Database, issue: Issue, input: GitInp
 async function prepareDevelopmentScope(database: Database, issue: Issue, scope: ServiceScopeChange, prepare: () => Promise<PreparedIssueProject>, signal?: AbortSignal) {
   const included = scope.operation === "include";
   const changed = scope.before.includes(scope.serviceId) !== included;
-  await loadServiceRepositorySet(database, proposedServiceIds(scope), issue.environmentId);
+  loadServiceRepositorySet(database, proposedServiceIds(scope), issue.environmentId);
   const recordMembership = (present: boolean) =>
-    database.transaction(async (tx) => {
-      if (changed) await setServiceIncluded(tx, issue.id, scope.serviceId, present);
-      await tx.update(issueWorkspaces).set({ runtimeReady: false, releasedAt: null, updatedAt: new Date() }).where(eq(issueWorkspaces.issueId, issue.id));
+    database.transaction((tx) => {
+      if (changed) setServiceIncluded(tx, issue.id, scope.serviceId, present);
+      tx.update(issueWorkspaces).set({ runtimeReady: false, releasedAt: null, updatedAt: new Date() }).where(eq(issueWorkspaces.issueId, issue.id)).run();
     });
   await recordMembership(included);
   try {
@@ -168,7 +168,7 @@ async function prepareDevelopmentScope(database: Database, issue: Issue, scope: 
 
 export async function createWorkspaceTool(database: Database, issue: Issue, environmentKind: EnvironmentKind, projects: IssueProjectManager, options: WorkspaceToolOptions) {
   const { runtimeRoot, personalGit, onScopeChanged } = options;
-  const available = await listEnvironmentServices(database, issue.environmentId);
+  const available = listEnvironmentServices(database, issue.environmentId);
   // Development environments carry no investigation capability configuration of their own.
   const investigationCapabilities = (row: (typeof available)[number]) => configuredCapabilities(isDevelopmentEnvironment(row.environment.kind) ? {} : row.deployment.config);
   const keys = available.filter((row) => row.environment.id === issue.environmentId).map((row) => row.service.key);
@@ -195,12 +195,12 @@ export async function createWorkspaceTool(database: Database, issue: Issue, envi
       // Dynamic selector tuples lose static variants; derive the union from their shared shapes.
       const input = raw as WorkspaceInput;
       if (input.operation === "list") {
-        const included = await issueServiceIds(database, issue);
+        const included = issueServiceIds(database, issue);
         const names = new Map((await database.select().from(repositoryCatalog)).map((row) => [row.url, row.name]));
         // Load deployments concurrently; they are independent reads and a serial loop made the tool O(services) round trips.
         const services = await Promise.all(
           available.map(async (row) => {
-            const deployment = await loadDeploymentRepositories(database, { serviceId: row.service.id, environmentId: row.environment.id });
+            const deployment = loadDeploymentRepositories(database, { serviceId: row.service.id, environmentId: row.environment.id });
             return {
               key: row.service.key,
               name: row.service.name,
@@ -217,9 +217,9 @@ export async function createWorkspaceTool(database: Database, issue: Issue, envi
       if (input.operation === "describe") {
         const target = available.find((row) => row.service.key === input.service && row.environment.key === input.environment);
         if (!target) throw new Error("service_not_available_in_environment");
-        const mcpRows = (await loadMcpConnections(database)).map(({ id, name, url, transport, enabled, deploymentId }) => ({ id, name, url, transport, enabled, deploymentId }));
+        const mcpRows = loadMcpConnections(database).map(({ id, name, url, transport, enabled, deploymentId }) => ({ id, name, url, transport, enabled, deploymentId }));
         const mcp = serviceMcpConnections(mcpRows, [target.deployment.id]);
-        const definition = await loadDeploymentRepositories(database, { serviceId: target.service.id, environmentId: target.environment.id });
+        const definition = loadDeploymentRepositories(database, { serviceId: target.service.id, environmentId: target.environment.id });
         const names = new Map((await database.select().from(repositoryCatalog)).map((row) => [row.url, row.name]));
         const repositories = definition.repositories.map((row) => ({ name: names.get(row.repository.url) ?? row.repository.alias, url: row.repository.url, branch: row.baseBranch }));
         const context = deploymentContext(target.environment, target.deployment.config, mcp);
@@ -240,12 +240,12 @@ export async function createWorkspaceTool(database: Database, issue: Issue, envi
       }
       return issueLocalCommands.run(runtimeRoot, async () => {
         signal?.throwIfAborted();
-        const current = await currentIssueScope(database, issue);
+        const current = currentIssueScope(database, issue);
         if ("repository" in input) return updateBoundBranch(database, current, input, options, signal);
         const target = available.find((row) => row.service.key === input.service && row.environment.id === issue.environmentId);
         if (!target) throw new Error("service_not_available_in_environment");
         if (input.operation === "remove" && target.service.id === issue.serviceId) throw new Error("entry_service_cannot_be_removed");
-        const included = await issueServiceIds(database, issue);
+        const included = issueServiceIds(database, issue);
         const [workspace] = await database.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, issue.id)).limit(1);
         const include = input.operation === "include";
         if (include !== included.includes(target.service.id) || (include && !workspace?.runtimeReady)) {

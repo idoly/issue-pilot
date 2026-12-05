@@ -23,10 +23,11 @@ after(async () => {
 test("requeues a steer whose session was replaced before Pi received it", { timeout: 10_000 }, async () => {
   const directory = issueRoot(stateRoot, key);
   const manager = await createPrivateSessionManager(directory, directory);
-  const transaction = { update: () => ({ set: () => ({ where: () => ({ returning: async () => [{ id: "issue-1" }] }) }) }) };
+  const rows = [{ id: "issue-1" }];
+  const transaction = { update: () => ({ set: () => ({ where: () => ({ returning: () => ({ all: () => rows, get: () => rows[0] }), run: () => {} }) }) }) };
   const database = {
     select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key, status: "in_progress", serviceId: "svc", environmentId: "env" }] }) }) }),
-    transaction: async (operation: (value: typeof transaction) => Promise<unknown>) => operation(transaction),
+    transaction: (operation: (value: typeof transaction) => unknown) => operation(transaction),
   };
   const engine = new AgentEngine(database as never, stateRoot);
   const internal = engine as unknown as {

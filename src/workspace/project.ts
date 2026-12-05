@@ -66,23 +66,27 @@ export function assertSameRepositorySet(actual: ReadonlyArray<ExpectedRepository
 type IssueRepositoryWriter = Pick<Database, "insert" | "delete">;
 type IssueRepositoryReplacement = Pick<IssueRepository, "url" | "baseBranch" | "workingBranch" | "localPath" | "workspaceName" | "commitBefore">;
 
-export async function replaceIssueRepositoryRows(writer: IssueRepositoryWriter, issueId: string, existing: IssueRepository[], replacements: IssueRepositoryReplacement[], now: Date): Promise<void> {
+export function replaceIssueRepositoryRows(writer: IssueRepositoryWriter, issueId: string, existing: IssueRepository[], replacements: IssueRepositoryReplacement[], now: Date): void {
   const previousByUrl = new Map(existing.map((row) => [row.url, row]));
   for (const { url, ...state } of replacements) {
     const previous = previousByUrl.get(url);
     if (previous && Object.entries(state).every(([key, value]) => previous[key as keyof typeof state] === value)) continue;
-    await writer
+    writer
       .insert(issueRepositories)
       .values({ issueId, url, ...state })
       .onConflictDoUpdate({
         target: [issueRepositories.issueId, issueRepositories.url],
         set: { ...state, updatedAt: now },
-      });
+      })
+      .run();
   }
   const retainedUrls = new Set(replacements.map(({ url }) => url));
   if (!existing.some(({ url }) => !retainedUrls.has(url))) return;
   const issueFilter = eq(issueRepositories.issueId, issueId);
-  await writer.delete(issueRepositories).where(retainedUrls.size ? and(issueFilter, notInArray(issueRepositories.url, [...retainedUrls])) : issueFilter);
+  writer
+    .delete(issueRepositories)
+    .where(retainedUrls.size ? and(issueFilter, notInArray(issueRepositories.url, [...retainedUrls])) : issueFilter)
+    .run();
 }
 
 export function developmentWorktreeMode(issueType: IssueType): "hotfix" | "feature" {
@@ -423,7 +427,7 @@ export class IssueProjectManager {
   }
 
   private async withPersonalGit<T>(issueId: string, target: { serviceId: string; environmentId: string }, operation: () => Promise<T>): Promise<T> {
-    const { repositories } = await loadIssueDeployments(this.database, { id: issueId, ...target });
+    const { repositories } = loadIssueDeployments(this.database, { id: issueId, ...target });
     // Ownership is one rule; only the SSH environment is unnecessary for local repositories.
     const owner = await loadIssueCredentialOwner(this.database, issueId);
     if (owner.user.role !== "developer") throw new Error("issue_developer_owner_required");
@@ -483,18 +487,18 @@ export class IssueProjectManager {
       existingNames,
     );
     const saveRepositoryRows = async (prepared: PreparedWorktree[]) => {
-      await this.database.transaction(async (transaction) => {
+      this.database.transaction((transaction) => {
         if (readOnlyScope && targetIds) {
-          await currentIssueScope(transaction, issue);
-          const current = await issueServiceIds(transaction, issue);
+          currentIssueScope(transaction, issue);
+          const current = issueServiceIds(transaction, issue);
           if (current.length !== readOnlyScope.before.length || current.some((id) => !readOnlyScope.before.includes(id))) throw new Error("issue_scope_changed");
-          const latest = await loadServiceRepositorySet(transaction, targetIds, issue.environmentId);
+          const latest = loadServiceRepositorySet(transaction, targetIds, issue.environmentId);
           const branch = ({ repository, baseBranch }: DeploymentRepository) => ({ url: repository.url, baseBranch });
           assertSameRepositorySet(latest.repositories.map(branch), repositoryRows.map(branch));
           const included = readOnlyScope.operation === "include";
-          if (included !== current.includes(readOnlyScope.serviceId)) await setServiceIncluded(transaction, issue.id, readOnlyScope.serviceId, included);
+          if (included !== current.includes(readOnlyScope.serviceId)) setServiceIncluded(transaction, issue.id, readOnlyScope.serviceId, included);
         }
-        await replaceIssueRepositoryRows(
+        replaceIssueRepositoryRows(
           transaction,
           issue.id,
           existingRepositoryRows,
@@ -512,11 +516,12 @@ export class IssueProjectManager {
           new Date(),
         );
         if (readOnlyScope) {
-          const updated = await transaction
+          const updated = transaction
             .update(issueWorkspaces)
             .set({ runtimeReady: true, releasedAt: null, updatedAt: new Date() })
             .where(eq(issueWorkspaces.issueId, issue.id))
-            .returning({ issueId: issueWorkspaces.issueId });
+            .returning({ issueId: issueWorkspaces.issueId })
+            .all();
           if (!updated.length) throw new Error("workspace_missing");
           signal?.throwIfAborted();
         }

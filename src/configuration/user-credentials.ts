@@ -73,12 +73,11 @@ export async function saveSharedCredentialUpdate(database: Database, kind: Capab
     .limit(1);
   const revision = (existing?.revision ?? 0) + 1;
   const next = { ...values, [kind === "dms" ? "sharedDmsRevision" : "sharedSlsRevision"]: revision };
-  await database.transaction((transaction) =>
-    transaction
-      .insert(applicationSettings)
-      .values({ id: 1, ...next })
-      .onConflictDoUpdate({ target: applicationSettings.id, set: next }),
-  );
+  database
+    .insert(applicationSettings)
+    .values({ id: 1, ...next })
+    .onConflictDoUpdate({ target: applicationSettings.id, set: next })
+    .run();
   return revision;
 }
 

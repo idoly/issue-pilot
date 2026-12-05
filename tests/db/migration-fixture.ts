@@ -1,33 +1,37 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
-import { migrate } from "drizzle-orm/libsql/migrator";
+import { migrate } from "drizzle-orm/node-sqlite/migrator";
 
 import type { DatabaseConnection } from "../../src/db/client.ts";
 
 /** Build the actual historical schema without attempting to undo later migrations. */
 export async function migrateBefore(database: DatabaseConnection, folder: string, tag: string): Promise<void> {
-  const journal = JSON.parse(await readFile("drizzle/meta/_journal.json", "utf8")) as { entries: { tag: string }[] };
-  const index = journal.entries.findIndex((entry) => entry.tag === tag);
+  const migrations = await migrationFolders();
+  const index = migrations.findIndex((name) => name.endsWith(`_${tag}`));
   assert.ok(index > 0, `Missing migration boundary: ${tag}`);
-  const entries = journal.entries.slice(0, index);
-  await writeMigrationFolder(folder, journal, entries);
-  await migrate(database.db, { migrationsFolder: folder });
+  await copyMigrations(folder, migrations.slice(0, index));
+  migrate(database.db, { migrationsFolder: folder });
 }
 
 /** Apply exactly through the named migration, leaving later migrations unapplied. */
 export async function migrateThrough(database: DatabaseConnection, folder: string, tag: string): Promise<void> {
-  const journal = JSON.parse(await readFile("drizzle/meta/_journal.json", "utf8")) as { entries: { tag: string }[] };
-  const index = journal.entries.findIndex((entry) => entry.tag === tag);
+  const migrations = await migrationFolders();
+  const index = migrations.findIndex((name) => name.endsWith(`_${tag}`));
   assert.ok(index >= 0, `Missing migration boundary: ${tag}`);
-  await writeMigrationFolder(folder, journal, journal.entries.slice(0, index + 1));
-  await migrate(database.db, { migrationsFolder: folder });
+  await copyMigrations(folder, migrations.slice(0, index + 1));
+  migrate(database.db, { migrationsFolder: folder });
 }
 
-async function writeMigrationFolder(folder: string, journal: { entries: { tag: string }[] }, entries: { tag: string }[]): Promise<void> {
-  await mkdir(path.join(folder, "meta"), { recursive: true });
-  await Promise.all([
-    writeFile(path.join(folder, "meta/_journal.json"), JSON.stringify({ ...journal, entries })),
-    ...entries.map((entry) => copyFile(`drizzle/${entry.tag}.sql`, path.join(folder, `${entry.tag}.sql`))),
-  ]);
+/** Folder names start with a UTC timestamp, so name order is migration order. */
+async function migrationFolders(): Promise<string[]> {
+  return (await readdir("drizzle", { withFileTypes: true }))
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort((left, right) => left.localeCompare(right));
+}
+
+async function copyMigrations(folder: string, migrations: string[]): Promise<void> {
+  await mkdir(folder, { recursive: true });
+  await Promise.all(migrations.map((name) => cp(path.join("drizzle", name), path.join(folder, name), { recursive: true })));
 }

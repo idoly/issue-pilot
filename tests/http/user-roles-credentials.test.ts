@@ -205,7 +205,7 @@ test("pins the default subject while rechecking its current role and active stat
   }
 });
 
-test("parallel identity checks share the initial default selection and recheck deactivation", { timeout: 10_000 }, async () => {
+test("parallel identity checks share the initial default selection and recheck deactivation", { timeout: 10_000 }, async (t) => {
   const f = await createApiFixture(),
     database = openDatabase(f.databaseFile);
   let release!: () => void, entered!: () => void;
@@ -215,17 +215,19 @@ test("parallel identity checks share the initial default selection and recheck d
     waiting = new Promise<void>((resolve) => {
       entered = resolve;
     });
-  const execute = database.client.execute.bind(database.client);
+  // SQLite reads are synchronous; hold the awaited Drizzle select after it has read its result.
+  const prototype = Object.getPrototypeOf(database.db.select().from(subjects)) as { execute: (...args: unknown[]) => Promise<unknown> },
+    execute = prototype.execute;
   let holdFirstRead = true;
-  database.client.execute = async (statement, args?: Parameters<typeof execute>[1]) => {
-    const result = typeof statement === "string" ? await execute(statement, args) : await execute(statement);
+  t.mock.method(prototype, "execute", async function (this: unknown, ...args: unknown[]) {
+    const result = await execute.apply(this, args);
     if (holdFirstRead) {
       holdFirstRead = false;
       entered();
       await gate;
     }
     return result;
-  };
+  });
   try {
     // Set up the second user before holding the first authorization query.
     holdFirstRead = false;

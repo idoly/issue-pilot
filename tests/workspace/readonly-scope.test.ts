@@ -154,8 +154,7 @@ for (const failure of ["cancel", "changed deployment", "commit"] as const)
         }
         return checkout;
       });
-      if (removing)
-        await f.db.client.execute("CREATE TRIGGER fail_ready BEFORE UPDATE OF runtime_ready ON issue_workspaces WHEN NEW.runtime_ready=1 BEGIN SELECT RAISE(ABORT,'fixture_commit_failure'); END");
+      if (removing) f.db.client.exec("CREATE TRIGGER fail_ready BEFORE UPDATE OF runtime_ready ON issue_workspaces WHEN NEW.runtime_ready=1 BEGIN SELECT RAISE(ABORT,'fixture_commit_failure'); END");
       await assert.rejects(
         f.change(removing ? "remove" : "include", ctrl.signal),
         failure === "cancel" ? /fixture_abort/ : removing ? /Failed query|fixture_commit_failure/i : /scope_transition_plan_stale|issue_scope_changed/,
@@ -165,7 +164,7 @@ for (const failure of ["cancel", "changed deployment", "commit"] as const)
       assert.equal(f.notifications.length, removing ? 2 : 1);
       assert.equal(f.notifications.at(-1), undefined);
       hook.mock.restore();
-      if (removing) await f.db.client.execute("DROP TRIGGER fail_ready");
+      if (removing) f.db.client.exec("DROP TRIGGER fail_ready");
       if (failure === "changed deployment")
         await f.observer.db.update(serviceDeploymentRepositories).set({ baseBranch: "main" }).where(eq(serviceDeploymentRepositories.deploymentId, f.extra.deploymentId));
       await f.change(removing ? "remove" : "include");

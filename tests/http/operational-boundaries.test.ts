@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { mock, test } from "node:test";
-import { createClient, type Client } from "@libsql/client";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { applicationParameters, installApplicationParameters } from "../../src/configuration/parameters.ts";
 import { buildApi } from "../../src/http/api.ts";
@@ -56,13 +56,12 @@ test("a sandbox network sync failure after the parameter commit reports the comm
 });
 
 test("health probes the open database connection and reports 503 once it is closed", async () => {
-  const prototype = Object.getPrototypeOf(createClient({ url: ":memory:" })) as Client;
   await withApi(async (app) => {
-    const clients = new Set<Client>();
-    const execute = prototype.execute;
-    const probe = mock.method(prototype, "execute", function (this: Client, ...args: Parameters<Client["execute"]>) {
+    const clients = new Set<DatabaseSync>();
+    const prepare = DatabaseSync.prototype.prepare;
+    const probe = mock.method(DatabaseSync.prototype, "prepare", function (this: DatabaseSync, ...args: Parameters<DatabaseSync["prepare"]>) {
       clients.add(this);
-      return execute.apply(this, args);
+      return prepare.apply(this, args);
     });
     try {
       const healthy = await app.inject({ method: "GET", url: "/health" });
@@ -77,6 +76,8 @@ test("health probes the open database connection and reports 503 once it is clos
     const unhealthy = await app.inject({ method: "GET", url: "/health" });
     assert.equal(unhealthy.statusCode, 503);
     assert.deepEqual(unhealthy.json(), { ok: false, error: "database_unavailable" });
+    // Reopen so the application's own shutdown closes its connection once, as it would after a normal run.
+    for (const client of clients) client.open();
   });
 });
 

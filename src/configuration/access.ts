@@ -77,9 +77,9 @@ export async function authorizeWorkMode(database: IdentityDatabase, request: Ide
   return user.subject;
 }
 
-export async function requireIssue(database: IdentityDatabase, key: string) {
+export function requireIssue(database: IdentityDatabase, key: string) {
   const normalized = parseIssueKey(key);
-  const issue = normalized ? (await database.db.select().from(issues).where(eq(issues.key, normalized)).limit(1))[0] : undefined;
+  const issue = normalized ? database.db.select().from(issues).where(eq(issues.key, normalized)).get() : undefined;
   if (!issue) throw new DomainError("issue_not_found", "not_found");
   return issue;
 }

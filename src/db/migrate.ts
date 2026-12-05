@@ -11,7 +11,7 @@ export async function migrateStateDatabase(stateRoot: string, databaseFile: stri
   try {
     const database = openDatabase(databaseFile);
     try {
-      await migrateDatabase(database);
+      migrateDatabase(database);
     } catch (error) {
       failures.push(error);
     }

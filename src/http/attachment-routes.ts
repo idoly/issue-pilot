@@ -14,7 +14,7 @@ export function registerAttachmentRoutes(context: ApiRouteContext): void {
   const { app, database, stateRoot } = context;
   app.get<{ Params: { key: string; attachmentId: string } }>("/api/issues/:key/attachments/:attachmentId", async (request, reply) => {
     await requireCurrentUser(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     const findAttachment = () =>
       database.db
         .select()

@@ -1,36 +1,31 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { openDatabase } from "../../src/db/client.ts";
+import { migrateBefore, migrateThrough } from "./migration-fixture.ts";
 
 for (const mode of ["valid", "orphan", "ambiguous", "disabled"] as const)
   test(`folds resource targets into deployments: ${mode}`, async () => {
     const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-deployment-migration-"));
-    const journal = JSON.parse(await readFile("drizzle/meta/_journal.json", "utf8"));
-    const entries = journal.entries.filter((row: { idx: number }) => row.idx < 52);
     const folder = path.join(root, "migrations");
-    await mkdir(path.join(folder, "meta"), { recursive: true });
-    await writeFile(path.join(folder, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
-    for (const { tag } of entries) await copyFile(`drizzle/${tag}.sql`, path.join(folder, `${tag}.sql`));
     const db = openDatabase(path.join(root, "issues.db"));
     try {
-      await migrate(db.db, { migrationsFolder: folder });
-      await db.client.execute("insert into services (id,key,name,description,created_at,updated_at) values ('a','alpha','Alpha','business notes',1,2),('b','beta','Beta','other notes',1,2)");
-      await db.client.execute("insert into environments (id,key,name,kind,created_at,updated_at) values ('prod','prod','Prod','prod',1,1),('test','test','Test','test',1,1)");
-      await db.client.execute(
-        "insert into service_deployments (id,service_id,environment_id,config,created_at,updated_at) values ('ap','a','prod','{}',1,2),('bp','b','prod','{}',1,2),('at','a','test','{}',1,2)",
-      );
+      await migrateBefore(db, folder, "0052_deployment_capabilities");
+      db.client.exec("insert into services (id,key,name,description,created_at,updated_at) values ('a','alpha','Alpha','business notes',1,2),('b','beta','Beta','other notes',1,2)");
+      db.client.exec("insert into environments (id,key,name,kind,created_at,updated_at) values ('prod','prod','Prod','prod',1,1),('test','test','Test','test',1,1)");
+      db.client
+        .prepare("insert into service_deployments (id,service_id,environment_id,config,created_at,updated_at) values ('ap','a','prod','{}',1,2),('bp','b','prod','{}',1,2),('at','a','test','{}',1,2)")
+        .run();
       for (const [id, kind, config] of [
         ["dms", "dms", { url: "https://dms.example.test/sse", authorization: "Bearer fixture-private" }],
         ["sls", "sls", { accessKeyId: "fixture-key", accessKeySecret: "fixture-secret" }],
       ] as const)
-        await db.client.execute({ sql: "insert into resource_connections (id,name,kind,config,enabled,created_at,updated_at) values (?,?,?,?,1,1,2)", args: [id, id, kind, JSON.stringify(config)] });
-      await db.client.execute(
-        "insert into mcp_services (id,name,url,transport,authorization,enabled,created_at,updated_at) values ('docs','Docs','https://docs.example.test/mcp','streamable_http','',0,1,2)",
-      );
+        db.client.prepare("insert into resource_connections (id,name,kind,config,enabled,created_at,updated_at) values (?,?,?,?,1,1,2)").run(id, id, kind, JSON.stringify(config));
+      db.client
+        .prepare("insert into mcp_services (id,name,url,transport,authorization,enabled,created_at,updated_at) values ('docs','Docs','https://docs.example.test/mcp','streamable_http','',0,1,2)")
+        .run();
       const dms = { instanceAlias: "Orders", schemaName: "orders", instanceId: "i1", instanceHost: "db.example.test", instancePort: "3306", databaseId: "42" };
       const rows = [
         ["dp", "dms", "prod", dms],
@@ -39,32 +34,27 @@ for (const mode of ["valid", "orphan", "ambiguous", "disabled"] as const)
         ["sg", "sls", "prod", { region: "cn-hangzhou", project: mode === "ambiguous" ? "different-project" : "business-prod", logstore: "gateway" }],
       ] as const;
       for (const [id, connection, environment, config] of rows)
-        await db.client.execute({
-          sql: "insert into resources (id,name,description,connection_id,environment_id,config,enabled,created_at,updated_at) values (?,?,?,?,?,?,?,1,2)",
-          args: [id, id, "join by order_no", connection, environment, JSON.stringify(config), mode === "disabled" && id === "sg" ? 0 : 1],
-        });
-      await db.client.execute("insert into resource_services (resource_id,service_id) values ('dp','a'),('dp','b'),('dt','a'),('sp','a'),('sp','b')");
-      if (mode !== "orphan") await db.client.execute("insert into resource_services (resource_id,service_id) values ('sg','a')");
-      await db.client.execute("insert into environments (id,key,name,kind,created_at,updated_at) values ('dev','dev','Dev','dev',1,1)");
-      await db.client.execute({
-        sql: "insert into service_deployments (id,service_id,environment_id,config,created_at,updated_at) values ('ad','a','dev',?,1,2)",
-        args: [JSON.stringify({ redis: { host: "legacy-dev", port: 6379, database: 0, password: "old-private" } })],
-      });
-      const before = (await db.client.execute("select * from service_deployments order by id")).rows;
-      const connections = (await db.client.execute("select * from resource_connections order by id")).rows;
-      const nextEntries = journal.entries.filter((row: { idx: number }) => row.idx <= 52);
-      await writeFile(path.join(folder, "meta/_journal.json"), JSON.stringify({ ...journal, entries: nextEntries }));
-      for (const { tag } of nextEntries) await copyFile(`drizzle/${tag}.sql`, path.join(folder, `${tag}.sql`));
+        db.client
+          .prepare("insert into resources (id,name,description,connection_id,environment_id,config,enabled,created_at,updated_at) values (?,?,?,?,?,?,?,1,2)")
+          .run(id, id, "join by order_no", connection, environment, JSON.stringify(config), mode === "disabled" && id === "sg" ? 0 : 1);
+      db.client.exec("insert into resource_services (resource_id,service_id) values ('dp','a'),('dp','b'),('dt','a'),('sp','a'),('sp','b')");
+      if (mode !== "orphan") db.client.exec("insert into resource_services (resource_id,service_id) values ('sg','a')");
+      db.client.exec("insert into environments (id,key,name,kind,created_at,updated_at) values ('dev','dev','Dev','dev',1,1)");
+      db.client
+        .prepare("insert into service_deployments (id,service_id,environment_id,config,created_at,updated_at) values ('ad','a','dev',?,1,2)")
+        .run(JSON.stringify({ redis: { host: "legacy-dev", port: 6379, database: 0, password: "old-private" } }));
+      const before = db.client.prepare("select * from service_deployments order by id").all();
+      const connections = db.client.prepare("select * from resource_connections order by id").all();
       if (mode !== "valid") {
-        await assert.rejects(migrate(db.db, { migrationsFolder: folder }));
-        assert.deepEqual((await db.client.execute("select * from service_deployments order by id")).rows, before);
-        assert.equal((await db.client.execute("select count(*) n from resources")).rows[0]!.n, 4);
+        await assert.rejects(migrateThrough(db, folder, "0052_deployment_capabilities"));
+        assert.deepEqual(db.client.prepare("select * from service_deployments order by id").all(), before);
+        assert.equal(db.client.prepare("select count(*) n from resources").get()!.n, 4);
         return;
       }
-      await migrate(db.db, { migrationsFolder: folder });
-      const after = (await db.client.execute("select * from service_deployments order by id")).rows;
-      assert.deepEqual((await db.client.execute("select * from resource_connections order by id")).rows, connections);
-      assert.equal((await db.client.execute("select count(*) n from sqlite_master where name in ('resources','resource_services')")).rows[0]!.n, 0);
+      await migrateThrough(db, folder, "0052_deployment_capabilities");
+      const after = db.client.prepare("select * from service_deployments order by id").all();
+      assert.deepEqual(db.client.prepare("select * from resource_connections order by id").all(), connections);
+      assert.equal(db.client.prepare("select count(*) n from sqlite_master where name in ('resources','resource_services')").get()!.n, 0);
       for (const row of after) {
         const config = JSON.parse(String(row.config));
         if (row.id === "ad") {
@@ -79,13 +69,13 @@ for (const mode of ["valid", "orphan", "ambiguous", "disabled"] as const)
       }
       const alpha = JSON.parse(String(after.find((row) => row.id === "ap")!.config));
       assert.deepEqual(alpha.sls, { connectionId: "sls", region: "cn-hangzhou", project: "business-prod", logstores: ["gateway", "application"] });
-      const notes = String((await db.client.execute("select description from services where id='a'")).rows[0]!.description);
+      const notes = String(db.client.prepare("select description from services where id='a'").get()!.description);
       assert.match(notes, /^business notes/);
       assert.match(notes, /join by order_no/);
       assert.match(notes, /Prod/);
       assert.match(notes, /Test/);
-      assert.equal((await db.client.execute("pragma integrity_check")).rows[0]!.integrity_check, "ok");
-      assert.deepEqual((await db.client.execute("pragma foreign_key_check")).rows, []);
+      assert.equal(db.client.prepare("pragma integrity_check").get()!.integrity_check, "ok");
+      assert.deepEqual(db.client.prepare("pragma foreign_key_check").all(), []);
     } finally {
       await db.close();
       await rm(root, { recursive: true, force: true });

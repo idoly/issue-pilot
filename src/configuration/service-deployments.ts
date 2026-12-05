@@ -160,66 +160,70 @@ export async function prepareServiceConfiguration(options: {
   return { repositories, rebuild, writes, removed, affectedEnvironmentIds, serviceUpdate, nameChanged };
 }
 
-export async function applyServiceConfiguration(options: { executor: DatabaseExecutor; serviceId: string; prepared: Awaited<ReturnType<typeof prepareServiceConfiguration>> }): Promise<void> {
+export function applyServiceConfiguration(options: { executor: DatabaseExecutor; serviceId: string; prepared: Awaited<ReturnType<typeof prepareServiceConfiguration>> }): void {
   const { executor, serviceId, prepared } = options;
   const { rebuild, repositories, writes, removed, serviceUpdate, nameChanged } = prepared;
   if (serviceUpdate) {
-    await executor
+    executor
       .update(services)
       .set({ ...serviceUpdate, revision: sql`${services.revision} + 1`, updatedAt: new Date() })
-      .where(eq(services.id, serviceId));
+      .where(eq(services.id, serviceId))
+      .run();
     // Issues that include this service display its name in their detail; the entry-service name is already in
     // the summary digest, so only collaborating references need an explicit detail revision.
     if (nameChanged)
-      await executor
+      executor
         .update(issues)
         .set({ detailRevision: sql`${issues.detailRevision} + 1` })
-        .where(inArray(issues.id, executor.select({ issueId: issueServiceScopes.issueId }).from(issueServiceScopes).where(eq(issueServiceScopes.serviceId, serviceId))));
+        .where(inArray(issues.id, executor.select({ issueId: issueServiceScopes.issueId }).from(issueServiceScopes).where(eq(issueServiceScopes.serviceId, serviceId))))
+        .run();
   }
   // Rebuild changed sets in request order, keeping IDs and creation times.
   // This permits swaps without temporary URLs that violate the catalog FK;
   // deployment branch bindings are rebuilt below in the same transaction.
-  if (rebuild) await executor.delete(serviceRepositories).where(eq(serviceRepositories.serviceId, serviceId));
+  if (rebuild) executor.delete(serviceRepositories).where(eq(serviceRepositories.serviceId, serviceId)).run();
   const savedRepositoryByAlias = new Map<string, typeof serviceRepositories.$inferSelect>();
   for (const repository of repositories) {
     const existing = repository.previous;
     const saved = !rebuild
       ? existing
-      : (
-          await executor
-            .insert(serviceRepositories)
-            .values({
-              ...(existing ? { id: existing.id, createdAt: existing.createdAt, ...(repository.unchanged ? { updatedAt: existing.updatedAt } : {}) } : {}),
-              serviceId,
-              alias: repository.alias,
-              url: repository.url,
-            })
-            .returning()
-        )[0];
+      : executor
+          .insert(serviceRepositories)
+          .values({
+            ...(existing ? { id: existing.id, createdAt: existing.createdAt, ...(repository.unchanged ? { updatedAt: existing.updatedAt } : {}) } : {}),
+            serviceId,
+            alias: repository.alias,
+            url: repository.url,
+          })
+          .returning()
+          .all()[0];
     if (!saved) throw new Error("repository_save_failed");
     savedRepositoryByAlias.set(repository.alias, saved);
   }
   for (const { id, environmentId, config, repositoryBranches } of writes) {
     const values = { config, updatedAt: new Date() };
     const [saved] = id
-      ? await executor.update(serviceDeployments).set(values).where(eq(serviceDeployments.id, id)).returning({ id: serviceDeployments.id })
-      : await executor
+      ? executor.update(serviceDeployments).set(values).where(eq(serviceDeployments.id, id)).returning({ id: serviceDeployments.id }).all()
+      : executor
           .insert(serviceDeployments)
           .values({ serviceId, environmentId, ...values })
-          .returning({ id: serviceDeployments.id });
+          .returning({ id: serviceDeployments.id })
+          .all();
     if (!saved) throw new Error("deployment_save_failed");
-    if (id) await executor.delete(serviceDeploymentRepositories).where(eq(serviceDeploymentRepositories.deploymentId, id));
+    if (id) executor.delete(serviceDeploymentRepositories).where(eq(serviceDeploymentRepositories.deploymentId, id)).run();
     if (repositoryBranches.length)
-      await executor
+      executor
         .insert(serviceDeploymentRepositories)
-        .values(repositoryBranches.map((branch) => ({ deploymentId: saved.id, repositoryId: savedRepositoryByAlias.get(branch.repositoryAlias)!.id, baseBranch: branch.baseBranch })));
+        .values(repositoryBranches.map((branch) => ({ deploymentId: saved.id, repositoryId: savedRepositoryByAlias.get(branch.repositoryAlias)!.id, baseBranch: branch.baseBranch })))
+        .run();
   }
-  for (const deployment of removed) await executor.delete(serviceDeployments).where(eq(serviceDeployments.id, deployment.id));
+  for (const deployment of removed) executor.delete(serviceDeployments).where(eq(serviceDeployments.id, deployment.id)).run();
   const configurationChanged = rebuild || writes.length > 0 || removed.length > 0;
-  if (configurationChanged) await loadMcpConnections(executor);
+  if (configurationChanged) loadMcpConnections(executor);
   if (configurationChanged && !serviceUpdate)
-    await executor
+    executor
       .update(services)
       .set({ revision: sql`${services.revision} + 1`, updatedAt: new Date() })
-      .where(eq(services.id, serviceId));
+      .where(eq(services.id, serviceId))
+      .run();
 }

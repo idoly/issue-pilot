@@ -331,7 +331,7 @@ test("MCP attachment failure rolls back files and Issue and permits an explicit 
     await createService(f.app, "MCP Rollback", ["test"]);
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)) as Parameters<Client["connect"]>[0]);
-    await database.client.execute("CREATE TRIGGER reject_mcp_attachment BEFORE INSERT ON issue_attachments BEGIN SELECT RAISE(ABORT, 'private-attachment-failure'); END");
+    database.client.exec("CREATE TRIGGER reject_mcp_attachment BEFORE INSERT ON issue_attachments BEGIN SELECT RAISE(ABORT, 'private-attachment-failure'); END");
     const args = { title: "Rollback", serviceKey: "mcp-rollback", workMode: "test_analysis", attachments: [{ fileName: "evidence.txt", contentBase64: "ZXZpZGVuY2U=" }] };
     const failed = await client.callTool({ name: "issue_create", arguments: args });
     assert.equal(failed.isError, true);
@@ -340,7 +340,7 @@ test("MCP attachment failure rolls back files and Issue and permits an explicit 
     assert.deepEqual(await database.db.select().from(issueAttachments), []);
     assert.deepEqual(await readdir(path.join(f.root, "workspaces")), []);
     assert.equal(f.engine.enqueued.length, 0);
-    await database.client.execute("DROP TRIGGER reject_mcp_attachment");
+    database.client.exec("DROP TRIGGER reject_mcp_attachment");
     const retry = await client.callTool({ name: "issue_create", arguments: args });
     assert.equal(retry.isError, undefined, text(retry));
     assert.equal((await database.db.select().from(issueAttachments)).length, 1);

@@ -158,8 +158,8 @@ test("refuses to open a database whose committed rows violate foreign keys", asy
   // Migrations run with foreign keys disabled; an orphan they leave behind must stop startup instead of persisting silently.
   const raw = openDatabase(file);
   try {
-    await raw.client.execute("PRAGMA foreign_keys = OFF");
-    await raw.client.execute({ sql: "INSERT INTO issue_pins (subject, issue_id, created_at) VALUES (?, 'missing-issue', 1)", args: [issuePilotConfig.bootstrapUser.subject] });
+    raw.client.exec("PRAGMA foreign_keys = OFF");
+    raw.client.prepare("INSERT INTO issue_pins (subject, issue_id, created_at) VALUES (?, 'missing-issue', 1)").run(issuePilotConfig.bootstrapUser.subject);
   } finally {
     raw.close();
   }
@@ -167,7 +167,7 @@ test("refuses to open a database whose committed rows violate foreign keys", asy
 
   const repaired = openDatabase(file);
   try {
-    await repaired.client.execute("DELETE FROM issue_pins WHERE issue_id = 'missing-issue'");
+    repaired.client.exec("DELETE FROM issue_pins WHERE issue_id = 'missing-issue'");
   } finally {
     repaired.close();
   }
@@ -180,7 +180,7 @@ test("closes the database client when bootstrap initialization fails", async () 
   const connect = () =>
     ({
       client: {
-        execute: async () => {
+        exec: () => {
           throw failure;
         },
       },
@@ -200,7 +200,7 @@ test("keeps the initialization error when database cleanup also fails", async ()
   const connect = () =>
     ({
       client: {
-        execute: async () => {
+        exec: () => {
           throw initialization;
         },
       },

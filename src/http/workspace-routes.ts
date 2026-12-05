@@ -63,13 +63,13 @@ export function registerWorkspaceRoutes(context: ApiRouteContext): void {
   // The query carries a work-file path; keep names out of request logs like the download route.
   app.get<{ Params: { key: string }; Querystring: { path?: string } }>("/api/issues/:key/files", { logLevel: "silent" }, async (request, _reply) => {
     await requireCurrentUser(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     const relative = relativeWorkPath(request.query.path, true);
     return withSharedCheckout(async () => listIssueWorkFiles(context.stateRoot, issue.key, relative, await fileAccess(issue, request)));
   });
   app.get<{ Params: { key: string }; Querystring: { path: string } }>("/api/issues/:key/files/download", { logLevel: "silent" }, async (request, reply) => {
     await requireCurrentUser(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     const relative = relativeWorkPath(request.query.path);
     const file = await withSharedCheckout(async () => openIssueWorkFile(context.stateRoot, issue.key, relative, await fileAccess(issue, request)));
     reply.header("Content-Type", "application/octet-stream");
@@ -103,7 +103,7 @@ export function registerWorkspaceRoutes(context: ApiRouteContext): void {
   };
 
   app.post<{ Params: { key: string } }>("/api/issues/:key/scope-transition/plan", async (request) => {
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     const target = transitionTarget(request.body);
     await authorizeWorkMode(database, request, target.workMode);
     return runScopeExclusive(async () => {
@@ -114,7 +114,7 @@ export function registerWorkspaceRoutes(context: ApiRouteContext): void {
   });
 
   app.post<{ Params: { key: string } }>("/api/issues/:key/scope-transition/apply", async (request) => {
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     const input = record(request.body);
     const target = transitionTarget(input);
     const expectedIssueUpdatedAt = text(input.expectedIssueUpdatedAt, "expected_issue_updated_at", 100);
@@ -130,7 +130,7 @@ export function registerWorkspaceRoutes(context: ApiRouteContext): void {
 
   app.delete<{ Params: { key: string } }>("/api/issues/:key/workspace", async (request) => {
     await requireCurrentUser(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     return workspaces.releaseIssue(issue.id, () => requireCurrentUser(database, request));
   });
 }

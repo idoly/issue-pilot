@@ -118,7 +118,7 @@ test("cancellation state-write failure is reported to the caller and releases th
     await createService(f.app, "Statefailure");
     await createIssue(f.app, "statefailure", "test");
     const [issue] = await db.db.select().from(issues);
-    await db.client.execute("CREATE TRIGGER refuse_cancel BEFORE UPDATE ON issues BEGIN SELECT RAISE(ABORT, 'injected_failure'); END");
+    db.client.exec("CREATE TRIGGER refuse_cancel BEFORE UPDATE ON issues BEGIN SELECT RAISE(ABORT, 'injected_failure'); END");
     engine.enqueue(issue!.id);
     await waitFor(() => started);
     const stopping = engine.abort(issue!.id);
@@ -130,7 +130,7 @@ test("cancellation state-write failure is reported to the caller and releases th
     await assert.rejects(stopping, /agent_abort_failed/);
     assert.equal(engine.getRunState(issue!.id), "idle");
     assert.equal(errors.length, 1);
-    await db.client.execute("DROP TRIGGER refuse_cancel");
+    db.client.exec("DROP TRIGGER refuse_cancel");
     await engine.runExclusive([issue!.id], async () => undefined);
     await engine.abort(issue!.id);
   } finally {

@@ -83,14 +83,16 @@ test("rejects a second API before recovering the first API's active Issue state"
   try {
     await createService(fixture.app, "Startup ownership");
     const issue = await createIssue(fixture.app, "startup-ownership");
-    await connection.client.execute({ sql: "UPDATE issues SET status = 'in_progress' WHERE key = ?", args: [String(issue.id)] });
-    await connection.client.execute({ sql: "UPDATE issue_workspaces SET status = 'running' WHERE issue_id = (SELECT id FROM issues WHERE key = ?)", args: [String(issue.id)] });
+    connection.client.prepare("UPDATE issues SET status = 'in_progress' WHERE key = ?").run(String(issue.id));
+    connection.client.prepare("UPDATE issue_workspaces SET status = 'running' WHERE issue_id = (SELECT id FROM issues WHERE key = ?)").run(String(issue.id));
     await assert.rejects(buildApi({ stateRoot: fixture.root, databaseFile: fixture.databaseFile, engine: new StartupEngine(), modelCatalog, logger: false }), /application_already_running/);
-    const states = await connection.client.execute({
-      sql: "SELECT issues.status AS issue_status, issue_workspaces.status AS workspace_status FROM issues JOIN issue_workspaces ON issues.id = issue_workspaces.issue_id WHERE issues.key = ?",
-      args: [String(issue.id)],
-    });
-    assert.deepEqual(states.rows, [{ issue_status: "in_progress", workspace_status: "running" }]);
+    const states = connection.client
+      .prepare("SELECT issues.status AS issue_status, issue_workspaces.status AS workspace_status FROM issues JOIN issue_workspaces ON issues.id = issue_workspaces.issue_id WHERE issues.key = ?")
+      .all(String(issue.id));
+    assert.deepEqual(
+      states.map((row) => ({ ...row })),
+      [{ issue_status: "in_progress", workspace_status: "running" }],
+    );
     assert.equal((await fixture.app.inject({ method: "GET", url: "/health" })).statusCode, 200);
   } finally {
     await connection.close();
@@ -232,7 +234,7 @@ test("closes Fastify exactly once when the process receives a shutdown signal", 
 
 test("redacts nested database failures from shutdown diagnostics while retaining the SQLite code", async () => {
   const target = new EventEmitter();
-  const cause = Object.assign(new Error("fixture_io_failure"), { code: "SQLITE_IOERR" });
+  const cause = Object.assign(new Error("fixture_io_failure"), { code: "ERR_SQLITE_ERROR", errcode: 266 });
   const query = new DrizzleQueryError("insert into private_configuration values (?)", ["fixture-private-key"], cause);
   const failure = new Error("shutdown_cleanup_failed", { cause: new AggregateError([query], "cleanup_failed") });
   const logged: unknown[] = [];
@@ -292,7 +294,13 @@ test("closes the database when Agent shutdown fails", async () => {
     const app = await buildApi({ stateRoot: root, databaseFile, engine, modelCatalog, logger: false });
     await assert.rejects(app.close(), /agent_close_failed/);
     const database = openDatabase(databaseFile);
-    assert.deepEqual((await database.client.execute("pragma integrity_check")).rows, [{ integrity_check: "ok" }]);
+    assert.deepEqual(
+      database.client
+        .prepare("pragma integrity_check")
+        .all()
+        .map((row) => ({ ...row })),
+      [{ integrity_check: "ok" }],
+    );
     await database.close();
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -317,7 +325,13 @@ test("closes initialized resources when API assembly fails", async () => {
     );
     assert.equal(engine.closed, 1);
     const database = openDatabase(databaseFile);
-    assert.deepEqual((await database.client.execute("pragma integrity_check")).rows, [{ integrity_check: "ok" }]);
+    assert.deepEqual(
+      database.client
+        .prepare("pragma integrity_check")
+        .all()
+        .map((row) => ({ ...row })),
+      [{ integrity_check: "ok" }],
+    );
     await database.close();
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -473,7 +487,7 @@ test("HTTP preserves explicit mutation outcomes over nested conflicts without di
       const sqlFailure = new DrizzleQueryError(
         "insert into private_configuration values (?)",
         ["fixture-private-key"],
-        Object.assign(new Error("UNIQUE constraint failed: fixture-private-key"), { code: "SQLITE_CONSTRAINT_UNIQUE" }),
+        Object.assign(new Error("UNIQUE constraint failed: fixture-private-key"), { code: "ERR_SQLITE_ERROR", errcode: 2067 }),
       );
       f.engine.send = async () => {
         throw new OperationError("attachment_finalize_failed", outcome, { cause: new AggregateError([sqlFailure, new Error("fixture cleanup secret")]) });

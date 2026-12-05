@@ -33,7 +33,7 @@ for (const mode of ["success", "rollback", "referenced", "symlink"] as const) {
       const busy = await f.app.inject({ method: "DELETE", url: `/api/issues/${issue!.key}`, headers });
       assert.equal(busy.statusCode, 409, busy.body);
       f.engine.running.clear();
-      if (mode === "rollback") await db.client.execute("CREATE TRIGGER refuse_delete BEFORE DELETE ON issues BEGIN SELECT RAISE(ABORT, 'injected_failure'); END");
+      if (mode === "rollback") db.client.exec("CREATE TRIGGER refuse_delete BEFORE DELETE ON issues BEGIN SELECT RAISE(ABORT, 'injected_failure'); END");
       if (mode === "referenced") {
         const other = await createIssue(f.app, "delete", "test");
         const [row] = await db.db
@@ -59,13 +59,13 @@ for (const mode of ["success", "rollback", "referenced", "symlink"] as const) {
         for (const table of [issuePins, issueWorkspaces]) assert.deepEqual(await db.db.select().from(table), []);
         assert.deepEqual(await readdir(path.join(f.root, "control", "deletions")), []);
         assert.equal((await f.app.inject({ method: "DELETE", url: `/api/issues/${issue!.key}`, headers })).statusCode, 404);
-        assert.deepEqual((await db.client.execute("PRAGMA foreign_key_check")).rows, []);
+        assert.deepEqual(db.client.prepare("PRAGMA foreign_key_check").all(), []);
       } else {
         assert.equal(remaining.length, 1);
         assert.equal(await readFile(path.join(root, "evidence.txt"), "utf8"), mode === "symlink" ? "outside" : "durable work");
         if (mode === "rollback") {
           assert.deepEqual(await readdir(path.join(f.root, "control", "deletions")), []);
-          await db.client.execute("DROP TRIGGER refuse_delete");
+          db.client.exec("DROP TRIGGER refuse_delete");
           assert.equal((await f.app.inject({ method: "DELETE", url: `/api/issues/${issue!.key}`, headers })).statusCode, 204);
         }
         if (mode === "symlink") {
@@ -91,7 +91,7 @@ test("deletion refuses dirty worktrees and restores the original files and Git m
     await git(["-C", source, "commit", "-m", "initial"]);
     await createService(f.app, "Devdelete", ["dev"]);
     // API deliberately permits only HTTPS/SSH; this isolated fixture uses a local Git source.
-    await db.client.execute("PRAGMA foreign_keys = ON");
+    db.client.exec("PRAGMA foreign_keys = ON");
     await db.db.update(repositories).set({ url: source });
     const created = await createIssue(f.app, "devdelete", "dev");
     f.engine.running.clear();
@@ -135,7 +135,7 @@ test("deletion refuses dirty worktrees and restores the original files and Git m
         }),
       );
     const before = await snapshot();
-    await db.client.execute("CREATE TRIGGER refuse_development_delete BEFORE DELETE ON issues BEGIN SELECT RAISE(ABORT, 'injected_failure'); END");
+    db.client.exec("CREATE TRIGGER refuse_development_delete BEFORE DELETE ON issues BEGIN SELECT RAISE(ABORT, 'injected_failure'); END");
     const failed = await f.app.inject({ method: "DELETE", url: `/api/issues/${issue!.key}` });
     assert.equal(failed.statusCode, 500, failed.body);
     assert.equal(await readFile(file, "utf8"), "original\n");
@@ -145,13 +145,13 @@ test("deletion refuses dirty worktrees and restores the original files and Git m
     assert.equal(await git(["-C", workspacePath, "rev-parse", "HEAD"]), tip);
     assert.deepEqual(await readdir(path.join(f.root, "control", "deletions")), []);
     await assertUnpublished();
-    await db.client.execute("DROP TRIGGER refuse_development_delete");
+    db.client.exec("DROP TRIGGER refuse_development_delete");
     const deleted = await f.app.inject({ method: "DELETE", url: `/api/issues/${issue!.key}` });
     assert.equal(deleted.statusCode, 204, deleted.body);
     assert.equal(await pathExists(issueRoot(f.root, issue!.key)), false);
     assert.equal(await readFile(path.join(source, "README.md"), "utf8"), "original\n");
     await assertUnpublished();
-    assert.deepEqual((await db.client.execute("PRAGMA foreign_key_check")).rows, []);
+    assert.deepEqual(db.client.prepare("PRAGMA foreign_key_check").all(), []);
   } finally {
     db.close();
     await f.cleanup();
@@ -181,7 +181,7 @@ test("post-commit cleanup failure reports failure and preserves staged evidence,
     protectedPath = path.join(stagingRoot, staged[0]!, "protected");
     await chmod(protectedPath, 0o700);
     assert.equal(await readFile(path.join(protectedPath, "evidence.txt"), "utf8"), "retained");
-    assert.deepEqual((await db.client.execute("PRAGMA foreign_key_check")).rows, []);
+    assert.deepEqual(db.client.prepare("PRAGMA foreign_key_check").all(), []);
   } finally {
     if (protectedPath && (await pathExists(protectedPath))) await chmod(protectedPath, 0o700);
     db.close();

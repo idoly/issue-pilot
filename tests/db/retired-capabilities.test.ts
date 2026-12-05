@@ -13,29 +13,29 @@ test("retiring adapters preserves private history and active switches while disa
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-retired-upgrade-"));
   const database = openDatabase(path.join(root, "issues.db"));
   try {
-    await database.client.executeMultiple(
+    database.client.exec(
       "CREATE TABLE capability_switches (key text PRIMARY KEY,enabled integer NOT NULL,updated_at integer NOT NULL); CREATE TABLE mcp_services (id text PRIMARY KEY,name text,stdio text,enabled integer,updated_at integer); CREATE TABLE service_deployments (id text PRIMARY KEY,config text);",
     );
-    for (const key of ["nacos", "db", "redis", "mq", "es", "dms", "sls"]) await database.client.execute({ sql: "INSERT INTO capability_switches VALUES(?,?,100)", args: [key, key === "dms" ? 0 : 1] });
-    await database.client.execute({ sql: "INSERT INTO mcp_services VALUES('browser','Browser',?,1,100)", args: [JSON.stringify({ command: "npx", args: ["-y", "@playwright/mcp@0.0.83"] })] });
-    await database.client.execute({ sql: "INSERT INTO mcp_services VALUES('mysql','mysql',?,1,100)", args: [JSON.stringify({ command: "npx", args: ["-y", "@benborla29/mcp-server-mysql@2.0.9"] })] });
+    for (const key of ["nacos", "db", "redis", "mq", "es", "dms", "sls"]) database.client.prepare("INSERT INTO capability_switches VALUES(?,?,100)").run(key, key === "dms" ? 0 : 1);
+    database.client.prepare("INSERT INTO mcp_services VALUES('browser','Browser',?,1,100)").run(JSON.stringify({ command: "npx", args: ["-y", "@playwright/mcp@0.0.83"] }));
+    database.client.prepare("INSERT INTO mcp_services VALUES('mysql','mysql',?,1,100)").run(JSON.stringify({ command: "npx", args: ["-y", "@benborla29/mcp-server-mysql@2.0.9"] }));
     const historical = JSON.stringify({ db: { databases: [{ url: "mysql://legacy.example.test:3306/orders", password: "fixture-private-history" }] } });
-    await database.client.execute({ sql: "INSERT INTO service_deployments VALUES('deployment',?)", args: [historical] });
-    await database.client.executeMultiple(await readFile(path.resolve("drizzle/0059_retire_native_adapters.sql"), "utf8"));
-    const switches = await database.client.execute("SELECT key,enabled,updated_at FROM capability_switches ORDER BY key");
+    database.client.prepare("INSERT INTO service_deployments VALUES('deployment',?)").run(historical);
+    database.client.exec(await readFile(path.resolve("drizzle/20261021000000_0059_retire_native_adapters/migration.sql"), "utf8"));
+    const switches = database.client.prepare("SELECT key,enabled,updated_at FROM capability_switches ORDER BY key").all();
     assert.deepEqual(
-      switches.rows.map((row) => [row.key, row.enabled, row.updated_at]),
+      switches.map((row) => [row.key, row.enabled, row.updated_at]),
       [
         ["dms", 0, 100],
         ["sls", 1, 100],
       ],
     );
-    const connections = await database.client.execute("SELECT id,enabled,updated_at FROM mcp_services ORDER BY id");
-    assert.equal(connections.rows[0]!.enabled, 0);
-    assert.equal(connections.rows[1]!.enabled, 1);
-    assert.equal(connections.rows[1]!.updated_at, 100);
-    assert.equal((await database.client.execute("SELECT config FROM service_deployments")).rows[0]!.config, historical);
-    await assert.rejects(database.client.execute("INSERT INTO capability_switches VALUES('redis',1,100)"), /CHECK/);
+    const connections = database.client.prepare("SELECT id,enabled,updated_at FROM mcp_services ORDER BY id").all();
+    assert.equal(connections[0]!.enabled, 0);
+    assert.equal(connections[1]!.enabled, 1);
+    assert.equal(connections[1]!.updated_at, 100);
+    assert.equal(database.client.prepare("SELECT config FROM service_deployments").get()!.config, historical);
+    assert.throws(() => database.client.exec("INSERT INTO capability_switches VALUES('redis',1,100)"), /CHECK/);
   } finally {
     database.close();
     await rm(root, { recursive: true, force: true });
@@ -52,22 +52,19 @@ test("deployment writes drop retired capability and binding keys but keep archiv
     await database.db.insert(repositories).values({ name: "orders", url });
     const [service] = await database.db.insert(services).values({ key: "orders", name: "Orders" }).returning();
     // Historical rows may still carry retired keys; the next write must not copy them forward.
-    await database.client.execute({
-      sql: "INSERT INTO service_deployments (id, service_id, environment_id, config, created_at, updated_at) VALUES ('deployment-prod', ?, ?, ?, unixepoch(), unixepoch())",
-      args: [
-        service!.id,
-        production!.id,
-        JSON.stringify({
-          dms: { databases: [] },
-          nacos: { serverUrl: "https://nacos.example.test", password: "nacos-secret" },
-          db: { databases: [{ url: "mysql://db.example.test/orders", password: "db-secret" }] },
-          redis: { host: "redis.example.test", password: "redis-secret" },
-          mq: { host: "mq.example.test", password: "mq-secret" },
-          es: { url: "https://es.example.test", password: "es-secret" },
-          mcpServices: ["old-binding"],
-        }),
-      ],
-    });
+    database.client.prepare("INSERT INTO service_deployments (id, service_id, environment_id, config, created_at, updated_at) VALUES ('deployment-prod', ?, ?, ?, unixepoch(), unixepoch())").run(
+      service!.id,
+      production!.id,
+      JSON.stringify({
+        dms: { databases: [] },
+        nacos: { serverUrl: "https://nacos.example.test", password: "nacos-secret" },
+        db: { databases: [{ url: "mysql://db.example.test/orders", password: "db-secret" }] },
+        redis: { host: "redis.example.test", password: "redis-secret" },
+        mq: { host: "mq.example.test", password: "mq-secret" },
+        es: { url: "https://es.example.test", password: "es-secret" },
+        mcpServices: ["old-binding"],
+      }),
+    );
     await database.db.insert(serviceDeployments).values({ serviceId: service!.id, environmentId: development!.id, config: {} });
 
     const prepared = await prepareServiceConfiguration({

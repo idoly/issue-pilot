@@ -276,47 +276,51 @@ export function registerUserRoutes(
         if (!preflight) throw new DomainError("user_not_found", "not_found");
         checkRevision(input.expectedRevision, preflight.revision);
         await closeSessions();
-        return database.db.transaction(async (transaction) => {
-          const [existing] = await transaction.select().from(subjects).where(eq(subjects.subject, subject)).limit(1);
+        return database.db.transaction((transaction) => {
+          const [existing] = transaction.select().from(subjects).where(eq(subjects.subject, subject)).limit(1).all();
           if (!existing) throw new DomainError("user_not_found", "not_found");
           checkRevision(input.expectedRevision, existing.revision);
           const active = update.active ?? existing.active;
           const nextRole = update.role ?? existing.role;
           const isAdmin = update.isAdmin ?? existing.isAdmin;
           if (existing.active && !active) {
-            const activeUsers = await transaction.select({ subject: subjects.subject }).from(subjects).where(eq(subjects.active, true)).limit(2);
+            const activeUsers = transaction.select({ subject: subjects.subject }).from(subjects).where(eq(subjects.active, true)).limit(2).all();
             if (activeUsers.length < 2) throw new DomainError("last_active_user", "conflict");
           }
           if (existing.active && existing.isAdmin && (!active || !isAdmin)) {
-            const administrators = await transaction
+            const administrators = transaction
               .select({ subject: subjects.subject })
               .from(subjects)
               .where(and(eq(subjects.isAdmin, true), eq(subjects.active, true)))
-              .limit(2);
+              .limit(2)
+              .all();
             if (!administrators.some(({ subject: id }) => id !== subject)) throw new DomainError("last_active_admin", "conflict");
           }
           if (existing.active && existing.role === "developer" && (!active || nextRole !== "developer")) {
-            const developers = await transaction
+            const developers = transaction
               .select({ subject: subjects.subject })
               .from(subjects)
               .where(and(eq(subjects.role, "developer"), eq(subjects.active, true)))
-              .limit(2);
+              .limit(2)
+              .all();
             if (!developers.some(({ subject: id }) => id !== subject)) throw new DomainError("last_active_developer", "conflict");
           }
           // Changing management access requires both developer and isAdmin.
           if (existing.active && existing.isAdmin && existing.role === "developer" && (!active || !isAdmin || nextRole !== "developer")) {
-            const managers = await transaction
+            const managers = transaction
               .select({ subject: subjects.subject })
               .from(subjects)
               .where(and(eq(subjects.isAdmin, true), eq(subjects.role, "developer"), eq(subjects.active, true)))
-              .limit(2);
+              .limit(2)
+              .all();
             if (!managers.some(({ subject: id }) => id !== subject)) throw new DomainError("last_active_admin", "conflict");
           }
-          const [updated] = await transaction
+          const [updated] = transaction
             .update(subjects)
             .set({ ...update, revision: existing.revision + 1, updatedAt: new Date() })
             .where(eq(subjects.subject, subject))
-            .returning();
+            .returning()
+            .all();
           return serializeManagedUser(updated!);
         });
       },

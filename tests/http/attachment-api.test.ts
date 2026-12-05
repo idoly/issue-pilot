@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import fsPromises, { chmod, readFile, readdir, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
+import type { StatementResultingChanges } from "node:sqlite";
 import { test } from "node:test";
 import { parse as parseDisposition } from "content-disposition";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -259,10 +260,10 @@ test("creates initial attachments atomically and rolls back the claimed Issue ro
     const body = issueMultipart(boundary, payload, "initial.txt", "initial evidence");
     const beforeDirectories = await readdir(path.join(fixture.root, "workspaces")).catch(() => []);
     const database = openDatabase(fixture.databaseFile);
-    await database.client.execute("CREATE TRIGGER fail_initial_attachment_insert BEFORE INSERT ON issue_attachments BEGIN SELECT RAISE(ABORT, 'simulated_initial_attachment_failure'); END");
+    database.client.exec("CREATE TRIGGER fail_initial_attachment_insert BEFORE INSERT ON issue_attachments BEGIN SELECT RAISE(ABORT, 'simulated_initial_attachment_failure'); END");
     const failed = await fixture.app.inject({ method: "POST", url: "/api/issues", headers: { "content-type": `multipart/form-data; boundary=${boundary}` }, payload: body });
     assert.equal(failed.statusCode, 500);
-    await database.client.execute("DROP TRIGGER fail_initial_attachment_insert");
+    database.client.exec("DROP TRIGGER fail_initial_attachment_insert");
     await database.close();
     assert.deepEqual((await readdir(path.join(fixture.root, "workspaces"))).sort(), beforeDirectories.sort());
     assert.equal(fixture.engine.enqueued.length, 0);
@@ -281,9 +282,9 @@ test("creates initial attachments atomically and rolls back the claimed Issue ro
     assert.equal("workingFileName" in detail.attachments[0]!, false);
     const saved = openDatabase(fixture.databaseFile);
     try {
-      const result = await saved.client.execute("SELECT working_file_name FROM issue_attachments");
+      const result = saved.client.prepare("SELECT working_file_name FROM issue_attachments").all();
       assert.deepEqual(
-        result.rows.map((row) => row.working_file_name),
+        result.map((row) => row.working_file_name),
         [null],
       );
     } finally {
@@ -352,7 +353,7 @@ test("edits metadata and attachment replacement as one rollback-safe transaction
       attachments: Array<{ id: string; fileName: string }>;
     };
     const failingDatabase = openDatabase(fixture.databaseFile);
-    await failingDatabase.client.execute("CREATE TRIGGER fail_atomic_attachment_insert BEFORE INSERT ON issue_attachments BEGIN SELECT RAISE(ABORT, 'simulated_atomic_edit_failure'); END");
+    failingDatabase.client.exec("CREATE TRIGGER fail_atomic_attachment_insert BEFORE INSERT ON issue_attachments BEGIN SELECT RAISE(ABORT, 'simulated_atomic_edit_failure'); END");
     const failedBoundary = "failed-replacement";
     const failed = await fixture.app.inject({
       method: "PATCH",
@@ -366,7 +367,7 @@ test("edits metadata and attachment replacement as one rollback-safe transaction
       ),
     });
     assert.equal(failed.statusCode, 500);
-    await failingDatabase.client.execute("DROP TRIGGER fail_atomic_attachment_insert");
+    failingDatabase.client.exec("DROP TRIGGER fail_atomic_attachment_insert");
     await failingDatabase.close();
     const after = (await fixture.app.inject({ method: "GET", url: `/api/issues/${issue.id}` }).then((response) => JSON.parse(response.body))) as {
       title: string;
@@ -498,7 +499,13 @@ test("a committed edit retains and retries only recorded attachment cleanup fail
     assert.deepEqual(detail.attachments, []);
     assert.equal((await fixture.app.inject(`/api/issues/${issue.id}/attachments/${created.attachments[0]!.id}`)).statusCode, 404);
     assert.equal(await readFile(original, "utf8"), "initial evidence");
-    assert.deepEqual((await database.client.execute("select id, object_key from retired_issue_attachments")).rows, [{ id: created.attachments[0]!.id, object_key: original }]);
+    assert.deepEqual(
+      database.client
+        .prepare("select id, object_key from retired_issue_attachments")
+        .all()
+        .map((row) => ({ ...row })),
+      [{ id: created.attachments[0]!.id, object_key: original }],
+    );
     context.mock.restoreAll();
     syncBuiltinESMExports();
     fixture.engine.running.clear();
@@ -511,7 +518,7 @@ test("a committed edit retains and retries only recorded attachment cleanup fail
     });
     assert.equal(retry.statusCode, 200, retry.body);
     await assert.rejects(fsPromises.stat(original), { code: "ENOENT" });
-    assert.deepEqual((await database.client.execute("select id from retired_issue_attachments")).rows, []);
+    assert.deepEqual(database.client.prepare("select id from retired_issue_attachments").all(), []);
     assert.equal(await readFile(unrelated, "utf8"), "preserve unknown");
   } finally {
     context.mock.restoreAll();
@@ -527,12 +534,11 @@ test("publishes the staged attachment inode before the Issue write transaction w
   try {
     await createService(fixture.app, "Alpha");
     const link = fsPromises.link;
-    let concurrentWrite: Promise<unknown> | undefined;
+    let concurrentWrite: StatementResultingChanges | undefined;
     let inode: number | undefined;
     context.mock.method(fsPromises, "link", async (...args: Parameters<typeof link>) => {
       // A writer on another connection must complete before the staged file is published.
-      concurrentWrite ??= other.client.execute({ sql: "UPDATE subjects SET display_name = display_name WHERE subject = ?", args: ["nobody"] });
-      await concurrentWrite;
+      concurrentWrite ??= other.client.prepare("UPDATE subjects SET display_name = display_name WHERE subject = ?").run("nobody");
       inode = (await fsPromises.stat(args[0])).ino;
       await link(...args);
     });
@@ -546,7 +552,6 @@ test("publishes the staged attachment inode before the Issue write transaction w
     });
     assert.equal(create.statusCode, 201, create.body);
     assert.ok(concurrentWrite);
-    await concurrentWrite;
     const root = issueRoot(fixture.root, create.json().id);
     const stored = await fsPromises.stat(path.join(root, (await readdir(root))[0]!));
     assert.equal(stored.ino, inode);

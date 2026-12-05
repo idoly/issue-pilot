@@ -40,7 +40,7 @@ export function registerSourceBrowserRoutes(context: Pick<ApiRouteContext, "app"
       reply.raw.once("close", closed);
       try {
         await requireCurrentUser(database, request);
-        const issue = await requireIssue(database, request.params.key);
+        const issue = requireIssue(database, request.params.key);
         return await withSharedCheckout(async () => {
           // The shared checkout lock can outlive the reader's authorization.
           await requireCurrentUser(database, request);
@@ -75,10 +75,10 @@ export function registerSourceBrowserRoutes(context: Pick<ApiRouteContext, "app"
   // A resolved Issue keeps its released worktree metadata, so the route refuses it before any write.
   const mutate = async <T>(request: SourceRequest, operation: (issue: Issue, person: Awaited<ReturnType<typeof requireCurrentUser>>) => Promise<T>) => {
     await requireDeveloperUser(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     return runIssueExclusive(engine, [issue.id], async () => {
       const person = await requireDeveloperUser(database, request);
-      const current = await requireIssue(database, issue.key);
+      const current = requireIssue(database, issue.key);
       if (current.status === "resolved") throw new DomainError("source_read_only", "forbidden");
       return operation(current, person);
     });

@@ -24,6 +24,23 @@ async function fixtureSessionFile(root: string, key = fixtureIssueKey) {
   return (await createPrivateSessionManager(directory, directory)).getSessionFile()!;
 }
 
+/** A synchronous Drizzle update double: returning() yields the selected rows; run() writes without rows. */
+function updateDouble(rows: () => unknown[] = () => [{ id: "issue-1" }], run: () => void = () => {}) {
+  return {
+    returning: () => {
+      const result = rows();
+      return { all: () => result, get: () => result[0] };
+    },
+    run,
+  };
+}
+
+/** Sync drivers run the transaction callback inline and return its result. */
+const runTransaction =
+  <T, Value>(transaction: T) =>
+  (operation: (value: T) => Value) =>
+    operation(transaction);
+
 before(async () => {
   unusedStateRoot = await mkdtemp(join(tmpdir(), "issue-pilot-engine-unused-"));
   for (const key of [fixtureIssueKey, "ISSUE-20261103-001", "ISSUE-20261103-002", "ISSUE-20261103-003"]) await claimIssueRoot(unusedStateRoot, key);
@@ -275,20 +292,19 @@ test("retains an accepted message without dispatching it after the Issue becomes
   const transaction = {
     update: (_table: unknown) => ({
       set: () => ({
-        where: () => ({
-          returning: async () => (status === "open" || status === "pending" ? [{ id: "issue-1" }] : []),
-          // oxlint-disable-next-line unicorn/no-thenable -- The Drizzle test double must support both returning() and awaiting the update.
-          then: (resolve: (value: undefined) => void) => {
-            workspaceUpdates += 1;
-            resolve(undefined);
-          },
-        }),
+        where: () =>
+          updateDouble(
+            () => (status === "open" || status === "pending" ? [{ id: "issue-1" }] : []),
+            () => {
+              workspaceUpdates += 1;
+            },
+          ),
       }),
     }),
   };
   const database = {
     select: () => issueSelect,
-    transaction: async (operation: (value: typeof transaction) => Promise<void>) => operation(transaction),
+    transaction: runTransaction(transaction),
   };
   const engine = new AgentEngine(database as never, unusedStateRoot, (event) => published.push(event));
   const internal = engine as unknown as { sessions: Map<string, unknown>; issueQueue: { run<T>(key: string, operation: () => Promise<T>): Promise<T> } };
@@ -589,16 +605,15 @@ test("a round whose session was stopped by another failure path is not finalized
   const transaction = {
     update: () => ({
       set: (values: { status?: string }) => ({
-        where: () => ({
-          returning: async () => {
+        where: () =>
+          updateDouble(() => {
             if (values.status) statusWrites.push(values.status);
             return [{ id: "issue-1", issueId: "issue-1" }];
-          },
-        }),
+          }),
       }),
     }),
   };
-  const database = { transaction: async (operation: (value: typeof transaction) => Promise<unknown>) => operation(transaction) };
+  const database = { transaction: runTransaction(transaction) };
   const engine = new AgentEngine(database as never, unusedStateRoot);
   const internal = engine as unknown as {
     sessions: Map<string, unknown>;
@@ -695,10 +710,10 @@ test("queues a waiting steering message when the preceding turn becomes idle", {
 test("retains the uncertain admission without replaying it after failed-round cleanup replaces its session", { timeout: 5_000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), "issue-pilot-steer-replaced-"));
   await claimIssueRoot(root, fixtureIssueKey);
-  const transaction = { update: () => ({ set: () => ({ where: () => ({ returning: async () => [{ id: "issue-1" }] }) }) }) };
+  const transaction = { update: () => ({ set: () => ({ where: () => updateDouble() }) }) };
   const database = {
     select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: fixtureIssueKey, status: "in_progress" }] }) }) }),
-    transaction: async (operation: (value: typeof transaction) => Promise<void>) => operation(transaction),
+    transaction: runTransaction(transaction),
   };
   const replacementSessionFile = await fixtureSessionFile(root);
   const previousSessionFile = await fixtureSessionFile(root);
@@ -882,8 +897,8 @@ test("finishes failed run cleanup before starting queued work", { timeout: 5_000
     gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-  const transaction = { update: () => ({ set: () => ({ where: () => ({ returning: async () => [{ id: "issue-1" }] }) }) }) };
-  const database = { transaction: async (operation: (value: typeof transaction) => Promise<void>) => operation(transaction) };
+  const transaction = { update: () => ({ set: () => ({ where: () => updateDouble() }) }) };
+  const database = { transaction: runTransaction(transaction) };
   const engine = new AgentEngine(database as never, root, (event) => {
     if (event.event.type === "issue_run_state") states.push(event.event.state);
   });
@@ -939,10 +954,10 @@ test("reopens a session for a queued message after the preceding round failed", 
     gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-  const transaction = { update: () => ({ set: () => ({ where: () => ({ returning: async () => [{ id: "issue-1" }] }) }) }) };
+  const transaction = { update: () => ({ set: () => ({ where: () => updateDouble() }) }) };
   const database = {
     select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: fixtureIssueKey, status: "pending" }] }) }) }),
-    transaction: async (operation: (value: typeof transaction) => Promise<void>) => operation(transaction),
+    transaction: runTransaction(transaction),
   };
   const sessionFile = await fixtureSessionFile(root);
   const engine = new AgentEngine(database as never, root),
@@ -1003,11 +1018,11 @@ test("reports background execution failures even when cleanup and failure persis
     update: () => ({
       set: (values: (typeof updates)[number]) => {
         updates.push(values);
-        return { where: () => ({ returning: async () => [{ id: "issue-1" }] }) };
+        return { where: () => updateDouble() };
       },
     }),
   };
-  const database = { transaction: async (operation: (value: typeof transaction) => Promise<void>) => operation(transaction) };
+  const database = { transaction: runTransaction(transaction) };
   const failure = new Error("provider failed at /private/fixture-path");
   const contexts: unknown[] = [];
   const engine = new AgentEngine(database as never, unusedStateRoot, undefined, (error, context) => {
@@ -1037,7 +1052,7 @@ test("reports background execution failures even when cleanup and failure persis
 test("reports background cleanup failures without leaking logger errors", async () => {
   const reported: unknown[] = [];
   const database = {
-    async transaction() {
+    transaction() {
       throw new Error("reporting_failed");
     },
   };
@@ -1068,9 +1083,8 @@ test("a failed Agent operation disposes and revokes its SDK session", async () =
   const root = await mkdtemp(join(tmpdir(), "issue-pilot-engine-"));
   let stopped = false;
   const published: RunEvent[] = [];
-  // oxlint-disable-next-line unicorn/no-thenable -- The Drizzle test double must support both returning() and awaiting the update.
-  const transaction = { update: () => ({ set: () => ({ where: () => ({ returning: async () => [{ id: "issue-1" }], then: (resolve: (value: undefined) => void) => resolve(undefined) }) }) }) };
-  const database = { transaction: async (operation: (value: typeof transaction) => Promise<void>) => operation(transaction) };
+  const transaction = { update: () => ({ set: () => ({ where: () => updateDouble() }) }) };
+  const database = { transaction: runTransaction(transaction) };
   const engine = new AgentEngine(database as never, root, (event) => published.push(event));
   const internal = engine as unknown as {
     sessions: Map<string, unknown>;

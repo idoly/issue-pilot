@@ -58,17 +58,18 @@ test("a freshly migrated database matches the tables, columns, indexes and forei
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-schema-drift-"));
   const database = openDatabase(path.join(root, "issues.db"));
   try {
-    await migrateDatabase(database);
+    migrateDatabase(database);
     const { client } = database;
     const declared = new Map((Object.values(schema) as unknown[]).filter((value): value is SQLiteTable => is(value, SQLiteTable)).map((table) => [getTableConfig(table).name, declaredShape(table)]));
-    const actualTables = (await client.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '__drizzle_migrations' ORDER BY name")).rows.map((row) =>
-      String(row.name),
-    );
+    const actualTables = client
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '__drizzle_migrations' ORDER BY name")
+      .all()
+      .map((row) => String(row.name));
     assert.deepEqual(actualTables, [...declared.keys()].sort(), "tables");
 
     const differences: string[] = [];
     for (const [table, expected] of declared) {
-      const columns = (await client.execute(`PRAGMA table_info("${table}")`)).rows;
+      const columns = client.prepare(`PRAGMA table_info("${table}")`).all();
       const compositeKey = columns.filter((column) => Number(column.pk) > 0).length > 1;
       const actualColumns = new Map(
         columns.map((column) => [
@@ -98,9 +99,11 @@ test("a freshly migrated database matches the tables, columns, indexes and forei
       }
 
       const indexes: string[] = [];
-      for (const index of (await client.execute(`PRAGMA index_list("${table}")`)).rows) {
+      for (const index of client.prepare(`PRAGMA index_list("${table}")`).all()) {
         if (index.origin !== "c") continue;
-        const indexColumns = (await client.execute(`PRAGMA index_info("${String(index.name)}")`)).rows
+        const indexColumns = client
+          .prepare(`PRAGMA index_info("${String(index.name)}")`)
+          .all()
           .sort((left, right) => Number(left.seqno) - Number(right.seqno))
           .map((column) => (column.name === null ? "<expression>" : String(column.name)));
         indexes.push(`${String(index.name)} unique=${Number(index.unique) === 1} columns=${indexColumns.join(",")} partial=${Number(index.partial) === 1}`);
@@ -109,7 +112,7 @@ test("a freshly migrated database matches the tables, columns, indexes and forei
       if (JSON.stringify(indexes) !== JSON.stringify(expected.indexes)) differences.push(`${table} indexes: schema=${JSON.stringify(expected.indexes)} database=${JSON.stringify(indexes)}`);
 
       const groups = new Map<number, Array<Record<string, unknown>>>();
-      for (const row of (await client.execute(`PRAGMA foreign_key_list("${table}")`)).rows) groups.set(Number(row.id), [...(groups.get(Number(row.id)) ?? []), row]);
+      for (const row of client.prepare(`PRAGMA foreign_key_list("${table}")`).all()) groups.set(Number(row.id), [...(groups.get(Number(row.id)) ?? []), row]);
       const foreignKeys = [...groups.values()]
         .map((rows) => {
           rows.sort((left, right) => Number(left.seq) - Number(right.seq));

@@ -28,7 +28,7 @@ export interface UpdateIssueRecordInput {
   removedAttachments: AttachmentRow[];
   addedAttachments: PendingAttachment[];
   /** Runs the metadata/attachment transaction, optionally wrapped by a session reset. */
-  persist: (save: (transaction: Transaction) => Promise<void>) => Promise<void>;
+  persist: (save: (transaction: Transaction) => void) => Promise<void>;
   /** Cleanup after commit is best-effort; the record stays committed either way. */
   onFinalizeError?: (error: unknown) => void;
 }
@@ -45,15 +45,20 @@ export async function updateIssueRecord(input: UpdateIssueRecordInput): Promise<
   let created: IssueAttachmentDto[] = [];
   try {
     const published = await publishPendingAttachments(input.stateRoot, issue.key, input.addedAttachments, writtenObjectKeys);
-    await input.persist(async (transaction) => {
-      await transaction
+    await input.persist((transaction) => {
+      transaction
         .update(issues)
         .set({ title: values.title, description: values.description, priority: values.priority, assigneeSubject: values.assigneeSubject, updatedAt: new Date() })
-        .where(eq(issues.id, issue.id));
-      await transaction.delete(issueCcRecipients).where(eq(issueCcRecipients.issueId, issue.id));
-      if (values.ccSubjects.length) await transaction.insert(issueCcRecipients).values(values.ccSubjects.map((subject) => ({ issueId: issue.id, subject })));
-      await retireAttachments(transaction, issue.id, input.removedAttachments);
-      created = await insertPublishedAttachments(transaction, issue.id, input.editorSubject, published);
+        .where(eq(issues.id, issue.id))
+        .run();
+      transaction.delete(issueCcRecipients).where(eq(issueCcRecipients.issueId, issue.id)).run();
+      if (values.ccSubjects.length)
+        transaction
+          .insert(issueCcRecipients)
+          .values(values.ccSubjects.map((subject) => ({ issueId: issue.id, subject })))
+          .run();
+      retireAttachments(transaction, issue.id, input.removedAttachments);
+      created = insertPublishedAttachments(transaction, issue.id, input.editorSubject, published);
     });
   } catch (error) {
     const rollbackErrors: unknown[] = [];

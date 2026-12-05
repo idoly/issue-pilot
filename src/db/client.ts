@@ -1,11 +1,10 @@
 import { chmodSync, closeSync, mkdirSync, openSync } from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
+import { drizzle } from "drizzle-orm/node-sqlite";
 
 import { applicationConfig } from "../config.ts";
-import * as schema from "./schema.ts";
 
 /** The database file is always explicit: a default here could open production state from an isolated root. */
 export function openDatabase(file: string) {
@@ -16,10 +15,11 @@ export function openDatabase(file: string) {
   closeSync(openSync(databasePath, "a", 0o600));
   chmodSync(databasePath, 0o600);
 
-  const client = createClient({ url: `file:${databasePath}`, timeout: applicationConfig.state.sqliteBusyTimeoutMs });
+  // Migrations run with foreign keys off; bootstrap checks and then enables them.
+  const client = new DatabaseSync(databasePath, { timeout: applicationConfig.state.sqliteBusyTimeoutMs, enableForeignKeyConstraints: false });
   return {
     client,
-    db: drizzle(client, { schema }),
+    db: drizzle({ client }),
     close: () => client.close(),
   };
 }
@@ -29,17 +29,13 @@ export type Database = DatabaseConnection["db"];
 
 export type DatabaseReader = Pick<Database, "select">;
 
-export async function readSnapshot<T>(database: Database, project: (reader: DatabaseReader) => Promise<T>): Promise<T> {
-  // Drizzle's libSQL adapter ignores transaction options. Use native read mode
-  // so a read snapshot does not reserve the SQLite writer.
-  const client = new Proxy(database.$client, {
-    get(target, property) {
-      if (property === "transaction") return () => target.transaction("read");
-      const value = Reflect.get(target, property, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-  return drizzle(client, { schema }).transaction((transaction) => project(transaction));
+/** A promise here would commit the transaction before its awaited reads run. */
+type Synchronous<T> = T extends PromiseLike<unknown> ? never : T;
+
+/** One consistent read without reserving the writer; the projection is synchronous, so nothing interleaves with it. */
+export function readSnapshot<T>(database: Database, project: (reader: DatabaseReader) => Synchronous<T>): T {
+  // The parameter type already rules out promises; drizzle cannot see that through the generic.
+  return database.transaction((transaction) => project(transaction) as never, { behavior: "deferred" }) as T;
 }
 
 /** Leave room for other bound values and stay below SQLite's variable limit. */

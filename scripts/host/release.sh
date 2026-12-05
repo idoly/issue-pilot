@@ -134,12 +134,13 @@ running_revision=$("$python_bin" "$runner" --root "$root" --node "$node_bin" sta
   "$python_bin" -c 'import json,sys; print(json.load(sys.stdin).get("revision") or "")')
 [[ -z $running_revision || $running_revision == "$previous" ]] || fail "Live HEAD differs from the running revision; inspect before release."
 work=$(mktemp -d "${TMPDIR:-/tmp}/issue-pilot-release.XXXXXXXX")
-# 4. Read the live journal; only pending migrations need a database copy.
+# 4. Compare the live migration records with the candidate folders; only schema changes need a database copy.
 preflight_state="$work/preflight-state"
 mkdir -m 700 "$preflight_state"
 preflight_database="$preflight_state/database.sqlite"
-$python_bin - "$database_file" "$preflight_database" "$candidate/drizzle/meta/_journal.json" "$work/migrations.json" <<'PY'
+$python_bin - "$database_file" "$preflight_database" "$candidate/drizzle" "$work/migrations.json" <<'PY'
 import contextlib
+import hashlib
 import json
 import pathlib
 import sqlite3
@@ -147,30 +148,38 @@ import sys
 
 source = pathlib.Path(sys.argv[1])
 target = pathlib.Path(sys.argv[2])
-journal = pathlib.Path(sys.argv[3])
+folder = pathlib.Path(sys.argv[3])
 output = pathlib.Path(sys.argv[4])
 if not source.is_absolute() or not source.is_file() or source.is_symlink():
     raise SystemExit("database must be an existing regular file at an absolute path")
-entries = json.loads(journal.read_text())["entries"]
+# Folder names start with a UTC timestamp, so name order is migration order.
+migrations = sorted(entry.name for entry in folder.iterdir() if (entry / "migration.sql").is_file())
+names_by_hash = {hashlib.sha256((folder / name / "migration.sql").read_bytes()).hexdigest(): name for name in migrations}
 with contextlib.closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as live:
-    applied = [row[0] for row in live.execute("SELECT created_at FROM __drizzle_migrations ORDER BY created_at")]
-    if applied != [entry["when"] for entry in entries[:len(applied)]]:
-        raise SystemExit("Live migration journal is not a prefix of the candidate journal.")
-    pending = [entry["tag"] for entry in entries[len(applied):]]
-    if pending:
+    columns = {row[1] for row in live.execute("PRAGMA table_info(__drizzle_migrations)")}
+    # Drizzle 1.0 records migration names; older records carry only the SQL hash, matched once by the migrator.
+    if "name" in columns:
+        applied = [row[0] for row in live.execute("SELECT name FROM __drizzle_migrations ORDER BY id")]
+    else:
+        applied = [names_by_hash.get(row[0]) for row in live.execute("SELECT hash FROM __drizzle_migrations ORDER BY id")]
+    if applied != migrations[:len(applied)]:
+        raise SystemExit("Live migrations are not a prefix of the candidate migrations.")
+    pending = migrations[len(applied):]
+    bookkeeping_upgrade = "name" not in columns
+    if pending or bookkeeping_upgrade:
         target.touch(mode=0o600, exist_ok=False)
         with contextlib.closing(sqlite3.connect(target)) as saved:
             live.backup(saved)
             if saved.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                 raise SystemExit("preflight database copy failed its integrity check")
-output.write_text(json.dumps({"applied": len(applied), "journal": [entry["when"] for entry in entries], "pending": pending}) + "\n")
+output.write_text(json.dumps({"applied": len(applied), "migrations": migrations, "pending": pending, "bookkeepingUpgrade": bookkeeping_upgrade}) + "\n")
 PY
-pending_count=$($python_bin -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["pending"]))' "$work/migrations.json")
-pending_tags=$($python_bin -c 'import json,sys; print(", ".join(json.load(open(sys.argv[1]))["pending"]) or "-")' "$work/migrations.json")
-echo "Migrations pending: $pending_count (${pending_tags})"
+pending_count=$($python_bin -c 'import json,sys; state=json.load(open(sys.argv[1])); print(len(state["pending"]) + int(state["bookkeepingUpgrade"]))' "$work/migrations.json")
+pending_tags=$($python_bin -c 'import json,sys; state=json.load(open(sys.argv[1])); print(", ".join(state["pending"] + (["migration bookkeeping upgrade"] if state["bookkeepingUpgrade"] else [])) or "-")' "$work/migrations.json")
+echo "Schema changes pending: $pending_count (${pending_tags})"
 
 if ((pending_count > 0)); then
-  [[ -n $checkpoint_root ]] || fail "This release will apply migrations; pass --checkpoint <private 0700 directory>."
+  [[ -n $checkpoint_root ]] || fail "This release will change the database schema; pass --checkpoint <private 0700 directory>."
   [[ $checkpoint_root = /* && -d $checkpoint_root && ! -L $checkpoint_root ]] ||
     fail "Checkpoint parent must be an existing absolute, non-symlink directory."
   [[ $(stat -c %a "$checkpoint_root") == 700 ]] || fail "Checkpoint parent must be private mode 0700."
@@ -190,16 +199,16 @@ import sqlite3
 import sys
 
 database = sys.argv[1]
-journal = sys.argv[2]
+state_file = sys.argv[2]
 with sqlite3.connect(database) as saved:
     if saved.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
         raise SystemExit("migrated preflight copy failed its integrity check")
     if saved.execute("PRAGMA foreign_key_check").fetchall():
         raise SystemExit("migrated preflight copy failed its foreign key check")
-    applied = [row[0] for row in saved.execute("SELECT created_at FROM __drizzle_migrations ORDER BY created_at")]
-    state = json.loads(open(journal).read())
-    if applied != state["journal"]:
-        raise SystemExit("preflight migrations did not apply the whole journal")
+    applied = [row[0] for row in saved.execute("SELECT name FROM __drizzle_migrations ORDER BY id")]
+    state = json.loads(open(state_file).read())
+    if applied != state["migrations"]:
+        raise SystemExit("preflight did not record every candidate migration")
 print("Migration preflight passed on the database copy.")
 PY
 fi
@@ -263,7 +272,7 @@ if ! "$python_bin" "$runner" --root "$root" --node "$node_bin" --lock-fd "$relea
   fi
   echo "Start failed. Sources and Web are still paired at $head; previous revision: $previous." >&2
   if [[ -n $checkpoint ]]; then
-    echo "A migration may have run. Preserve the database and $checkpoint; verify the journal before any rollback." >&2
+    echo "A migration may have run. Preserve the database and $checkpoint; verify the migration records before any rollback." >&2
   fi
   fail "Use the documented coordinated rollback after inspecting the failure."
 fi

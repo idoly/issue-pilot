@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { inspect } from "node:util";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-import { createClient, type TransactionMode, type Transaction } from "@libsql/client";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { loadConfigurationCatalog } from "../../src/configuration/read.ts";
 import { eq } from "drizzle-orm";
@@ -89,39 +88,30 @@ test("DMS scope publishes owner-classified codes and hides unknown SDK failures 
   }
 });
 
-test("configuration snapshots do not block Workspace writes", async () => {
+test("configuration snapshots do not block Workspace writes", async (t) => {
   const fixture = await createApiFixture();
   const connection = openDatabase(fixture.databaseFile);
-  const writer = createClient({ url: `file:${fixture.databaseFile}`, timeout: 25 });
-  const begin = connection.client.transaction.bind(connection.client);
-  const { promise: ready, resolve: started } = Promise.withResolvers<void>();
-  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
-  let transaction: Transaction | undefined;
-  let snapshot: ReturnType<typeof loadConfigurationCatalog> | undefined;
-  connection.client.transaction = async (mode?: TransactionMode) => {
-    transaction = await begin(mode);
-    const commit = transaction.commit.bind(transaction);
-    transaction.commit = async () => {
-      started();
-      await gate;
-      return commit();
-    };
-    return transaction;
-  };
+  // A short busy timeout turns a snapshot that reserved the writer into a prompt SQLITE_BUSY failure.
+  const writer = new DatabaseSync(fixture.databaseFile, { timeout: 25 });
+  const all = StatementSync.prototype.all;
+  let written: unknown[] | undefined;
   try {
     await createService(fixture.app, "Snapshot", ["dev"]);
     await createIssue(fixture.app, "snapshot", "dev");
     fixture.engine.running.clear();
-    snapshot = loadConfigurationCatalog(connection.db);
-    await Promise.race([ready, snapshot]);
-    assert.ok(transaction && !transaction.closed);
-    const result = await writer.execute("update issue_workspaces set status = 'preparing', runtime_ready = 0 returning issue_id");
-    release();
-    assert.equal((await snapshot).services.length, 1);
-    assert.equal(result.rows.length, 1);
+    t.mock.method(StatementSync.prototype, "all", function (this: StatementSync, ...parameters: unknown[]) {
+      const rows: unknown = Reflect.apply(all, this, parameters);
+      // Write from another connection while the snapshot transaction is still open.
+      if (!written && connection.client.isTransaction)
+        written = Reflect.apply(all, writer.prepare("update issue_workspaces set status = 'preparing', runtime_ready = 0 returning issue_id"), []) as unknown[];
+      return rows;
+    });
+    const catalog = await loadConfigurationCatalog(connection.db);
+    t.mock.restoreAll();
+    assert.equal(catalog.services.length, 1);
+    assert.equal(written?.length, 1, "the catalog reads must run inside the open snapshot transaction");
   } finally {
-    release();
-    await snapshot?.catch(() => undefined);
+    t.mock.restoreAll();
     writer.close();
     connection.close();
     await fixture.cleanup();

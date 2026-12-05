@@ -501,9 +501,9 @@ export class AgentEngine implements AgentController {
               // Cancelled during preparation: release the personal SSH material and checkout pins now.
               await this.stopSession(issueId);
             }
-            await this.database.transaction(async (transaction) => {
-              await transitionIssue(transaction, issueId, { from: ["open", "in_progress", "pending"], to: "open" });
-              await transaction.update(issueWorkspaces).set({ status: "ready", releasedAt: null, lastError: null, updatedAt: new Date() }).where(eq(issueWorkspaces.issueId, issueId));
+            this.database.transaction((transaction) => {
+              transitionIssue(transaction, issueId, { from: ["open", "in_progress", "pending"], to: "open" });
+              transaction.update(issueWorkspaces).set({ status: "ready", releasedAt: null, lastError: null, updatedAt: new Date() }).where(eq(issueWorkspaces.issueId, issueId)).run();
             });
             this.publishStatus(issueId, "cancelled");
           } catch (stateError) {
@@ -519,10 +519,10 @@ export class AgentEngine implements AgentController {
           cleanupFailures.push(cleanupError);
         }
         try {
-          const failed = await this.database.transaction(async (transaction) => {
-            const failedIssue = await transitionIssue(transaction, issueId, { from: ["open", "in_progress", "pending"], to: "open" });
+          const failed = this.database.transaction((transaction) => {
+            const failedIssue = transitionIssue(transaction, issueId, { from: ["open", "in_progress", "pending"], to: "open" });
             if (!failedIssue) return false;
-            const [failedWorkspace] = await transaction
+            const [failedWorkspace] = transaction
               .update(issueWorkspaces)
               .set({
                 status: "failed",
@@ -531,7 +531,8 @@ export class AgentEngine implements AgentController {
                 updatedAt: new Date(),
               })
               .where(eq(issueWorkspaces.issueId, issueId))
-              .returning({ issueId: issueWorkspaces.issueId });
+              .returning({ issueId: issueWorkspaces.issueId })
+              .all();
             if (!failedWorkspace) throw new Error("issue_workspace_missing");
             return true;
           });
@@ -627,7 +628,7 @@ export class AgentEngine implements AgentController {
     if (!model.apiKey) throw new Error("model_api_key_not_configured");
     let personalGit: PersonalGitEnvironment | undefined;
     if (owner.user.role === "developer") {
-      const deployment = await loadIssueDeployments(this.database, issue);
+      const deployment = loadIssueDeployments(this.database, issue);
       personalGit = await createPersonalGitEnvironment(
         owner.credentials,
         deployment.repositories.map(({ repository }) => repository.url),
@@ -883,10 +884,10 @@ export class AgentEngine implements AgentController {
   }
 
   private async markRunning(issueId: string, runtimeReady?: boolean): Promise<void> {
-    await this.database.transaction(async (transaction) => {
-      const runningIssue = await transitionIssue(transaction, issueId, { from: ["open", "pending"], to: "in_progress", resolvedAt: null });
+    this.database.transaction((transaction) => {
+      const runningIssue = transitionIssue(transaction, issueId, { from: ["open", "pending"], to: "in_progress", resolvedAt: null });
       if (!runningIssue) throw new Error("issue_not_runnable");
-      const [runningWorkspace] = await transaction
+      const [runningWorkspace] = transaction
         .update(issueWorkspaces)
         .set({
           status: "running",
@@ -896,20 +897,22 @@ export class AgentEngine implements AgentController {
           updatedAt: new Date(),
         })
         .where(eq(issueWorkspaces.issueId, issueId))
-        .returning({ issueId: issueWorkspaces.issueId });
+        .returning({ issueId: issueWorkspaces.issueId })
+        .all();
       if (!runningWorkspace) throw new Error("issue_workspace_missing");
     });
   }
 
   private async finalizeRun(issueId: string): Promise<void> {
-    await this.database.transaction(async (transaction) => {
-      const [readyWorkspace] = await transaction
+    this.database.transaction((transaction) => {
+      const [readyWorkspace] = transaction
         .update(issueWorkspaces)
         .set({ status: "ready", releasedAt: null, lastError: null, updatedAt: new Date() })
         .where(eq(issueWorkspaces.issueId, issueId))
-        .returning({ issueId: issueWorkspaces.issueId });
+        .returning({ issueId: issueWorkspaces.issueId })
+        .all();
       if (!readyWorkspace) throw new Error("issue_workspace_missing");
-      const completedIssue = await transitionIssue(transaction, issueId, { from: ["in_progress"], to: "pending" });
+      const completedIssue = transitionIssue(transaction, issueId, { from: ["in_progress"], to: "pending" });
       if (!completedIssue) throw new Error("issue_not_running");
     });
     this.publishStatus(issueId, "complete");

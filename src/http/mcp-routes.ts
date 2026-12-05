@@ -20,16 +20,16 @@ const project = (row: McpRow) => ({
 export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "database" | "runScopeExclusive">) {
   const { app, database, runScopeExclusive } = context;
   const requireService = async (id: string) => {
-    const row = (await loadMcpConnections(database.db)).find((connection) => connection.id === id);
+    const row = loadMcpConnections(database.db).find((connection) => connection.id === id);
     if (!row) throw new DomainError("mcp_service_not_found", "not_found");
     return row;
   };
-  const mutate = async <T>(operation: () => Promise<T>) => {
+  const mutate = <T>(operation: () => T) => {
     try {
       // Global rows are never Agent tools: service sessions read only deployment-owned rows through
       // serviceMcpConnections, so a global write cannot change a running round. Keep the scope queue and
       // the in-transaction name regeneration without reserving or closing any Issue.
-      return await operation();
+      return operation();
     } catch (error) {
       // A DomainError already carries its stable code (for example the generated DBHub name conflict).
       if (error instanceof DomainError) throw error;
@@ -43,7 +43,9 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
   };
   app.get("/api/mcp-services", async (_request, _reply) => {
     return runScopeExclusive(async () =>
-      (await loadMcpConnections(database.db)).sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime() || left.id.localeCompare(right.id)).map(project),
+      loadMcpConnections(database.db)
+        .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime() || left.id.localeCompare(right.id))
+        .map(project),
     );
   });
   // Global connections (including the DingTalk import gateway) carry shared credentials and launch host
@@ -65,9 +67,9 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
       await requireAdmin(database, request);
       const input = parseMcpConfiguration(request.body);
       return mutate(() =>
-        database.db.transaction(async (transaction) => {
-          const [row] = await transaction.insert(mcpServices).values(input).returning();
-          await loadMcpConnections(transaction);
+        database.db.transaction((transaction) => {
+          const [row] = transaction.insert(mcpServices).values(input).returning().all();
+          loadMcpConnections(transaction);
           return project(row!);
         }),
       );
@@ -80,9 +82,9 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
       await requireAdmin(database, request);
       const inputs = parseMcpImport(request.body);
       return mutate(() =>
-        database.db.transaction(async (transaction) => {
-          const rows = await transaction.insert(mcpServices).values(inputs).returning();
-          await loadMcpConnections(transaction);
+        database.db.transaction((transaction) => {
+          const rows = transaction.insert(mcpServices).values(inputs).returning().all();
+          loadMcpConnections(transaction);
           return rows.map(project);
         }),
       );
@@ -99,13 +101,14 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
       if (Object.entries(input).every(([key, value]) => (key === "stdio" ? JSON.stringify(current.stdio) === JSON.stringify(value) : current[key as keyof typeof input] === value)))
         return project(current);
       return mutate(() =>
-        database.db.transaction(async (transaction) => {
-          const [row] = await transaction
+        database.db.transaction((transaction) => {
+          const [row] = transaction
             .update(mcpServices)
             .set({ ...input, updatedAt: new Date() })
             .where(eq(mcpServices.id, current.id))
-            .returning();
-          await loadMcpConnections(transaction);
+            .returning()
+            .all();
+          loadMcpConnections(transaction);
           return project(row!);
         }),
       );

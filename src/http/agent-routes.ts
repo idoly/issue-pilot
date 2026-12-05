@@ -69,7 +69,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
 
   app.get<{ Params: { key: string } }>("/api/issues/:key/sessions", async (request, _reply) => {
     await requireCurrentUser(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     return runScopeExclusive(async () => {
       await requireCurrentUser(database, request);
       return (await issueSessionHistory(database.db, stateRoot, issue)).map(({ file: _file, ...entry }) => entry);
@@ -78,7 +78,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
 
   app.get<{ Params: { key: string; sessionId: string }; Querystring: { offset?: string } }>("/api/issues/:key/sessions/:sessionId", async (request, _reply) => {
     await requireCurrentUser(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     const offset = request.query.offset === undefined ? 0 : Number(request.query.offset);
     if (!Number.isSafeInteger(offset) || offset < 0) throw new DomainError("invalid_offset", "bad_request");
     const manager = await runScopeExclusive(async () => {
@@ -91,7 +91,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
 
   app.get<{ Params: { key: string; sessionId: string; entryId: string } }>("/api/issues/:key/sessions/:sessionId/query-results/:entryId", async (request, reply) => {
     await requireCurrentUser(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     const text = await runScopeExclusive(async () => {
       await requireCurrentUser(database, request);
       const manager = await readIssueSessionHistory(database.db, stateRoot, issue, request.params.sessionId);
@@ -105,11 +105,11 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
     await requireDeveloper(database, request);
     const input = record(request.body),
       expectedSessionId = text(input.expectedSessionId, "session_id", 255);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     const result = await runScopeExclusive(() =>
       runIssueExclusive(engine, [issue.id], async (reservation) => {
         const actor = await requireDeveloper(database, request);
-        const current = await requireIssue(database, issue.key);
+        const current = requireIssue(database, issue.key);
         if (current.status === "resolved") throw new DomainError("resolved_issue_cannot_reset_session", "conflict");
         const history = await issueSessionHistory(database.db, stateRoot, current);
         if (history[0]?.sessionId !== expectedSessionId) throw new DomainError("agent_session_changed", "conflict");
@@ -124,19 +124,19 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
 
   app.post<{ Params: { key: string } }>("/api/issues/:key/abort", async (request, reply) => {
     await requireCurrentUser(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     await engine.abort(issue.id, async () => {
       await requireCurrentUser(database, request);
-      await requireIssue(database, issue.key);
+      requireIssue(database, issue.key);
     });
     return reply.send({ ok: true });
   });
 
   app.post<{ Params: { key: string } }>("/api/issues/:key/retry", async (request, reply) => {
     await requireCurrentUser(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     await runIssueExclusive(engine, [issue.id], async (reservation) => {
-      const currentIssue = await requireIssue(database, issue.key);
+      const currentIssue = requireIssue(database, issue.key);
       const actor = await requireCurrentUser(database, request);
       requireAgentCodeAccess(actor, await issueEnvironmentKind(database, currentIssue));
       // The engine can start any unresolved Issue; the detail view offers the same retry for pending ones.
@@ -159,8 +159,8 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
     // Validate an explicitly selected identity. Browser EventSource sends no subject header, so the
     // default active user applies; an inactive explicit subject is refused here like other routes.
     await requireCurrentUser(database, request);
-    const issue = await requireIssue(database, request.params.key);
-    const sharedConfiguration = await loadGlobalAgentConfiguration(database.db);
+    const issue = requireIssue(database, request.params.key);
+    const sharedConfiguration = loadGlobalAgentConfiguration(database.db);
     // Same owner rule as execution; an inactive owner has no usable personal group, so this view falls back to the shared one.
     const owner = await loadIssueCredentialOwner(database.db, issue.id).catch((error: unknown) => {
       if (error instanceof Error && error.message === "issue_credential_owner_inactive") return undefined;
@@ -328,7 +328,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
 
   app.get<{ Params: { key: string; id: string } }>("/api/issues/:key/agent-messages/:id", async (request) => {
     const person = await requireCurrentUser(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(request.params.id)) throw new DomainError("invalid_agent_message_id", "bad_request");
     return runScopeExclusive(() => engine.messageReceipt(issue, { id: request.params.id, subject: person.subject }, () => requireCurrentUser(database, request)));
   });
@@ -336,7 +336,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
   app.post<{ Params: { key: string } }>("/api/issues/:key/agent-messages", async (request, reply) => {
     // Refuse an invalid identity, role or message ID before reading a possibly large multipart body.
     const initial = await requireCurrentUser(database, request);
-    const issue = await requireIssue(database, request.params.key);
+    const issue = requireIssue(database, request.params.key);
     requireAgentCodeAccess(initial, await issueEnvironmentKind(database, issue));
     const id = request.headers["x-issue-pilot-message-id"] ?? crypto.randomUUID();
     if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new DomainError("invalid_agent_message_id", "bad_request");
@@ -345,7 +345,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
     // engine's reauthorize callback reloads both the person and the Issue environment before admitting.
     const authorize = async () => {
       const person = await requireCurrentUser(database, request);
-      requireAgentCodeAccess(person, await issueEnvironmentKind(database, await requireIssue(database, request.params.key)));
+      requireAgentCodeAccess(person, await issueEnvironmentKind(database, requireIssue(database, request.params.key)));
       return person;
     };
     const person = await requireCurrentUser(database, request);

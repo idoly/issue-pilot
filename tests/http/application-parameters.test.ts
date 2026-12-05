@@ -160,11 +160,11 @@ test("parameter editor protects the search configuration and saves both revision
       assert.equal((await put(payload)).statusCode, status);
       assert.deepEqual(await read(), initial);
     }
-    await database.client.execute("CREATE TRIGGER reject_parameters BEFORE UPDATE OF parameters ON application_settings BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+    database.client.exec("CREATE TRIGGER reject_parameters BEFORE UPDATE OF parameters ON application_settings BEGIN SELECT RAISE(ABORT, 'fixture'); END");
     assert.equal((await put({ expectedRevision: 0, overrides, issueSearch })).statusCode, 500);
     assert.deepEqual(await read(), initial);
     assert.deepEqual(f.engine.concurrencyUpdates, []);
-    await database.client.execute("DROP TRIGGER reject_parameters");
+    database.client.exec("DROP TRIGGER reject_parameters");
 
     const saved = await put({ expectedRevision: 0, overrides, issueSearch });
     assert.equal(saved.statusCode, 200, saved.body);

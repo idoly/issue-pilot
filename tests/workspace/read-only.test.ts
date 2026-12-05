@@ -128,7 +128,7 @@ test("prepares current read-only issue runtimes from deployment branches", async
       return prepared.runtimeRoot;
     };
     assert.equal(await prepare(), rootDirectory);
-    const runtimeDatabase = database.db as typeof database.db & { transaction<T>(operation: (transaction: unknown) => Promise<T>): Promise<T> };
+    const runtimeDatabase = database.db;
     const runTransaction = runtimeDatabase.transaction.bind(runtimeDatabase);
     const [repository] = await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id));
     const [workspace] = await database.db.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, issue!.id));
@@ -167,12 +167,12 @@ test("prepares current read-only issue runtimes from deployment branches", async
     );
     await database.db.update(serviceDeploymentRepositories).set({ baseBranch: "main" }).where(eq(serviceDeploymentRepositories.repositoryId, extraRepository!.id));
     let failRepositoryTransaction = true;
-    runtimeDatabase.transaction = (async (operation) => {
+    runtimeDatabase.transaction = ((...args: Parameters<typeof runTransaction>) => {
       if (failRepositoryTransaction) {
         failRepositoryTransaction = false;
         throw new Error("simulated_readonly_repository_transaction_failure");
       }
-      return runTransaction(operation);
+      return runTransaction(...args);
     }) as typeof runtimeDatabase.transaction;
     await assert.rejects(prepare(), /simulated_readonly_repository_transaction_failure/);
     assert.deepEqual(

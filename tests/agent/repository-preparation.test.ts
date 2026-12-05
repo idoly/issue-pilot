@@ -145,15 +145,15 @@ test("atomically switches development repository sets across preparation and fin
       .update(serviceDeploymentRepositories)
       .set({ baseBranch: "develop" })
       .where(and(eq(serviceDeploymentRepositories.deploymentId, deployment!.id), eq(serviceDeploymentRepositories.repositoryId, targetRepositories[1]!.id)));
-    const engineDatabase = (engine as unknown as { database: { transaction<T>(operation: (transaction: unknown) => Promise<T>): Promise<T> } }).database;
+    const engineDatabase = (engine as unknown as { database: typeof database.db }).database;
     const runTransaction = engineDatabase.transaction.bind(engineDatabase);
     let failRepositoryTransaction = true;
-    engineDatabase.transaction = (async (operation) => {
+    engineDatabase.transaction = ((...args: Parameters<typeof runTransaction>) => {
       if (failRepositoryTransaction) {
         failRepositoryTransaction = false;
         throw new Error("simulated_repository_transaction_failure");
       }
-      return runTransaction(operation);
+      return runTransaction(...args);
     }) as typeof engineDatabase.transaction;
     await assert.rejects(internal.run(issue!.id), /simulated_repository_transaction_failure/);
     await Promise.all([...prepared.map((repository) => access(repository.localPath!)), ...targetPaths.map((targetPath) => assert.rejects(access(targetPath)))]);

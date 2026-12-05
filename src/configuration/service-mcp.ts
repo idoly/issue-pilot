@@ -9,7 +9,8 @@ export function serviceMcpConnections<Row extends { enabled: boolean; deployment
 }
 
 /** Read within the caller's configuration scope/snapshot. Generated connections are never persisted. */
-export async function loadMcpConnections(database: Pick<Database, "select">) {
-  const [connections, deployments] = await Promise.all([database.select().from(mcpServices), database.select().from(serviceDeployments)]);
+export function loadMcpConnections(database: Pick<Database, "select">) {
+  const connections = database.select().from(mcpServices).all();
+  const deployments = database.select().from(serviceDeployments).all();
   return [...connections, ...dbHubConnections(deployments, connections)];
 }

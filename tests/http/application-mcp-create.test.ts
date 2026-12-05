@@ -68,7 +68,7 @@ test("MCP creation delegates to the standard transaction, attributes the reporte
     assert.equal(f.engine.enqueued.length, beforeInvalid);
     const db = openDatabase(f.databaseFile);
     try {
-      await db.client.execute({ sql: "update issues set status='resolved', resolved_at=? where key=?", args: [Date.now(), issue.id] });
+      db.client.prepare("update issues set status='resolved', resolved_at=? where key=?").run(Date.now(), issue.id);
     } finally {
       await db.close();
     }

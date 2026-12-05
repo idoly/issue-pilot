@@ -115,7 +115,7 @@ npm run test:performance -- --runs=3 --output=/tmp/issue-pilot-performance.json
 
 - Node 26 原生擦除类型并运行后端 `.ts`，不需要 loader；避免需要额外转换的语法。类型检查仍用 `npm run typecheck`，Web 的 `.tsx` 仍用 Vite 构建。
 - 路由只协调 owner，业务规则放在对应模块；不要把 Git、协议和授权重写到路由。
-- 已发布迁移 SQL／journal 不修改。新增迁移先在临时数据库验证，不能用 `db:migrate` 作为只读诊断。
+- 已发布迁移的 SQL 内容不修改（每个迁移位于 `drizzle/<UTC 时间戳>_<编号_名称>/migration.sql`，文件夹名按时间排序即执行顺序）。新增迁移先在临时数据库验证，不能用 `db:migrate` 作为只读诊断。
 - 源码、DTO 和 Web 请求同步维护。Solid effect、资源释放、SSE 重连和编辑冲突需行为测试。
 - 具体并发顺序、凭证和持久化约束见 [AGENTS.md](../AGENTS.md)。
 

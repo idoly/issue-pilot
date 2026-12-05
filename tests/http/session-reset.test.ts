@@ -406,7 +406,7 @@ for (const failure of ["binding failure", "session disappearance"] as const) {
       const originalSession = await readFile(oldFile);
       const originalIssue = (await f.db.db.select().from(issues).where(eq(issues.id, f.issue.id)))[0]!;
       const versions = await f.editVersions();
-      if (failure === "binding failure") await f.db.client.execute("CREATE TRIGGER fail_reset BEFORE UPDATE ON issue_pilot_sessions BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
+      if (failure === "binding failure") f.db.client.exec("CREATE TRIGGER fail_reset BEFORE UPDATE ON issue_pilot_sessions BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
       else f.engine.closeSessionHook = async () => rm(oldFile);
       const response = await f.app.inject({
         method: "PATCH",
@@ -421,7 +421,7 @@ for (const failure of ["binding failure", "session disappearance"] as const) {
       assert.equal((await readdir(f.root)).filter((name) => name.startsWith(".session-")).length, failure === "binding failure" ? 1 : 0);
       if (failure === "binding failure") {
         assert.deepEqual(await readFile(oldFile), originalSession);
-        await f.db.client.execute("DROP TRIGGER fail_reset");
+        f.db.client.exec("DROP TRIGGER fail_reset");
       } else {
         f.engine.closeSessionHook = undefined;
         await writeFile(oldFile, originalSession, { mode: 0o600 });
@@ -458,13 +458,13 @@ test("binding rollback removes only the new file and preserves the original stat
   try {
     const files = await readdir(f.root),
       old = await readFile(f.manager.getSessionFile()!);
-    await f.db.client.execute("CREATE TRIGGER fail_reset BEFORE UPDATE ON issue_pilot_sessions BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
+    f.db.client.exec("CREATE TRIGGER fail_reset BEFORE UPDATE ON issue_pilot_sessions BEGIN SELECT RAISE(ABORT, 'fixture failure'); END");
     const response = await f.app.inject({ method: "POST", url: `/api/issues/${f.issue.key}/reset-session`, headers, payload: { expectedSessionId: f.manager.getSessionId() } });
     assert.equal(response.statusCode, 500);
     assert.deepEqual(await readdir(f.root), files);
     assert.deepEqual(await readFile(f.manager.getSessionFile()!), old);
     assert.equal((await f.db.db.select().from(agentSessions))[0]!.sessionFile, f.manager.getSessionFile());
-    await f.db.client.execute("DROP TRIGGER fail_reset");
+    f.db.client.exec("DROP TRIGGER fail_reset");
     const retry = await f.app.inject({ method: "POST", url: `/api/issues/${f.issue.key}/reset-session`, headers, payload: { expectedSessionId: f.manager.getSessionId() } });
     assert.equal(retry.statusCode, 200);
   } finally {

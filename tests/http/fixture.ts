@@ -88,8 +88,8 @@ export class TestAgentController {
     if (this.databaseFile) {
       const database = openDatabase(this.databaseFile);
       try {
-        const row = await database.client.execute({ sql: "SELECT status FROM issues WHERE id = ?", args: [issueId] });
-        if (row.rows[0]?.status === "resolved") throw new DomainError("resolved_issue_cannot_run_agent", "conflict");
+        const row = database.client.prepare("SELECT status FROM issues WHERE id = ?").get(issueId);
+        if (row?.status === "resolved") throw new DomainError("resolved_issue_cannot_run_agent", "conflict");
       } finally {
         await database.close();
       }

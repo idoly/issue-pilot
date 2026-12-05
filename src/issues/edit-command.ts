@@ -117,7 +117,10 @@ export async function applyIssueEdit({
     editorSubject: editor.subject,
     removedAttachments: removed,
     addedAttachments: uploads,
-    persist: (save) => (currentSession ? resetIssueSession(database, stateRoot, issue, editor.subject, currentSession.sessionId, save).then(() => undefined) : database.transaction(save)),
+    persist: async (save) => {
+      if (currentSession) await resetIssueSession(database, stateRoot, issue, editor.subject, currentSession.sessionId, save);
+      else database.transaction(save);
+    },
     onFinalizeError,
   });
   // Metadata, attachment rows and the optional session binding have committed. Never re-run the edit to notify observers or schedule work.

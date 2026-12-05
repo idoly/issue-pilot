@@ -287,9 +287,10 @@ test("keeps SDK completions and merged deltas produced during snapshot preparati
     faux.setResponses([fauxAssistantMessage(fauxToolCall("read", { path: "evidence.txt" }, { id: "snapshot-read" }), { stopReason: "toolUse" }), repeated, repeated]);
     await connection.db.insert(agentSessions).values({ issueId, sessionFile: manager.getSessionFile()!, workspacePath: work });
     let duringRead: (() => Promise<void>) | undefined;
-    const prototype = Object.getPrototypeOf(connection.client) as { execute: typeof connection.client.execute },
+    // SQLite reads are synchronous; the awaited Drizzle select is the asynchronous boundary of the snapshot read.
+    const prototype = Object.getPrototypeOf(connection.db.select().from(issues)) as { execute: (...args: unknown[]) => Promise<unknown> },
       execute = prototype.execute;
-    context.mock.method(prototype, "execute", async function (this: typeof connection.client, ...args: Parameters<typeof execute>) {
+    context.mock.method(prototype, "execute", async function (this: unknown, ...args: unknown[]) {
       const run = duringRead;
       duringRead = undefined;
       if (run) await run();
@@ -444,9 +445,10 @@ for (const stage of ["model discovery", "snapshot read", "session validation"] a
           return list();
         });
       } else {
-        const prototype = Object.getPrototypeOf(connection.client) as { execute: typeof connection.client.execute },
+        // SQLite reads are synchronous; the awaited Drizzle select is the asynchronous boundary of the snapshot read.
+        const prototype = Object.getPrototypeOf(connection.db.select().from(issues)) as { execute: (...args: unknown[]) => Promise<unknown> },
           execute = prototype.execute;
-        context.mock.method(prototype, "execute", async function (this: typeof connection.client, ...args: Parameters<typeof execute>) {
+        context.mock.method(prototype, "execute", async function (this: unknown, ...args: unknown[]) {
           if (holdRead) {
             holdRead = false;
             entered();
@@ -919,9 +921,9 @@ test("recovers interrupted Agent state after an API restart", async () => {
     const issueId = fixture.engine.enqueued[0]!;
     fixture.engine.running.clear();
     const database = openDatabase(fixture.databaseFile);
-    await database.db.transaction(async (transaction) => {
-      await transaction.update(issues).set({ status: "in_progress" }).where(eq(issues.id, issueId));
-      await transaction.update(issueWorkspaces).set({ status: "running", lastError: null }).where(eq(issueWorkspaces.issueId, issueId));
+    database.db.transaction((transaction) => {
+      transaction.update(issues).set({ status: "in_progress" }).where(eq(issues.id, issueId)).run();
+      transaction.update(issueWorkspaces).set({ status: "running", lastError: null }).where(eq(issueWorkspaces.issueId, issueId)).run();
     });
     await database.close();
     await fixture.stop();

@@ -64,8 +64,8 @@ export async function createIssueRecord(input: CreateIssueRecordInput): Promise<
   await claimIssueRoot(stateRoot, issueKey);
   try {
     const publishedAttachments = await publishPendingAttachments(stateRoot, issueKey, input.attachments, writtenObjectKeys);
-    return await database.transaction(async (transaction) => {
-      const [insertedIssue] = await transaction
+    return database.transaction((transaction) => {
+      const [insertedIssue] = transaction
         .insert(issues)
         .values({
           id: issueId,
@@ -79,12 +79,25 @@ export async function createIssueRecord(input: CreateIssueRecordInput): Promise<
           reporterSubject: input.reporterSubject,
           assigneeSubject: values.assigneeSubject,
         })
-        .returning();
-      if (values.ccSubjects.length) await transaction.insert(issueCcRecipients).values(values.ccSubjects.map((recipient) => ({ issueId: insertedIssue!.id, subject: recipient })));
-      if (input.relatedIssueIds.length) await transaction.insert(issueRelations).values(input.relatedIssueIds.map((relatedIssueId) => ({ issueId: insertedIssue!.id, relatedIssueId })));
-      await transaction.insert(issueWorkspaces).values({ issueId: insertedIssue!.id });
-      if (input.dingtalk) await transaction.insert(dingtalkIssueImports).values({ ...input.dingtalk, issueId: insertedIssue!.id, importedBy: input.reporterSubject });
-      await insertPublishedAttachments(transaction, insertedIssue!.id, input.reporterSubject, publishedAttachments);
+        .returning()
+        .all();
+      if (values.ccSubjects.length)
+        transaction
+          .insert(issueCcRecipients)
+          .values(values.ccSubjects.map((recipient) => ({ issueId: insertedIssue!.id, subject: recipient })))
+          .run();
+      if (input.relatedIssueIds.length)
+        transaction
+          .insert(issueRelations)
+          .values(input.relatedIssueIds.map((relatedIssueId) => ({ issueId: insertedIssue!.id, relatedIssueId })))
+          .run();
+      transaction.insert(issueWorkspaces).values({ issueId: insertedIssue!.id }).run();
+      if (input.dingtalk)
+        transaction
+          .insert(dingtalkIssueImports)
+          .values({ ...input.dingtalk, issueId: insertedIssue!.id, importedBy: input.reporterSubject })
+          .run();
+      insertPublishedAttachments(transaction, insertedIssue!.id, input.reporterSubject, publishedAttachments);
       return insertedIssue!;
     });
   } catch (error) {

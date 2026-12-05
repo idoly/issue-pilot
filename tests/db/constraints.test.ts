@@ -2,19 +2,20 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/libsql";
-import { createClient } from "@libsql/client";
+import { drizzle } from "drizzle-orm/node-sqlite";
 
 import { constraintFailure } from "../../src/db/constraints.ts";
 import { DomainError } from "../../src/domain/errors.ts";
+import { writeBatch } from "../helpers/sqlite.ts";
 
 test("translates driver constraint failures once and ignores codes embedded in query parameters", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-constraints-"));
-  const client = createClient({ url: `file:${path.join(root, "constraints.db")}` });
-  const db = drizzle(client);
+  const client = new DatabaseSync(path.join(root, "constraints.db"));
+  const db = drizzle({ client });
   const failure = async (statement: ReturnType<typeof sql>) => {
     try {
       await db.run(statement);
@@ -24,8 +25,8 @@ test("translates driver constraint failures once and ignores codes embedded in q
     assert.fail("statement must fail");
   };
   try {
-    await client.execute("PRAGMA foreign_keys = ON");
-    await client.batch([
+    client.exec("PRAGMA foreign_keys = ON");
+    writeBatch(client, [
       "CREATE TABLE parent (id INTEGER PRIMARY KEY, name TEXT UNIQUE)",
       "CREATE TABLE child (id INTEGER PRIMARY KEY, parent INTEGER REFERENCES parent(id), note TEXT)",
       "CREATE TRIGGER known BEFORE INSERT ON child WHEN new.note = 'known' BEGIN SELECT RAISE(ABORT, 'deployment_is_used_by_issues'); END",
@@ -58,7 +59,7 @@ test("translates driver constraint failures once and ignores codes embedded in q
 });
 
 test("a failed cleanup cannot turn a constraint failure into a retryable conflict", () => {
-  const primary = Object.assign(new Error("UNIQUE constraint failed: parent.name"), { code: "SQLITE_CONSTRAINT_UNIQUE" });
+  const primary = Object.assign(new Error("UNIQUE constraint failed: parent.name"), { code: "ERR_SQLITE_ERROR", errcode: 2067, errstr: "constraint failed" });
   const cleanup = new Error("fixture_cleanup_failed");
   assert.equal(constraintFailure(primary)?.statusCode, 409);
   for (const combined of [new AggregateError([primary, cleanup], "operation_cleanup_failed"), new SuppressedError(cleanup, primary, "operation_cleanup_failed")]) {

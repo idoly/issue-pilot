@@ -85,7 +85,7 @@ export async function prepareAgentRound(input: PrepareAgentRoundInput): Promise<
     const handle = await openVerifiedAttachmentFile(attachmentPath, attachment.objectKey, attachment.size, attachment.sha256, input.signal());
     await handle.close();
   }
-  const environmentServices = await listEnvironmentServices(database, issue.environmentId);
+  const environmentServices = listEnvironmentServices(database, issue.environmentId);
   const queryServices = environmentServices.filter((row) => !isDevelopmentEnvironment(row.environment.kind));
   const shared = await loadSharedCapabilityCredentials(database);
   const serviceScopes: ServiceToolScope[] = queryServices.map((row) => {
@@ -97,8 +97,8 @@ export async function prepareAgentRound(input: PrepareAgentRoundInput): Promise<
     return { ...scope, config: resolved, credentialErrors };
   });
   const deploymentConfig = serviceScopes.find((scope) => scope.serviceKey === input.service.key && scope.environmentKey === input.service.environmentKey)?.config ?? {};
-  const mcpRows = await loadMcpConnections(database);
-  const includedServiceIds = new Set(await issueServiceIds(database, issue));
+  const mcpRows = loadMcpConnections(database);
+  const includedServiceIds = new Set(issueServiceIds(database, issue));
   const mcpConfigurations: McpConfiguration[] = serviceMcpConnections(
     mcpRows,
     environmentServices.filter((row) => includedServiceIds.has(row.service.id)).map((row) => row.deployment.id),

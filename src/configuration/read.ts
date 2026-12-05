@@ -32,22 +32,23 @@ function serviceContext(description: string, entries: readonly ServiceContextEnt
     .join("\n\n");
 }
 
-async function projectConfigurationCatalog(database: DatabaseReader): Promise<ConfigurationCatalog> {
-  const [environmentRows, serviceRows, deploymentRows, [search]] = await Promise.all([
-    database.select().from(environments).where(inArray(environments.key, ENVIRONMENT_KINDS)).orderBy(asc(environments.name)),
-    database
-      .select({ id: services.id, key: services.key, name: services.name })
-      .from(services)
-      .orderBy(asc(services.createdAt), sql`${services}.rowid`),
-    database
-      .select({ serviceId: serviceDeployments.serviceId, environmentId: serviceDeployments.environmentId })
-      .from(serviceDeployments)
-      .orderBy(asc(serviceDeployments.createdAt), sql`${serviceDeployments}.rowid`),
-    database
-      .select({ enabled: sql<number>`json_extract(${schema.applicationSettings.issueSearch}, '$.enabled')` })
-      .from(schema.applicationSettings)
-      .where(eq(schema.applicationSettings.id, 1)),
-  ]);
+function projectConfigurationCatalog(database: DatabaseReader): ConfigurationCatalog {
+  const environmentRows = database.select().from(environments).where(inArray(environments.key, ENVIRONMENT_KINDS)).orderBy(asc(environments.name)).all();
+  const serviceRows = database
+    .select({ id: services.id, key: services.key, name: services.name })
+    .from(services)
+    .orderBy(asc(services.createdAt), sql`${services}.rowid`)
+    .all();
+  const deploymentRows = database
+    .select({ serviceId: serviceDeployments.serviceId, environmentId: serviceDeployments.environmentId })
+    .from(serviceDeployments)
+    .orderBy(asc(serviceDeployments.createdAt), sql`${serviceDeployments}.rowid`)
+    .all();
+  const search = database
+    .select({ enabled: sql<number>`json_extract(${schema.applicationSettings.issueSearch}, '$.enabled')`.mapWith(Number) })
+    .from(schema.applicationSettings)
+    .where(eq(schema.applicationSettings.id, 1))
+    .get();
   const environmentKeyById = new Map(environmentRows.map((environment) => [environment.id, environment.key]));
   const deploymentsByServiceId = new Map<string, Array<{ environmentKey: string }>>();
   for (const deployment of deploymentRows) {
@@ -64,40 +65,42 @@ async function projectConfigurationCatalog(database: DatabaseReader): Promise<Co
   };
 }
 
-export function loadConfigurationCatalog(database: Database): Promise<ConfigurationCatalog> {
+export function loadConfigurationCatalog(database: Database): ConfigurationCatalog {
   return readSnapshot(database, projectConfigurationCatalog);
 }
 
-async function projectConfiguration(database: DatabaseReader, agentModels: AgentModelDefinition[]): Promise<Configuration> {
-  const [agent, apiKey, agentRevision, environmentRows, serviceRows, deploymentRows, repositoryRows, deploymentRepositoryRows, mcp] = await Promise.all([
-    loadGlobalAgentConfiguration(database),
-    loadSharedAgentApiKey(database),
-    loadGlobalAgentRevision(database),
-    database.select().from(environments).where(inArray(environments.key, ENVIRONMENT_KINDS)).orderBy(asc(environments.name)),
-    database
-      .select()
-      .from(services)
-      .orderBy(asc(services.createdAt), sql`${services}.rowid`),
-    database
-      .select()
-      .from(serviceDeployments)
-      .orderBy(asc(serviceDeployments.createdAt), sql`${serviceDeployments}.rowid`),
-    database
-      .select()
-      .from(serviceRepositories)
-      .orderBy(asc(serviceRepositories.createdAt), sql`${serviceRepositories}.rowid`),
-    database.select().from(serviceDeploymentRepositories),
-    database
-      .select({
-        id: schema.mcpServices.id,
-        name: schema.mcpServices.name,
-        url: schema.mcpServices.url,
-        transport: schema.mcpServices.transport,
-        enabled: schema.mcpServices.enabled,
-        deploymentId: schema.mcpServices.deploymentId,
-      })
-      .from(schema.mcpServices),
-  ]);
+function projectConfiguration(database: DatabaseReader, agentModels: AgentModelDefinition[]): Configuration {
+  const agent = loadGlobalAgentConfiguration(database);
+  const apiKey = loadSharedAgentApiKey(database);
+  const agentRevision = loadGlobalAgentRevision(database);
+  const environmentRows = database.select().from(environments).where(inArray(environments.key, ENVIRONMENT_KINDS)).orderBy(asc(environments.name)).all();
+  const serviceRows = database
+    .select()
+    .from(services)
+    .orderBy(asc(services.createdAt), sql`${services}.rowid`)
+    .all();
+  const deploymentRows = database
+    .select()
+    .from(serviceDeployments)
+    .orderBy(asc(serviceDeployments.createdAt), sql`${serviceDeployments}.rowid`)
+    .all();
+  const repositoryRows = database
+    .select()
+    .from(serviceRepositories)
+    .orderBy(asc(serviceRepositories.createdAt), sql`${serviceRepositories}.rowid`)
+    .all();
+  const deploymentRepositoryRows = database.select().from(serviceDeploymentRepositories).all();
+  const mcp = database
+    .select({
+      id: schema.mcpServices.id,
+      name: schema.mcpServices.name,
+      url: schema.mcpServices.url,
+      transport: schema.mcpServices.transport,
+      enabled: schema.mcpServices.enabled,
+      deploymentId: schema.mcpServices.deploymentId,
+    })
+    .from(schema.mcpServices)
+    .all();
   mcp.push(...dbHubConnections(deploymentRows, mcp));
   const environmentKeyById = new Map(environmentRows.map((environment) => [environment.id, environment.key]));
   const environmentById = new Map(environmentRows.map((environment) => [environment.id, environment]));
@@ -163,15 +166,13 @@ async function projectConfiguration(database: DatabaseReader, agentModels: Agent
   };
 }
 
-export function loadServiceConfigurationDescription(database: Database, key: string): Promise<{ context: string } | undefined> {
-  return readSnapshot(database, async (reader) => {
-    const [service] = await reader.select().from(services).where(eq(services.key, key)).limit(1);
+export function loadServiceConfigurationDescription(database: Database, key: string): { context: string } | undefined {
+  return readSnapshot(database, (reader) => {
+    const service = reader.select().from(services).where(eq(services.key, key)).get();
     if (!service) return undefined;
-    const [deployments, environmentRows, mcp] = await Promise.all([
-      reader.select().from(serviceDeployments).where(eq(serviceDeployments.serviceId, service.id)),
-      reader.select().from(environments),
-      reader.select().from(schema.mcpServices),
-    ]);
+    const deployments = reader.select().from(serviceDeployments).where(eq(serviceDeployments.serviceId, service.id)).all();
+    const environmentRows = reader.select().from(environments).all();
+    const mcp = reader.select().from(schema.mcpServices).all();
     mcp.push(...dbHubConnections(deployments, mcp));
     const entries = deployments.map((deployment) => {
       const environment = environmentRows.find((row) => row.id === deployment.environmentId);
@@ -183,6 +184,6 @@ export function loadServiceConfigurationDescription(database: Database, key: str
   });
 }
 
-export function loadConfiguration(database: Database, agentModels: AgentModelDefinition[]): Promise<Configuration> {
+export function loadConfiguration(database: Database, agentModels: AgentModelDefinition[]): Configuration {
   return readSnapshot(database, (reader) => projectConfiguration(reader, agentModels));
 }

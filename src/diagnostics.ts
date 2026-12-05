@@ -34,6 +34,42 @@ export function errorCode(error: unknown): string {
   return "unknown";
 }
 
+/** node:sqlite reports numeric (extended) result codes; these names are safe to log and to classify by. */
+const sqlitePrimaryCodes = new Map([
+  [1, "SQLITE_ERROR"],
+  [5, "SQLITE_BUSY"],
+  [6, "SQLITE_LOCKED"],
+  [8, "SQLITE_READONLY"],
+  [10, "SQLITE_IOERR"],
+  [11, "SQLITE_CORRUPT"],
+  [13, "SQLITE_FULL"],
+  [19, "SQLITE_CONSTRAINT"],
+]);
+const sqliteConstraintCodes = new Map([
+  [275, "SQLITE_CONSTRAINT_CHECK"],
+  [787, "SQLITE_CONSTRAINT_FOREIGNKEY"],
+  [1299, "SQLITE_CONSTRAINT_NOTNULL"],
+  [1555, "SQLITE_CONSTRAINT_PRIMARYKEY"],
+  [1811, "SQLITE_CONSTRAINT_TRIGGER"],
+  [2067, "SQLITE_CONSTRAINT_UNIQUE"],
+]);
+
+function sqliteResultCode(error: unknown): number | undefined {
+  return error && typeof error === "object" && "code" in error && error.code === "ERR_SQLITE_ERROR" && "errcode" in error && typeof error.errcode === "number" ? error.errcode : undefined;
+}
+
+/** The primary SQLite result code name, such as SQLITE_CONSTRAINT or SQLITE_BUSY. */
+export function sqliteErrorCode(error: unknown): string | undefined {
+  const code = sqliteResultCode(error);
+  return code === undefined ? undefined : sqlitePrimaryCodes.get(code & 0xff);
+}
+
+/** The extended constraint code name, such as SQLITE_CONSTRAINT_UNIQUE. */
+export function sqliteConstraintCode(error: unknown): string | undefined {
+  const code = sqliteResultCode(error);
+  return code === undefined ? undefined : sqliteConstraintCodes.get(code);
+}
+
 const causeCodeLimit = 16;
 const systemErrorCodes = new Set([...getSystemErrorMap().values()].map(([code]) => code));
 
@@ -48,8 +84,8 @@ function causeCodes(error: unknown, outer: string): string[] {
       if (owned !== outer && owned.length <= 120 && isStableErrorCode(owned)) codes.add(owned);
     }
     if (candidate instanceof DrizzleQueryError) {
-      const sqlite = codeOf(candidate.cause);
-      if (sqlite && /^SQLITE_[A-Z_]+$/.test(sqlite)) codes.add(sqlite);
+      const sqlite = sqliteErrorCode(candidate.cause);
+      if (sqlite) codes.add(sqlite);
     }
     if (codes.size >= causeCodeLimit) break;
   }
@@ -72,8 +108,8 @@ function withCauses(message: string, error: unknown): Error {
 export function errorDiagnostic(error: unknown): unknown {
   const queryError = errorChain(error).find((candidate): candidate is DrizzleQueryError => candidate instanceof DrizzleQueryError);
   if (queryError) {
-    const code = codeOf(queryError.cause);
-    return withCauses(typeof code === "string" && /^SQLITE_[A-Z_]+$/.test(code) ? `database_operation_failed:${code}` : "database_operation_failed", error);
+    const code = sqliteErrorCode(queryError.cause);
+    return withCauses(code ? `database_operation_failed:${code}` : "database_operation_failed", error);
   }
   if (error instanceof Error && ("cause" in error || error instanceof AggregateError || error instanceof SuppressedError)) return withCauses(error.message, error);
   return error;
@@ -91,8 +127,8 @@ export function isStableErrorCode(value: string): boolean {
 export function hasErrorCode(error: unknown, code: string): boolean {
   return errorChain(error).some((candidate) => {
     const message = candidate instanceof Error ? candidate.message : typeof candidate === "string" ? candidate : "";
-    // SQLite triggers surface as "SQLITE_CONSTRAINT: trigger_code"; accept only that suffix form.
-    return message === code || message.startsWith(`${code}:`) || message === `SQLITE_CONSTRAINT: ${code}`;
+    // A SQLite trigger's RAISE message is the bare code.
+    return message === code || message.startsWith(`${code}:`);
   });
 }
 

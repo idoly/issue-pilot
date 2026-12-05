@@ -68,7 +68,7 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
     return runScopeExclusive(async () => {
       await requireDeveloper(database, request);
       try {
-        const value = await loadServiceConfigurationDescription(database.db, request.params.key);
+        const value = loadServiceConfigurationDescription(database.db, request.params.key);
         if (!value) throw new DomainError("service_not_found", "not_found");
         return value;
       } catch (error) {
@@ -99,11 +99,11 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
     }
   });
   app.get("/api/catalog", async (_request, _reply) => {
-    return runScopeExclusive(() => loadConfigurationCatalog(database.db));
+    return runScopeExclusive(async () => loadConfigurationCatalog(database.db));
   });
   app.get("/api/config", async (_request, _reply) => {
     const models = await modelCatalog.list();
-    return runScopeExclusive(() => loadConfiguration(database.db, models));
+    return runScopeExclusive(async () => loadConfiguration(database.db, models));
   });
   app.put("/api/config/agent", { logLevel: "silent" }, async (request) => {
     await requireAdmin(database, request);
@@ -124,10 +124,10 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
         affected.map((row) => row.id),
         async (reservation) => {
           // Concurrent admins edit one singleton; a stale draft is refused before any session is disposed.
-          const expectedRevision = await loadGlobalAgentRevision(database.db);
+          const expectedRevision = loadGlobalAgentRevision(database.db);
           checkRevision(input.expectedRevision, expectedRevision);
           // A preserved key stays bound to its provider; switching providers requires a new key or an explicit clear.
-          if (apiKey === undefined && (await loadGlobalAgentConfiguration(database.db)).provider !== configuration.provider && (await loadSharedAgentApiKey(database.db)))
+          if (apiKey === undefined && loadGlobalAgentConfiguration(database.db).provider !== configuration.provider && loadSharedAgentApiKey(database.db))
             throw new DomainError("agent_api_key_required", "bad_request");
           for (const row of affected) await reservation.closeSession(row.id);
           const revision = await database.db.transaction((transaction) => saveGlobalAgentConfiguration(transaction, configuration, expectedRevision, apiKey));
@@ -141,8 +141,8 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
     runScopeExclusive(async () => {
       if (request.query.include !== "issueSearch") return loadApplicationParameterState(database.db);
       await requireAdmin(database, request);
-      const parameters = await loadApplicationParameterState(database.db);
-      return { ...parameters, issueSearch: projectIssueSearchSettings(await loadIssueSearchSettings(database.db)) };
+      const parameters = loadApplicationParameterState(database.db);
+      return { ...parameters, issueSearch: projectIssueSearchSettings(loadIssueSearchSettings(database.db)) };
     }),
   );
   // Parameters are budgets read when an operation starts, so saving neither reserves Issues nor closes sessions.
@@ -152,13 +152,13 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
       const input = closedRecord(request.body, ["expectedRevision", "overrides", "issueSearch"], "invalid_application_parameters");
       if (input.expectedRevision === undefined) throw new DomainError("invalid_application_parameters", "bad_request");
       const overrides = parseApplicationParameterOverrides(input.overrides);
-      const { parameters, previousValues, search } = await database.db.transaction(async (transaction) => {
-        const current = await loadApplicationParameterState(transaction);
+      const { parameters, previousValues, search } = database.db.transaction((transaction) => {
+        const current = loadApplicationParameterState(transaction);
         checkRevision(input.expectedRevision, current.revision);
-        const search = input.issueSearch === undefined ? { settings: await loadIssueSearchSettings(transaction), changed: false } : await updateIssueSearchSettings(transaction, input.issueSearch);
+        const search = input.issueSearch === undefined ? { settings: loadIssueSearchSettings(transaction), changed: false } : updateIssueSearchSettings(transaction, input.issueSearch);
         if (isDeepStrictEqual(overrides, current.overrides)) return { parameters: current, previousValues: undefined, search };
         const revision = current.revision + 1;
-        await saveApplicationParameters(transaction, overrides, revision);
+        saveApplicationParameters(transaction, overrides, revision);
         return { parameters: { ...current, revision, overrides, values: resolveApplicationParameters(overrides) }, previousValues: current.values, search };
       });
       if (search.changed) cancelActiveSearches();
@@ -206,9 +206,9 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
         affected.map((row) => row.id),
         async (reservation) => {
           for (const row of affected) await reservation.closeSession(row.id);
-          return database.db.transaction(async (transaction) => {
-            const [row] = await transaction.insert(services).values({ id: serviceId, key, name, description }).returning();
-            await applyServiceConfiguration({ executor: transaction, serviceId, prepared });
+          return database.db.transaction((transaction) => {
+            const [row] = transaction.insert(services).values({ id: serviceId, key, name, description }).returning().all();
+            applyServiceConfiguration({ executor: transaction, serviceId, prepared });
             return row!;
           });
         },

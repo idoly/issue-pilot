@@ -23,7 +23,7 @@ test("manages a shared repository catalog and cascades config URLs without rewri
     const issue = await createIssue(f.app, "alpha", "test");
     const issueId = f.engine.enqueued.at(-1)!;
     const connection = openDatabase(f.databaseFile);
-    await connection.client.execute({ sql: "insert into issue_repositories (id,issue_id,url,base_branch,created_at,updated_at) values (?,?,?,?,1,1)", args: ["historical", issueId, url, "main"] });
+    connection.client.prepare("insert into issue_repositories (id,issue_id,url,base_branch,created_at,updated_at) values (?,?,?,?,1,1)").run("historical", issueId, url, "main");
     connection.close();
     assert.equal((await f.app.inject({ method: "DELETE", url: `/api/repositories/${id}`, headers })).statusCode, 409);
     const next = "git@git.example.test:team/renamed.git";
@@ -44,7 +44,7 @@ test("manages a shared repository catalog and cascades config URLs without rewri
     const detail = JSON.parse((await f.app.inject({ method: "GET", url: `/api/issues/${issue.id}` })).body);
     assert.equal(detail.repositories[0].url, url);
     const db = openDatabase(f.databaseFile);
-    assert.equal((await db.client.execute("pragma foreign_key_check")).rows.length, 0);
+    assert.equal(db.client.prepare("pragma foreign_key_check").all().length, 0);
     db.close();
     assert.equal((await f.app.inject({ method: "POST", url: "/api/repositories", headers, payload: { group: "other", name: "Duplicate", url: next } })).statusCode, 409);
     const unused = await f.app.inject({ method: "POST", url: "/api/repositories", headers, payload: { group: "other", name: "Unused", url: "https://git.example.test/unused.git" } });
@@ -128,8 +128,8 @@ test("repository address changes reserve only entry and included services that u
     assert.deepEqual(f.engine.closedSessions, []);
     const database = openDatabase(f.databaseFile);
     try {
-      const service = (await database.client.execute("SELECT id FROM services WHERE key='scoped'")).rows[0]!;
-      await database.client.execute({ sql: "INSERT INTO issue_service_scopes(issue_id,service_id,created_at) VALUES(?,?,1)", args: [unrelatedIssueId, String(service.id)] });
+      const service = database.client.prepare("SELECT id FROM services WHERE key='scoped'").get()!;
+      database.client.prepare("INSERT INTO issue_service_scopes(issue_id,service_id,created_at) VALUES(?,?,1)").run(unrelatedIssueId, String(service.id));
     } finally {
       await database.close();
     }

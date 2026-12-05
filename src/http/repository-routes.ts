@@ -88,21 +88,21 @@ export function registerRepositoryRoutes(context: ApiRouteContext) {
         affected.map(({ id }) => id),
         async (reservation) => {
           for (const { id } of affected) await reservation.closeSession(id);
-          await database.db.transaction(async (tx) => {
+          database.db.transaction((tx) => {
             const now = new Date();
-            await tx
-              .update(repositories)
+            tx.update(repositories)
               .set({ ...input, revision: existing.revision + 1, updatedAt: now })
-              .where(eq(repositories.id, existing.id));
+              .where(eq(repositories.id, existing.id))
+              .run();
             if (serviceIds.length) {
-              await tx
-                .update(services)
+              tx.update(services)
                 .set({ revision: sql`${services.revision} + 1`, updatedAt: now })
-                .where(inArray(services.id, serviceIds));
-              await tx
-                .update(serviceRepositories)
+                .where(inArray(services.id, serviceIds))
+                .run();
+              tx.update(serviceRepositories)
                 .set({ updatedAt: now })
-                .where(and(inArray(serviceRepositories.serviceId, serviceIds), eq(serviceRepositories.url, input.url)));
+                .where(and(inArray(serviceRepositories.serviceId, serviceIds), eq(serviceRepositories.url, input.url)))
+                .run();
             }
           });
           return { ok: true };

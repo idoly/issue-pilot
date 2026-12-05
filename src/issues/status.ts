@@ -19,8 +19,8 @@ export interface IssueStatusTransition {
  * The one Issue status write. Returns undefined when the current status is outside `from`, so each
  * caller keeps its own stable error code; `resolvedAt` is only written when the caller states it.
  */
-export async function transitionIssue(writer: StatusWriter, issueId: string, transition: IssueStatusTransition): Promise<typeof issues.$inferSelect | undefined> {
-  const [updated] = await writer
+export function transitionIssue(writer: StatusWriter, issueId: string, transition: IssueStatusTransition): typeof issues.$inferSelect | undefined {
+  return writer
     .update(issues)
     .set({
       status: transition.to,
@@ -28,6 +28,6 @@ export async function transitionIssue(writer: StatusWriter, issueId: string, tra
       ...(transition.resolvedAt !== undefined ? { resolvedAt: transition.resolvedAt } : {}),
     })
     .where(and(eq(issues.id, issueId), inArray(issues.status, [...transition.from])))
-    .returning();
-  return updated;
+    .returning()
+    .get();
 }
