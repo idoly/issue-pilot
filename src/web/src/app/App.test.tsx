@@ -1721,7 +1721,8 @@ describe("issue pilot workspace", () => {
     const repositories = list.getByRole("tab", { name: "仓库" });
     expect(list.getAllByRole("tab").filter((tab) => tab.tabIndex === 0)).toEqual([users]);
     users.focus();
-    fireEvent.keyDown(users, { key: "ArrowRight" });
+    // The sections are a vertical list on the left.
+    fireEvent.keyDown(users, { key: "ArrowDown" });
     expect(document.activeElement).toBe(repositories);
     await screen.findByRole("button", { name: "登记仓库" });
     await waitFor(() => expect(client.loadRepositories).toHaveBeenCalledTimes(1));

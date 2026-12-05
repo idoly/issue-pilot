@@ -128,7 +128,7 @@ test("retries the selected description even when the service revision is unchang
   expect(state.description).toHaveBeenCalledTimes(2);
 });
 
-test("keeps service Tabs separate from actions with many long labels", async () => {
+test("keeps the vertical service list separate from actions with many long labels", async () => {
   const next = configuration();
   next.services = Array.from({ length: 20 }, (_, index) => ({ ...next.services[0]!, key: `service-${index}`, name: `digital-biz-projects/example-${index}/servers` }));
   state.replaceConfiguration(next);
@@ -143,7 +143,7 @@ test("keeps service Tabs separate from actions with many long labels", async () 
   expect(select).toHaveBeenCalledWith("service-19");
   const first = within(tabs).getByRole("tab", { name: next.services[0]!.name });
   last.focus();
-  fireEvent.keyDown(last, { key: "ArrowRight" });
+  fireEvent.keyDown(last, { key: "ArrowDown" });
   await waitFor(() => expect(first.getAttribute("aria-selected")).toBe("true"));
   expect(document.activeElement).toBe(first);
   expect(
@@ -151,7 +151,7 @@ test("keeps service Tabs separate from actions with many long labels", async () 
       .getAllByRole("tab")
       .filter((tab) => tab.tabIndex === 0),
   ).toEqual([first]);
-  fireEvent.keyDown(first, { key: "ArrowLeft" });
+  fireEvent.keyDown(first, { key: "ArrowUp" });
   await waitFor(() => expect(last.getAttribute("aria-selected")).toBe("true"));
   expect(document.activeElement).toBe(last);
   expect(select.mock.calls.map(([key]) => key)).toEqual(["service-19", "service-0", "service-19"]);

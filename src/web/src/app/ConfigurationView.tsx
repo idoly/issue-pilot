@@ -794,6 +794,7 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
       </Show>
       <Tabs
         class="service-panel"
+        orientation="vertical"
         hidden={!configurationLoaded()}
         value={selectedServiceKey()}
         onValueChange={(key) => {
@@ -814,6 +815,14 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
                 )}
               </For>
             </TabsList>
+            <Show when={selectedService()}>
+              {(service) => (
+                <header class="service-title">
+                  <h2>{service().name}</h2>
+                  <code>{service().key}</code>
+                </header>
+              )}
+            </Show>
             <div class="service-tab-actions" role="group" aria-label="服务操作">
               <Button icon={<Plus size={14} />} disabled={!canConfigure()} onClick={openNewService}>
                 添加

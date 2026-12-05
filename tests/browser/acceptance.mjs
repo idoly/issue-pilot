@@ -898,11 +898,11 @@ try {
   await page.getByRole("tab", { name: "服务", exact: true }).click();
   const compactTabs = page.getByRole("tablist", { name: "服务列表", exact: true });
   await compactTabs.getByRole("tab").first().waitFor();
+  // The service list sits beside the selected service and never scrolls sideways.
   const compactBounds = await compactTabs.boundingBox();
-  const compactToolbar = await page.locator(".service-toolbar-inner").boundingBox();
-  assert.ok(compactBounds.width < compactToolbar.width / 2);
-  assert.ok(Math.abs(compactBounds.x + compactBounds.width / 2 - compactToolbar.x - compactToolbar.width / 2) < 1);
-  assert.equal(await compactTabs.evaluate((element) => getComputedStyle(element).overflowY === "hidden" && element.scrollHeight <= element.clientHeight), true);
+  const compactDetail = await page.locator(".service-detail").boundingBox();
+  assert.ok(compactBounds.x + compactBounds.width <= compactDetail.x, JSON.stringify({ compactBounds, compactDetail }));
+  assert.equal(await compactTabs.evaluate((element) => getComputedStyle(element).overflowX === "hidden" && element.scrollWidth <= element.clientWidth), true);
   const descriptionLines = Array.from({ length: 32 }, (_, index) => `Service description fixture paragraph ${index + 1}.`);
   const longDescription = await app.inject({
     method: "POST",
@@ -933,20 +933,15 @@ try {
   for (const width of [1280, 700, 520]) {
     await page.setViewportSize({ width, height: 800 });
     const tabBounds = await serviceTabs.boundingBox();
-    const toolbarInnerBounds = await page.locator(".service-toolbar-inner").boundingBox();
-    assert.ok(Math.abs(tabBounds.x + tabBounds.width / 2 - toolbarInnerBounds.x - toolbarInnerBounds.width / 2) < 1);
-    assert.equal(
-      await serviceTabs.evaluate((element) => {
-        const style = getComputedStyle(element);
-        return style.overflowY === "hidden" && style.scrollbarWidth === "none" && element.scrollHeight <= element.clientHeight;
-      }),
-      true,
-    );
     const actionBounds = await serviceActions.boundingBox();
-    assert.ok(tabBounds.x >= 0 && actionBounds.x + actionBounds.width <= width);
-    if (width > 700) assert.ok(Math.round(actionBounds.x - tabBounds.x - tabBounds.width) >= 8, JSON.stringify({ width, tabBounds, actionBounds }));
-    else assert.ok(tabBounds.y + tabBounds.height + 4 <= actionBounds.y);
-    assert.equal(await serviceTabs.evaluate((element) => element.scrollWidth > element.clientWidth), true);
+    const detailBounds = await page.locator(".service-detail").boundingBox();
+    const layout = JSON.stringify({ width, tabBounds, actionBounds, detailBounds });
+    assert.ok(tabBounds.x >= 0 && actionBounds.x + actionBounds.width <= width && detailBounds.x + detailBounds.width <= width + 0.5, layout);
+    // Wide screens put the list beside the service; narrow ones stack list, actions and detail.
+    if (width > 700) assert.ok(tabBounds.x + tabBounds.width <= detailBounds.x && tabBounds.x + tabBounds.width <= actionBounds.x, layout);
+    else assert.ok(tabBounds.y + tabBounds.height <= actionBounds.y && actionBounds.y + actionBounds.height <= detailBounds.y, layout);
+    // Many services scroll inside the list, never sideways.
+    assert.equal(await serviceTabs.evaluate((element) => element.scrollHeight > element.clientHeight && element.scrollWidth <= element.clientWidth), true);
     const lastService = serviceTabs.getByRole("tab", { name: "demo-namespace-19-servers", exact: true });
     await lastService.scrollIntoViewIfNeeded();
     await lastService.click();
@@ -956,21 +951,11 @@ try {
       radius: getComputedStyle(element).borderRadius,
       border: getComputedStyle(element).borderBottomWidth,
     }));
-    assert.deepEqual(activeStyle, { background: await tokenColor(page, "--surface"), radius: "6px", border: "0px" });
+    assert.deepEqual(activeStyle, { background: await tokenColor(page, "--accent-soft"), radius: "7px", border: "0px" });
     assert.equal(await page.getByRole("combobox", { name: "选择服务", exact: true }).count(), 0);
     assert.equal(await serviceActions.getByRole("button", { name: "添加", exact: true }).isVisible(), true);
     assert.equal(await serviceActions.getByRole("button", { name: "编辑", exact: true }).isVisible(), true);
-    const toolbarHover = await tokenColor(page, "--hover");
-    assert.equal(
-      await page.locator(".service-toolbar").evaluate((element, hover) => {
-        const style = getComputedStyle(element);
-        return style.backgroundColor === hover && style.borderRadius === "8px" && style.borderTopWidth === "0px";
-      }, toolbarHover),
-      true,
-    );
-    const toolbarBounds = await page.locator(".service-toolbar").boundingBox();
-    const detailBounds = await page.locator(".service-detail").boundingBox();
-    assert.ok(Math.abs(toolbarBounds.x - detailBounds.x) < 1 && Math.abs(toolbarBounds.width - detailBounds.width) < 1);
+    assert.equal(await page.locator(".service-title h2").textContent(), "demo-namespace-19-servers");
     await page.locator(".service-detail h2").first().click();
     if (process.env.ISSUE_PILOT_BROWSER_ARTIFACTS) await page.screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, `services-${width}.png`), fullPage: true });
   }
@@ -1189,7 +1174,7 @@ try {
     await descriptionTab.click();
     await lastParagraph.waitFor();
     await assertPanelFixed(servicesPanel);
-    const fixed = [page.locator(".service-toolbar"), servicesPanel.getByRole("heading", { name: "代码分支" }), branchTable];
+    const fixed = [page.getByRole("group", { name: "服务操作", exact: true }), servicesPanel.getByRole("heading", { name: "代码分支" }), branchTable];
     const positions = await Promise.all(fixed.map((control) => control.boundingBox()));
     await assertHiddenScrollbar(branchTable);
     assert.ok(await branchTable.evaluate((node) => node.scrollHeight === node.clientHeight));

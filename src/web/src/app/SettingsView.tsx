@@ -35,6 +35,7 @@ export function SettingsView() {
     <Tabs<SettingsPanel>
       render={(attrs) => <main {...attrs} />}
       class="settings-view"
+      orientation="vertical"
       value={selectedPanel()}
       onValueChange={(value) => {
         if (value) selectPanel(value);
