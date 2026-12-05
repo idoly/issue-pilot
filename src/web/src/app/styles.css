@@ -683,17 +683,6 @@ textarea {
 .create-issue-form .ui-select {
   width: 100%;
 }
-.related-issue-form {
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr);
-}
-.related-issue-form > label,
-.related-issue-form > p {
-  min-width: 0;
-}
-.related-issue-form > p {
-  margin: 0;
-}
 .related-issue-select .ui-select-content,
 .related-issue-select .ui-select-item-content {
   min-width: 0;
@@ -2095,8 +2084,9 @@ summary.agent-tool-head > svg {
   padding: 0;
   border: 0;
   border-radius: 50%;
+  /* A scrim over an image stays dark in every theme, so its mark stays white. */
   background: oklch(0 0 0 / 72%);
-  color: var(--on-accent);
+  color: oklch(1 0 0);
   font: 16px / 1 sans-serif;
   cursor: pointer;
 }

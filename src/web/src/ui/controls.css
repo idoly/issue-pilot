@@ -308,13 +308,13 @@
   padding: 0;
   border: 1px solid currentColor;
   border-radius: 3px;
-  background: Canvas;
+  background: var(--surface);
   color: var(--ui-muted);
   font: bold 13px/1 sans-serif;
 }
 .ui-checkbox[aria-checked="true"] {
   background: var(--ui-primary);
-  color: white;
+  color: var(--on-accent);
 }
 .ui-checkbox [data-slot="checkbox-indicator"]::after {
   content: "✓";
