@@ -1,5 +1,5 @@
 import { AsyncBoundary, Button, Segmented } from "../ui";
-import { createEffect, createMemo, createSignal, lazy, Loading, Match, onCleanup, Show, Switch, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, lazy, Loading, Match, onCleanup, onSettled, Show, Switch, untrack } from "solid-js";
 
 import { getIssue, type IssueDetail } from "../data/client";
 import { createLatestTask } from "../data/latest";
@@ -132,6 +132,16 @@ function AppWorkspace(props: { initialView?: AppView }) {
   const [sourceExpanded, setSourceExpanded] = createSignal(false);
   // Narrow screens show one Issue pane at a time; opening an Issue starts on its details.
   const [mobilePane, setMobilePane] = createSignal<"queue" | "conversation" | "details">("details");
+  // Medium widths, including zoomed desktops, keep the queue and switch the other pane between conversation and details.
+  const mediumQuery = typeof window.matchMedia === "function" ? window.matchMedia("(min-width: 961px) and (max-width: 1099px)") : undefined;
+  const [mediumScreen, setMediumScreen] = createSignal(mediumQuery?.matches ?? false);
+  onSettled(() => {
+    if (!mediumQuery) return;
+    const update = () => setMediumScreen(mediumQuery.matches);
+    mediumQuery.addEventListener("change", update);
+    return () => mediumQuery.removeEventListener("change", update);
+  });
+  const issuePane = () => (mediumScreen() && mobilePane() === "queue" ? "conversation" : mobilePane());
   const [sourceAgentOpen, setSourceAgentOpen] = createSignal(true);
   const [sourceDetailsOpen, setSourceDetailsOpen] = createSignal(true);
   const [sourceDirty, setSourceDirty] = createSignal(false);
@@ -338,7 +348,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
           id="app-content"
           tabindex={-1}
           class={`app-content${sourceExpanded() && view() === "issues" ? ` source-expanded${sourceDetailsOpen() ? "" : " details-hidden"}` : ""}`}
-          data-pane={view() === "issues" ? mobilePane() : undefined}
+          data-pane={view() === "issues" ? issuePane() : undefined}
           style={{
             "--source-navigation-user-width": sourceSizes().navigation === undefined ? undefined : `${sourceSizes().navigation}px`,
             "--source-details-user-width": sourceSizes().details === undefined ? undefined : `${sourceSizes().details}px`,
@@ -353,12 +363,8 @@ function AppWorkspace(props: { initialView?: AppView }) {
               <div class="issue-pane-switch">
                 <Segmented
                   aria-label="工单视图"
-                  value={mobilePane()}
-                  options={[
-                    { value: "queue", label: "列表" },
-                    { value: "conversation", label: "对话" },
-                    { value: "details", label: "详情" },
-                  ]}
+                  value={issuePane()}
+                  options={[...(mediumScreen() ? [] : [{ value: "queue" as const, label: "列表" }]), { value: "conversation", label: "对话" }, { value: "details", label: "详情" }]}
                   onChange={setMobilePane}
                 />
               </div>

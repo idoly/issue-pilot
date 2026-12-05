@@ -75,7 +75,9 @@ export function IssueFiles(props: { issue: IssueDetail; hidden?: boolean }) {
     <section class="attachment-band" aria-labelledby="working-files-title">
       <div class="band-title working-files-heading">
         <File size={16} />
-        <h2 id="working-files-title">工作目录</h2>
+        <h2 id="working-files-title" title={`工作目录：${props.issue.workingDirectory}`}>
+          工作目录
+        </h2>
         <Show when={directory()}>
           <span class="working-directory-path" title={directory()}>
             {directory()}

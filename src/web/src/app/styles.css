@@ -1689,8 +1689,24 @@ summary.agent-tool-head > svg {
   color: var(--agent-muted);
   font: 11.5px / 1.6 var(--agent-font);
 }
+/* A finished call shows only its duration; running and failed calls say so. */
+.agent-tool.complete .agent-tool-state {
+  display: none;
+}
 .agent-tool.running .agent-tool-state {
   color: var(--run);
+}
+.agent-tool.running .agent-tool-state::before {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: ui-spin 800ms linear infinite;
+  content: "";
 }
 .agent-tool.error .agent-tool-state {
   color: var(--agent-error);
@@ -1711,6 +1727,7 @@ summary.agent-tool-head > svg {
   flex: 1 1 auto;
   align-items: baseline;
   gap: 8px;
+  overflow: hidden;
   font: 12.5px / 1.5 var(--agent-code-font);
 }
 .agent-tool-head code b,
@@ -1721,10 +1738,10 @@ summary.agent-tool-head > svg {
 }
 .agent-tool-head code span {
   min-width: 0;
+  overflow: hidden;
   color: var(--text);
-  /* Break inside a target only when it cannot fit a line, so short names like test/browser stay whole beside tags. */
-  overflow-wrap: break-word;
-  white-space: pre-wrap;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .agent-nested-call {
   display: flex;
@@ -1747,33 +1764,40 @@ summary.agent-tool-head > svg {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.agent-tool-diff {
-  max-height: 420px;
-  margin: 8px 0 0;
+.agent-tool-diff,
+.agent-tool-output {
+  max-height: 320px;
+  margin: 8px 0 2px;
   overflow: auto;
-  padding: 0;
-  color: var(--agent-tool-diff-context);
-  font: var(--agent-font-size) / 1.5 var(--agent-code-font);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--sunken);
+  font: 12.5px / 1.55 var(--agent-code-font);
+  tab-size: 4;
   white-space: pre;
+}
+.agent-tool-diff {
+  padding: 6px 0;
+  color: var(--agent-tool-diff-context);
 }
 .agent-tool-diff span {
   display: block;
+  width: max-content;
+  min-width: 100%;
+  box-sizing: border-box;
+  padding: 0 10px;
 }
 .agent-tool-diff .added {
+  background: var(--ok-soft);
   color: var(--agent-tool-diff-added);
 }
 .agent-tool-diff .removed {
+  background: var(--fail-soft);
   color: var(--agent-tool-diff-removed);
 }
 .agent-tool-output {
-  max-height: 240px;
-  margin: 8px 0 0;
-  overflow: auto;
-  padding: 0;
+  padding: 8px 10px;
   color: var(--agent-tool-output);
-  font: var(--agent-font-size) / 1.5 var(--agent-code-font);
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 .agent-tool-timing {
   color: var(--agent-dim);
@@ -1953,19 +1977,31 @@ summary.agent-tool-head > svg {
   font-size: var(--agent-font-size);
 }
 .agent-scroll-latest {
-  --ui-button-default-color: var(--agent-border-accent);
-  --ui-button-default-bg: var(--border);
-  --ui-button-default-border-color: var(--agent-border-accent);
-  --ui-button-default-hover-color: var(--on-accent);
+  --ui-button-default-color: var(--text);
+  --ui-button-default-bg: var(--surface);
+  --ui-button-default-border-color: var(--border-strong);
+  --ui-button-default-hover-color: var(--text);
   --ui-button-default-hover-bg: var(--hover);
-  --ui-primary: var(--agent-border-accent);
+  --ui-primary: var(--border-strong);
   position: absolute;
   z-index: 4;
-  right: calc(12px + var(--ip-scrollbar-size));
-  bottom: 10px;
+  right: 0;
+  bottom: 12px;
+  left: 0;
   width: max-content;
-  max-width: calc(100% - 24px - var(--ip-scrollbar-size));
+  max-width: calc(100% - 24px);
+  height: 30px;
+  margin-inline: auto;
+  padding-inline: 12px;
   box-shadow: var(--shadow-md);
+}
+.agent-scroll-latest.has-unread {
+  --ui-button-default-color: var(--on-accent);
+  --ui-button-default-bg: var(--accent);
+  --ui-button-default-border-color: var(--accent);
+  --ui-button-default-hover-color: var(--on-accent);
+  --ui-button-default-hover-bg: var(--accent-hover);
+  --ui-primary: var(--accent-hover);
 }
 .agent-working {
   display: flex;
@@ -2144,31 +2180,18 @@ summary.agent-tool-head > svg {
 .agent-meta {
   display: flex;
   min-width: 0;
-  align-items: baseline;
-  gap: 4px 16px;
   padding: 6px 22px 10px;
   background: var(--agent-bg);
   color: var(--text-3);
   font: 11px / 1.5 var(--agent-code-font);
 }
-.agent-meta-primary,
 .agent-meta-secondary {
   display: flex;
   min-width: 0;
+  flex: 1 1 auto;
   align-items: baseline;
-}
-.agent-meta-primary {
-  flex: 1 1 0;
-}
-.agent-meta-primary > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.agent-meta-secondary {
-  flex: 0 1 auto;
-  gap: 4px 16px;
+  justify-content: space-between;
+  gap: 12px;
 }
 .agent-meta-usage {
   display: flex;
@@ -2176,6 +2199,7 @@ summary.agent-tool-head > svg {
   flex-wrap: wrap;
   gap: 2px 8px;
   color: var(--text-3);
+  cursor: default;
 }
 .agent-meta-metric {
   white-space: nowrap;
@@ -2190,7 +2214,7 @@ summary.agent-tool-head > svg {
 .agent-meta-model {
   display: flex;
   min-width: 0;
-  max-width: 100%;
+  flex: 0 1 auto;
   align-items: baseline;
   gap: 6px;
 }
@@ -2218,8 +2242,6 @@ summary.agent-tool-head > svg {
     padding-inline: 6px;
   }
   .agent-meta {
-    flex-wrap: wrap;
-    gap: 2px 8px;
     padding-inline: 8px;
   }
 }
@@ -2555,6 +2577,41 @@ summary.agent-tool-head > svg {
   }
   .issue-header {
     display: grid;
+  }
+}
+
+/* Medium widths and zoomed desktops: the queue stays, and the other pane switches between 对话 and 详情. */
+@media (min-width: 961px) and (max-width: 1099px) {
+  .app-content[data-pane]:not(.source-expanded) {
+    --queue-panel-width: 288px;
+    grid-template-columns: var(--queue-panel-width) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .app-content[data-pane]:not(.source-expanded) > .issue-queue {
+    grid-column: 1;
+    grid-row: 1 / -1;
+  }
+  .app-content[data-pane]:not(.source-expanded) > .issue-pane-switch {
+    display: block;
+    grid-column: 2;
+    grid-row: 1;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .app-content[data-pane]:not(.source-expanded) > .issue-pane-switch .ui-segmented {
+    display: grid;
+    width: min(320px, 100%);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .app-content[data-pane]:not(.source-expanded) > :is(.agent-workspace, .issue-workspace, .issue-loading, .issue-empty) {
+    grid-column: 2;
+    grid-row: 2;
+    min-height: 0;
+  }
+  .app-content[data-pane="conversation"]:not(.source-expanded) > .issue-workspace,
+  .app-content[data-pane="details"]:not(.source-expanded) > .agent-workspace {
+    display: none;
   }
 }
 

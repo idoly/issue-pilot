@@ -390,7 +390,6 @@ export function AgentPanel(props: {
   const canInterrupt = processing;
   const canSubmit = () => canSend() && !sending() && !submitted() && (images().length > 0 || /\S/.test(draft()));
   const usageMetrics = () => footerMetrics(footer());
-  const codeRoot = () => props.issue.workingDirectory;
   const developmentRepositoriesPending = () => props.issue.environmentKey === "dev" && (!props.issue.repositories.length || props.issue.repositories.some((repository) => !repository.workingBranch));
   const clearUnread = () => {
     unreadEntryIds.clear();
@@ -882,7 +881,7 @@ export function AgentPanel(props: {
           </div>
         </div>
         <Show when={!atLatest()}>
-          <Button class="agent-scroll-latest" shape="round" size="small" icon={<ArrowDown size={14} />} onClick={scrollLatest}>
+          <Button class={`agent-scroll-latest${unread() > 0 ? " has-unread" : ""}`} shape="round" size="small" icon={<ArrowDown size={14} />} onClick={scrollLatest}>
             {unread() > 0 ? `${unread()} 条新消息` : "回到最新"}
           </Button>
         </Show>
@@ -995,11 +994,15 @@ export function AgentPanel(props: {
           </div>
         </Show>
         <footer class="agent-meta">
-          <div class="agent-meta-primary">
-            <span title={`工作目录：${codeRoot()}`}>{codeRoot()}</span>
-          </div>
           <div class="agent-meta-secondary">
-            <div class="agent-meta-usage" role="group" aria-label="会话用量">
+            <div
+              class="agent-meta-usage"
+              role="group"
+              aria-label="会话用量"
+              title={usageMetrics()
+                .map((metric) => `${metric.title}：${metric.text}`)
+                .join("\n")}
+            >
               <For each={usageMetrics()}>
                 {(metric) => (
                   <>

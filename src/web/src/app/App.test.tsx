@@ -798,15 +798,14 @@ describe("issue pilot workspace", () => {
     const originalMatchMedia = window.matchMedia;
     const originalScrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView");
     const scrollIntoView = vi.fn<Element["scrollIntoView"]>();
-    Object.defineProperty(window, "matchMedia", { configurable: true, value: vi.fn<(query: string) => Pick<MediaQueryList, "matches">>(() => ({ matches: true })) });
+    const narrow = (query: string) => Object.assign(new EventTarget(), { media: query, matches: query === "(max-width: 600px)" }) as MediaQueryList;
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: vi.fn<(query: string) => MediaQueryList>(narrow) });
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
     try {
       render(() => <App />);
 
       const attention = await waitFor(() => screen.getByRole("region", { name: "需要关注" }));
-
       // The card is present while the list loads; wait for its rows.
-
       await within(attention).findByRole("list", { name: "待处理工单" });
       fireEvent.click(within(attention).getByText("批量审批偶发超时").closest("button")!);
 
@@ -834,9 +833,7 @@ describe("issue pilot workspace", () => {
     render(() => <App />);
 
     const attention = await waitFor(() => screen.getByRole("region", { name: "需要关注" }));
-
     // The card is present while the list loads; wait for its rows.
-
     await within(attention).findByRole("list", { name: "待处理工单" });
     expect(within(attention).getAllByRole("listitem")).toHaveLength(12);
   });
@@ -1036,7 +1033,9 @@ describe("issue pilot workspace", () => {
     const agentRegion = screen.getByRole("region", { name: "ISSUE-20260810-042 Agent 会话" });
     expect(agentRegion.querySelector(".agent-conversation")).toBeTruthy();
     expect(agentRegion.querySelector(".agent-composer")).toBeTruthy();
-    expect(agentRegion.querySelector(".agent-meta")?.textContent).toContain("/fixture/workspaces/issue");
+    // The absolute working directory lives with the details' 工作目录 heading, not under the composer.
+    expect(agentRegion.querySelector(".agent-meta")?.textContent).not.toContain("/fixture/workspaces/issue");
+    expect(screen.getByRole("heading", { name: "工作目录" }).getAttribute("title")).toContain("/fixture/workspaces/issue");
     expect(screen.getByRole("heading", { name: "代码分支" })).toBeTruthy();
     expect(screen.getByText("hotfix-issue")).toBeTruthy();
     const agentInput = within(agentRegion).getByLabelText("发送给 Agent") as HTMLTextAreaElement;
