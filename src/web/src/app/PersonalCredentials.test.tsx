@@ -29,12 +29,14 @@ test("shows exactly four personal credential groups without revealing secret val
   });
   render(() => <PersonalCredentials />);
   const region = screen.getByRole("region", { name: "我的凭证" });
-  await within(region).findByText("API Key");
-  for (const label of ["API Key", "SSH Key", "SLS", "DMS"]) expect(within(region).getByText(label)).toBeTruthy();
+  await within(region).findByText("模型 API Key");
+  for (const label of ["模型 API Key", "SSH Key", "SLS", "DMS"]) expect(within(region).getByText(label)).toBeTruthy();
   expect(within(region).getAllByText("已配置")).toHaveLength(4);
   expect(within(region).queryByText("钉钉")).toBeNull();
   expect(within(region).queryByRole("textbox")).toBeNull();
-  expect(within(region).getAllByRole("button", { name: "更新凭证" })).toHaveLength(4);
+  expect(within(region).getAllByRole("button", { name: /^更新我的 / })).toHaveLength(4);
+  // Without administrator access the shared groups are described, not editable.
+  expect(within(region).queryByRole("button", { name: /^编辑共享 / })).toBeNull();
   expect(screen.queryByRole("region", { name: "用户列表" })).toBeNull();
 });
 
@@ -53,9 +55,12 @@ test("ignores a credential response belonging to the previously selected user", 
   render(() => <PersonalCredentials />);
   await waitFor(() => expect(state.load).toHaveBeenCalledOnce());
   setUser({ subject: "bob", name: "Bob" });
-  await screen.findByText("API Key");
+  await screen.findByText("模型 API Key");
   finish({ revision: 0, model: { provider: "fixture", model: "model", thinkingLevel: "medium", codemode: "on" }, gitSshConfigured: true });
-  await waitFor(() => expect(screen.getAllByText("未配置")).toHaveLength(4));
+  // Bob has no role, so only the three groups anyone may hold offer a personal entry, and none is configured.
+  await waitFor(() => expect(screen.getAllByRole("button", { name: /^设置我的 / })).toHaveLength(3));
+  expect(screen.queryByRole("button", { name: /^更新我的 / })).toBeNull();
+  expect(screen.getByText("仅开发者需要")).toBeTruthy();
 });
 
 test("reports credential status failures without showing false configuration state", async () => {

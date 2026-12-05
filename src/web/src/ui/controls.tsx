@@ -40,9 +40,16 @@ export function Button(props: ButtonProps) {
   );
 }
 
-type InputProps = Omit<Parameters<typeof SdkInput>[0], "prefix" | "value" | "class" | "onInput"> & { prefix?: JSX.Element; allowClear?: boolean; value?: string | number; class?: string };
+type InputProps = Omit<Parameters<typeof SdkInput>[0], "prefix" | "value" | "class" | "onInput"> & {
+  prefix?: JSX.Element;
+  /** Text after the value, such as a unit; give it an id and reference it from aria-describedby when it matters. */
+  suffix?: JSX.Element;
+  allowClear?: boolean;
+  value?: string | number;
+  class?: string;
+};
 export function Input(props: InputProps) {
-  const rest = omit(props, "prefix", "allowClear", "class", "value");
+  const rest = omit(props, "prefix", "suffix", "allowClear", "class", "value");
   return (
     <InputGroup class={`ui-input-affix-wrapper ${props.class ?? ""}`}>
       <Show when={props.prefix}>
@@ -55,6 +62,9 @@ export function Input(props: InputProps) {
         <InputClear class="ui-select-clear" aria-label={`清除 ${props["aria-label"] ?? "输入"}`}>
           ×
         </InputClear>
+      </Show>
+      <Show when={props.suffix}>
+        <span class="ui-input-suffix">{props.suffix}</span>
       </Show>
     </InputGroup>
   );
@@ -107,7 +117,7 @@ export function Badge(props: { status?: "default" | "processing" | "warning" | "
   );
 }
 
-export function Segmented<const T extends string>(props: { options: Array<{ value: T; label: JSX.Element }>; value: T; onChange: (value: T) => void; "aria-label": string }) {
+export function Segmented<const T extends string>(props: { options: Array<{ value: T; label: JSX.Element }>; value: T; onChange: (value: T) => void; "aria-label": string; disabled?: boolean }) {
   const controller = createSegmentedControlController<T>();
   let root: HTMLDivElement | undefined;
   return (
@@ -127,6 +137,7 @@ export function Segmented<const T extends string>(props: { options: Array<{ valu
         onFlush(() => root?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus());
       }}
       aria-label={props["aria-label"]}
+      disabled={props.disabled}
       value={props.value}
       onValueChange={(value) => {
         if (value !== null) props.onChange(value);

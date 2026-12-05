@@ -52,9 +52,21 @@
   border-color: transparent;
   background: transparent;
 }
+.ui-button[data-variant="text"]:hover:not(:disabled) {
+  border-color: transparent;
+}
 .ui-button[data-danger="true"] {
   color: var(--fail);
+}
+.ui-button[data-danger="true"][data-variant="outlined"] {
   border-color: var(--fail-line);
+}
+.ui-button[data-danger="true"]:hover:not(:disabled) {
+  background: var(--fail-soft);
+  color: var(--fail);
+}
+.ui-button[data-danger="true"][data-variant="outlined"]:hover:not(:disabled) {
+  border-color: var(--fail);
 }
 .ui-button[data-danger="true"][data-variant="solid"] {
   background: var(--fail);
@@ -134,10 +146,14 @@
   border-color: var(--ui-primary);
   box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 18%, transparent);
 }
-.ui-input-prefix {
+.ui-input-prefix,
+.ui-input-suffix {
   display: inline-flex;
   flex-shrink: 0;
   color: var(--ui-muted);
+}
+.ui-input-suffix {
+  font-size: 12px;
 }
 .ui-input {
   width: 100%;
@@ -273,6 +289,10 @@
   transition:
     background-color 200ms var(--ui-ease),
     color 200ms var(--ui-ease);
+}
+.ui-segmented[data-disabled] button {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 .ui-segmented button[aria-checked="true"] {
   background: var(--surface);

@@ -75,16 +75,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const openGroup = async (index: number) => {
+const credentials = () => screen.getByRole("region", { name: "我的凭证" });
+// The column an entry sits in decides the target: "我的" edits the person's group, "共享" the application's.
+const openEntry = async (name: string) => {
   render(() => <PersonalCredentials />);
-  await screen.findByText("API Key");
-  fireEvent.click(within(screen.getByRole("region", { name: "我的凭证" })).getAllByRole("button")[index]!);
+  await screen.findByText("模型 API Key");
+  fireEvent.click(within(credentials()).getByRole("button", { name }));
   return screen.findByRole("dialog");
 };
 
-test("admins edit the shared DMS group by default without revealing its Authorization", async () => {
-  const dialog = await openGroup(2);
-  expect(within(dialog).getByRole("checkbox", { name: /共享凭证/, checked: true })).toBeTruthy();
+test("the shared column edits the shared DMS group without revealing its Authorization", async () => {
+  const dialog = await openEntry("编辑共享 DMS");
+  expect(within(dialog).queryByRole("checkbox")).toBeNull();
   expect(within(dialog).getByLabelText("DMS 地址")).toHaveProperty("value", "https://shared.example.test/sse");
   expect(within(dialog).getByLabelText("新凭证")).toHaveProperty("value", "");
   await fireEvent.input(within(dialog).getByLabelText("DMS 地址"), { target: { value: "https://new.example.test/sse" } });
@@ -96,10 +98,9 @@ test("admins edit the shared DMS group by default without revealing its Authoriz
   expect(state.savePersonal).not.toHaveBeenCalled();
 });
 
-test("clearing the checkbox switches the dialog to the admin's personal credentials", async () => {
-  const dialog = await openGroup(2);
-  fireEvent.click(within(dialog).getByRole("checkbox", { name: /共享凭证/ }));
-  await waitFor(() => expect(within(dialog).getByLabelText("DMS 地址")).toHaveProperty("value", "https://personal.example.test/sse"));
+test("the personal column edits the admin's own credentials", async () => {
+  const dialog = await openEntry("更新我的 DMS");
+  expect(within(dialog).getByLabelText("DMS 地址")).toHaveProperty("value", "https://personal.example.test/sse");
   await fireEvent.input(within(dialog).getByLabelText("新凭证"), { target: { value: "Bearer personal" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
   await waitFor(() =>
@@ -110,7 +111,7 @@ test("clearing the checkbox switches the dialog to the admin's personal credenti
 
 test("shared SLS can be cleared with its own revision after confirming the shared scope", async () => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  const dialog = await openGroup(3);
+  const dialog = await openEntry("编辑共享 SLS");
   fireEvent.click(within(dialog).getByRole("button", { name: "清除凭证" }));
   expect(confirm).toHaveBeenCalledWith("清除共享 SLS？所有未配置个人 SLS 的人员都将无法使用它。");
   await settle();
@@ -122,9 +123,8 @@ test("shared SLS can be cleared with its own revision after confirming the share
 
 test("clearing a personal group names the personal scope", async () => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-  const dialog = await openGroup(2);
-  fireEvent.click(within(dialog).getByRole("checkbox", { name: /共享凭证/ }));
-  await waitFor(() => expect(within(dialog).getByLabelText("DMS 地址")).toHaveProperty("value", "https://personal.example.test/sse"));
+  const dialog = await openEntry("更新我的 DMS");
+  expect(within(dialog).getByLabelText("DMS 地址")).toHaveProperty("value", "https://personal.example.test/sse");
   fireEvent.click(within(dialog).getByRole("button", { name: "清除凭证" }));
   expect(confirm).toHaveBeenCalledWith("清除个人 DMS？清除后将使用共享凭证。");
   await waitFor(() => expect(state.savePersonal).toHaveBeenCalledWith({ expectedRevision: 2, production: { dms: { mode: "clear" } } }));
@@ -133,7 +133,7 @@ test("clearing a personal group names the personal scope", async () => {
 
 test("clearing the shared API key confirms before saving", async () => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-  const dialog = await openGroup(0);
+  const dialog = await openEntry("编辑共享 API Key");
   fireEvent.click(within(dialog).getByRole("button", { name: "清除凭据" }));
   expect(confirm).toHaveBeenCalledWith("清除共享 API Key？所有未配置个人 API Key 的人员都将无法使用它。");
   await settle();
@@ -141,8 +141,7 @@ test("clearing the shared API key confirms before saving", async () => {
 });
 
 test("the shared API key reuses the model dialog and keeps the global runtime settings", async () => {
-  const dialog = await openGroup(0);
-  expect(within(dialog).getByRole("checkbox", { name: /共享凭证/, checked: true })).toBeTruthy();
+  const dialog = await openEntry("编辑共享 API Key");
   expect(within(dialog).getByLabelText("模型").closest(".ui-select")?.textContent).toContain("shared-model");
   await fireEvent.input(within(dialog).getByLabelText("API Key"), { target: { value: "shared-key" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
@@ -159,9 +158,8 @@ test("the shared API key reuses the model dialog and keeps the global runtime se
   );
   await waitFor(() => expect(state.refresh).toHaveBeenCalled());
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  fireEvent.click(within(screen.getByRole("region", { name: "我的凭证" })).getAllByRole("button")[0]!);
+  fireEvent.click(within(credentials()).getByRole("button", { name: "更新我的 API Key" }));
   const reopened = await screen.findByRole("dialog");
-  fireEvent.click(within(reopened).getByRole("checkbox", { name: /共享凭证/ }));
   await waitFor(() => expect(within(reopened).getByLabelText("模型").closest(".ui-select")?.textContent).toContain("personal-model"));
   fireEvent.click(within(reopened).getByRole("button", { name: "保存" }));
   await waitFor(() =>
@@ -171,7 +169,7 @@ test("the shared API key reuses the model dialog and keeps the global runtime se
 
 test("a stale shared model keeps the draft and reloads the configuration before another save", async () => {
   state.saveAgent.mockRejectedValueOnce(new Error("configuration_changed"));
-  const dialog = await openGroup(0);
+  const dialog = await openEntry("编辑共享 API Key");
   await fireEvent.input(within(dialog).getByLabelText("API Key"), { target: { value: "shared-key" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
   const reload = await within(dialog).findByRole("button", { name: "重新加载" });
@@ -184,26 +182,27 @@ test("a stale shared model keeps the draft and reloads the configuration before 
   expect(state.saveAgent).toHaveBeenCalledTimes(1);
 });
 
-test("non-admins see no shared switch and never read shared credential status", async () => {
+test("non-admins see no shared entries and never read shared credential status", async () => {
   state.user = () => ({ ...admin, isAdmin: false });
-  const dialog = await openGroup(2);
-  expect(within(dialog).queryByRole("checkbox")).toBeNull();
+  const dialog = await openEntry("更新我的 DMS");
+  expect(within(credentials()).queryByRole("button", { name: /^编辑共享 /, hidden: true })).toBeNull();
+  expect(within(credentials()).getAllByText("由管理员维护")).toHaveLength(2);
   expect(within(dialog).getByLabelText("DMS 地址")).toHaveProperty("value", "https://personal.example.test/sse");
   expect(state.loadDms).not.toHaveBeenCalled();
   expect(state.loadSls).not.toHaveBeenCalled();
 });
 
-test("admins without the developer role can still switch the API key to their own group but not SSH", async () => {
+test("admins without the developer role keep their own API key entry but have no personal SSH entry", async () => {
   state.user = () => ({ ...admin, role: "product" });
-  const dialog = await openGroup(0);
-  const checkbox = within(dialog).getByRole("checkbox", { name: /共享凭证/, checked: true });
-  expect(checkbox).toHaveProperty("disabled", false);
-  fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(within(screen.getByRole("region", { name: "我的凭证" })).getAllByRole("button")[1]).toHaveProperty("disabled", true);
+  render(() => <PersonalCredentials />);
+  await screen.findByText("模型 API Key");
+  expect(within(credentials()).getByRole("button", { name: "编辑共享 API Key" })).toBeTruthy();
+  expect(within(credentials()).getByRole("button", { name: "更新我的 API Key" })).toHaveProperty("disabled", false);
+  expect(within(credentials()).queryByRole("button", { name: /我的 SSH Key$/ })).toBeNull();
+  expect(within(credentials()).getByText("仅开发者需要")).toBeTruthy();
 });
 
-test("switching identical model groups clears the API key draft and blocks target changes during save", async () => {
+test("a shared key draft never reaches the personal dialog and entries stay disabled during save", async () => {
   state.load.mockResolvedValue({ ...status, model: { provider: agent.provider, model: agent.model, thinkingLevel: agent.thinkingLevel, codemode: agent.codemode } });
   let finish!: () => void;
   state.savePersonal.mockImplementationOnce(
@@ -212,13 +211,16 @@ test("switching identical model groups clears the API key draft and blocks targe
         finish = () => resolve({ ...status, revision: 3 });
       }),
   );
-  const dialog = await openGroup(0);
-  await fireEvent.input(within(dialog).getByLabelText("API Key"), { target: { value: "shared-draft" } });
-  fireEvent.click(within(dialog).getByRole("checkbox", { name: /共享凭证/ }));
-  await waitFor(() => expect(within(dialog).getByLabelText("API Key")).toHaveProperty("value", ""));
+  const shared = await openEntry("编辑共享 API Key");
+  await fireEvent.input(within(shared).getByLabelText("API Key"), { target: { value: "shared-draft" } });
+  fireEvent.click(within(shared).getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(within(credentials()).getByRole("button", { name: "更新我的 API Key" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByLabelText("API Key")).toHaveProperty("value", "");
   fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
   await waitFor(() => expect(finish).toBeTypeOf("function"));
-  expect(within(dialog).getByRole("checkbox", { name: /共享凭证/ })).toHaveProperty("disabled", true);
+  expect(within(credentials()).getByRole("button", { name: "编辑共享 API Key", hidden: true })).toHaveProperty("disabled", true);
   finish();
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(state.savePersonal.mock.calls[0]![0].model).not.toHaveProperty("apiKey");
@@ -245,17 +247,17 @@ for (const group of ["dms", "sls"] as const)
           }),
       );
     vi.spyOn(window, "confirm").mockReturnValue(true);
-    const dialog = await openGroup(group === "dms" ? 2 : 3);
+    const dialog = await openEntry(group === "dms" ? "编辑共享 DMS" : "编辑共享 SLS");
     fireEvent.click(within(dialog).getByRole("button", { name: "清除凭证" }));
     await waitFor(() => expect(finish).toBeTypeOf("function"));
     state.loadDms.mockResolvedValue({ configured: true, url: "https://bob.example.test/sse", revision: 20 });
     state.loadSls.mockResolvedValue({ configured: true, revision: 20 });
     setUser({ ...admin, subject: "bob", name: "Bob" });
     await waitFor(() => expect(state.load).toHaveBeenCalledTimes(2));
-    await screen.findByText("API Key");
+    await screen.findByText("模型 API Key");
     finish();
     await settle();
-    fireEvent.click(within(screen.getByRole("region", { name: "我的凭证" })).getAllByRole("button")[group === "dms" ? 2 : 3]!);
+    fireEvent.click(within(credentials()).getByRole("button", { name: group === "dms" ? "编辑共享 DMS" : "编辑共享 SLS" }));
     const reopened = await screen.findByRole("dialog");
     expect(within(reopened).queryByLabelText<HTMLInputElement>("DMS 地址")?.value).toBe(group === "dms" ? "https://bob.example.test/sse" : undefined);
     fireEvent.click(within(reopened).getByRole("button", { name: "清除凭证" }));
@@ -273,13 +275,13 @@ for (const outcome of ["success", "failure"] as const)
           finish = outcome === "success" ? () => resolve({ ok: true, revision: 6 }) : () => reject(new Error("old_model_save_failed"));
         }),
     );
-    const dialog = await openGroup(0);
+    const dialog = await openEntry("编辑共享 API Key");
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     await waitFor(() => expect(finish).toBeTypeOf("function"));
     setUser({ ...admin, subject: "bob", name: "Bob" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await screen.findByText("API Key");
-    fireEvent.click(within(screen.getByRole("region", { name: "我的凭证" })).getAllByRole("button")[0]!);
+    await screen.findByText("模型 API Key");
+    fireEvent.click(within(credentials()).getByRole("button", { name: "编辑共享 API Key" }));
     const reopened = await screen.findByRole("dialog");
     await fireEvent.input(within(reopened).getByLabelText("API Key"), { target: { value: "bob-draft" } });
     let finishNext!: () => void;
@@ -295,7 +297,8 @@ for (const outcome of ["success", "failure"] as const)
     await settle();
     expect(screen.getByRole("dialog")).toBe(reopened);
     expect(within(reopened).getByLabelText("API Key")).toHaveProperty("value", "bob-draft");
-    expect(within(reopened).getByRole("checkbox", { name: /共享凭证/ })).toHaveProperty("disabled", true);
+    // Bob's save is still in flight; the old identity's settlement neither finished nor failed it.
+    expect(within(reopened).getByRole("button", { name: "清除凭据" })).toHaveProperty("disabled", true);
     expect(within(reopened).queryByRole("alert")).toBeNull();
     finishNext();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -305,7 +308,7 @@ test("an identity change discards the previous admin's shared status", async () 
   const [user, setUser] = createSignal(admin);
   state.user = user;
   render(() => <PersonalCredentials />);
-  await screen.findByText("API Key");
+  await screen.findByText("模型 API Key");
   await waitFor(() => expect(state.loadDms).toHaveBeenCalledTimes(1));
   setUser({ ...admin, subject: "bob", name: "Bob", isAdmin: false });
   await waitFor(() => expect(state.load).toHaveBeenCalledTimes(2));

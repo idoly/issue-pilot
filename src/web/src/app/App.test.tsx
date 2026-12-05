@@ -385,9 +385,8 @@ describe("issue pilot workspace", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "参数" }));
     const parameters = within(await screen.findByRole("region", { name: "参数表单" }));
     expect(parameters.queryByLabelText("Cloudflare Account ID")).toBeNull();
-    const mode = await parameters.findByRole("combobox", { name: "工单搜索" });
-    await fireEvent.click(mode);
-    await fireEvent.click(await screen.findByRole("option", { name: "启用" }));
+    const mode = await parameters.findByRole("radiogroup", { name: "工单搜索" });
+    await fireEvent.click(within(mode).getByRole("radio", { name: "启用" }));
     await fireEvent.input(parameters.getByLabelText("Cloudflare Account ID"), { target: { value: accountId } });
     const secret = parameters.getByLabelText("Cloudflare API Token") as HTMLInputElement;
     expect(secret.type).toBe("password");
@@ -1421,13 +1420,12 @@ describe("issue pilot workspace", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "复制配置" }));
     await waitFor(() => expect(copy).toHaveBeenLastCalledWith(preview()));
     expect(await within(panel).findByRole("button", { name: "已复制配置" })).toBeTruthy();
-    fireEvent.click(within(panel).getByLabelText("接入客户端"));
-    fireEvent.click(await screen.findByRole("option", { name: "VS Code" }));
+    const clients = within(panel).getByRole("radiogroup", { name: "接入客户端" });
+    fireEvent.click(within(clients).getByRole("radio", { name: "VS Code" }));
     await waitFor(() => expect(JSON.parse(preview())).toEqual({ servers: { "issue-pilot": connection } }));
     fireEvent.click(within(panel).getByRole("button", { name: "复制配置" }));
     await waitFor(() => expect(copy).toHaveBeenLastCalledWith(preview()));
-    fireEvent.click(within(panel).getByLabelText("接入客户端"));
-    fireEvent.click(await screen.findByRole("option", { name: "Codex" }));
+    fireEvent.click(within(clients).getByRole("radio", { name: "Codex" }));
     await waitFor(() => expect(preview()).toBe(`[mcp_servers.issue-pilot]\nurl = "${window.location.origin}/mcp"\nhttp_headers = { "X-Issue-Pilot-Subject" = "fixture-user" }`));
     fireEvent.click(within(panel).getByRole("button", { name: "复制配置" }));
     await waitFor(() => expect(copy).toHaveBeenLastCalledWith(preview()));
@@ -1485,7 +1483,7 @@ describe("issue pilot workspace", () => {
     render(() => <App initialView="configuration" />);
     await fireEvent.click(await screen.findByRole("tab", { name: "服务" }));
     await screen.findByRole("tablist", { name: "服务列表" });
-    fireEvent.click(document.querySelector(".service-tab-actions button:last-child")!);
+    fireEvent.click(document.querySelector(".service-title button")!);
     const dialog = await screen.findByRole("dialog", { name: "编辑服务" });
     fireEvent.click(within(dialog).getByRole("button", { name: "展开部署2" }));
     const project = await within(dialog).findByLabelText("sls project 2");
@@ -1520,7 +1518,7 @@ describe("issue pilot workspace", () => {
     render(() => <App initialView="configuration" />);
     fireEvent.click(await screen.findByRole("tab", { name: "服务" }));
     await screen.findByRole("tablist", { name: "服务列表" });
-    fireEvent.click(document.querySelector(".service-tab-actions button:last-child")!);
+    fireEvent.click(document.querySelector(".service-title button")!);
     const dialog = await screen.findByRole("dialog", { name: "编辑服务" });
     fireEvent.click(within(dialog).getByRole("button", { name: "展开部署2" }));
     for (const capability of ["DMS", "SLS"]) {
@@ -1557,7 +1555,7 @@ describe("issue pilot workspace", () => {
     render(() => <App initialView="configuration" />);
     fireEvent.click(await screen.findByRole("tab", { name: "服务" }));
     await screen.findByRole("tablist", { name: "服务列表" });
-    fireEvent.click(document.querySelector(".service-tab-actions button:last-child")!);
+    fireEvent.click(document.querySelector(".service-title button")!);
     const dialog = await screen.findByRole("dialog", { name: "编辑服务" });
     fireEvent.click(within(dialog).getByRole("button", { name: "展开部署2" }));
     const group = await within(dialog).findByRole("group", { name: "SLS 配置" });
@@ -1594,7 +1592,7 @@ describe("issue pilot workspace", () => {
     render(() => <App initialView="configuration" />);
     await fireEvent.click(await screen.findByRole("tab", { name: "服务" }));
     await screen.findByRole("tablist", { name: "服务列表" });
-    fireEvent.click(document.querySelector(".service-tab-actions button:last-child")!);
+    fireEvent.click(document.querySelector(".service-title button")!);
     const dialog = await screen.findByRole("dialog", { name: "编辑服务" });
     fireEvent.click(within(dialog).getByRole("button", { name: "展开部署2" }));
     fireEvent.input(await within(dialog).findByLabelText("dms database 2-1"), { target: { value: "changed_schema" } });
@@ -1615,7 +1613,7 @@ describe("issue pilot workspace", () => {
     await fireEvent.click(await screen.findByRole("tab", { name: "服务" }));
     const panel = await screen.findByRole("tablist", { name: "服务列表" });
     await waitFor(() => expect(within(panel).getByRole("tab", { name: "SRM" })).toBeTruthy());
-    fireEvent.click(document.querySelector(".service-tab-actions button:last-child")!);
+    fireEvent.click(document.querySelector(".service-title button")!);
     const dialog = await screen.findByRole("dialog", { name: "编辑服务" });
     fireEvent.click(within(dialog).getByRole("button", { name: "展开部署2" }));
     expect(within(dialog).queryByLabelText("dms Token 2")).toBeNull();
@@ -1651,6 +1649,8 @@ describe("issue pilot workspace", () => {
       render(() => <App initialView="configuration" />);
       fireEvent.click(await screen.findByRole("tab", { name: "仓库" }));
       const panel = await screen.findByRole("region", { name: "仓库管理" });
+      // None of these repositories is used by a service, so show them all.
+      fireEvent.click(await within(panel).findByRole("radio", { name: /^全部/ }));
       await within(panel).findByText("git@example.test:team/sub/z.git");
       expect(panel.querySelector(".repository-catalog-group")).toBeNull();
       expect([...panel.querySelectorAll(".settings-table tbody tr td:nth-child(2) code")].map((row) => row.textContent)).toEqual([
@@ -1707,7 +1707,7 @@ describe("issue pilot workspace", () => {
     for (const mock of [client.loadConfig, client.loadRepositories, client.loadApplicationEndpoints, client.loadServiceConfigurationDescription, client.loadManagedUsers]) vi.mocked(mock).mockClear();
     render(() => <App initialView="configuration" />);
     const credentials = await screen.findByRole("region", { name: "我的凭证" });
-    await within(credentials).findByText("API Key");
+    await within(credentials).findByText("模型 API Key");
     const members = await screen.findByRole("region", { name: "人员管理" });
     await within(members).findByText("严欣");
     expect(client.loadConfig).not.toHaveBeenCalled();
@@ -1753,7 +1753,7 @@ describe("issue pilot workspace", () => {
         .map((tab) => tab.textContent),
     ).toEqual(["用户", "仓库", "服务", "端点", "参数"]);
     const credentials = await screen.findByRole("region", { name: "我的凭证" });
-    await within(credentials).findByText("API Key");
+    await within(credentials).findByText("模型 API Key");
     expect(within(credentials).getByText("SSH Key")).toBeTruthy();
     expect(within(credentials).getByText("SLS")).toBeTruthy();
     expect(within(credentials).getByText("DMS")).toBeTruthy();

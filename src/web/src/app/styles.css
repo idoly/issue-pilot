@@ -2251,10 +2251,7 @@ summary.agent-tool-head > svg {
   font-size: 13px;
 }
 
-.overview-view,
-.settings-view,
-.configuration-workspace,
-.user-management {
+.overview-view {
   grid-column: 1 / -1;
   min-width: 0;
   min-height: 0;
@@ -2521,258 +2518,6 @@ summary.agent-tool-head > svg {
     padding-block-start: 0;
     border-block-start: 0;
   }
-}
-/* Configuration: section navigation on the left, the chosen section beside it. */
-.settings-view {
-  display: grid;
-  height: 100%;
-  grid-template: minmax(0, 1fr) / 168px minmax(0, 1fr);
-  padding: 0;
-  background: var(--canvas);
-}
-.settings-panel {
-  width: min(1120px, 100%);
-  min-width: 0;
-  min-height: 0;
-  padding: 24px clamp(16px, 3vw, 36px) 24px;
-  background: transparent;
-}
-.settings-panel.ip-scrollbar,
-.settings-panel-quiet {
-  overflow: auto;
-}
-.settings-panel-fixed {
-  overflow: clip;
-}
-.settings-tabs {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-  padding: 16px 10px;
-  border-right: 1px solid var(--border);
-  background: var(--surface);
-  overflow-y: auto;
-}
-.settings-tabs button {
-  min-height: 32px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 13px;
-  font-weight: 500;
-  text-align: left;
-  cursor: pointer;
-}
-.settings-tabs button:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-.settings-tabs button.selected {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-.settings-tabs button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.settings-panel[hidden] {
-  display: none;
-}
-.settings-panel > .personal-credentials {
-  min-height: 0;
-  overflow: visible;
-}
-.user-management-card {
-  width: 100%;
-  overflow: hidden;
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  background: var(--surface);
-}
-.endpoint-configuration {
-  height: 100%;
-  container-type: size;
-}
-.endpoint-card {
-  display: flex;
-  max-block-size: 100%;
-  flex-direction: column;
-  overflow: clip;
-}
-.endpoint-description {
-  --endpoint-block-padding: clamp(12px, 2dvh, 24px);
-  display: grid;
-  min-block-size: 0;
-  grid-template-rows: auto minmax(0, 1fr);
-  gap: 12px;
-  padding: var(--endpoint-block-padding) clamp(12px, 3vw, 24px);
-}
-.endpoint-description + .endpoint-description {
-  border-top: 1px solid var(--border);
-}
-.endpoint-intro {
-  min-block-size: 0;
-  max-block-size: calc(100cqh - clamp(80px, 28cqh, 160px) - 2 * var(--endpoint-block-padding));
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-.endpoint-config-toolbar > button {
-  flex-shrink: 0;
-}
-.endpoint-guidance {
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 1.7;
-}
-.endpoint-config {
-  padding: 18px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-.endpoint-config-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-}
-.endpoint-config-toolbar > .ui-select {
-  width: min(320px, 100%);
-  min-width: 0;
-}
-.endpoint-config pre {
-  margin: 14px 0;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--sunken);
-  color: var(--text-2);
-  font: 12px / 1.7 var(--mono-font);
-  tab-size: 2;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.endpoint-config pre code {
-  font: inherit;
-}
-.endpoint-identity {
-  margin: 14px 0 0;
-  color: var(--text-2);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.endpoint-identity code {
-  margin-left: 6px;
-  color: var(--text-2);
-}
-.endpoint-tools[open],
-.endpoint-tools[open]::details-content {
-  display: flex;
-  min-block-size: 0;
-  flex-direction: column;
-}
-.endpoint-tools > summary {
-  display: list-item;
-  flex: none;
-  padding-bottom: 12px;
-  color: var(--text-2);
-  font-size: 12px;
-  cursor: pointer;
-}
-.endpoint-tools > summary:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-.endpoint-tool {
-  display: grid;
-  grid-template-columns: minmax(160px, 0.6fr) minmax(0, 1.4fr);
-  align-items: baseline;
-  gap: 16px;
-  border-top: 1px solid var(--border);
-  padding: 12px 0;
-}
-.endpoint-tool > code {
-  color: var(--text-2);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.endpoint-tool > p {
-  margin: 0;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 1.7;
-}
-@media (max-width: 600px) {
-  .endpoint-config {
-    padding: 14px;
-  }
-  .endpoint-config-toolbar {
-    gap: 10px;
-  }
-  .endpoint-config-toolbar > .ui-select {
-    flex: 1;
-  }
-  .endpoint-config pre {
-    padding: 12px;
-    font-size: 11px;
-  }
-  .endpoint-tool {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
-}
-.repository-management > .user-management-header {
-  min-height: 64px;
-  padding: 16px 24px;
-}
-.user-management {
-  overflow: visible;
-  padding: 0;
-  background: transparent;
-}
-.user-management-header {
-  display: flex;
-  min-height: 64px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--border);
-}
-.user-management-header > div {
-  display: grid;
-  min-width: 0;
-  gap: 4px;
-}
-.user-management-header strong {
-  color: var(--text);
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 600;
-}
-.user-management-header > div > span {
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 16px;
-  overflow-wrap: anywhere;
-}
-.user-management-loading {
-  width: 100%;
-  padding: 22px;
-}
-.user-management-error {
-  margin: 14px 18px 0;
-  padding: 9px 12px;
-  border: 1px solid var(--fail-line);
-  border-radius: 5px;
-  background: var(--fail-soft);
-  color: var(--fail);
-  font-size: 12px;
-}
-.personal-credentials {
-  margin-bottom: 24px;
 }
 .user-form {
   display: grid;
@@ -3124,215 +2869,6 @@ summary.agent-tool-head > svg {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
-.configuration-workspace {
-  display: flex;
-  height: 100%;
-  flex-direction: column;
-  background: transparent;
-}
-.configuration-loading {
-  padding: 24px;
-}
-/*
- * Services: a scrolling list beside the selected service. The toolbar wrappers dissolve so the list, the
- * action group and the panel are grid items in tab order: list, actions, detail.
- */
-.service-panel:not([hidden]) {
-  display: grid;
-  height: 100%;
-  min-height: 0;
-  min-width: 0;
-  grid-template: auto auto minmax(0, 1fr) / 240px minmax(0, 1fr);
-  column-gap: 20px;
-}
-.service-toolbar,
-.service-toolbar-inner {
-  display: contents;
-}
-.service-panel > .workspace-error {
-  grid-column: 2;
-  margin: 0 0 12px;
-}
-.service-overview-panel:not([hidden]) {
-  display: flex;
-  min-height: 0;
-  grid-column: 2;
-  grid-row: 3;
-  flex-direction: column;
-}
-.service-tab-list {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  grid-column: 1;
-  grid-row: 1 / -1;
-  flex-direction: column;
-  gap: 2px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--surface);
-  scrollbar-width: thin;
-}
-.service-tab-list button {
-  min-height: 32px;
-  flex: none;
-  overflow: hidden;
-  padding: 6px 10px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.service-tab-list button:hover {
-  background: var(--hover);
-}
-.service-tab-list button.selected {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-.service-tab-actions {
-  display: flex;
-  grid-column: 2;
-  grid-row: 1;
-  justify-self: end;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-/* The title and the actions share the first row beside the list. */
-.service-title {
-  display: flex;
-  min-width: 0;
-  grid-column: 2;
-  grid-row: 1;
-  align-items: baseline;
-  align-self: center;
-  gap: 10px;
-  margin-bottom: 12px;
-  padding-right: 180px;
-}
-.service-title h2 {
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  color: var(--text);
-  font-size: 18px;
-  font-weight: 620;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.service-title code {
-  flex: none;
-  color: var(--text-3);
-  font: 12px var(--mono-font);
-}
-.service-detail {
-  display: grid;
-  width: 100%;
-  min-block-size: 0;
-  grid-template-rows: auto fit-content(50%) minmax(0, 1fr);
-  margin: 0;
-  overflow: clip;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-}
-.service-detail-section {
-  min-width: 0;
-  padding: 18px;
-  border-top: 1px solid var(--border);
-  background: var(--surface);
-}
-.service-detail-section:first-child {
-  border-top: 0;
-}
-.service-description-section {
-  display: flex;
-  min-block-size: 0;
-  flex-direction: column;
-  padding-block: 14px;
-  background: var(--sunken);
-}
-.service-detail-heading {
-  display: flex;
-  flex: none;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 12px;
-}
-.service-detail-heading h3 {
-  margin: 0;
-  color: var(--text);
-  font-size: 14px;
-}
-.service-detail-heading span {
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: var(--canvas);
-  color: var(--text-2);
-  font-size: 11px;
-}
-.service-overview-header {
-  padding: 18px;
-  background: var(--sunken);
-}
-.service-overview-header h2 {
-  margin: 0 0 5px;
-  font-size: 18px;
-  color: var(--text);
-}
-.service-repositories {
-  min-block-size: 0;
-  padding: 12px 18px;
-  border-top: 1px solid var(--border);
-  overflow: auto;
-}
-.service-repository-matrix {
-  display: grid;
-  align-items: stretch;
-  min-width: 0;
-}
-.service-repository-matrix > * {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  padding: 10px 8px;
-  border-bottom: 1px solid var(--border);
-}
-.service-repository-matrix > .repository-column-heading {
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 16px;
-}
-.service-repository-name {
-  gap: 6px;
-  color: var(--text-2);
-  font: 12px / 1.4 var(--mono-font);
-}
-.service-repository-name .ui-icon {
-  flex: 0 0 auto;
-  color: var(--text-3);
-}
-.service-repository-name > span,
-.service-repository-branch {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.service-repository-branch {
-  color: var(--text-2);
-  font: 12px / 1.4 var(--mono-font);
-}
 .service-repository-option {
   display: grid;
   min-width: 0;
@@ -3342,18 +2878,6 @@ summary.agent-tool-head > svg {
   color: var(--text-3);
   font-size: 11px;
   overflow-wrap: anywhere;
-}
-.service-description {
-  min-block-size: 0;
-  margin: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 1.65;
-}
-.service-description > p {
-  margin: 0;
 }
 .markdown-body {
   --bgColor-attention-muted: var(--wait-soft);
@@ -3381,76 +2905,6 @@ summary.agent-tool-head > svg {
   background-color: transparent;
   font-family: var(--app-font);
   font-size: 13px;
-}
-.service-description-section .service-detail-heading h3 {
-  font-size: 18px;
-}
-.service-description .markdown-body {
-  font-size: 14px;
-  line-height: 20px;
-}
-.service-description .markdown-body h1,
-.service-description .markdown-body h2 {
-  font-size: 18px;
-  line-height: 28px;
-}
-.service-description .markdown-body h3 {
-  font-size: 16px;
-  line-height: 24px;
-}
-.service-description .markdown-body h4 {
-  margin: 20px 0 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-bottom: 0;
-  border-radius: 6px 6px 0 0;
-  background: var(--canvas);
-  color: var(--text-2);
-  font-size: 14px;
-}
-.service-description .markdown-body h4 + table {
-  display: table;
-  table-layout: fixed;
-  width: 100%;
-  margin: 0 0 16px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-}
-.service-description .markdown-body h4 + table thead {
-  display: none;
-}
-.service-description .markdown-body h4 + table th,
-.service-description .markdown-body h4 + table td {
-  padding: 8px 12px;
-  border-color: var(--border);
-  vertical-align: top;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.service-description .markdown-body h4 + table th:first-child,
-.service-description .markdown-body h4 + table td:first-child {
-  width: 112px;
-  color: var(--text-2);
-  font-size: 13px;
-}
-.service-description .markdown-body h4 + table code {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  padding: 0;
-  background: transparent;
-  font-size: 13px;
-  line-height: 1.7;
-  color: var(--text-2);
-}
-@media (max-width: 600px) {
-  .service-description .markdown-body h4 + table th:first-child,
-  .service-description .markdown-body h4 + table td:first-child {
-    width: 84px;
-  }
-  .service-description .markdown-body h4 + table th,
-  .service-description .markdown-body h4 + table td {
-    padding: 8px;
-  }
 }
 .markdown-body > :first-child {
   margin-top: 0;
@@ -3721,10 +3175,6 @@ summary.agent-tool-head > svg {
     display: block;
     overflow-y: auto;
   }
-  .user-management {
-    min-height: 100%;
-    padding: 0;
-  }
   .app-content.source-expanded {
     display: block;
     overflow: hidden;
@@ -3750,8 +3200,6 @@ summary.agent-tool-head > svg {
     min-width: min(560px, calc(100vw - 56px));
     flex: 0 0 min(560px, calc(100vw - 56px));
     scroll-snap-align: start;
-  }
-  .service-detail {
   }
   .service-deployment-row {
     grid-template-columns: 64px minmax(0, 1fr) 44px;
@@ -3846,13 +3294,6 @@ summary.agent-tool-head > svg {
   .overview-view {
     padding-inline: 16px;
   }
-  .settings-tabs button {
-    min-width: 64px;
-    padding-inline: 12px;
-  }
-  .service-detail-section {
-    padding: 16px;
-  }
   .workspace-capacity-control {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
@@ -3889,9 +3330,6 @@ summary.agent-tool-head > svg {
     grid-column: 2;
     grid-row: 2;
     text-align: right;
-  }
-  .user-management-header {
-    padding: 14px 16px;
   }
   .dashboard-section-heading {
     align-items: start;
@@ -3939,26 +3377,6 @@ summary.agent-tool-head > svg {
   .source-browser-header {
     gap: 2px;
     padding-inline: 4px;
-  }
-}
-
-@media (max-height: 650px) {
-  .service-detail {
-    grid-template-rows: auto fit-content(43%) minmax(0, 1fr);
-  }
-  .service-overview-header,
-  .service-description-section {
-    padding-block: 8px;
-  }
-  .service-overview-header h2 {
-    margin-bottom: 2px;
-  }
-  .service-repositories,
-  .service-repository-matrix > * {
-    padding-block: 5px;
-  }
-  .service-description-section .service-detail-heading {
-    margin-bottom: 6px;
   }
 }
 
@@ -4037,52 +3455,4 @@ summary.agent-tool-head > svg {
 .agent-submitted img {
   max-width: 120px;
   max-height: 100px;
-}
-
-/* Narrow configuration: the sections become one scrolling row, and the service list sits above its detail. */
-@media (max-width: 700px) {
-  .settings-view {
-    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
-  }
-  .settings-tabs {
-    flex-direction: row;
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding: 8px 12px;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
-  .settings-tabs button {
-    flex: none;
-    text-align: center;
-  }
-  .settings-panel {
-    padding: 14px 12px 16px;
-  }
-  .service-panel:not([hidden]) {
-    grid-template: auto auto auto minmax(0, 1fr) / minmax(0, 1fr);
-  }
-  .service-tab-list {
-    grid-column: 1;
-    grid-row: 1;
-    /* Short screens keep room for the selected service below. */
-    max-height: clamp(72px, 20dvh, 168px);
-    margin-bottom: 10px;
-  }
-  .service-title,
-  .service-tab-actions,
-  .service-panel > .workspace-error,
-  .service-overview-panel:not([hidden]) {
-    grid-column: 1;
-  }
-  .service-title,
-  .service-tab-actions {
-    grid-row: 2;
-  }
-  .service-title {
-    padding-right: 150px;
-  }
-  .service-overview-panel:not([hidden]) {
-    grid-row: 4;
-  }
 }

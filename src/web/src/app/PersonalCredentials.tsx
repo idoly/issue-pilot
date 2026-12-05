@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
-import { Button, Checkbox, Input, PasswordInput, Modal, Skeleton, Tag, TextArea } from "../ui";
+import { Button, Input, PasswordInput, Modal, Skeleton, Tag, TextArea } from "../ui";
 import { createLatestTask } from "../data/latest";
 import { hasAdministratorAccess, hasPersonalGitIdentity } from "../../../domain/contracts";
 import {
@@ -21,11 +21,11 @@ import { ModelCredentialDialog } from "./ModelCredentialDialog";
 import { errorText } from "./error-text";
 
 type Group = "model" | "git" | "dms" | "sls";
-const groups: Array<{ key: Group; label: string }> = [
-  { key: "model", label: "API Key" },
-  { key: "git", label: "SSH Key" },
-  { key: "dms", label: "DMS" },
-  { key: "sls", label: "SLS" },
+const groups: Array<{ key: Group; label: string; row: string }> = [
+  { key: "model", label: "API Key", row: "模型 API Key" },
+  { key: "git", label: "SSH Key", row: "SSH Key" },
+  { key: "dms", label: "DMS", row: "DMS" },
+  { key: "sls", label: "SLS", row: "SLS" },
 ];
 const sharedGroups: readonly Group[] = ["model", "dms", "sls"];
 
@@ -36,7 +36,7 @@ export function PersonalCredentials() {
   const [sharedSls, setSharedSls] = createSignal<SharedSlsCredentialStatus | null>(null);
   const [error, setError] = createSignal("");
   const [selected, setSelected] = createSignal<Group | null>(null);
-  // Admins edit the application shared group by default; clearing the checkbox edits their own credentials.
+  // The column a dialog was opened from decides whether it edits the person's own group or the shared one.
   const [shared, setShared] = createSignal(false);
   const [secret, setSecret] = createSignal("");
   const [accessKeyId, setAccessKeyId] = createSignal("");
@@ -112,24 +112,40 @@ export function PersonalCredentials() {
   onCleanup(() => {
     latest.cancel();
   });
-  const open = (group: Group) => {
+  const open = (group: Group, sharedTarget: boolean) => {
     close();
     if (group === "model" && !configurationLoaded()) void refreshConfiguration().catch(() => undefined);
-    const sharedTarget = isAdmin() && sharedGroups.includes(group);
     setShared(sharedTarget);
     setSelected(group);
     resetDrafts(group, sharedTarget);
   };
-  const switchTarget = (value: boolean) => {
-    setShared(value);
-    resetDrafts(selected(), value);
+  const sharedModelSummary = () => {
+    const agent = configuration().agent;
+    return `${agent.model} · ${agent.thinkingLevel} · Codemode ${agent.codemode === "on" ? "开" : "关"}`;
   };
-  const targetSwitch = (group: Group | null) => (
-    <Show when={isAdmin() && group && sharedGroups.includes(group)}>
-      <label class="settings-checkbox">
-        <Checkbox checked={shared()} disabled={saving() || !canEditPersonal(group!)} onChange={switchTarget} />
-        共享凭证（影响所有未配置个人凭证的人）
-      </label>
+  const personalCell = (group: (typeof groups)[number]) => (
+    <Show when={canEditPersonal(group.key)} fallback={<span class="credential-note">仅开发者需要</span>}>
+      <Show when={configured(group.key)} fallback={<span class="credential-note">{group.key === "git" ? "未配置" : "未配置，使用共享"}</span>}>
+        <Tag color="green">已配置</Tag>
+      </Show>
+      <Button type="text" size="small" aria-label={`${configured(group.key) ? "更新" : "设置"}我的 ${group.label}`} disabled={saving()} onClick={() => open(group.key, false)}>
+        {configured(group.key) ? "更新" : "设置"}
+      </Button>
+    </Show>
+  );
+  const sharedCell = (group: (typeof groups)[number]) => (
+    <Show when={sharedGroups.includes(group.key)} fallback={<span class="credential-note">不支持共享，开发 Git 只用本人身份</span>}>
+      <Show when={group.key === "model" && configuration().agent.model}>
+        <code class="credential-model">{sharedModelSummary()}</code>
+      </Show>
+      <Show when={isAdmin() || group.key === "model"} fallback={<span class="credential-note">由管理员维护</span>}>
+        <Tag color={sharedConfigured(group.key) ? "green" : "default"}>{sharedConfigured(group.key) ? "已配置" : "未配置"}</Tag>
+      </Show>
+      <Show when={isAdmin()}>
+        <Button type="text" size="small" aria-label={`编辑共享 ${group.label}`} disabled={saving()} onClick={() => open(group.key, true)}>
+          编辑
+        </Button>
+      </Show>
     </Show>
   );
   const saveModel = async (selection: AgentModelSelection | null, apiKey: string | undefined) => {
@@ -239,17 +255,13 @@ export function PersonalCredentials() {
   };
   return (
     <Show when={currentUser()}>
-      <section class="user-management-card personal-credentials" aria-label="我的凭证">
-        <header class="user-management-header">
-          <div>
-            <strong>我的凭证</strong>
-            <span>
-              {currentUser()?.name} · {currentUser()?.subject}
-            </span>
-          </div>
+      <section class="personal-credentials" aria-label="我的凭证">
+        <header class="settings-page-header">
+          <h2>我的凭证</h2>
+          <span>个人凭证配齐时优先使用，否则使用共享凭证</span>
         </header>
         <Show when={error()}>
-          <div role="alert" class="user-management-error">
+          <div role="alert" class="settings-error">
             {error()}
             <Button
               size="small"
@@ -265,24 +277,37 @@ export function PersonalCredentials() {
           when={status()}
           fallback={
             <Show when={!error()}>
-              <div class="user-management-loading">
+              <div class="settings-card settings-loading">
                 <Skeleton active paragraph={{ rows: 4 }} />
               </div>
             </Show>
           }
         >
-          <div class="personal-credential-summary">
-            <For each={groups}>
-              {(group) => (
-                <div>
-                  <strong>{group.label}</strong>
-                  <Tag color={configured(group.key) ? "green" : "default"}>{configured(group.key) ? "已配置" : "未配置"}</Tag>
-                  <Button size="small" disabled={saving() || (!canEditPersonal(group.key) && !(isAdmin() && sharedGroups.includes(group.key)))} onClick={() => open(group.key)}>
-                    {configured(group.key) ? "更新凭证" : "设置凭证"}
-                  </Button>
-                </div>
-              )}
-            </For>
+          <div class="settings-card">
+            <table class="settings-table credential-table">
+              <thead>
+                <tr>
+                  <th scope="col">凭证</th>
+                  <th scope="col">我的</th>
+                  <th scope="col">共享 · 管理员维护</th>
+                </tr>
+              </thead>
+              <tbody>
+                <For each={groups}>
+                  {(group) => (
+                    <tr>
+                      <th scope="row">{group.row}</th>
+                      <td data-label="我的">
+                        <div class="credential-cell">{personalCell(group)}</div>
+                      </td>
+                      <td data-label="共享">
+                        <div class="credential-cell">{sharedCell(group)}</div>
+                      </td>
+                    </tr>
+                  )}
+                </For>
+              </tbody>
+            </table>
           </div>
         </Show>
         <ModelCredentialDialog
@@ -298,9 +323,7 @@ export function PersonalCredentials() {
           onSave={(selection, apiKey) => saveModel(selection, apiKey)}
           onClear={() => saveModel(null, undefined)}
           clearConfirmText={clearConfirmText("model")}
-        >
-          {targetSwitch("model")}
-        </ModelCredentialDialog>
+        />
         <Modal
           width={460}
           open={selected() !== null && selected() !== "model"}
@@ -314,9 +337,8 @@ export function PersonalCredentials() {
           }}
         >
           <div class="settings-form">
-            {targetSwitch(selected())}
             <Show when={saveError()}>
-              <div role="alert" class="user-management-error">
+              <div role="alert" class="settings-error">
                 {saveError()}
                 <Show when={conflict()}>
                   <Button size="small" onClick={reloadCredentials}>

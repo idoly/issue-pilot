@@ -540,6 +540,14 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
     },
   );
   const selectedService = createMemo(() => configuration().services.find((service) => service.key === selectedServiceKey()));
+  // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.
+  let detailPane!: HTMLDivElement;
+  createEffect(
+    () => selectedServiceKey(),
+    () => {
+      detailPane.scrollTop = 0;
+    },
+  );
   const [configurationDescription, setConfigurationDescription] = createSignal<{ serviceKey: string; subject: string; context: string } | null>(null);
   const [descriptionError, setDescriptionError] = createSignal("");
   const descriptionTask = createLatestTask();
@@ -804,72 +812,72 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
           }
         }}
       >
-        <div class="service-toolbar">
-          <div class="service-toolbar-inner">
-            <TabsList class="service-tab-list" aria-label="服务列表">
-              <For each={configuration().services}>
-                {(service) => (
-                  <TabsTab value={service.key} title={service.name} class={selectedServiceKey() === service.key ? "selected" : ""}>
-                    {service.name}
-                  </TabsTab>
-                )}
-              </For>
-            </TabsList>
-            <Show when={selectedService()}>
-              {(service) => (
-                <header class="service-title">
-                  <h2>{service().name}</h2>
-                  <code>{service().key}</code>
-                </header>
-              )}
-            </Show>
-            <div class="service-tab-actions" role="group" aria-label="服务操作">
-              <Button icon={<Plus size={14} />} disabled={!canConfigure()} onClick={openNewService}>
-                添加
-              </Button>
-              <Show when={selectedService()}>
-                {(service) => (
-                  <Button type="primary" icon={<Pencil size={14} />} disabled={!canConfigure()} onClick={() => openServiceEditor(service())}>
-                    编辑
-                  </Button>
-                )}
-              </Show>
-            </div>
-          </div>
-        </div>
-        <Show when={configurationError() && !serviceOpen() && !deleteTarget()}>
-          <div class="workspace-error" role="alert">
-            {configurationError()}
-            <Button
-              size="small"
-              onClick={() => {
-                void refresh(editorGeneration);
-              }}
-            >
-              重新加载
+        <div class="service-list-pane">
+          <header class="service-list-header">
+            <h2>服务</h2>
+            <Button size="small" icon={<Plus size={14} />} disabled={!canConfigure()} onClick={openNewService}>
+              添加
             </Button>
-          </div>
-        </Show>
-        <Show when={resourceError()}>
-          <div class="workspace-error" role="alert">
-            {resourceError()}
-          </div>
-        </Show>
-        <Show when={selectedService()} fallback={<div class="empty-band">暂无服务</div>}>
-          {(service) => (
-            <TabsPanel value={service().key} class="service-overview-panel">
-              <Show when={descriptionError()}>
-                <div class="workspace-error" role="alert">
-                  {descriptionError()}
-                  <Button size="small" onClick={() => retryDescription((attempt) => attempt + 1)}>
-                    重试
-                  </Button>
-                </div>
-              </Show>
-              <ServiceOverview service={service()} configurationDescription={visibleConfigurationDescription()} repositories={repositoryChoices()} environments={configuration().environments} />
-            </TabsPanel>
-          )}
-        </Show>
+          </header>
+          <TabsList class="service-tab-list ip-scrollbar" aria-label="服务列表">
+            <For each={configuration().services}>
+              {(service) => (
+                <TabsTab value={service.key} aria-label={service.name} title={service.name} class={selectedServiceKey() === service.key ? "selected" : ""}>
+                  <strong>{service.name}</strong>
+                  <small>
+                    {service.key} · {service.repositories.length} 个仓库
+                  </small>
+                </TabsTab>
+              )}
+            </For>
+          </TabsList>
+        </div>
+        <div ref={detailPane} class="service-detail-pane ip-scrollbar">
+          <Show when={selectedService()}>
+            {(service) => (
+              <header class="settings-page-header service-title">
+                <h2>{service().name}</h2>
+                <code>{service().key}</code>
+                <Button size="small" icon={<Pencil size={14} />} disabled={!canConfigure()} onClick={() => openServiceEditor(service())}>
+                  编辑
+                </Button>
+              </header>
+            )}
+          </Show>
+          <Show when={configurationError() && !serviceOpen() && !deleteTarget()}>
+            <div class="settings-error" role="alert">
+              {configurationError()}
+              <Button
+                size="small"
+                onClick={() => {
+                  void refresh(editorGeneration);
+                }}
+              >
+                重新加载
+              </Button>
+            </div>
+          </Show>
+          <Show when={resourceError()}>
+            <div class="settings-error" role="alert">
+              {resourceError()}
+            </div>
+          </Show>
+          <Show when={selectedService()} fallback={<div class="settings-card settings-empty">暂无服务</div>}>
+            {(service) => (
+              <TabsPanel value={service().key} class="service-overview-panel">
+                <Show when={descriptionError()}>
+                  <div class="settings-error" role="alert">
+                    {descriptionError()}
+                    <Button size="small" onClick={() => retryDescription((attempt) => attempt + 1)}>
+                      重试
+                    </Button>
+                  </div>
+                </Show>
+                <ServiceOverview service={service()} configurationDescription={visibleConfigurationDescription()} repositories={repositoryChoices()} environments={configuration().environments} />
+              </TabsPanel>
+            )}
+          </Show>
+        </div>
       </Tabs>
       <Modal
         width={780}

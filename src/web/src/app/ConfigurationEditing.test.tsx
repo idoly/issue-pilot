@@ -155,10 +155,12 @@ test("keeps the vertical service list separate from actions with many long label
   await waitFor(() => expect(last.getAttribute("aria-selected")).toBe("true"));
   expect(document.activeElement).toBe(last);
   expect(select.mock.calls.map(([key]) => key)).toEqual(["service-19", "service-0", "service-19"]);
-  const actions = screen.getByRole("group", { name: "服务操作" });
-  expect(within(actions).getByRole("button", { name: "添加" })).toBeTruthy();
-  expect(within(actions).getByRole("button", { name: "编辑" })).toBeTruthy();
-  expect(within(tabs).queryByRole("button", { name: "添加" })).toBeNull();
+  // Adding belongs to the list and editing to the selected service; neither sits inside the tablist.
+  const listHeader = screen.getByRole("heading", { name: "服务" }).parentElement!;
+  expect(within(listHeader).getByRole("button", { name: "添加" })).toBeTruthy();
+  const title = screen.getByRole("heading", { name: next.services[19]!.name }).parentElement!;
+  expect(within(title).getByRole("button", { name: "编辑" })).toBeTruthy();
+  expect(within(tabs).queryByRole("button")).toBeNull();
   expect(screen.queryByRole("combobox", { name: "选择服务" })).toBeNull();
 });
 

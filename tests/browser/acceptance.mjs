@@ -867,6 +867,8 @@ try {
   await page.getByRole("radio", { name: "配置", exact: true }).click();
   await page.getByRole("tab", { name: "仓库", exact: true }).click();
   const repositoryList = page.getByRole("region", { name: "仓库列表", exact: true });
+  // The page opens on repositories services use; these fixtures are not used yet.
+  await page.getByRole("radiogroup", { name: "使用状态" }).getByRole("radio", { name: "全部" }).click();
   await repositoryList.getByText("Repository 299", { exact: true }).waitFor({ state: "attached" });
   for (const width of [1280, 520]) {
     await page.setViewportSize({ width, height: 800 });
@@ -916,24 +918,27 @@ try {
   await page.getByRole("radio", { name: "配置", exact: true }).click();
   await page.getByRole("tab", { name: "服务", exact: true }).click();
   const serviceTabs = page.getByRole("tablist", { name: "服务列表", exact: true });
-  const serviceActions = page.getByRole("group", { name: "服务操作", exact: true });
+  const serviceAdd = page.locator(".service-list-header").getByRole("button", { name: "添加", exact: true });
+  const serviceEdit = page.locator(".service-title").getByRole("button", { name: "编辑", exact: true });
   await serviceTabs.getByRole("tab", { name: "demo-namespace-19-servers", exact: true }).waitFor({ state: "attached" });
   const serviceCategory = page.getByRole("tablist", { name: "配置分类" }).getByRole("tab", { name: "服务", exact: true });
   await serviceCategory.focus();
   await page.keyboard.press("Tab");
-  assert.ok(await isFocused(serviceTabs.getByRole("tab", { selected: true })), "Tab leaves the settings categories and enters the selected service");
+  assert.ok(await isFocused(serviceAdd), "Tab leaves the settings categories for the list's own action");
+  await page.keyboard.press("Tab");
+  assert.ok(await isFocused(serviceTabs.getByRole("tab", { selected: true })), "the next Tab enters the selected service");
   await page.keyboard.press("End");
   const endTab = serviceTabs.getByRole("tab").last();
   assert.ok(await isFocused(endTab));
   assert.equal(await endTab.getAttribute("aria-selected"), "true");
   await page.keyboard.press("Tab");
-  assert.ok(await isFocused(serviceActions.getByRole("button", { name: "添加", exact: true })), "the actions are after, not inside, the service tablist");
+  assert.ok(await isFocused(serviceEdit), "editing follows the tablist with the selected service");
   await page.keyboard.press("Shift+Tab");
   assert.ok(await isFocused(endTab), "backward tabbing re-enters on the selected service");
   for (const width of [1280, 700, 520]) {
     await page.setViewportSize({ width, height: 800 });
     const tabBounds = await serviceTabs.boundingBox();
-    const actionBounds = await serviceActions.boundingBox();
+    const actionBounds = await serviceEdit.boundingBox();
     const detailBounds = await page.locator(".service-detail").boundingBox();
     const layout = JSON.stringify({ width, tabBounds, actionBounds, detailBounds });
     assert.ok(tabBounds.x >= 0 && actionBounds.x + actionBounds.width <= width && detailBounds.x + detailBounds.width <= width + 0.5, layout);
@@ -953,13 +958,13 @@ try {
     }));
     assert.deepEqual(activeStyle, { background: await tokenColor(page, "--accent-soft"), radius: "7px", border: "0px" });
     assert.equal(await page.getByRole("combobox", { name: "选择服务", exact: true }).count(), 0);
-    assert.equal(await serviceActions.getByRole("button", { name: "添加", exact: true }).isVisible(), true);
-    assert.equal(await serviceActions.getByRole("button", { name: "编辑", exact: true }).isVisible(), true);
+    assert.equal(await serviceAdd.isVisible(), true);
+    assert.equal(await serviceEdit.isVisible(), true);
     assert.equal(await page.locator(".service-title h2").textContent(), "demo-namespace-19-servers");
-    await page.locator(".service-detail h2").first().click();
+    await page.locator(".service-detail h3").first().click();
     if (process.env.ISSUE_PILOT_BROWSER_ARTIFACTS) await page.screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, `services-${width}.png`), fullPage: true });
   }
-  await serviceActions.getByRole("button", { name: "编辑", exact: true }).click();
+  await serviceEdit.click();
   const serviceDialog = page.getByRole("dialog", { name: "编辑服务", exact: true });
   await serviceDialog.waitFor();
   await serviceDialog.getByRole("button", { name: "取消", exact: true }).click();
@@ -1020,8 +1025,7 @@ try {
   assert.deepEqual(repositoryListRequests, ["/api/repositories"]);
   const usage = repositories.getByRole("radiogroup", { name: "使用状态" });
   const searchRepositories = repositories.getByRole("textbox", { name: "搜索仓库" });
-  await list.getByText("Repository 299", { exact: true }).waitFor({ state: "attached" });
-  await usage.getByRole("radio", { name: "在用" }).click();
+  assert.equal(await usage.getByRole("radio", { name: "在用" }).getAttribute("aria-checked"), "true");
   assert.equal(await list.getByText("Repository 299", { exact: true }).count(), 0);
   await list.getByText(mdmRepositories[0], { exact: true }).waitFor();
   await usage.getByRole("radio", { name: "未使用" }).click();
@@ -1076,7 +1080,7 @@ try {
   const credentials = usersPanel.getByRole("region", { name: "我的凭证" });
   const searchPeople = usersPanel.getByRole("textbox", { name: "搜索人员" });
   const addPerson = usersPanel.getByRole("button", { name: "添加人员" });
-  const tableHeading = people.getByRole("columnheader", { name: "成员" });
+  const tableHeading = people.getByRole("columnheader", { name: "姓名" });
   await people.getByText("Scroll fixture member 19", { exact: true }).waitFor();
   const fixedControls = [credentials, searchPeople, addPerson, tableHeading];
   const fixedPositions = await Promise.all(fixedControls.map((control) => control.boundingBox()));
@@ -1095,10 +1099,10 @@ try {
   await page.setViewportSize(endpointsViewport);
   await settingsTabs.getByRole("tab", { name: "端点", exact: true }).click();
   const endpointsPanel = page.getByRole("tabpanel", { name: "端点", exact: true });
-  const toolsToggle = endpointsPanel.locator(".endpoint-tools > summary");
+  const clientConfig = endpointsPanel.getByRole("region", { name: "客户端接入配置" });
   const tools = endpointsPanel.getByRole("region", { name: "工具列表" });
   const copyConfig = endpointsPanel.getByRole("button", { name: "复制配置" });
-  await toolsToggle.waitFor();
+  await tools.waitFor();
   const assertPanelFixed = async (panel) => {
     assert.deepEqual(
       await panel.evaluate((node) => {
@@ -1110,24 +1114,17 @@ try {
   };
   for (const viewport of [endpointsViewport, { width: 1280, height: 800 }, settingsViewport]) {
     await page.setViewportSize(viewport);
-    await tools.waitFor({ state: "hidden" });
     const preview = endpointsPanel.getByLabel("MCP 客户端配置");
     assert.ok(await preview.evaluate((node) => node.scrollWidth === node.clientWidth));
-    const fixed = [copyConfig, toolsToggle];
-    const positions = await Promise.all(fixed.map((control) => control.boundingBox()));
-    await toolsToggle.press("Enter");
-    await tools.waitFor();
+    assert.ok(await endpointsPanel.evaluate((node) => node.scrollWidth <= node.clientWidth));
+    const configBounds = await clientConfig.boundingBox();
     const toolsBounds = await tools.boundingBox();
-    const panelBounds = await endpointsPanel.boundingBox();
-    assert.ok(toolsBounds.height > 0 && toolsBounds.y + toolsBounds.height <= panelBounds.y + panelBounds.height + 1, JSON.stringify({ viewport, toolsBounds, panelBounds }));
-    await scrollToEnd(tools);
-    await tools.hover();
-    await page.mouse.wheel(0, 500);
-    await assertPanelFixed(endpointsPanel);
-    assert.deepEqual(await Promise.all(fixed.map((control) => control.boundingBox())), positions);
-    await toolsToggle.click();
-    await tools.waitFor({ state: "hidden" });
-    assert.deepEqual(await toolsToggle.boundingBox(), positions[1]);
+    // Wide screens put the tools beside the configuration; narrow ones stack them.
+    if (viewport.width > 960) assert.ok(configBounds.x + configBounds.width <= toolsBounds.x, JSON.stringify({ viewport, configBounds, toolsBounds }));
+    else assert.ok(configBounds.y + configBounds.height <= toolsBounds.y, JSON.stringify({ viewport, configBounds, toolsBounds }));
+    if (await tools.evaluate((node) => node.scrollHeight > node.clientHeight)) await scrollToEnd(tools);
+    await copyConfig.scrollIntoViewIfNeeded();
+    assert.equal(await copyConfig.isVisible(), true);
   }
 
   await settingsTabs.getByRole("tab", { name: "参数", exact: true }).click();
@@ -1135,14 +1132,13 @@ try {
   const parameters = parametersPanel.getByRole("region", { name: "参数表单" });
   const saveParameters = parametersPanel.getByRole("button", { name: "保存参数" });
   await saveParameters.waitFor();
-  assert.deepEqual(await parameters.locator(".parameter-group > h3").allTextContents(), ["执行", "查询超时", "工作区回收"]);
-  await assertHiddenScrollbar(parametersPanel);
-  const lastParameter = parameters.getByRole("combobox", { name: "工单搜索" });
+  assert.deepEqual(await parameters.locator(".parameter-group > h3").allTextContents(), ["执行", "工作区回收", "查询超时"]);
+  const lastParameter = parameters.getByRole("radiogroup", { name: "工单搜索" });
   for (const viewport of [settingsViewport, { width: 1280, height: 800 }]) {
     await page.setViewportSize(viewport);
     const savePosition = await saveParameters.boundingBox();
     // The number of fields can grow; keep scrolling in the form and the save action fixed.
-    if (viewport === settingsViewport || (await parameters.evaluate((node) => node.scrollHeight > node.clientHeight))) await scrollToEnd(parameters, false);
+    if (viewport === settingsViewport || (await parameters.evaluate((node) => node.scrollHeight > node.clientHeight))) await scrollToEnd(parameters);
     await assertPanelFixed(parametersPanel);
     assert.deepEqual(await saveParameters.boundingBox(), savePosition);
     const formBounds = await parameters.boundingBox();
@@ -1150,12 +1146,11 @@ try {
     assert.ok(lastParameterBounds.y >= formBounds.y && lastParameterBounds.y + lastParameterBounds.height <= formBounds.y + formBounds.height + 1);
     if (process.env.ISSUE_PILOT_BROWSER_ARTIFACTS) await page.screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, `parameters-${viewport.width}.png`), fullPage: true });
   }
-  const networkMode = parameters.getByRole("combobox", { name: "工单网络访问" });
-  assert.equal(await networkMode.textContent(), "开放网络");
+  const networkMode = parameters.getByRole("radiogroup", { name: "工单网络访问" });
+  assert.equal(await networkMode.getByRole("radio", { name: "开放网络" }).getAttribute("aria-checked"), "true");
   assert.equal(await parameters.getByRole("textbox", { name: "Agent 网络基础白名单" }).count(), 0);
 
-  await networkMode.click();
-  await page.getByRole("option", { name: "域名白名单", exact: true }).click();
+  await networkMode.getByRole("radio", { name: "域名白名单" }).click();
   const allowedDomains = parameters.getByRole("textbox", { name: "Agent 网络基础白名单" });
   await allowedDomains.fill("gitlab.example.test:443");
   const compactionTimeout = parameters.getByRole("textbox", { name: "上下文压缩超时", exact: true });
@@ -1172,8 +1167,7 @@ try {
   assert.equal(restrictedNetwork.values.modelCompactionTimeoutMs, 90_000);
   assert.equal(restrictedNetwork.values.networkMode, "allowlist");
   assert.deepEqual(restrictedNetwork.values.networkAllowedDomains, ["gitlab.example.test:443"]);
-  await networkMode.click();
-  await page.getByRole("option", { name: "开放网络", exact: true }).click();
+  await networkMode.getByRole("radio", { name: "开放网络" }).click();
   assert.equal(await allowedDomains.count(), 0);
   const openNetwork = await submitParameters();
   assert.equal(openNetwork.values.modelCompactionTimeoutMs, 90_000);
@@ -1186,26 +1180,26 @@ try {
   const descriptionTab = serviceTabsList.getByRole("tab", { name: "description-scroll", exact: true });
   const serviceDetail = servicesPanel.getByRole("region", { name: "服务描述", exact: true });
   const branchTable = servicesPanel.getByRole("region", { name: "仓库与环境分支" });
+  const detailPane = servicesPanel.locator(".service-detail-pane");
   const lastParagraph = serviceDetail.locator("p").last();
   for (const viewport of [{ width: 1280, height: 800 }, settingsViewport]) {
     await page.setViewportSize(viewport);
     await descriptionTab.click();
     await lastParagraph.waitFor();
     await assertPanelFixed(servicesPanel);
-    const fixed = [page.getByRole("group", { name: "服务操作", exact: true }), servicesPanel.getByRole("heading", { name: "代码分支" }), branchTable];
-    const positions = await Promise.all(fixed.map((control) => control.boundingBox()));
-    await assertHiddenScrollbar(branchTable);
+    await assertSubtleScrollbar(branchTable);
     assert.ok(await branchTable.evaluate((node) => node.scrollHeight === node.clientHeight));
-    await scrollToEnd(serviceDetail);
-    assert.deepEqual(await Promise.all(fixed.map((control) => control.boundingBox())), positions);
-    const detailBounds = await serviceDetail.boundingBox();
+    const listPosition = await serviceTabsList.boundingBox();
+    await detailPane.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    await page.waitForFunction((node) => node.scrollTop > 0 && node.scrollTop + node.clientHeight >= node.scrollHeight - 1, await detailPane.elementHandle());
+    assert.deepEqual(await serviceTabsList.boundingBox(), listPosition);
+    const paneBounds = await detailPane.boundingBox();
     const paragraphBounds = await lastParagraph.boundingBox();
-    assert.ok(
-      detailBounds.height >= 48 && paragraphBounds.y >= detailBounds.y && paragraphBounds.y + paragraphBounds.height <= detailBounds.y + detailBounds.height + 1,
-      JSON.stringify({ viewport, detailBounds, paragraphBounds }),
-    );
+    assert.ok(paragraphBounds.y >= paneBounds.y && paragraphBounds.y + paragraphBounds.height <= paneBounds.y + paneBounds.height + 1, JSON.stringify({ viewport, paneBounds, paragraphBounds }));
     await serviceTabsList.getByRole("tab", { name: "grouped", exact: true }).click();
-    await page.waitForFunction((node) => node.scrollTop === 0, await serviceDetail.elementHandle());
+    await page.waitForFunction((node) => node.scrollTop === 0, await detailPane.elementHandle());
     await branchTable.press("End");
     await page.waitForFunction((node) => node.scrollTop > 0 && node.scrollTop + node.clientHeight >= node.scrollHeight - 1, await branchTable.elementHandle());
     await assertPanelFixed(servicesPanel);

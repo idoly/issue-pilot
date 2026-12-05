@@ -1,5 +1,4 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
-import type { JSX } from "@solidjs/web";
 import { Button, Modal, PasswordInput, Select } from "../ui";
 import { AGENT_CODEMODE_MODES, type AgentModelOption, type AgentModelSelection } from "../data/client";
 import { createLatestTask } from "../data/latest";
@@ -24,8 +23,6 @@ export function ModelCredentialDialog(props: {
   onClear: () => Promise<void>;
   /** Confirmation naming the cleared scope; shared and personal groups affect different people. */
   clearConfirmText: string;
-  /** Controls shown above the fields, such as the shared/personal target switch. */
-  children?: JSX.Element;
 }) {
   const [provider, setProvider] = createSignal("");
   const [model, setModel] = createSignal("");
@@ -123,9 +120,8 @@ export function ModelCredentialDialog(props: {
       onOk={save}
     >
       <div class="settings-form">
-        {props.children}
         <Show when={error()}>
-          <div role="alert" class="user-management-error">
+          <div role="alert" class="settings-error">
             {error()}
             <Show when={props.onReload}>
               <Button size="small" onClick={() => props.onReload?.()}>

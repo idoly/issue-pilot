@@ -99,7 +99,7 @@ test("inactive personnel are hidden until requested and enablement carries the r
   render(() => <UserManagement />);
   await screen.findByText("Alice");
   expect(screen.queryByText("Inactive")).toBeNull();
-  fireEvent.click(screen.getByRole("checkbox", { name: "显示停用人员" }));
+  fireEvent.click(screen.getByRole("radio", { name: /^已停用/ }));
   await screen.findByText("Inactive");
   fireEvent.click(screen.getByRole("button", { name: "启用" }));
   await waitFor(() => expect(state.updateUser).toHaveBeenCalledWith("inactive", { active: true, expectedRevision: 0 }));
@@ -178,6 +178,7 @@ test("a repository save finishing after navigation refreshes shared bindings wit
       }),
   );
   const view = render(() => <RepositoryManagement />);
+  await showUnusedRepositories();
   await screen.findByText("Repository");
   fireEvent.click(screen.getByRole("button", { name: "编辑" }));
   const dialog = await screen.findByRole("dialog");
@@ -196,13 +197,13 @@ test("credential popup opens directly, preserves blanks and reports stale writes
   state.saveCredentials.mockRejectedValueOnce(new Error("configuration_changed"));
   render(() => <PersonalCredentials />);
   await screen.findByText("SSH Key");
-  fireEvent.click(screen.getAllByRole("button", { name: "更新凭证" })[1]!);
+  fireEvent.click(screen.getByRole("button", { name: "更新我的 SSH Key" }));
   let dialog = await screen.findByRole("dialog");
   expect(within(dialog).queryByRole("button", { name: "替换" })).toBeNull();
   fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(state.saveCredentials).not.toHaveBeenCalled();
-  fireEvent.click(screen.getAllByRole("button", { name: "更新凭证" })[1]!);
+  fireEvent.click(screen.getByRole("button", { name: "更新我的 SSH Key" }));
   dialog = await screen.findByRole("dialog");
   const privateKey = "-----BEGIN OPENSSH PRIVATE KEY-----\nreplacement\n-----END OPENSSH PRIVATE KEY-----";
   await fireEvent.input(within(dialog).getByLabelText("SSH 私钥"), { target: { value: privateKey } });
@@ -216,8 +217,8 @@ test("personal model preserves its key and cannot save a stale draft until reloa
   state.user = () => personalOnly;
   state.saveCredentials.mockRejectedValueOnce(new Error("configuration_changed"));
   render(() => <PersonalCredentials />);
-  await screen.findByText("API Key");
-  fireEvent.click(screen.getAllByRole("button", { name: "更新凭证" })[0]!);
+  await screen.findByText("模型 API Key");
+  fireEvent.click(screen.getByRole("button", { name: "更新我的 API Key" }));
   const dialog = await screen.findByRole("dialog", { name: "更新 API Key" });
   expect(within(dialog).getByLabelText("Codemode").closest(".ui-select")?.textContent).toContain("off");
   const latest = { ...status, revision: 4, model: { ...status.model!, codemode: "on" as const } };
@@ -235,7 +236,7 @@ test("personal model preserves its key and cannot save a stale draft until reloa
 
   fireEvent.click(within(dialog).getByRole("button", { name: "重新加载" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  fireEvent.click((await screen.findAllByRole("button", { name: "更新凭证" }))[0]!);
+  fireEvent.click(await screen.findByRole("button", { name: "更新我的 API Key" }));
   const reopened = await screen.findByRole("dialog", { name: "更新 API Key" });
   await waitFor(() => expect(within(reopened).getByLabelText("Codemode").closest(".ui-select")?.textContent).toContain("on"));
   fireEvent.click(within(reopened).getByRole("button", { name: "保存" }));
@@ -246,8 +247,8 @@ test("a new personal group starts from the shared model and switching providers 
   state.user = () => personalOnly;
   state.credentials.mockResolvedValue({ ...status, model: null });
   render(() => <PersonalCredentials />);
-  await screen.findByText("API Key");
-  fireEvent.click(screen.getAllByRole("button", { name: "设置凭证" })[0]!);
+  await screen.findByText("模型 API Key");
+  fireEvent.click(screen.getByRole("button", { name: "设置我的 API Key" }));
   const dialog = await screen.findByRole("dialog", { name: "设置 API Key" });
   expect(within(dialog).getByLabelText("Codemode").closest(".ui-select")?.textContent).toContain("on");
   expect(within(dialog).queryByRole("button", { name: "清除凭据" })).toBeNull();
@@ -271,8 +272,8 @@ test("a new personal group starts from the shared model and switching providers 
 test("clearing removes the whole personal model group", async () => {
   state.user = () => personalOnly;
   render(() => <PersonalCredentials />);
-  await screen.findByText("API Key");
-  fireEvent.click(screen.getAllByRole("button", { name: "更新凭证" })[0]!);
+  await screen.findByText("模型 API Key");
+  fireEvent.click(screen.getByRole("button", { name: "更新我的 API Key" }));
   const dialog = await screen.findByRole("dialog");
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   fireEvent.click(within(dialog).getByRole("button", { name: "清除凭据" }));
@@ -291,19 +292,25 @@ test("identity changes clear secret drafts and late credential success cannot mu
       }),
   );
   render(() => <PersonalCredentials />);
-  await screen.findByText("API Key");
-  fireEvent.click(screen.getAllByRole("button", { name: "更新凭证" })[1]!);
+  await screen.findByText("模型 API Key");
+  fireEvent.click(screen.getByRole("button", { name: "更新我的 SSH Key" }));
   await fireEvent.input(await screen.findByLabelText("SSH 私钥"), { target: { value: "old-secret" } });
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "保存" }));
   await waitFor(() => expect(finish).toBeTypeOf("function"));
   setUser({ ...alice, subject: "bob", name: "Bob" });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await screen.findByText("API Key");
+  await screen.findByText("模型 API Key");
   finish();
   await settle();
   expect(screen.queryByText("old-secret")).toBeNull();
-  expect(screen.getAllByText("未配置")).toHaveLength(2);
+  // Bob's own status: DMS and SLS still unset, unaffected by Alice's late SSH save.
+  expect(screen.getAllByRole("button", { name: /^设置我的 / }).map((button) => button.getAttribute("aria-label"))).toEqual(["设置我的 DMS", "设置我的 SLS"]);
 });
+
+// The repository page opens on repositories services use; these fixtures are not used by any service.
+async function showUnusedRepositories() {
+  fireEvent.click(await screen.findByRole("radio", { name: /^未使用/ }));
+}
 
 async function chooseRepositoryGroup(dialog: HTMLElement, name: string) {
   const group = within(dialog).getByRole("combobox", { name: "仓库分组" });
@@ -319,6 +326,7 @@ async function chooseRepositoryGroup(dialog: HTMLElement, name: string) {
 test("repository saving infers a name, preserves stale drafts and refreshes shared configuration", async () => {
   state.register.mockRejectedValueOnce(new Error("conflict"));
   render(() => <RepositoryManagement />);
+  await showUnusedRepositories();
   await screen.findByText("Repository");
   fireEvent.click(screen.getByRole("button", { name: "登记仓库" }));
   const dialog = await screen.findByRole("dialog");
@@ -362,6 +370,7 @@ test("repository usage navigates to its service and linked repositories cannot b
 test("a failed repository delete keeps the loaded table and reports the failure in the dialog", async () => {
   state.removeRepository.mockRejectedValueOnce(new Error("repository_in_use"));
   render(() => <RepositoryManagement />);
+  await showUnusedRepositories();
   await screen.findByText("Repository");
   fireEvent.click(screen.getByRole("button", { name: "删除" }));
   const dialog = await screen.findByRole("dialog");
@@ -380,6 +389,7 @@ for (const failedRead of ["configuration", "catalog"] as const)
     const shared = failedRead === "configuration" ? state.refreshConfiguration : state.refreshCatalog;
     shared.mockRejectedValueOnce(new Error("shared_refresh_failed"));
     render(() => <RepositoryManagement />);
+    await showUnusedRepositories();
     await screen.findByText("Repository");
     fireEvent.click(screen.getByRole("button", { name: "登记仓库" }));
     const dialog = await screen.findByRole("dialog");

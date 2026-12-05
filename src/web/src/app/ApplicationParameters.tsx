@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { Textarea } from "@ui-sdk/solid/textarea";
-import { Button, Checkbox, Input, PasswordInput, Select, Skeleton } from "../ui";
+import { Button, Checkbox, Input, PasswordInput, Segmented, Skeleton } from "../ui";
 import { hasAdministratorAccess } from "../../../domain/contracts";
 import {
   errorMessage,
@@ -49,11 +49,11 @@ const numberField = (key: NumberKey) => {
   if (!field) throw new Error(`unknown_parameter_field:${key}`);
   return field;
 };
-const numberGroups = [
-  { title: "执行", fields: (["maxConcurrentIssues", "modelResponseIdleMs", "modelCompactionTimeoutMs"] as const).map(numberField) },
-  { title: "查询超时", fields: (["capabilityConnectionMs", "mcpExecutionMs", "dmsExecutionMs", "slsExecutionMs"] as const).map(numberField) },
-  { title: "工作区回收", fields: (["workspaceRetentionMs", "workspaceHighWaterBytes", "workspaceTargetBytes", "workspaceMaintenanceIntervalMs"] as const).map(numberField) },
-];
+const numberGroups = {
+  execution: { title: "执行", fields: (["maxConcurrentIssues", "modelResponseIdleMs", "modelCompactionTimeoutMs"] as const).map(numberField) },
+  queries: { title: "查询超时", fields: (["capabilityConnectionMs", "mcpExecutionMs", "dmsExecutionMs", "slsExecutionMs"] as const).map(numberField) },
+  workspaces: { title: "工作区回收", fields: (["workspaceRetentionMs", "workspaceHighWaterBytes", "workspaceTargetBytes", "workspaceMaintenanceIntervalMs"] as const).map(numberField) },
+};
 const emptySearchDraft = { enabled: false, accountId: "", token: "", clearToken: false };
 
 function parse(text: string, divisor: number, bounds: { minimum: number; maximum: number }): number | null {
@@ -195,23 +195,49 @@ export function ApplicationParametersView() {
   onCleanup(() => {
     latest.cancel();
   });
+  const numberGroup = (group: (typeof numberGroups)[keyof typeof numberGroups]) => (
+    <section class="settings-card parameter-group" aria-label={group.title}>
+      <h3>{group.title}</h3>
+      <For each={group.fields}>
+        {(field) => (
+          <div class="parameter-row">
+            <label for={`parameter-${field.key}`}>
+              <span>{field.label}</span>
+              <small id={`parameter-note-${field.key}`}>{field.note}</small>
+            </label>
+            <Input
+              id={`parameter-${field.key}`}
+              aria-label={field.label}
+              aria-describedby={`parameter-unit-${field.key} parameter-note-${field.key}`}
+              inputmode={field.unit === "count" ? "numeric" : "decimal"}
+              value={numbers()[field.key] ?? ""}
+              placeholder={`例如 ${units[field.unit].example}`}
+              suffix={<span id={`parameter-unit-${field.key}`}>{units[field.unit].name}</span>}
+              disabled={busy()}
+              onValueChange={(value) => setNumbers((current) => ({ ...current, [field.key]: value }))}
+            />
+          </div>
+        )}
+      </For>
+    </section>
+  );
   return (
     <form
-      class="user-management-card parameters-card"
+      class="parameters-page"
       aria-label="运行参数"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
       }}
     >
-      <header class="user-management-header parameters-header">
-        <div>
-          <strong>运行参数</strong>
-          <span>（保存即生效，不中断运行中的工单）</span>
-        </div>
-        <div class="parameters-actions">
+      <header class="settings-page-header">
+        <h2>运行参数</h2>
+        <span>保存即生效，不中断运行中的工单；只有管理员可以查看和修改</span>
+        <div class="settings-page-actions">
           <Show when={saved()}>
-            <span role="status">参数已保存</span>
+            <span class="settings-note" role="status">
+              参数已保存
+            </span>
           </Show>
           <Show when={isAdmin() && state()}>
             <Button type="primary" htmlType="submit" loading={saving()} disabled={loading()}>
@@ -221,11 +247,11 @@ export function ApplicationParametersView() {
         </div>
       </header>
       <Show when={!isAdmin()}>
-        <p class="parameters-hint">只有管理人员可以查看和修改运行参数。</p>
+        <p class="settings-card settings-empty">只有管理人员可以查看和修改运行参数。</p>
       </Show>
       <Show when={isAdmin()}>
         <Show when={error()}>
-          <div role="alert" class="user-management-error">
+          <div role="alert" class="settings-error">
             {error()}
             <Show when={conflict() || !state()}>
               <Button size="small" onClick={() => void load()}>
@@ -238,62 +264,39 @@ export function ApplicationParametersView() {
           when={state()}
           fallback={
             <Show when={!error()}>
-              <Skeleton active paragraph={{ rows: 6 }} />
+              <div class="settings-card settings-loading">
+                <Skeleton active paragraph={{ rows: 6 }} />
+              </div>
             </Show>
           }
         >
-          <div class="parameters-grid" role="region" aria-label="参数表单" tabindex={0} onInput={() => setSaved(false)}>
-            <For each={numberGroups}>
-              {(group) => (
-                <section class="parameter-group" aria-label={group.title}>
-                  <h3>{group.title}</h3>
-                  <div class="parameter-group-fields">
-                    <For each={group.fields}>
-                      {(field) => (
-                        <label>
-                          <span>
-                            {field.label}
-                            <small id={`parameter-note-${field.key}`}>
-                              （{units[field.unit].name}；{field.note}）
-                            </small>
-                          </span>
-                          <Input
-                            aria-label={field.label}
-                            aria-describedby={`parameter-note-${field.key}`}
-                            inputmode={field.unit === "count" ? "numeric" : "decimal"}
-                            value={numbers()[field.key] ?? ""}
-                            placeholder={`例如 ${units[field.unit].example}`}
-                            disabled={busy()}
-                            onValueChange={(value) => setNumbers((current) => ({ ...current, [field.key]: value }))}
-                          />
-                        </label>
-                      )}
-                    </For>
-                  </div>
-                </section>
-              )}
-            </For>
-            <section class="parameter-section" aria-labelledby="parameter-network-title">
-              <div class="parameter-description">
-                <h3 id="parameter-network-title">工单网络访问</h3>
-                <p>控制工单 Agent 可以访问的网络。保存后对新连接生效。</p>
-              </div>
-              <div class="parameter-controls">
-                <Select
-                  aria-label="工单网络访问"
-                  value={networkMode()}
-                  options={[
-                    { value: "open", label: "开放网络" },
-                    { value: "allowlist", label: "域名白名单" },
-                  ]}
-                  disabled={busy()}
-                  onChange={(mode) => {
-                    setSaved(false);
-                    setNetworkMode(mode);
-                  }}
-                />
+          <div class="parameters-grid ip-scrollbar" role="region" aria-label="参数表单" tabindex={0} onInput={() => setSaved(false)}>
+            <div class="parameters-column">
+              {numberGroup(numberGroups.execution)}
+              {numberGroup(numberGroups.workspaces)}
+            </div>
+            <div class="parameters-column">
+              {numberGroup(numberGroups.queries)}
+              <section class="settings-card parameter-section" aria-labelledby="parameter-network-title">
+                <div class="parameter-section-head">
+                  <h3 id="parameter-network-title">工单网络访问</h3>
+                  <Segmented
+                    aria-label="工单网络访问"
+                    value={networkMode()}
+                    options={[
+                      { value: "open", label: "开放网络" },
+                      { value: "allowlist", label: "域名白名单" },
+                    ]}
+                    disabled={busy()}
+                    onChange={(mode) => {
+                      setSaved(false);
+                      setNetworkMode(mode);
+                    }}
+                  />
+                </div>
+                <p>控制工单 Agent 可以访问的网络，保存后对新连接生效。开放网络时不限制域名；切到白名单后每行一个域名。</p>
                 <Show when={networkMode() === "allowlist"}>
-                  <label>
+                  <label class="parameter-field">
                     <span>Agent 网络基础白名单</span>
                     <Textarea
                       class="parameters-textarea"
@@ -307,48 +310,41 @@ export function ApplicationParametersView() {
                   </label>
                   <small id="parameter-network-note">每行一个域名。全局 Agent 配置可追加域名。</small>
                 </Show>
-              </div>
-            </section>
-            <section class="parameter-section" aria-labelledby="parameter-attachment-title">
-              <div class="parameter-description">
+              </section>
+              <section class="settings-card parameter-section" aria-labelledby="parameter-attachment-title">
                 <h3 id="parameter-attachment-title">钉钉附件主机</h3>
-                <p>导入时，只从列表中的 HTTPS 主机下载附件。</p>
-              </div>
-              <div class="parameter-controls">
                 <Textarea
                   class="parameters-textarea"
                   aria-labelledby="parameter-attachment-title"
                   aria-describedby="parameter-attachment-note"
-                  rows={3}
+                  rows={2}
                   value={lists().dingtalkAttachmentHosts ?? ""}
                   placeholder="例如 files.example.com"
                   disabled={busy()}
                   onValueChange={(dingtalkAttachmentHosts) => setLists((current) => ({ ...current, dingtalkAttachmentHosts }))}
                 />
-                <small id="parameter-attachment-note">每行一个主机名，无需填写 https:// 或路径。</small>
-              </div>
-            </section>
-            <section class="parameter-section" aria-labelledby="parameter-search-title">
-              <div class="parameter-description">
-                <h3 id="parameter-search-title">工单搜索</h3>
-                <p>启用「查找相似工单」。搜索词，以及用于索引的工单标题和描述，会发送给 Cloudflare。</p>
-              </div>
-              <div class="parameter-controls">
-                <Select
-                  aria-label="工单搜索"
-                  value={searchDraft().enabled ? "enabled" : "disabled"}
-                  options={[
-                    { value: "disabled", label: "关闭" },
-                    { value: "enabled", label: "启用" },
-                  ]}
-                  disabled={busy()}
-                  onChange={(value) => {
-                    setSaved(false);
-                    setSearchDraft((current) => ({ ...current, enabled: value === "enabled", clearToken: false }));
-                  }}
-                />
+                <small id="parameter-attachment-note">导入时只从这些 HTTPS 主机下载附件；每行一个主机名，无需填写 https:// 或路径。</small>
+              </section>
+              <section class="settings-card parameter-section" aria-labelledby="parameter-search-title">
+                <div class="parameter-section-head">
+                  <h3 id="parameter-search-title">工单搜索</h3>
+                  <Segmented
+                    aria-label="工单搜索"
+                    value={searchDraft().enabled ? "enabled" : "disabled"}
+                    options={[
+                      { value: "disabled", label: "关闭" },
+                      { value: "enabled", label: "启用" },
+                    ]}
+                    disabled={busy()}
+                    onChange={(value) => {
+                      setSaved(false);
+                      setSearchDraft((current) => ({ ...current, enabled: value === "enabled", clearToken: false }));
+                    }}
+                  />
+                </div>
+                <p>「查找相似工单」用 Cloudflare Workers AI 建索引，搜索词以及工单标题和描述会发送给 Cloudflare。</p>
                 <Show when={searchDraft().enabled}>
-                  <label>
+                  <label class="parameter-field">
                     <span>Cloudflare Account ID</span>
                     <Input
                       aria-label="Cloudflare Account ID"
@@ -359,7 +355,7 @@ export function ApplicationParametersView() {
                       onValueChange={(accountId) => setSearchDraft((current) => ({ ...current, accountId }))}
                     />
                   </label>
-                  <label>
+                  <label class="parameter-field">
                     <span>Cloudflare API Token</span>
                     <PasswordInput
                       aria-label="Cloudflare API Token"
@@ -386,8 +382,8 @@ export function ApplicationParametersView() {
                     <span>清除已保存的 Token</span>
                   </label>
                 </Show>
-              </div>
-            </section>
+              </section>
+            </div>
           </div>
         </Show>
       </Show>

@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { Button, Checkbox, Input, Modal, Select, Skeleton, Tag } from "../ui";
+import { Button, Checkbox, Input, Modal, Segmented, Select, Skeleton, Tag } from "../ui";
+import { Plus, Search } from "../ui/icons";
 import { canEditManagedUser, canManageDevelopmentConfiguration, hasAdministratorAccess, USER_ROLES } from "../../../domain/contracts";
 import { createUser, loadManagedUsers, updateUser, type ManagedUser, type UserRole } from "../data/client";
 import { createLatestTask } from "../data/latest";
@@ -13,7 +14,7 @@ export function UserManagement() {
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal("");
   const [query, setQuery] = createSignal("");
-  const [includeInactive, setIncludeInactive] = createSignal(false);
+  const [status, setStatus] = createSignal<"active" | "inactive">("active");
   const [open, setOpen] = createSignal(false);
   const [editing, setEditing] = createSignal<ManagedUser | null>(null);
   const [name, setName] = createSignal("");
@@ -26,7 +27,10 @@ export function UserManagement() {
   let generation = 0;
   const loadTask = createLatestTask();
   const canEdit = (user?: ManagedUser) => canEditManagedUser(currentUser(), user);
-  const visible = createMemo(() => rows().filter((user) => (includeInactive() || user.active) && `${user.name} ${user.email} ${user.subject}`.toLowerCase().includes(query().trim().toLowerCase())));
+  const visible = createMemo(() =>
+    rows().filter((user) => user.active === (status() === "active") && `${user.name} ${user.email} ${user.subject}`.toLowerCase().includes(query().trim().toLowerCase())),
+  );
+  const activeCount = createMemo(() => rows().filter((user) => user.active).length);
   const close = () => {
     setOpen(false);
     setEditing(null);
@@ -67,7 +71,7 @@ export function UserManagement() {
       setSaving(false);
       setRows([]);
       setQuery("");
-      setIncludeInactive(false);
+      setStatus("active");
       if (identity.split(":")[0] && allowsManagement) void load();
     },
   );
@@ -139,104 +143,110 @@ export function UserManagement() {
     }
   };
   return (
-    <section class="user-management-card settings-members" aria-label="人员管理">
-      <div>
-        <header class="user-management-header">
-          <strong>人员</strong>
-          <Show when={canManageDevelopmentConfiguration(currentUser())}>
-            <Button type="primary" size="small" disabled={saving()} onClick={() => edit()}>
+    <section class="settings-members" aria-label="人员管理">
+      <header class="settings-page-header">
+        <h2>人员</h2>
+        <Show when={canManageDevelopmentConfiguration(currentUser())}>
+          <Segmented
+            aria-label="人员状态"
+            value={status()}
+            options={[
+              { value: "active", label: <>在用 {activeCount()}</> },
+              { value: "inactive", label: <>已停用 {rows().length - activeCount()}</> },
+            ]}
+            onChange={setStatus}
+          />
+          <div class="settings-page-actions">
+            <Input class="settings-search" aria-label="搜索人员" value={query()} placeholder="姓名或邮箱" allowClear prefix={<Search size={14} />} onValueChange={setQuery} />
+            <Button type="primary" icon={<Plus size={14} />} disabled={saving()} onClick={() => edit()}>
               添加人员
             </Button>
-          </Show>
-        </header>
-        <Show when={canManageDevelopmentConfiguration(currentUser())} fallback={<p class="settings-target-feedback">人员管理仅对开发者开放；个人凭据请在“我的凭证”中管理。</p>}>
-          <div class="settings-list-toolbar">
-            <Input aria-label="搜索人员" value={query()} placeholder="搜索姓名或邮箱" onValueChange={setQuery} />
-            <label>
-              <Checkbox checked={includeInactive()} onChange={setIncludeInactive} />
-              显示停用人员
-            </label>
           </div>
-          <Show when={error()}>
-            <div class="user-management-error" role="alert">
-              {error()}
-              <Button
-                size="small"
-                onClick={() => {
-                  void refresh(generation);
-                }}
-              >
-                重试
-              </Button>
-            </div>
-          </Show>
         </Show>
-      </div>
-      <Show
-        when={!loading()}
-        fallback={
-          <div class="user-management-loading">
-            <Skeleton active paragraph={{ rows: 4 }} />
+      </header>
+      <Show when={canManageDevelopmentConfiguration(currentUser())} fallback={<p class="settings-note">人员管理仅对开发者开放；个人凭据请在“我的凭证”中管理。</p>}>
+        <Show when={error()}>
+          <div class="settings-error" role="alert">
+            {error()}
+            <Button
+              size="small"
+              onClick={() => {
+                void refresh(generation);
+              }}
+            >
+              重试
+            </Button>
           </div>
-        }
-      >
-        <div class="settings-table-scroll ip-scrollbar" role="region" aria-label="人员列表" tabindex={0}>
-          <table class="settings-table users-management-table">
-            <thead>
-              <tr>
-                <th>成员</th>
-                <th>角色</th>
-                <th>管理权限</th>
-                <th>状态</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              <For
-                each={visible()}
-                fallback={
+        </Show>
+        <Show
+          when={!loading()}
+          fallback={
+            <div class="settings-card settings-loading">
+              <Skeleton active paragraph={{ rows: 4 }} />
+            </div>
+          }
+        >
+          <div class="settings-card settings-list-card">
+            <div class="settings-table-scroll ip-scrollbar" role="region" aria-label="人员列表" tabindex={0}>
+              <table class="settings-table users-management-table">
+                <thead>
                   <tr>
-                    <td colspan={5}>没有匹配人员</td>
+                    <th scope="col">姓名</th>
+                    <th scope="col">邮箱</th>
+                    <th scope="col">角色</th>
+                    <th scope="col">管理权限</th>
+                    <th scope="col" aria-label="操作" />
                   </tr>
-                }
-              >
-                {(user) => (
-                  <tr class={user.active ? "" : "settings-inactive"}>
-                    <td>
-                      <strong>{user.name}</strong>
-                      <small>{user.email || user.subject}</small>
-                    </td>
-                    <td>{roleNames[user.role]}</td>
-                    <td>{user.isAdmin ? "管理" : "—"}</td>
-                    <td>
-                      <Tag color={user.active ? "green" : "default"}>{user.active ? "在用" : "已停用"}</Tag>
-                    </td>
-                    <td>
-                      <Show when={canEdit(user)}>
-                        <div class="settings-row-actions">
-                          <Button type="text" size="small" disabled={saving()} onClick={() => edit(user)}>
-                            编辑
-                          </Button>
-                          <Button
-                            type="text"
-                            size="small"
-                            danger={user.active}
-                            disabled={saving()}
-                            onClick={() => {
-                              void toggle(user);
-                            }}
-                          >
-                            {user.active ? "停用" : "启用"}
-                          </Button>
-                        </div>
-                      </Show>
-                    </td>
-                  </tr>
-                )}
-              </For>
-            </tbody>
-          </table>
-        </div>
+                </thead>
+                <tbody>
+                  <For
+                    each={visible()}
+                    fallback={
+                      <tr>
+                        <td colspan={5} class="settings-empty-cell">
+                          {query().trim() ? "没有匹配人员" : status() === "active" ? "暂无在用人员" : "暂无停用人员"}
+                        </td>
+                      </tr>
+                    }
+                  >
+                    {(user) => (
+                      <tr class={user.active ? "" : "settings-inactive"}>
+                        <td>
+                          <strong>{user.name}</strong>
+                        </td>
+                        <td>
+                          <code>{user.email || user.subject}</code>
+                        </td>
+                        <td>{roleNames[user.role]}</td>
+                        <td>{user.isAdmin ? <Tag color="blue">管理</Tag> : "—"}</td>
+                        <td>
+                          <Show when={canEdit(user)}>
+                            <div class="settings-row-actions">
+                              <Button type="text" size="small" disabled={saving()} onClick={() => edit(user)}>
+                                编辑
+                              </Button>
+                              <Button
+                                type="text"
+                                size="small"
+                                danger={user.active}
+                                disabled={saving()}
+                                onClick={() => {
+                                  void toggle(user);
+                                }}
+                              >
+                                {user.active ? "停用" : "启用"}
+                              </Button>
+                            </div>
+                          </Show>
+                        </td>
+                      </tr>
+                    )}
+                  </For>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Show>
       </Show>
       <Modal
         width={520}
@@ -252,7 +262,7 @@ export function UserManagement() {
       >
         <div class="settings-form">
           <Show when={saveError()}>
-            <div class="user-management-error" role="alert">
+            <div class="settings-error" role="alert">
               {saveError()}
               <Show when={conflict()}>
                 <Button

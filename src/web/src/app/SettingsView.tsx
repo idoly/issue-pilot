@@ -1,5 +1,6 @@
 import { createEffect, createSignal, For, Show } from "solid-js";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/solid/tabs";
+import { GitBranch, HardDrives, Plug, SlidersHorizontal, Users } from "../ui/icons";
 import { ApplicationParametersView } from "./ApplicationParameters";
 import { ConfigurationView } from "./ConfigurationView";
 import { useApplicationResources } from "./ApplicationResources";
@@ -9,15 +10,15 @@ import { PersonalCredentials } from "./PersonalCredentials";
 import { UserManagement } from "./UserManagement";
 
 type SettingsPanel = "users" | "services" | "repositories" | "endpoints" | "parameters";
-const settingsPanels: Array<{ key: SettingsPanel; label: string }> = [
-  { key: "users", label: "用户" },
-  { key: "repositories", label: "仓库" },
-  { key: "services", label: "服务" },
-  { key: "endpoints", label: "端点" },
-  { key: "parameters", label: "参数" },
+const settingsPanels: Array<{ key: SettingsPanel; label: string; icon: typeof Users }> = [
+  { key: "users", label: "用户", icon: Users },
+  { key: "repositories", label: "仓库", icon: GitBranch },
+  { key: "services", label: "服务", icon: HardDrives },
+  { key: "endpoints", label: "端点", icon: Plug },
+  { key: "parameters", label: "参数", icon: SlidersHorizontal },
 ];
 export function SettingsView() {
-  const { configurationLoaded, refreshConfiguration } = useApplicationResources();
+  const { configuration, configurationLoaded, refreshConfiguration } = useApplicationResources();
   const [serviceKey, setServiceKey] = createSignal("");
   const [selectedPanel, setSelectedPanel] = createSignal<SettingsPanel>("users");
   const [visitedPanels, setVisitedPanels] = createSignal<SettingsPanel[]>(["users"]);
@@ -45,24 +46,30 @@ export function SettingsView() {
         <For each={settingsPanels}>
           {(panel) => (
             <TabsTab value={panel.key} class={selectedPanel() === panel.key ? "selected" : ""}>
+              <panel.icon size={15} />
               {panel.label}
+              <Show when={panel.key === "services" && configurationLoaded()}>
+                <span class="settings-tab-count" aria-hidden="true">
+                  {configuration().services.length}
+                </span>
+              </Show>
             </TabsTab>
           )}
         </For>
       </TabsList>
       <Show when={visitedPanels().includes("users")}>
-        <TabsPanel class="settings-panel users-settings-panel ip-scrollbar" value="users" keepMounted tabindex={0}>
+        <TabsPanel class="settings-panel settings-panel-list ip-scrollbar" value="users" keepMounted>
           <PersonalCredentials />
           <UserManagement />
         </TabsPanel>
       </Show>
       <Show when={visitedPanels().includes("endpoints")}>
-        <TabsPanel class="settings-panel settings-panel-fixed" value="endpoints" keepMounted>
+        <TabsPanel class="settings-panel settings-panel-page ip-scrollbar" value="endpoints" keepMounted>
           <EndpointConfiguration />
         </TabsPanel>
       </Show>
       <Show when={visitedPanels().includes("repositories")}>
-        <TabsPanel class="settings-panel repository-settings-panel" value="repositories" keepMounted>
+        <TabsPanel class="settings-panel settings-panel-list ip-scrollbar" value="repositories" keepMounted>
           <RepositoryManagement
             onSelectService={(key) => {
               setServiceKey(key);
@@ -72,12 +79,12 @@ export function SettingsView() {
         </TabsPanel>
       </Show>
       <Show when={visitedPanels().includes("parameters")}>
-        <TabsPanel class="settings-panel settings-panel-quiet" value="parameters" keepMounted tabindex={0}>
+        <TabsPanel class="settings-panel settings-panel-list ip-scrollbar" value="parameters" keepMounted>
           <ApplicationParametersView />
         </TabsPanel>
       </Show>
       <Show when={visitedPanels().includes("services")}>
-        <TabsPanel class="settings-panel settings-panel-fixed" value="services" keepMounted>
+        <TabsPanel class="settings-panel settings-panel-split" value="services" keepMounted>
           <ConfigurationView selectedServiceKey={serviceKey()} onSelectService={(key) => setServiceKey(key)} />
         </TabsPanel>
       </Show>

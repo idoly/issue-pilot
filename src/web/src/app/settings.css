@@ -1,54 +1,875 @@
-.users-settings-panel {
+/* Configuration: section navigation on the left, the chosen section beside it. */
+.settings-view {
   display: grid;
-  /* Keep the list usable even when the outer panel must scroll on a short screen. */
-  grid-template: auto auto minmax(min(9rem, 30dvh), max-content) / minmax(0, 1fr);
-  align-content: start;
+  grid-column: 1 / -1;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  grid-template: minmax(0, 1fr) / 168px minmax(0, 1fr);
+  background: var(--canvas);
 }
-.users-settings-panel > .personal-credentials {
-  grid-row: 1;
-  margin-bottom: 0;
-}
-.settings-members {
-  display: grid;
-  grid-row: 2 / span 2;
-  grid-template-rows: subgrid;
-  margin-top: 24px;
-}
-.personal-credential-summary {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  padding: 16px;
-}
-.personal-credential-summary > div {
+.settings-tabs {
   display: flex;
   min-width: 0;
-  align-items: flex-start;
   flex-direction: column;
+  gap: 2px;
+  padding: 14px 10px;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  overflow-y: auto;
+}
+.settings-tabs button {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  font: 500 13px / 18px var(--app-font);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-ui),
+    color var(--motion-ui);
+}
+.settings-tabs button:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.settings-tabs button.selected {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.settings-tabs button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.settings-tab-count {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.settings-panel {
+  min-width: 0;
+  min-height: 0;
+}
+.settings-panel[hidden] {
+  display: none;
+}
+.settings-panel-list,
+.settings-panel-page {
+  padding: 22px clamp(16px, 3vw, 32px) 24px;
+  overflow: auto;
+}
+/* Long lists scroll inside their card so the title, filters and save action stay in place. */
+.settings-panel-list:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.settings-panel-list > *,
+.settings-panel-page > * {
+  max-width: 1080px;
+}
+/* Only the list itself gives up height; titles, filters and actions keep theirs. */
+.settings-panel-list > :not(.settings-members, .repository-management, .parameters-page),
+.settings-members > :not(.settings-list-card),
+.repository-management > :not(.settings-list-card),
+.parameters-page > :not(.parameters-grid) {
+  flex: none;
+}
+.settings-view .ip-scrollbar {
+  --ip-scrollbar-track: transparent;
+  --ip-scrollbar-thumb: var(--border-strong);
+  --ip-scrollbar-size: 8px;
+  scrollbar-gutter: auto;
+}
+
+/* Shared parts of every section. */
+.settings-page-header {
+  display: flex;
+  min-height: 32px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+.settings-page-header > h2 {
+  margin: 0;
+  color: var(--text);
+  font: 600 17px / 24px var(--app-font);
+}
+.settings-page-header > span {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 18px;
+}
+.settings-page-actions {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+}
+.settings-search {
+  width: 220px;
+}
+.settings-card {
+  min-width: 0;
+  overflow: clip;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.settings-card-header {
+  display: flex;
+  min-height: 46px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.settings-card-header > h3 {
+  margin: 0;
+  color: var(--text);
+  font: 600 13px / 20px var(--app-font);
+}
+.settings-card-header > span {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.settings-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  padding: 16px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--fail-line);
+  border-radius: 8px;
+  background: var(--fail-soft);
+  color: var(--fail);
+  font-size: 12px;
+  line-height: 18px;
+}
+.settings-note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 18px;
+}
+.settings-muted {
+  color: var(--text-3);
+}
+.settings-loading {
+  padding: 20px;
+}
+.settings-empty {
+  margin: 0;
+  padding: 24px;
+  color: var(--text-2);
+  text-align: center;
+}
+.settings-table-wrap {
+  overflow-x: auto;
+}
+.settings-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+}
+.settings-table thead th {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--sunken);
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.settings-table tbody th,
+.settings-table td {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.settings-table tbody th {
+  font-weight: 600;
+}
+.settings-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.settings-table code {
+  color: var(--text-2);
+  font: 12px / 18px var(--mono-font);
+  overflow-wrap: anywhere;
+}
+.settings-table td strong {
+  font-weight: 500;
+}
+.settings-empty-cell {
+  padding: 24px 16px;
+  color: var(--text-2);
+  text-align: center;
+}
+.settings-list-card {
+  display: flex;
+  min-height: 8rem;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.settings-table-scroll {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.settings-table-scroll thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+}
+.settings-table-scroll:focus-visible,
+.service-repositories:focus-visible,
+.endpoint-tool-list:focus-visible,
+.parameters-grid:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.settings-inactive > * {
+  color: var(--text-2);
+}
+.settings-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+  white-space: nowrap;
+}
+.settings-service-link {
+  max-width: 100%;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent-text);
+  cursor: pointer;
+  font: 13px / 20px var(--app-font);
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-service-link:hover {
+  text-decoration: underline;
+}
+
+/* Users: credentials, then the people list filling the rest of the height. */
+.credential-table tbody th {
+  width: 132px;
+  white-space: nowrap;
+}
+.credential-table td {
+  width: 40%;
+}
+.credential-table td + td {
+  width: auto;
+}
+.credential-cell {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.credential-note {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.credential-model {
+  color: var(--text);
+  font: 12px / 18px var(--mono-font);
+  overflow-wrap: anywhere;
+}
+.settings-members {
+  display: flex;
+  min-height: 14rem;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.users-management-table td:nth-child(2) {
+  width: 36%;
+}
+
+/* Repositories. */
+.repository-management {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.repository-group-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.repository-group-filter > .ui-select {
+  width: 120px;
+}
+.repository-management .settings-table {
+  table-layout: fixed;
+}
+.repository-name-column {
+  width: 22%;
+}
+.repository-group-column {
+  width: 96px;
+}
+.repository-services-column {
+  width: 168px;
+}
+.repository-actions-column {
+  width: 112px;
+}
+.repository-management td > strong,
+.repository-management td > code {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.repository-management td:nth-child(3) {
+  color: var(--text-2);
+}
+
+/* Services: the list and the selected service scroll on their own. */
+.settings-panel-split:not([hidden]) {
+  display: flex;
+  overflow: hidden;
+}
+.configuration-workspace {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.configuration-loading {
+  padding: 24px;
+}
+.service-panel:not([hidden]) {
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  grid-template: minmax(0, 1fr) / 224px minmax(0, 1fr);
+}
+.service-list-pane {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+}
+.service-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 12px 8px 16px;
+}
+.service-list-header > h2 {
+  margin: 0;
+  color: var(--text-2);
+  font: 500 13px / 20px var(--app-font);
+}
+.service-tab-list {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 8px 12px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.service-tab-list button {
+  display: grid;
+  min-width: 0;
+  flex: none;
+  gap: 1px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.service-tab-list button:hover {
+  background: var(--hover);
+}
+.service-tab-list button.selected {
+  background: var(--accent-soft);
+}
+.service-tab-list button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.service-tab-list strong,
+.service-tab-list small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.service-tab-list strong {
+  font: 500 13px / 19px var(--app-font);
+}
+.service-tab-list button.selected strong {
+  color: var(--accent-text);
+}
+.service-tab-list small {
+  color: var(--text-3);
+  font: 11px / 16px var(--mono-font);
+}
+.service-detail-pane {
+  min-width: 0;
+  min-height: 0;
+  padding: 18px clamp(16px, 3vw, 32px) 24px;
+  overflow: auto;
+}
+.service-detail-pane > * {
+  max-width: 1000px;
+}
+.service-title > h2 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.service-title > code {
+  color: var(--text-3);
+  font: 12px / 18px var(--mono-font);
+}
+.service-overview-panel:not([hidden]) {
+  display: block;
+  min-width: 0;
+}
+.service-detail {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+}
+.service-repositories {
+  max-block-size: min(24rem, 46dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.service-repositories thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+}
+.service-branch-table :is(th, td) {
+  white-space: nowrap;
+}
+.service-repository-name {
+  font: 600 12px / 18px var(--mono-font);
+}
+.service-capability-table tbody th {
+  width: 72px;
+  font-weight: 500;
+}
+.service-description {
+  padding: 14px 16px 16px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.service-description > p {
+  margin: 0;
+}
+.service-description .markdown-body {
+  font-size: 13px;
+  line-height: 20px;
+}
+.service-description .markdown-body h1,
+.service-description .markdown-body h2 {
+  font-size: 16px;
+  line-height: 24px;
+}
+.service-description .markdown-body h3 {
+  font-size: 14px;
+  line-height: 22px;
+}
+/* The Agent context lists each environment as a heading followed by a key/value table. */
+.service-description .markdown-body h4 {
+  margin: 16px 0 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  background: var(--sunken);
+  color: var(--text-2);
+  font-size: 13px;
+}
+.service-description .markdown-body h4 + table {
+  display: table;
+  width: 100%;
+  margin: 0 0 12px;
+  table-layout: fixed;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.service-description .markdown-body h4 + table thead {
+  display: none;
+}
+.service-description .markdown-body h4 + table th,
+.service-description .markdown-body h4 + table td {
+  padding: 6px 12px;
+  border-color: var(--border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+.service-description .markdown-body h4 + table td:first-child {
+  width: 112px;
+  color: var(--text-2);
+}
+.service-description .markdown-body h4 + table code {
+  padding: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: normal;
+}
+
+/* Endpoints: client configuration beside the tool list. */
+.endpoint-description {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.endpoint-description + .endpoint-description {
+  margin-top: 16px;
+}
+.endpoint-config-body {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+.endpoint-config-body pre {
+  margin: 0;
+  padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--sunken);
+  color: var(--text);
+  font: 12px / 1.7 var(--mono-font);
+  tab-size: 2;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-.personal-credential-summary strong {
-  font: 600 14px / 20px var(--app-font);
+.endpoint-config-body pre code {
+  font: inherit;
 }
-.personal-credential-summary .ui-button {
-  margin-top: auto;
-}
-.settings-list-toolbar {
+.endpoint-copy-row {
   display: flex;
-  justify-content: space-between;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
-  padding: 16px 24px;
+  gap: 8px 12px;
+}
+.endpoint-tool-list {
+  max-block-size: min(30rem, 60dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.endpoint-tool {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.8fr) minmax(0, 1.2fr);
+  align-items: baseline;
+  gap: 12px;
+  padding: 7px 16px;
   border-bottom: 1px solid var(--border);
 }
-.settings-list-toolbar > .ui-input-affix-wrapper {
-  width: min(320px, 100%);
+.endpoint-tool:last-child {
+  border-bottom: 0;
 }
-.settings-list-toolbar label,
+.endpoint-tool > code {
+  color: var(--text);
+  font: 12px / 18px var(--mono-font);
+  overflow-wrap: anywhere;
+}
+.endpoint-tool > p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+.endpoint-tools-hint {
+  margin: 0;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* Parameters: grouped cards; the form scrolls under a fixed save action. */
+.parameters-page {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+.parameters-grid {
+  display: grid;
+  min-height: 8rem;
+  flex: 1 1 auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  align-items: start;
+  gap: 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.parameters-column {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+}
+.parameter-group,
+.parameter-section {
+  display: grid;
+  gap: 10px;
+  padding: 12px 16px 14px;
+}
+.parameter-group > h3,
+.parameter-section h3 {
+  margin: 0;
+  color: var(--text);
+  font: 600 13px / 20px var(--app-font);
+}
+.parameter-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 140px;
+  align-items: center;
+  gap: 12px;
+}
+.parameter-row > label {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+.parameter-row > label > span {
+  color: var(--text);
+  font-size: 13px;
+  line-height: 19px;
+}
+.parameter-row small,
+.parameter-section small {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 17px;
+}
+.parameter-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.parameter-section > p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 19px;
+}
+.parameter-field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.parameter-field > span {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.parameter-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.parameters-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: 12px / 19px var(--mono-font);
+  resize: vertical;
+}
+.parameters-textarea:focus-visible {
+  border-color: var(--ui-primary);
+  outline: 0;
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--accent) 18%, transparent);
+}
+.parameters-textarea:disabled {
+  background: var(--hover);
+  color: var(--text-2);
+}
+
+@media (max-width: 960px) {
+  .endpoint-description,
+  .parameters-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Narrow configuration: the sections become one scrolling row; tables fold into labelled rows. */
+@media (max-width: 700px) {
+  .settings-view {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .settings-tabs {
+    flex-direction: row;
+    padding: 8px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .settings-tabs button {
+    flex: none;
+    gap: 6px;
+  }
+  .settings-tab-count {
+    margin-left: 0;
+  }
+  .settings-panel-list,
+  .settings-panel-page {
+    padding: 14px 12px 16px;
+  }
+  .settings-page-actions {
+    width: 100%;
+    margin-left: 0;
+  }
+  .settings-search {
+    width: auto;
+    flex: 1 1 160px;
+  }
+  .settings-table thead th,
+  .settings-table tbody th,
+  .settings-table td {
+    padding-inline: 12px;
+  }
+  .settings-table:is(.credential-table, .users-management-table),
+  .settings-table:is(.credential-table, .users-management-table) tbody,
+  .repository-management .settings-table,
+  .repository-management .settings-table tbody {
+    display: block;
+  }
+  .settings-table:is(.credential-table, .users-management-table) thead,
+  .repository-management .settings-table :is(thead, colgroup) {
+    display: none;
+  }
+  .settings-table:is(.credential-table, .users-management-table) tbody tr,
+  .repository-management .settings-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 12px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .settings-table:is(.credential-table, .users-management-table) tbody tr:last-child,
+  .repository-management .settings-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .settings-table:is(.credential-table, .users-management-table) tbody tr > *,
+  .repository-management .settings-table tbody tr > * {
+    width: auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+  .settings-table.credential-table tbody tr > * {
+    grid-column: 1 / -1;
+  }
+  .settings-table.credential-table tbody td {
+    display: grid;
+    grid-template-columns: 36px minmax(0, 1fr);
+    align-items: center;
+    gap: 8px;
+  }
+  .settings-table.credential-table tbody td::before {
+    content: attr(data-label);
+    color: var(--text-3);
+    font-size: 12px;
+  }
+  .settings-table.users-management-table tbody td:nth-child(2),
+  .repository-management .settings-table tbody td:nth-child(2) {
+    grid-column: 1 / -1;
+  }
+  .settings-table.users-management-table tbody td:is(:nth-child(3), :nth-child(4)),
+  .repository-management .settings-table tbody td:is(:nth-child(3), :nth-child(4)) {
+    color: var(--text-2);
+    font-size: 12px;
+  }
+  .settings-table.users-management-table tbody td:last-child,
+  .repository-management .settings-table tbody td:last-child {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .repository-group-filter > .ui-select {
+    width: 108px;
+  }
+  .service-panel:not([hidden]) {
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  }
+  .service-list-pane {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .service-tab-list {
+    /* Short screens keep room for the selected service below. */
+    max-height: clamp(96px, 24dvh, 200px);
+  }
+  .service-detail-pane {
+    padding: 14px 12px 16px;
+  }
+  .parameter-row {
+    grid-template-columns: minmax(0, 1fr) 120px;
+  }
+  .endpoint-tool {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .settings-tabs button {
+    transition: none;
+  }
+}
+
 .settings-checkbox {
   display: flex;
   align-items: center;
@@ -57,184 +878,12 @@
   color: var(--text-2);
   font: 12px / 16px var(--app-font);
 }
-.settings-view .ip-scrollbar {
-  --ip-scrollbar-track: transparent;
-  --ip-scrollbar-thumb: var(--border-strong);
-  --ip-scrollbar-size: 8px;
-  scrollbar-gutter: auto;
-}
-.settings-panel-quiet,
-.endpoint-intro,
-.service-repositories,
-.service-tab-list,
-.parameters-grid,
-.parameters-textarea {
-  scrollbar-width: none;
-}
-.settings-panel-quiet::-webkit-scrollbar,
-.endpoint-intro::-webkit-scrollbar,
-.service-repositories::-webkit-scrollbar,
-.service-tab-list::-webkit-scrollbar,
-.parameters-grid::-webkit-scrollbar,
-.parameters-textarea::-webkit-scrollbar {
-  display: none;
-}
-.settings-table-scroll,
-.endpoint-tool-list {
-  overflow: auto;
-}
-.endpoint-tool-list {
-  max-block-size: min(22rem, 34dvh);
-  overscroll-behavior: contain;
-}
-.settings-table-scroll:focus-visible,
-.endpoint-intro:focus-visible,
-.endpoint-tool-list:focus-visible,
-.service-repositories:focus-visible,
-.service-description:focus-visible,
-.parameters-grid:focus-visible {
-  outline-offset: -2px;
-}
-.repository-settings-panel {
-  display: flex;
-  flex-direction: column;
-}
-.repository-management {
-  display: flex;
-  min-height: 0;
-  flex-direction: column;
-}
-.repository-management > :not(.settings-table-scroll) {
-  flex-shrink: 0;
-}
-.repository-toolbar .repository-filters {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.repository-group-filter > .ui-select {
-  width: 108px;
-}
-.repository-management .settings-table-scroll {
-  min-height: 0;
-  overflow-anchor: none;
-}
-.repository-management .settings-table {
-  table-layout: fixed;
-}
-.repository-name-column {
-  width: 26%;
-}
-.repository-services-column {
-  width: 136px;
-}
-.repository-actions-column {
-  width: 128px;
-}
-.repository-management .settings-table th,
-.repository-management .settings-table td {
-  padding: 10px 16px;
-  vertical-align: middle;
-}
-.repository-management .settings-table td strong,
-.repository-management .settings-table td code,
-.repository-management .settings-service-link {
-  display: block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.repository-management .settings-service-link {
-  text-align: left;
-}
-.settings-table-scroll .settings-table th {
-  position: sticky;
-  z-index: 1;
-  top: 0;
-}
 .ui-modal-body {
   scrollbar-gutter: stable;
   scrollbar-width: auto;
 }
 .ui-modal-body::-webkit-scrollbar {
   width: 10px;
-}
-.settings-table {
-  width: 100%;
-  border-collapse: collapse;
-  text-align: left;
-}
-.settings-table th {
-  font-weight: 500;
-  color: var(--text-2);
-  background: var(--sunken);
-}
-.settings-table th,
-.settings-table td {
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--border);
-  font-size: 14px;
-  line-height: 20px;
-}
-.settings-table th {
-  font-size: 12px;
-  line-height: 16px;
-}
-.settings-table tbody tr:last-child td {
-  border-bottom: 0;
-}
-.settings-table tbody tr {
-  transition: background-color var(--motion-ui);
-}
-.settings-table tbody tr:hover {
-  background: var(--sunken);
-}
-.settings-table td small {
-  display: block;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 16px;
-  margin-top: 4px;
-  overflow-wrap: anywhere;
-}
-.settings-table td code {
-  color: var(--text-2);
-  font: 12px / 16px var(--mono-font);
-  overflow-wrap: anywhere;
-}
-.settings-table td strong {
-  font-size: 14px;
-  font-weight: 500;
-}
-.settings-inactive {
-  background: var(--sunken);
-}
-.settings-inactive td strong {
-  color: var(--text-2);
-}
-.settings-row-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 4px;
-  white-space: nowrap;
-}
-.settings-service-link {
-  border: 0;
-  border-radius: 4px;
-  padding: 4px 8px;
-  background: transparent;
-  color: var(--accent-text);
-  cursor: pointer;
-  font: 500 14px / 20px var(--app-font);
-  transition:
-    background-color var(--motion-ui),
-    color var(--motion-ui);
-}
-.settings-service-link:hover {
-  background: var(--canvas);
 }
 .settings-form {
   display: grid;
@@ -367,264 +1016,8 @@
   font: 12px / 16px var(--mono-font);
   overflow-wrap: anywhere;
 }
-.service-repository-matrix > .repository-column-heading {
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 4px;
-}
-.service-repository-branch {
-  white-space: nowrap;
-}
 @media (max-width: 700px) {
-  .personal-credential-summary {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .personal-credential-summary > div {
-    padding: 12px;
-  }
-  .settings-list-toolbar {
-    flex-wrap: wrap;
-    padding: 16px;
-  }
-  .settings-list-toolbar > .ui-input-affix-wrapper {
-    width: 100%;
-  }
-  .settings-list-toolbar > label {
-    min-height: 32px;
-    margin-left: auto;
-  }
-  .settings-table th,
-  .settings-table td {
-    padding: 12px 16px;
-  }
-  .users-management-table,
-  .users-management-table tbody {
-    display: block;
-  }
-  .users-management-table thead {
-    display: none;
-  }
-  .users-management-table tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px 12px;
-    align-items: center;
-    padding: 16px;
-    border-bottom: 1px solid var(--border);
-  }
-  .users-management-table td {
-    border: 0;
-    padding: 0;
-  }
-  .users-management-table td:first-child {
-    grid-row: 1;
-    grid-column: 1;
-  }
-  .users-management-table td:nth-child(2) {
-    grid-row: 2;
-    grid-column: 1;
-    font-size: 12px;
-    color: var(--text-2);
-  }
-  .users-management-table td:nth-child(3) {
-    grid-row: 2;
-    grid-column: 2;
-    text-align: right;
-    color: var(--text-2);
-    font-size: 12px;
-  }
-  .users-management-table td:nth-child(4) {
-    grid-row: 1;
-    grid-column: 2;
-    text-align: right;
-  }
-  .users-management-table td:last-child {
-    grid-row: 3;
-    grid-column: 1 / -1;
-  }
-  .repository-management .settings-table,
-  .repository-management .settings-table tbody {
-    display: block;
-  }
-  .repository-management .settings-table thead,
-  .repository-management .settings-table colgroup {
-    display: none;
-  }
-  .repository-management .settings-table tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 8px 12px;
-    padding: 16px;
-    border-bottom: 1px solid var(--border);
-  }
-  .repository-management .settings-table td {
-    border: 0;
-    padding: 0;
-    min-width: 0;
-  }
-  .repository-management .settings-table td:first-child {
-    grid-row: 1;
-    grid-column: 1;
-    align-self: center;
-  }
-  .repository-management .settings-table td:nth-child(2) {
-    grid-row: 2;
-    grid-column: 1 / -1;
-  }
-  .repository-management .settings-table td:nth-child(3) {
-    grid-row: 3;
-    grid-column: 1 / -1;
-  }
-  .repository-management .settings-table td:last-child {
-    grid-row: 1;
-    grid-column: 2;
-  }
   .settings-target-fields {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .service-toolbar-inner {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-    padding-inline: 0;
-  }
-  .service-tab-list {
-    width: auto;
-    justify-self: center;
-  }
-  .service-tab-actions {
-    position: static;
-    justify-self: end;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .settings-table tbody tr,
-  .settings-service-link {
-    transition: none;
-  }
-}
-.parameters-card {
-  display: flex;
-  min-block-size: min(10rem, 30dvh);
-  max-block-size: 100%;
-  flex-direction: column;
-}
-.parameters-card > :not(.parameters-grid) {
-  flex: none;
-}
-.parameters-header {
-  min-height: 52px;
-  padding: 12px clamp(12px, 2vw, 20px);
-}
-.parameters-header > div {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 4px;
-}
-.parameters-header .ui-button {
-  flex: none;
-}
-.parameters-header .parameters-actions {
-  justify-content: flex-end;
-  align-items: center;
-  gap: 8px;
-}
-.parameters-grid {
-  display: grid;
-  min-height: 0;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  gap: 18px;
-  overflow: auto;
-  padding: 16px clamp(12px, 2vw, 20px) 20px;
-}
-.parameter-group {
-  display: grid;
-  gap: 10px;
-}
-.parameter-group > h3 {
-  margin: 0;
-  color: var(--text-2);
-  font: 600 12px / 16px var(--app-font);
-}
-.parameter-group-fields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 20px;
-}
-.parameters-grid label {
-  display: grid;
-  min-width: 0;
-  align-content: start;
-  gap: 4px;
-  font: 14px / 20px var(--app-font);
-}
-.parameter-section {
-  display: grid;
-  grid-column: 1 / -1;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  align-items: start;
-  gap: 12px 20px;
-  border-top: 1px solid var(--border);
-  padding: 12px 0 0;
-}
-.parameter-description {
-  display: grid;
-  gap: 4px;
-}
-.parameter-description h3 {
-  margin: 0;
-  color: var(--text);
-  font: 600 14px / 20px var(--app-font);
-}
-.parameter-description p {
-  margin: 0;
-  color: var(--text-2);
-  font: 13px / 19px var(--app-font);
-}
-.parameter-controls {
-  display: grid;
-  min-width: 0;
-  gap: 8px;
-}
-.parameters-grid .parameter-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.parameters-grid label > span {
-  color: var(--text-2);
-}
-.parameters-grid small {
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 16px;
-}
-.parameters-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 8px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  color: var(--text);
-  font: 13px / 20px var(--mono-font, monospace);
-  resize: vertical;
-}
-.parameters-textarea:disabled {
-  background: var(--hover);
-  color: var(--text-2);
-}
-.parameters-hint {
-  margin: 0;
-  padding: 24px;
-  color: var(--text-2);
-  font: 14px / 20px var(--app-font);
-}
-@media (max-width: 720px) {
-  .parameter-group-fields,
-  .parameter-section {
     grid-template-columns: minmax(0, 1fr);
   }
 }

@@ -13,7 +13,8 @@ const repository = {
   name: "Example",
   url: "git@example.test:example.git",
   group: "other",
-  services: [],
+  // The page opens on repositories services use.
+  services: [{ key: "orders", name: "Orders" }],
   createdAt: "2026-10-18T00:00:00.000Z",
   updatedAt: "2026-10-18T00:00:00.000Z",
 };
@@ -60,20 +61,20 @@ it("filters by usage and by a name or address search, and says when nothing matc
   state.user = () => ({ ...alice, role: "product" });
   state.load.mockResolvedValue([
     { ...repository, id: "used", name: "Used repo", url: "git@example.test:used.git", services: [{ key: "svc", name: "svc" }] },
-    { ...repository, id: "idle", name: "Idle repo", url: "git@example.test:idle.git" },
+    { ...repository, id: "idle", name: "Idle repo", url: "git@example.test:idle.git", services: [] },
   ]);
   render(() => <RepositoryManagement />);
   const list = await screen.findByRole("region", { name: "仓库列表" });
   await within(list).findByText("Used repo");
-  expect(within(list).getAllByRole("row")).toHaveLength(3);
   const usage = screen.getByRole("radiogroup", { name: "使用状态" });
-  fireEvent.click(within(usage).getByRole("radio", { name: "在用" }));
-  await waitFor(() => expect(within(list).queryByText("Idle repo")).toBeNull());
-  expect(within(list).getByText("Used repo")).toBeTruthy();
-  fireEvent.click(within(usage).getByRole("radio", { name: "未使用" }));
+  expect(within(usage).getByRole("radio", { name: "在用 1" }).getAttribute("aria-checked")).toBe("true");
+  expect(within(list).getAllByRole("row")).toHaveLength(2);
+  expect(within(list).queryByText("Idle repo")).toBeNull();
+  fireEvent.click(within(usage).getByRole("radio", { name: "未使用 1" }));
   await waitFor(() => expect(within(list).queryByText("Used repo")).toBeNull());
   expect(within(list).getByText("Idle repo")).toBeTruthy();
-  fireEvent.click(within(usage).getByRole("radio", { name: "全部" }));
+  fireEvent.click(within(usage).getByRole("radio", { name: "全部 2" }));
+  await waitFor(() => expect(within(list).getAllByRole("row")).toHaveLength(3));
   const search = screen.getByRole("textbox", { name: "搜索仓库" });
   // The address matches as well as the name.
   fireEvent.input(search, { target: { value: "used.git" } });
@@ -99,7 +100,7 @@ it("shows repository usage and developer controls while retaining the full addre
   const panel = screen.getByRole("region", { name: "仓库管理" });
   const address = await within(panel).findByText(repository.url);
   expect(address.getAttribute("title")).toBe(repository.url);
-  expect([...panel.querySelectorAll("th")].map((node) => node.textContent)).toEqual(["名称", "地址", "使用服务", ""]);
+  expect([...panel.querySelectorAll("th")].map((node) => node.textContent)).toEqual(["名称", "地址", "分组", "使用服务", ""]);
   expect(within(panel).getByRole("button", { name: "登记仓库" })).toBeTruthy();
   expect(within(panel).getByRole("button", { name: "编辑" })).toBeTruthy();
 });

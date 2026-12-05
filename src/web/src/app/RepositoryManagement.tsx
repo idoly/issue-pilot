@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { Button, Input, Modal, Segmented, Select, Skeleton } from "../ui";
-import { Search } from "../ui/icons";
+import { Plus, Search } from "../ui/icons";
 import { canManageDevelopmentConfiguration } from "../../../domain/contracts";
 import { deleteRepository, loadRepositories, registerRepository, updateRepository, type ManagedRepository } from "../data/client";
 import { createLatestTask } from "../data/latest";
@@ -18,7 +18,8 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
   const { currentUser, refreshConfiguration, refreshCatalog } = useApplicationResources();
   const [rows, setRows] = createSignal<ManagedRepository[]>([]);
   const [group, setGroup] = createSignal("");
-  const [usage, setUsage] = createSignal<"all" | "used" | "unused">("all");
+  // Most registered repositories are history; the page opens on the ones services use.
+  const [usage, setUsage] = createSignal<"all" | "used" | "unused">("used");
   const [query, setQuery] = createSignal("");
   const groupOptions = createMemo(() => [...new Set(rows().map((row) => row.group))].sort((a, b) => a.localeCompare(b)).map((value) => ({ value, label: value === "other" ? "其他" : value })));
   const sortedRows = createMemo(() => [...rows()].sort((left, right) => addressPrefix(left.url).localeCompare(addressPrefix(right.url)) || left.url.localeCompare(right.url)));
@@ -33,7 +34,7 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
         (!needle || row.name.toLowerCase().includes(needle) || row.url.toLowerCase().includes(needle)),
     );
   });
-  const filtered = () => Boolean(group() || usage() !== "all" || query().trim());
+  const filtered = () => Boolean(group() || query().trim());
   const inUseCount = createMemo(() => rows().filter((row) => row.services.length > 0).length);
   // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.
   let list: HTMLDivElement | undefined;
@@ -102,7 +103,7 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
       setActionError("");
       setRows([]);
       setGroup("");
-      setUsage("all");
+      setUsage("used");
       setQuery("");
       if (identity.split(":")[0]) void load();
       else setLoading(false);
@@ -178,41 +179,34 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
     }
   };
   return (
-    <section class="user-management-card repository-management" aria-label="仓库管理">
-      <header class="user-management-header">
-        <div>
-          <strong>仓库</strong>
-          <span>
-            共 {rows().length} 个仓库，{inUseCount()} 个在用
-          </span>
+    <section class="repository-management" aria-label="仓库管理">
+      <header class="settings-page-header repository-toolbar">
+        <h2>仓库</h2>
+        <Segmented
+          aria-label="使用状态"
+          value={usage()}
+          options={[
+            { value: "used", label: <>在用 {inUseCount()}</> },
+            { value: "unused", label: <>未使用 {rows().length - inUseCount()}</> },
+            { value: "all", label: <>全部 {rows().length}</> },
+          ]}
+          onChange={setUsage}
+        />
+        <label class="repository-group-filter">
+          <span>分组</span>
+          <Select aria-label="仓库分组" value={group()} options={[{ value: "", label: "全部" }, ...groupOptions()]} onChange={setGroup} />
+        </label>
+        <div class="settings-page-actions">
+          <Input class="settings-search" aria-label="搜索仓库" placeholder="名称或地址" allowClear prefix={<Search size={14} />} value={query()} onValueChange={setQuery} />
+          <Show when={canEdit()}>
+            <Button type="primary" icon={<Plus size={14} />} disabled={saving()} onClick={() => edit()}>
+              登记仓库
+            </Button>
+          </Show>
         </div>
-        <Show when={canEdit()}>
-          <Button size="small" type="primary" disabled={saving()} onClick={() => edit()}>
-            登记仓库
-          </Button>
-        </Show>
       </header>
-      <div class="settings-list-toolbar repository-toolbar">
-        <Input class="repository-search" aria-label="搜索仓库" placeholder="搜索名称或地址" allowClear prefix={<Search size={14} />} value={query()} onValueChange={setQuery} />
-        <div class="repository-filters">
-          <Segmented
-            aria-label="使用状态"
-            value={usage()}
-            options={[
-              { value: "all", label: "全部" },
-              { value: "used", label: "在用" },
-              { value: "unused", label: "未使用" },
-            ]}
-            onChange={setUsage}
-          />
-          <label class="repository-group-filter">
-            <span>分组</span>
-            <Select aria-label="仓库分组" value={group()} options={[{ value: "", label: "全部" }, ...groupOptions()]} onChange={setGroup} />
-          </label>
-        </div>
-      </div>
       <Show when={error()}>
-        <div class="user-management-error" role="alert">
+        <div class="settings-error" role="alert">
           {error()}
           <Button
             size="small"
@@ -227,73 +221,86 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
       <Show
         when={!loading()}
         fallback={
-          <div class="user-management-loading">
+          <div class="settings-card settings-loading">
             <Skeleton active paragraph={{ rows: 6 }} />
           </div>
         }
       >
         <Show when={!loadError()}>
-          <div ref={list} class="settings-table-scroll ip-scrollbar" role="region" aria-label="仓库列表" tabindex={0}>
-            <table class="settings-table">
-              <colgroup>
-                <col class="repository-name-column" />
-                <col />
-                <col class="repository-services-column" />
-                <col class="repository-actions-column" />
-              </colgroup>
-              <thead>
-                <tr>
-                  <th>名称</th>
-                  <th>地址</th>
-                  <th>使用服务</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                <For
-                  each={visibleRows()}
-                  fallback={
-                    <tr>
-                      <td colspan={4}>{filtered() ? "没有匹配的仓库" : "暂无仓库"}</td>
-                    </tr>
-                  }
-                >
-                  {(row) => (
-                    <tr>
-                      <td>
-                        <strong title={row.name}>{row.name}</strong>
-                      </td>
-                      <td>
-                        <code title={row.url}>{row.url}</code>
-                      </td>
-                      <td>
-                        <For each={row.services} fallback="—">
-                          {(service) => (
-                            <button class="settings-service-link" type="button" title={service.name} onClick={() => props.onSelectService?.(service.key)}>
-                              {service.name}
-                            </button>
-                          )}
-                        </For>
-                      </td>
-                      <td>
-                        <Show when={canEdit()}>
-                          <div class="settings-row-actions">
-                            <Button type="text" size="small" disabled={saving()} onClick={() => edit(row)}>
-                              编辑
-                            </Button>
-                            <Show when={!row.services.length}>
-                              <Button type="text" danger size="small" disabled={saving()} onClick={() => setRemove(row)}>
-                                删除
+          <div class="settings-card settings-list-card">
+            <div ref={list} class="settings-table-scroll ip-scrollbar" role="region" aria-label="仓库列表" tabindex={0}>
+              <table class="settings-table">
+                <colgroup>
+                  <col class="repository-name-column" />
+                  <col />
+                  <col class="repository-group-column" />
+                  <col class="repository-services-column" />
+                  <col class="repository-actions-column" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th scope="col">名称</th>
+                    <th scope="col">地址</th>
+                    <th scope="col">分组</th>
+                    <th scope="col">使用服务</th>
+                    <th scope="col" aria-label="操作" />
+                  </tr>
+                </thead>
+                <tbody>
+                  <For
+                    each={visibleRows()}
+                    fallback={
+                      <tr>
+                        <td colspan={5} class="settings-empty-cell">
+                          {filtered()
+                            ? "没有匹配的仓库"
+                            : usage() === "used" && rows().length
+                              ? "暂无在用仓库，切换到「全部」查看已登记的仓库"
+                              : usage() === "unused" && rows().length
+                                ? "所有仓库都在使用"
+                                : "暂无仓库"}
+                        </td>
+                      </tr>
+                    }
+                  >
+                    {(row) => (
+                      <tr>
+                        <td>
+                          <strong title={row.name}>{row.name}</strong>
+                        </td>
+                        <td>
+                          <code title={row.url}>{row.url}</code>
+                        </td>
+                        <td>{row.group === "other" ? "其他" : row.group}</td>
+                        <td>
+                          <For each={row.services} fallback="—">
+                            {(service) => (
+                              <button class="settings-service-link" type="button" title={service.name} onClick={() => props.onSelectService?.(service.key)}>
+                                {service.name}
+                              </button>
+                            )}
+                          </For>
+                        </td>
+                        <td>
+                          <Show when={canEdit()}>
+                            <div class="settings-row-actions">
+                              <Button type="text" size="small" disabled={saving()} onClick={() => edit(row)}>
+                                编辑
                               </Button>
-                            </Show>
-                          </div>
-                        </Show>
-                      </td>
-                    </tr>
-                  )}
-                </For>
-              </tbody>
-            </table>
+                              <Show when={!row.services.length}>
+                                <Button type="text" danger size="small" disabled={saving()} onClick={() => setRemove(row)}>
+                                  删除
+                                </Button>
+                              </Show>
+                            </div>
+                          </Show>
+                        </td>
+                      </tr>
+                    )}
+                  </For>
+                </tbody>
+              </table>
+            </div>
           </div>
         </Show>
       </Show>
@@ -311,7 +318,7 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
       >
         <div class="settings-form">
           <Show when={saveError()}>
-            <div class="user-management-error" role="alert">
+            <div class="settings-error" role="alert">
               {saveError()}
               <Show when={conflict()}>
                 <Button
@@ -371,7 +378,7 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
       >
         <p>删除“{remove()?.name}”？</p>
         <Show when={actionError()}>
-          <div class="user-management-error" role="alert">
+          <div class="settings-error" role="alert">
             {actionError()}
           </div>
         </Show>

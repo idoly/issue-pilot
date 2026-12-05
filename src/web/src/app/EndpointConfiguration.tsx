@@ -1,5 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
-import { Button, Select, Skeleton } from "../ui";
+import { Button, Segmented, Skeleton } from "../ui";
+import { Copy } from "../ui/icons";
 import { loadApplicationEndpoints, type ApplicationEndpoint } from "../data/client";
 import { createLatestTask } from "../data/latest";
 import { copyText } from "../ui/clipboard";
@@ -7,9 +8,9 @@ import { useApplicationResources } from "./ApplicationResources";
 import { errorText } from "./error-text";
 
 const clientFormats = [
-  { value: "json", label: "Pi / Cursor / Claude Code", guidance: "Pi：~/.pi/agent/mcp.json；Cursor：.cursor/mcp.json；Claude Code：.mcp.json。将下面的条目加入已有配置。" },
-  { value: "vscode", label: "VS Code", guidance: "将下面的 servers 条目加入 .vscode/mcp.json。" },
-  { value: "codex", label: "Codex", guidance: "将下面的配置追加到 ~/.codex/config.toml。" },
+  { value: "json", label: "Pi / Cursor / Claude Code", guidance: "加入 ~/.pi/agent/mcp.json、.cursor/mcp.json 或 .mcp.json 的已有配置" },
+  { value: "vscode", label: "VS Code", guidance: "把 servers 条目加入 .vscode/mcp.json" },
+  { value: "codex", label: "Codex", guidance: "追加到 ~/.codex/config.toml" },
 ] as const;
 
 export function EndpointConfiguration() {
@@ -73,9 +74,13 @@ export function EndpointConfiguration() {
   };
   return (
     <main class="endpoint-configuration">
-      <section class="user-management-card endpoint-card" aria-label="端点说明">
+      <header class="settings-page-header">
+        <h2>MCP 端点</h2>
+        <span>让 Pi、Cursor、Claude Code、VS Code、Codex 等客户端直接创建和跟进工单</span>
+      </header>
+      <section class="endpoint-list" aria-label="端点说明">
         <Show when={error()}>
-          <div class="workspace-error" role="alert">
+          <div class="settings-error" role="alert">
             {error()}
             <Button
               size="small"
@@ -90,7 +95,7 @@ export function EndpointConfiguration() {
         <Show
           when={!loading()}
           fallback={
-            <div class="user-management-loading">
+            <div class="settings-card settings-loading">
               <Skeleton active paragraph={{ rows: 5 }} />
             </div>
           }
@@ -99,28 +104,36 @@ export function EndpointConfiguration() {
             each={endpoints()}
             fallback={
               <Show when={!error()}>
-                <div class="empty-band">暂无可用端点</div>
+                <div class="settings-card settings-empty">暂无可用端点</div>
               </Show>
             }
           >
             {(endpoint) => (
               <article class="endpoint-description">
-                <div class="endpoint-intro" role="region" aria-label="客户端接入配置" tabindex={0}>
-                  <div class="endpoint-config">
-                    <div class="endpoint-config-toolbar">
-                      <Select
-                        aria-label="接入客户端"
-                        value={format()}
-                        options={clientFormats}
-                        onChange={(value) => {
-                          setFormat(value);
-                          setCopied("");
-                          setCopyError("");
-                        }}
-                      />
+                <section class="settings-card endpoint-config" aria-label="客户端接入配置">
+                  <header class="settings-card-header">
+                    <h3>接入客户端</h3>
+                    <Segmented
+                      aria-label="接入客户端"
+                      value={format()}
+                      options={clientFormats.map(({ value, label }) => ({ value, label }))}
+                      onChange={(value) => {
+                        setFormat(value);
+                        setCopied("");
+                        setCopyError("");
+                      }}
+                    />
+                  </header>
+                  <div class="endpoint-config-body">
+                    <Show when={currentUser()} fallback={<p class="settings-note">连接身份加载后即可复制配置。</p>}>
+                      <pre class="ip-scrollbar" aria-label="MCP 客户端配置">
+                        <code>{configuration(endpoint)}</code>
+                      </pre>
+                    </Show>
+                    <div class="endpoint-copy-row">
                       <Button
                         type="primary"
-                        size="small"
+                        icon={<Copy size={14} />}
                         disabled={!currentUser()?.subject}
                         onClick={() => {
                           void copy(endpoint);
@@ -128,36 +141,24 @@ export function EndpointConfiguration() {
                       >
                         {copied() === copyKey(endpoint) ? "已复制配置" : "复制配置"}
                       </Button>
+                      <span class="settings-note">{client().guidance}</span>
                     </div>
-                    <p class="endpoint-guidance">{client().guidance}</p>
-                    <Show when={currentUser()} fallback={<p class="endpoint-guidance">连接身份加载后即可复制配置。</p>}>
-                      {(user) => (
-                        <>
-                          <p class="endpoint-identity">
-                            连接身份：{user().name} <code>{user().subject}</code>
-                          </p>
-                          <pre aria-label="MCP 客户端配置">
-                            <code>{configuration(endpoint)}</code>
-                          </pre>
-                        </>
-                      )}
-                    </Show>
-                    <p class="endpoint-guidance">配置使用右上角选择的用户身份；为其他用户提供配置时请先切换用户。身份头用于选择用户，入口网关认证需在客户端另行配置。</p>
                     <Show when={copyError()}>
-                      <p class="workspace-error" role="alert">
+                      <p class="settings-error" role="alert">
                         {copyError()}
                       </p>
                     </Show>
+                    <p class="settings-note">配置使用当前身份{currentUser() ? `「${currentUser()!.name}」` : ""}。给别人配置前先在头像菜单切换身份；网关认证需在客户端另行配置。</p>
                     <span class="visually-hidden" role="status">
                       {copied() ? "复制成功" : ""}
                     </span>
                   </div>
-                  <Show when={!endpoint.readOnly}>
-                    <p class="endpoint-guidance">连接后先用 users_list 确认身份、services_list 查看服务，再创建工单或发送消息；用 issue_get 和 issue_conversation 查看处理进展及回复。</p>
-                  </Show>
-                </div>
-                <details class="endpoint-tools">
-                  <summary>可用工具（{endpoint.tools.length}）</summary>
+                </section>
+                <section class="settings-card endpoint-tools" aria-label="可用工具">
+                  <header class="settings-card-header">
+                    <h3>工具</h3>
+                    <span>{endpoint.tools.length} 个</span>
+                  </header>
                   <div class="endpoint-tool-list ip-scrollbar" role="region" aria-label="工具列表" tabindex={0}>
                     <For each={endpoint.tools}>
                       {(tool) => (
@@ -168,7 +169,10 @@ export function EndpointConfiguration() {
                       )}
                     </For>
                   </div>
-                </details>
+                  <Show when={!endpoint.readOnly}>
+                    <p class="endpoint-tools-hint">连接后先用 users_list 确认身份、services_list 查看服务，再创建工单或发消息；用 issue_get 和 issue_conversation 查看进展和回复。</p>
+                  </Show>
+                </section>
               </article>
             )}
           </For>

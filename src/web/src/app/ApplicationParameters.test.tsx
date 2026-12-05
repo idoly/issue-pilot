@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { RequestError, type ApplicationParameterEditorState, type ApplicationParameters, type Person } from "../data/client";
@@ -58,6 +58,9 @@ beforeEach(() => {
 });
 afterEach(() => cleanup());
 
+/** The label of the checked option in a segmented control. */
+const checkedSegment = (name: string) => screen.getByRole("radiogroup", { name }).querySelector('[aria-checked="true"]')?.textContent;
+
 test("groups numeric parameters by what they affect and shows each field in its group", async () => {
   state.user = () => admin;
   state.load.mockResolvedValue(parameterState());
@@ -84,7 +87,7 @@ test("shows defaults in their display units and saves only values that differ fr
   expect((screen.getByLabelText("磁盘高水位") as HTMLInputElement).value).toBe("20480");
   expect((screen.getByLabelText("MCP 调用超时") as HTMLInputElement).value).toBe("60");
   expect(screen.getByRole("textbox", { name: "钉钉附件主机" })).toHaveProperty("value", "files.example.test");
-  expect(screen.getByRole("combobox", { name: "工单网络访问" }).textContent).toBe("开放网络");
+  expect(checkedSegment("工单网络访问")).toBe("开放网络");
   expect(screen.queryByLabelText("Agent 网络基础白名单")).toBeNull();
 
   await fireEvent.input(concurrency, { target: { value: "4" } });
@@ -170,9 +173,8 @@ for (const [label, value] of [
   });
 
 const selectNetworkMode = async (label: "开放网络" | "域名白名单") => {
-  fireEvent.click(screen.getByRole("combobox", { name: "工单网络访问" }));
-  fireEvent.click(await screen.findByRole("option", { name: label }));
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "工单网络访问" }).textContent).toBe(label));
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: "工单网络访问" })).getByRole("radio", { name: label }));
+  await waitFor(() => expect(checkedSegment("工单网络访问")).toBe(label));
 };
 
 test("keeps allowlist drafts across mode switches and preserves the saved list while network access is open", async () => {
@@ -207,7 +209,8 @@ test("keeps allowlist drafts across mode switches and preserves the saved list w
   await waitFor(() => expect(screen.getByRole("button", { name: "保存参数" })).toHaveProperty("disabled", false));
   view.unmount();
   render(() => <ApplicationParametersView />);
-  expect((await screen.findByRole("combobox", { name: "工单网络访问" })).textContent).toBe("开放网络");
+  await screen.findByRole("radiogroup", { name: "工单网络访问" });
+  expect(checkedSegment("工单网络访问")).toBe("开放网络");
   expect(screen.queryByLabelText("Agent 网络基础白名单")).toBeNull();
   await selectNetworkMode("域名白名单");
   const reloaded = screen.getByLabelText("Agent 网络基础白名单");
@@ -220,7 +223,7 @@ test("reloads the current network mode and allowlist after a revision conflict",
   state.load.mockResolvedValueOnce(parameterState({}, 1)).mockResolvedValueOnce(parameterState({ networkMode: "allowlist", networkAllowedDomains: ["current.example.test"] }, 2));
   state.save.mockRejectedValueOnce(new Error("configuration_changed"));
   render(() => <ApplicationParametersView />);
-  await screen.findByRole("combobox", { name: "工单网络访问" });
+  await screen.findByRole("radiogroup", { name: "工单网络访问" });
   await selectNetworkMode("域名白名单");
   await fireEvent.input(screen.getByLabelText("Agent 网络基础白名单"), { target: { value: "draft.example.test" } });
   fireEvent.click(screen.getByRole("button", { name: "保存参数" }));
@@ -228,7 +231,7 @@ test("reloads the current network mode and allowlist after a revision conflict",
   expect(screen.getByLabelText("Agent 网络基础白名单")).toHaveProperty("value", "draft.example.test");
   fireEvent.click(screen.getByRole("button", { name: "重新加载" }));
   await waitFor(() => expect(screen.getByLabelText("Agent 网络基础白名单")).toHaveProperty("value", "current.example.test"));
-  expect(screen.getByRole("combobox", { name: "工单网络访问" }).textContent).toBe("域名白名单");
+  expect(checkedSegment("工单网络访问")).toBe("域名白名单");
   expect(screen.getByLabelText("Agent 网络基础白名单")).toHaveProperty("disabled", false);
   expect(screen.queryByRole("alert")).toBeNull();
 });
@@ -381,9 +384,8 @@ test("a search setting saved after leaving parameters still refreshes applicatio
   );
   const view = render(() => <ApplicationParametersView />);
   await screen.findByLabelText("同时运行的工单");
-  fireEvent.click(screen.getByRole("combobox", { name: "工单搜索" }));
-  fireEvent.click(await screen.findByRole("option", { name: "关闭" }));
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "工单搜索" }).textContent).toBe("关闭"));
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: "工单搜索" })).getByRole("radio", { name: "关闭" }));
+  await waitFor(() => expect(checkedSegment("工单搜索")).toBe("关闭"));
   fireEvent.click(screen.getByRole("button", { name: "保存参数" }));
   await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
   expect(state.save.mock.calls[0]![0].issueSearch).toMatchObject({ expectedRevision: 1, enabled: false });
