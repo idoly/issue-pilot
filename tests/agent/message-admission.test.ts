@@ -30,6 +30,7 @@ import { sessionTranscript } from "../../src/agent/events.ts";
 import { openApplicationDatabase } from "../../src/db/bootstrap.ts";
 import { agentSessions, environments, globalAgentConfiguration, issues, issueWorkspaces, serviceDeployments, services, subjects } from "../../src/db/schema.ts";
 import { claimIssueRoot, issueRoot } from "../../src/workspace/state.ts";
+import { agentRecord } from "../helpers/engine.ts";
 
 async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-admission-"));
@@ -464,7 +465,7 @@ for (const cached of [false, true])
   test(`missing durable Issue roots reject admission without changing bindings (cached: ${cached})`, async () => {
     const { root, database, issue } = await fixture();
     const engine = new AgentEngine(database.db, root);
-    const internal = engine as unknown as { run(): Promise<void>; sessions: Map<string, unknown> };
+    const internal = engine as unknown as { run(): Promise<void> };
     internal.run = async () => {};
     const directory = issueRoot(root, issue.key),
       preserved = path.join(root, "preserved-issue");
@@ -475,7 +476,7 @@ for (const cached of [false, true])
       assert.ok(binding);
       const original = await readFile(binding.sessionFile);
       if (cached)
-        internal.sessions.set(issue.id, {
+        agentRecord(internal, issue.id).session = {
           streaming: true,
           session: {
             sessionManager: SessionManager.open(binding.sessionFile),
@@ -484,7 +485,7 @@ for (const cached of [false, true])
               steered = true;
             },
           },
-        });
+        };
       await rename(directory, preserved);
       for (let attempt = 0; attempt < 2; attempt++) {
         await assert.rejects(engine.send(issue.id, "must not recreate durable state"), { message: "issue_root_missing" });
@@ -493,12 +494,12 @@ for (const cached of [false, true])
       assert.equal(steered, false);
       assert.deepEqual((await database.db.select().from(agentSessions).where(eq(agentSessions.issueId, issue.id)))[0], binding);
       assert.deepEqual(await readFile(path.join(preserved, path.basename(binding.sessionFile))), original);
-      internal.sessions.clear();
+      agentRecord(internal, issue.id).session = undefined;
       await rename(preserved, directory);
       await engine.send(issue.id, "accepted after exact root restored");
       assert.equal(sessionTranscript(SessionManager.open(binding.sessionFile), issue.id).length, 2);
     } finally {
-      internal.sessions.clear();
+      agentRecord(internal, issue.id).session = undefined;
       await engine.close();
       await database.close();
       await rm(root, { recursive: true, force: true });
@@ -655,14 +656,13 @@ for (const outcome of ["accepted", "late", "uncertain"] as const)
       steers = 0,
       dispatches = 0;
     const internal = engine as unknown as {
-      sessions: Map<string, ManagedPiSession>;
       promptExisting(): Promise<void>;
       waitForIdle(): Promise<void>;
     };
     internal.promptExisting = async () => {
       dispatches++;
     };
-    internal.sessions.set(issue.id, {
+    agentRecord(internal, issue.id).session = {
       get streaming() {
         return streaming;
       },
@@ -686,7 +686,7 @@ for (const outcome of ["accepted", "late", "uncertain"] as const)
           }
         },
       },
-    } as unknown as ManagedPiSession);
+    } as unknown as ManagedPiSession;
     try {
       const sent = engine.send(issue.id, "original steer", undefined, [], undefined, request);
       if (outcome === "uncertain")
@@ -713,11 +713,11 @@ for (const outcome of ["accepted", "late", "uncertain"] as const)
 test("a developer-owner session keeps its personal Git identity when another sender writes", async () => {
   const { root, database, issue } = await fixture();
   const engine = new AgentEngine(database.db, root);
-  const internal = engine as unknown as { personalSessions: Set<string>; sessions: Map<string, ManagedPiSession> };
+  const internal = engine as unknown as {};
   const directory = issueRoot(root, issue.key);
   const manager = await createPrivateSessionManager(directory, directory);
   const identities: GitCommitIdentity[] = [];
-  internal.sessions.set(issue.id, {
+  agentRecord(internal, issue.id).session = {
     session: { sessionManager: manager } as unknown as AgentSession,
     streaming: false,
     setGitIdentity(identity: GitCommitIdentity) {
@@ -725,16 +725,16 @@ test("a developer-owner session keeps its personal Git identity when another sen
     },
     async prompt() {},
     async stop() {},
-  } as unknown as ManagedPiSession);
+  } as unknown as ManagedPiSession;
   (engine as unknown as { run(issueId: string, message?: string): Promise<void> }).run = async () => undefined;
   const sender = { name: "Sender", email: "sender@example.test" };
   try {
     // The owner's personal identity is fixed for the session; the sender must not overwrite it.
-    internal.personalSessions.add(issue.id);
+    agentRecord(internal, issue.id).personalIdentity = true;
     await engine.send(issue.id, "owner identity", sender);
     assert.deepEqual(identities, []);
     // Other Issues still adopt the caller's identity until a personal environment is attached.
-    internal.personalSessions.delete(issue.id);
+    agentRecord(internal, issue.id).personalIdentity = false;
     await engine.send(issue.id, "sender identity", sender);
     assert.deepEqual(identities, [sender]);
   } finally {

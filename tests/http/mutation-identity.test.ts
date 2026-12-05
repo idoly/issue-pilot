@@ -17,6 +17,7 @@ import { registerSourceBrowserRoutes } from "../../src/http/source-browser-route
 import type { KeyedSerialQueue } from "../../src/serial.ts";
 import { WorkspaceLifecycleManager } from "../../src/workspace/lifecycle.ts";
 import { createApiFixture, createIssue, createService } from "./fixture.ts";
+import { agentRecord } from "../helpers/engine.ts";
 
 for (const mode of ["queued", "steering", "steering-to-queued"] as const)
   for (const explicit of [false, true])
@@ -27,7 +28,6 @@ for (const mode of ["queued", "steering", "steering-to-queued"] as const)
       const internal = engine as unknown as {
         sessionQueue: KeyedSerialQueue;
         steerQueue: KeyedSerialQueue;
-        sessions: Map<string, ManagedPiSession>;
         run(issueId: string, message?: string): Promise<void>;
       };
       const dispatched: Array<string | undefined> = [];
@@ -59,7 +59,7 @@ for (const mode of ["queued", "steering", "steering-to-queued"] as const)
           const root = issueRoot(f.root, String(issue.id));
           manager = await createPrivateSessionManager(root, root);
           let streaming = true;
-          internal.sessions.set(issueId, {
+          agentRecord(internal, issueId).session = {
             get streaming() {
               return streaming;
             },
@@ -77,7 +77,7 @@ for (const mode of ["queued", "steering", "steering-to-queued"] as const)
               dispatched.push(message);
             },
             async stop() {},
-          } as unknown as ManagedPiSession);
+          } as unknown as ManagedPiSession;
           if (mode === "steering-to-queued") {
             const steer = internal.steerQueue.run.bind(internal.steerQueue);
             context.mock.method(internal.steerQueue, "run", <T>(key: string, operation: () => Promise<T>) =>

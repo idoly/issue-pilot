@@ -24,6 +24,7 @@ import {
   userCredentials,
 } from "../../src/db/schema.ts";
 import { registerTestRepositories } from "../helpers/repositories.ts";
+import { peekAgent } from "../helpers/engine.ts";
 
 test("a workspace scope change retires the live session so removed service MCP tools are not reused", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-scope-session-"));
@@ -68,7 +69,6 @@ test("a workspace scope change retires the live session so removed service MCP t
       piRuntime: { start(options: Pick<StartPiSessionOptions, "mcpConfigurations" | "workspaceTool">): Promise<unknown>; close(): Promise<void> };
       run(issueId: string): Promise<void>;
       isReusableSession(issueId: string, managed: unknown): boolean;
-      sessions: Map<string, unknown>;
     };
     internal.piRuntime = {
       async start(options) {
@@ -94,15 +94,15 @@ test("a workspace scope change retires the live session so removed service MCP t
       [],
     );
     assert.equal(stops, 1);
-    assert.equal(internal.sessions.has(issue!.id), false);
+    assert.equal(Boolean(peekAgent(internal, issue!.id)?.session), false);
 
     await internal.run(issue!.id);
     assert.deepEqual(starts[1], ["orders tools"]);
     // Without a scope change the writable development session stays live for the next round.
     assert.equal(stops, 1);
-    assert.equal(internal.sessions.has(issue!.id), true);
+    assert.equal(Boolean(peekAgent(internal, issue!.id)?.session), true);
     // A related Issue's release marks this live session; it must re-prepare instead of reusing stale roots.
-    const managed = internal.sessions.get(issue!.id)!;
+    const managed = peekAgent(internal, issue!.id)!.session;
     assert.equal(internal.isReusableSession(issue!.id, managed), true);
     engine.markScopeChanged([issue!.id]);
     assert.equal((managed as { scopeChanged: boolean }).scopeChanged, true);

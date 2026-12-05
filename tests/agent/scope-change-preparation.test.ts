@@ -5,6 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { peekAgent } from "../helpers/engine.ts";
 
 const { createBareRemote } = await import("../helpers/git.ts");
 const { registerTestRepositories } = await import("../helpers/repositories.ts");
@@ -47,7 +48,6 @@ test("scope change signalled during preparation is applied to the session that p
       piRuntime: { start(): Promise<unknown>; close(): Promise<void> };
       run(issueId: string): Promise<void>;
       isReusableSession(issueId: string, managed: unknown): boolean;
-      sessions: Map<string, unknown>;
     };
     internal.piRuntime = {
       async start() {
@@ -60,7 +60,7 @@ test("scope change signalled during preparation is applied to the session that p
     };
     await internal.run(issue!.id);
     // The round itself completes, then retires the session it prepared: the next message re-prepares.
-    assert.equal(internal.sessions.has(issue!.id), false, "the session prepared before the change is retired");
+    assert.equal(Boolean(peekAgent(internal, issue!.id)?.session), false, "the session prepared before the change is retired");
   } finally {
     await engine?.close();
     await database.close();

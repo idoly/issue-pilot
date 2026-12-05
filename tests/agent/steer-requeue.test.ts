@@ -8,6 +8,7 @@ import { AgentEngine } from "../../src/agent/engine.ts";
 import { createPrivateSessionManager } from "../../src/agent/pi-session.ts";
 import { pendingAgentMessages } from "../../src/agent/message-delivery.ts";
 import { claimIssueRoot, issueRoot } from "../../src/workspace/state.ts";
+import { agentRecord } from "../helpers/engine.ts";
 
 const key = "ISSUE-20261119-001";
 let stateRoot: string;
@@ -31,7 +32,6 @@ test("requeues a steer whose session was replaced before Pi received it", { time
   };
   const engine = new AgentEngine(database as never, stateRoot);
   const internal = engine as unknown as {
-    sessions: Map<string, unknown>;
     schedule(issueId: string, operation: () => Promise<void>): void;
     run(...args: unknown[]): Promise<void>;
     promptExisting(...args: unknown[]): Promise<void>;
@@ -63,14 +63,14 @@ test("requeues a steer whose session was replaced before Pi received it", { time
     },
     async stop() {},
   };
-  internal.sessions.set("issue-1", managed);
+  agentRecord(internal, "issue-1").session = managed;
   const replacement = { ...managed, session: { ...managed.session, sessionManager: manager } };
   const originalAppend = manager.appendCustomEntry.bind(manager);
   manager.appendCustomEntry = ((type: string, data: unknown) => {
     const id = originalAppend(type, data);
     // The admission is persisted as started; the running round fails and replaces the session before Pi
     // can accept the steer. The replacement reads the same file, so the entry is visible.
-    if (type === "issue-pilot-user") internal.sessions.set("issue-1", replacement);
+    if (type === "issue-pilot-user") agentRecord(internal, "issue-1").session = replacement;
     return id;
   }) as typeof manager.appendCustomEntry;
 

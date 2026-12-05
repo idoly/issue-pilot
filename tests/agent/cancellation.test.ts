@@ -9,6 +9,7 @@ import { openDatabase } from "../../src/db/client.ts";
 import { WorktreeRollbackFailure } from "../../src/workspace/git.ts";
 import { agentSessions, issues, issueWorkspaces } from "../../src/db/schema.ts";
 import { createApiFixture, createIssue, createService } from "../http/fixture.ts";
+import { agentRecord, peekAgent } from "../helpers/engine.ts";
 
 test("cancels queued rounds without waiting for another Issue's slot, keeps input history and does not replay it", async () => {
   const f = await createApiFixture();
@@ -155,7 +156,7 @@ for (const retireAfterRound of [false, true]) {
     });
     let aborted = 0,
       stopped = 0;
-    const internal = engine as unknown as { sessions: Map<string, unknown>; run(id: string): Promise<void>; roundSignal(id: string): AbortSignal };
+    const internal = engine as unknown as { run(id: string): Promise<void>; roundSignal(id: string): AbortSignal };
     let started = false;
     internal.run = async (id) => {
       started = true;
@@ -179,7 +180,7 @@ for (const retireAfterRound of [false, true]) {
         },
         retireAfterRound,
       };
-      internal.sessions.set(issue!.id, managed);
+      agentRecord(internal, issue!.id).session = managed;
       engine.enqueue(issue!.id);
       await waitFor(() => started);
       await assert.rejects(
@@ -192,7 +193,7 @@ for (const retireAfterRound of [false, true]) {
       await engine.abort(issue!.id);
       assert.equal(aborted, 1);
       assert.equal(stopped, retireAfterRound ? 1 : 0);
-      assert.equal(internal.sessions.get(issue!.id), retireAfterRound ? undefined : managed);
+      assert.equal(peekAgent(internal, issue!.id)?.session, retireAfterRound ? undefined : managed);
       assert.equal(engine.getRunState(issue!.id), "idle");
       assert.deepEqual(errors, []);
       const [current] = await db.db.select().from(issues).where(eq(issues.id, issue!.id));
@@ -218,25 +219,23 @@ test("cancelling during preparation releases the personal SSH environment and ch
   });
   const closed: string[] = [];
   const internal = engine as unknown as {
-    personalGit: Map<string, unknown>;
-    checkoutLeases: Map<string, unknown>;
     run(id: string): Promise<void>;
     roundSignal(id: string): AbortSignal;
   };
   let started = false;
   internal.run = async (id) => {
     // run() records these before preparation and before any session exists.
-    internal.personalGit.set(id, {
+    agentRecord(internal, id).personalGit = {
       env: {},
       async close() {
         closed.push("git");
       },
-    });
-    internal.checkoutLeases.set(id, {
+    };
+    agentRecord(internal, id).checkoutLease = {
       close() {
         closed.push("lease");
       },
-    });
+    };
     started = true;
     await gate;
     internal.roundSignal(id);
@@ -251,8 +250,8 @@ test("cancelling during preparation releases the personal SSH environment and ch
     release();
     await stopping;
     assert.deepEqual(closed, ["lease", "git"]);
-    assert.equal(internal.personalGit.has(issue!.id), false);
-    assert.equal(internal.checkoutLeases.has(issue!.id), false);
+    assert.equal(Boolean(peekAgent(internal, issue!.id)?.personalGit), false);
+    assert.equal(Boolean(peekAgent(internal, issue!.id)?.checkoutLease), false);
     assert.deepEqual(errors, []);
   } finally {
     release();
