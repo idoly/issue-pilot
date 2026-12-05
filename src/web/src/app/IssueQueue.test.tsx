@@ -242,41 +242,6 @@ it("waits for an identity before opening the creation dialog", async () => {
   await screen.findByRole("dialog", { name: "新建工单" });
 });
 
-for (const outcome of ["success", "failure"] as const)
-  it(`ignores related-candidate ${outcome} after the creation dialog is reopened`, async () => {
-    let finishOld!: () => void, finishCurrent!: () => void;
-    mocks.list.mockResolvedValueOnce(rows());
-    mocks.list.mockImplementationOnce(
-      () =>
-        new Promise((resolve, reject) => {
-          finishOld = outcome === "success" ? () => resolve(rows().slice(0, 1)) : () => reject(new Error("closed_candidate_load_failed"));
-        }),
-    );
-    mocks.list.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finishCurrent = () => resolve(rows());
-        }),
-    );
-    render(() => <Queue selectedId="alice" userSubject="alice" onSelect={() => {}} />);
-    await screen.findByText("alice task");
-    fireEvent.click(screen.getByRole("button", { name: "新建工单" }));
-    const first = await screen.findByRole("dialog", { name: "新建工单" });
-    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2));
-    fireEvent.click(within(first).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "新建工单" })).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "新建工单" }));
-    const current = await screen.findByRole("dialog", { name: "新建工单" });
-    await waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(3));
-    finishOld();
-    await settle();
-    // Candidates are the shared list: the superseded refresh neither replaces nor clears it.
-    expect(within(current).getByText("关联工单（2 个）")).toBeTruthy();
-    expect(screen.queryByText("closed_candidate_load_failed")).toBeNull();
-    finishCurrent();
-    await waitFor(() => expect(within(current).getByText("关联工单（2 个）")).toBeTruthy());
-  });
-
 it("keeps a newly created Issue when an older initial list finishes later", async () => {
   let finishOld!: () => void;
   const created = { ...rows()[0]!, id: "created", title: "newly created issue" };
@@ -286,7 +251,7 @@ it("keeps a newly created Issue when an older initial list finishes later", asyn
         finishOld = () => resolve(rows());
       }),
   );
-  mocks.list.mockResolvedValueOnce([]).mockResolvedValueOnce([...rows(), created]);
+  mocks.list.mockResolvedValueOnce([...rows(), created]);
   mocks.create.mockResolvedValueOnce(created);
   const [selected, setSelected] = createSignal("");
   render(() => <Queue selectedId={selected()} userSubject="alice" onSelect={setSelected} />);

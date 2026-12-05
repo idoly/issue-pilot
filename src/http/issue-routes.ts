@@ -2,9 +2,7 @@ import { DomainError } from "../domain/errors.ts";
 import { OperationError } from "../operation-error.ts";
 import { createIssue } from "../issues/create-command.ts";
 import { IssueCreatedError } from "../issues/creation-receipt.ts";
-import { parseRelatedIssueKeys, validateRelatedIssues } from "../issues/form-input.ts";
-import { applyIssueEdit, issueEditVersion, parseIssueEdit, sessionBindingVersion } from "../issues/edit-command.ts";
-import { updateIssueRelations } from "../issues/relations.ts";
+import { applyIssueEdit, issueEditVersion, parseIssueEdit, relationEdit, sessionBindingVersion } from "../issues/edit-command.ts";
 import { transitionIssue } from "../issues/status.ts";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
@@ -12,7 +10,6 @@ import type { FastifyRequest } from "fastify";
 import { errorCode } from "../diagnostics.ts";
 import { readSnapshot, type DatabaseReader } from "../db/client.ts";
 import { agentSessions, issueAttachments, issueCcRecipients, issuePins, issueRelations, issueRepositories, issues, issueWorkspaces, subjects } from "../db/schema.ts";
-import { canWriteIssueCode, relatedIssueUpdateRefusal } from "../domain/contracts.ts";
 import { issueRepositoryWorkspaceNames } from "../workspace/git.ts";
 import { classifyRepositoryState, hasRepositoryView, issueRoot, pathExists } from "../workspace/state.ts";
 import { type PendingAttachment, readMultipartAttachment, removePendingAttachments, serializeAttachment } from "../workspace/attachments.ts";
@@ -23,7 +20,6 @@ import { issueSummaryQuery, serializeIssueSummary, type IssueSummaryRow } from "
 import {
   ensureCurrentSubject,
   authorizeWorkMode,
-  issueEnvironmentKind,
   requireAdmin,
   requireCurrentUser,
   requireDeveloper,
@@ -129,6 +125,15 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
     return reply.code(201).send(summary);
   });
 
+  const requestedRelationIds = (keys: string[]) =>
+    keys.length
+      ? database.db
+          .select({ id: issues.id })
+          .from(issues)
+          .where(inArray(issues.key, keys))
+          .all()
+          .map(({ id }) => id)
+      : [];
   app.patch<{ Params: { key: string } }>("/api/issues/:key", async (request) => {
     await ensureCurrentSubject(database, request);
     const issue = requireIssue(database, request.params.key);
@@ -137,8 +142,11 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
     try {
       const edit = parseIssueEdit(input);
       if (edit.expectedResetVersion) await requireDeveloper(database, request);
-      return await runScopeExclusive(() =>
-        runIssueExclusive(engine, [issue.id], async (reservation) => {
+      return await runScopeExclusive(() => {
+        // Relation changes are serialized by the scope queue, so this read decides the reservation.
+        const relations = relationEdit(database.db, issue, edit);
+        const reserved = relations.changed ? [issue.id, ...relations.current.map(({ id }) => id), ...requestedRelationIds(relations.requested)] : [issue.id];
+        return runIssueExclusive(engine, reserved, async (reservation) => {
           const editor = edit.expectedResetVersion ? await requireDeveloperUser(database, request) : await requireCurrentUser(database, request);
           const currentIssue = requireIssue(database, issue.key);
           await applyIssueEdit({
@@ -157,54 +165,14 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
           } catch (cause) {
             throw new OperationError("issue_edit_summary_unavailable", "committed", { cause });
           }
-        }),
-      );
+        });
+      });
     } catch (error) {
       failures.push(error);
       throw error;
     } finally {
       await removeStagedAttachments(request, pendingAttachments, failures);
     }
-  });
-
-  app.put<{ Params: { key: string } }>("/api/issues/:key/related-issues", async (request, reply) => {
-    await ensureCurrentSubject(database, request);
-    const requestedKeys = parseRelatedIssueKeys(record(request.body));
-    await runScopeExclusive(async () => {
-      const issue = requireIssue(database, request.params.key);
-      const [existingRelations, requestedRows] = await Promise.all([
-        database.db.select().from(issueRelations).where(eq(issueRelations.issueId, issue.id)),
-        requestedKeys.length ? database.db.select({ id: issues.id, key: issues.key }).from(issues).where(inArray(issues.key, requestedKeys)) : [],
-      ]);
-      const reservationIds = [issue.id, ...existingRelations.map(({ relatedIssueId }) => relatedIssueId), ...requestedRows.map(({ id }) => id)];
-      await runIssueExclusive(engine, reservationIds, async (reservation) => {
-        const editor = await requireCurrentUser(database, request);
-        const currentIssue = requireIssue(database, issue.key);
-        const [[workspace], currentRelations] = await Promise.all([
-          database.db.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, currentIssue.id)).limit(1),
-          database.db
-            .select({ relatedIssueId: issueRelations.relatedIssueId, key: issues.key })
-            .from(issueRelations)
-            .innerJoin(issues, eq(issues.id, issueRelations.relatedIssueId))
-            .where(eq(issueRelations.issueId, currentIssue.id)),
-        ]);
-        // Detaching existing relations needs no rebuilt runtime view; additions still require one.
-        const currentKeys = new Set(currentRelations.map(({ key }) => key));
-        const onlyRemoves = requestedKeys.every((key) => currentKeys.has(key));
-        const refusal = relatedIssueUpdateRefusal({ status: currentIssue.status, workspace }, { onlyRemoves });
-        if (refusal) throw new DomainError(refusal, "conflict");
-        if (requestedKeys.includes(currentIssue.key)) throw new DomainError("invalid_related_issues", "bad_request");
-        const relatedIssues = await validateRelatedIssues(database.db, requestedKeys);
-        const currentIds = currentRelations.map(({ relatedIssueId }) => relatedIssueId).sort();
-        const requestedIds = relatedIssues.map(({ id }) => id).sort();
-        if (currentIds.length === requestedIds.length && currentIds.every((id, index) => id === requestedIds[index])) return;
-        const mayRunAgent = canWriteIssueCode(editor, await issueEnvironmentKind(database, currentIssue));
-        await reservation.closeSession(currentIssue.id);
-        updateIssueRelations(database.db, currentIssue.id, currentIds, requestedIds);
-        if (mayRunAgent) reservation.enqueue(currentIssue.id);
-      });
-    });
-    return reply.code(204).send();
   });
 
   app.patch<{ Params: { key: string } }>("/api/issues/:key/status", async (request) => {
@@ -272,6 +240,7 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
         issue,
         attachmentRows,
         ccRows.map(({ person }) => person.subject),
+        relatedIssueRows.map(({ issue: related }) => related.id),
       ),
       description: issue.description,
       repositories: repositoryRows.map((repository) => ({

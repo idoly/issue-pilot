@@ -8,7 +8,7 @@ import { openDatabase } from "../../src/db/client.ts";
 import { issues, subjects } from "../../src/db/schema.ts";
 import { DomainError } from "../../src/domain/errors.ts";
 import { registerSourceBrowserRoutes } from "../../src/http/source-browser-routes.ts";
-import { createApiFixture, createIssue, createService, issueEditVersion, issueMetadataPayload, issuePayload } from "./fixture.ts";
+import { createApiFixture, createIssue, createService, editIssue, issueEditVersion, issueMetadataPayload, issuePayload } from "./fixture.ts";
 
 const owner = issuePilotConfig.bootstrapUser.subject;
 
@@ -187,8 +187,8 @@ test("a product user can edit a dev Issue and detach evidence without starting i
       f.app.inject({ method: "PATCH", url, headers, payload: { ...issueMetadataPayload(title), expectedEditVersion: await issueEditVersion(f.app, key) } });
 
     assert.equal((await edit(product, "Edited by product")).statusCode, 200);
-    const detached = await f.app.inject({ method: "PUT", url: `${url}/related-issues`, headers: product, payload: { relatedIssueKeys: [] } });
-    assert.equal(detached.statusCode, 204, detached.body);
+    const detached = await editIssue(f.app, key, { relatedIssueKeys: [] }, product);
+    assert.equal(detached.statusCode, 200, detached.body);
     assert.deepEqual(f.engine.enqueued, []);
     const detail = (await f.app.inject({ url })).json();
     assert.equal(detail.title, "Edited by product");

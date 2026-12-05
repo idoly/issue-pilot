@@ -4,7 +4,6 @@ import { createSignal } from "solid-js";
 import type { IssueDetail, IssueScopeTransitionPlan } from "../data/client";
 
 const state = vi.hoisted(() => ({
-  related: vi.fn<typeof import("../data/client").updateIssueRelatedIssues>(),
   apply: vi.fn<typeof import("../data/client").applyIssueScopeTransition>(),
   plan: vi.fn<typeof import("../data/client").planIssueScopeTransition>(),
   create: vi.fn<typeof import("../data/client").createIssue>(),
@@ -16,7 +15,6 @@ vi.mock("../data/client", async (original) => ({
   ...(await original<typeof import("../data/client")>()),
   listIssueWorkFiles: vi.fn<typeof import("../data/client").listIssueWorkFiles>(async () => []),
   planIssueScopeTransition: state.plan,
-  updateIssueRelatedIssues: state.related,
   applyIssueScopeTransition: state.apply,
   createIssue: state.create,
   listIssues: state.list,
@@ -43,7 +41,7 @@ import { IssueWorkspace } from "./IssueWorkspace";
 import { settle } from "../test-settle";
 import { createIssueList } from "./issue-list";
 
-/** The related-Issue picker reads the shared list; it stays idle until the editor refreshes it. */
+/** An idle shared list: tests that need relation candidates mount their own active list. */
 function Workspace(props: Omit<Parameters<typeof IssueWorkspace>[0], "issueList">) {
   const issueList = createIssueList(() => false);
   return <IssueWorkspace {...props} issueList={issueList} />;
@@ -99,78 +97,32 @@ afterEach(() => {
   state.user = () => ({ subject: "developer", role: "developer" });
 });
 
-for (const outcome of ["success", "failure"] as const)
-  for (const currentPending of [false, true])
-    it(`ignores a closed related editor's ${outcome} while the new load is ${currentPending ? "pending" : "complete"}`, async () => {
-      let finishOld!: () => void, finishCurrent!: () => void;
-      const candidates = (count: number) =>
-        Array.from({ length: count }, (_, index) => ({ ...issue, id: `ISSUE-20261017-00${index + 1}`, workspaceStatus: "ready" as const, agentRunning: false, resolvedAt: null }));
-      state.list.mockImplementationOnce(
-        () =>
-          new Promise((resolve, reject) => {
-            finishOld = outcome === "success" ? () => resolve(candidates(1)) : () => reject(new Error("closed_related_load_failed"));
-          }),
-      );
-      state.list.mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            finishCurrent = () => resolve(candidates(2));
-          }),
-      );
-      render(() => <Workspace issue={issue} onOpenSource={() => {}} onUpdated={async () => {}} onCreatedFollowUp={() => {}} />);
-      try {
-        fireEvent.click(screen.getByRole("button", { name: "编辑关联" }));
-        const old = await screen.findByRole("dialog", { name: "编辑关联工单" });
-        await waitFor(() => expect(state.list).toHaveBeenCalledOnce());
-        fireEvent.click(within(old).getByRole("button", { name: "取消" }));
-        await waitFor(() => expect(screen.queryByRole("dialog", { name: "编辑关联工单" })).toBeNull());
-        fireEvent.click(screen.getByRole("button", { name: "编辑关联" }));
-        const current = await screen.findByRole("dialog", { name: "编辑关联工单" });
-        await waitFor(() => expect(state.list).toHaveBeenCalledTimes(2));
-        if (!currentPending) {
-          finishCurrent();
-          await within(current).findByText("关联工单（2 个可选，最多选择 20 个）");
-        }
-        finishOld();
-        await settle();
-        expect(screen.queryByText("closed_related_load_failed")).toBeNull();
-        expect(within(current).queryByText("关联工单（1 个可选，最多选择 20 个）")).toBeNull();
-        expect(within(current).getByRole("button", { name: "保存关联" })).toHaveProperty("disabled", currentPending);
-        if (currentPending) finishCurrent();
-        await within(current).findByText("关联工单（2 个可选，最多选择 20 个）");
-      } finally {
-        finishOld?.();
-        finishCurrent?.();
-      }
-    });
-
-for (const scope of [false, true])
-  it(`does not repeat a committed ${scope ? "scope change" : "relation save"} while refreshing or after refresh failure`, async () => {
-    let failRefresh!: (error: Error) => void;
-    const onUpdated = vi.fn<() => Promise<void>>(
-      () =>
-        new Promise<void>((_resolve, reject) => {
-          failRefresh = reject;
-        }),
-    );
-    state.list.mockResolvedValue([]);
-    state.plan.mockResolvedValue(plan(true));
-    render(() => <Workspace issue={issue} onOpenSource={() => {}} onUpdated={onUpdated} onCreatedFollowUp={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: scope ? "变更处理范围" : "编辑关联" }));
-    const dialog = within(await screen.findByRole("dialog"));
-    if (scope) fireEvent.click(dialog.getByRole("button", { name: "预检变更" }));
-    const submit = await dialog.findByRole("button", { name: scope ? "确认变更" : "保存关联" });
-    await waitFor(() => expect(submit).toHaveProperty("disabled", false));
-    fireEvent.click(submit);
-    await waitFor(() => expect(onUpdated).toHaveBeenCalledOnce());
-    const lockedDuringRefresh = (submit as HTMLButtonElement).disabled;
-    failRefresh(new Error("offline"));
-    await dialog.findByRole("alert");
-    expect(lockedDuringRefresh).toBe(true);
-    expect(submit).toHaveProperty("disabled", true);
-    expect(dialog.getByRole("button", { name: "关闭弹窗" })).toHaveProperty("disabled", false);
-    expect(scope ? state.apply : state.related).toHaveBeenCalledOnce();
-  });
+it("does not repeat a committed scope change while refreshing or after refresh failure", async () => {
+  let failRefresh!: (error: Error) => void;
+  const onUpdated = vi.fn<() => Promise<void>>(
+    () =>
+      new Promise<void>((_resolve, reject) => {
+        failRefresh = reject;
+      }),
+  );
+  state.list.mockResolvedValue([]);
+  state.plan.mockResolvedValue(plan(true));
+  render(() => <Workspace issue={issue} onOpenSource={() => {}} onUpdated={onUpdated} onCreatedFollowUp={() => {}} />);
+  fireEvent.click(screen.getByRole("button", { name: "变更处理范围" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "预检变更" }));
+  const submit = await dialog.findByRole("button", { name: "确认变更" });
+  await waitFor(() => expect(submit).toHaveProperty("disabled", false));
+  fireEvent.click(submit);
+  await waitFor(() => expect(onUpdated).toHaveBeenCalledOnce());
+  const lockedDuringRefresh = (submit as HTMLButtonElement).disabled;
+  failRefresh(new Error("offline"));
+  await dialog.findByRole("alert");
+  expect(lockedDuringRefresh).toBe(true);
+  expect(submit).toHaveProperty("disabled", true);
+  expect(dialog.getByRole("button", { name: "关闭弹窗" })).toHaveProperty("disabled", false);
+  expect(state.apply).toHaveBeenCalledOnce();
+});
 
 it("explains why queued intent from an earlier scope was not replayed", () => {
   const failed: IssueDetail = { ...issue, status: "open", workspace: { ...issue.workspace, status: "failed", retryable: true, lastError: "agent_message_scope_changed" } };
@@ -327,38 +279,41 @@ for (const outcome of ["success", "failure"] as const)
     }
   });
 
-it("allows detaching relations without a prepared runtime view while refusing additions", async () => {
+it("refuses relation additions in the edit dialog without a prepared runtime view", async () => {
   const existing = { ...issue, id: "ISSUE-20261017-001", workspaceStatus: "ready" as const, agentRunning: false, resolvedAt: null };
   const candidate = { ...issue, id: "ISSUE-20261017-002", workspaceStatus: "ready" as const, agentRunning: false, resolvedAt: null };
   state.list.mockResolvedValue([existing, candidate]);
   const fetchMock = vi.fn<typeof globalThis.fetch>();
   vi.stubGlobal("fetch", fetchMock);
-  render(() => (
-    <Workspace
-      issue={{ ...issue, relatedIssues: [existing], workspace: { ...issue.workspace, runtimeReady: false, lastError: null } }}
-      onOpenSource={() => {}}
-      onUpdated={async () => {}}
-      onCreatedFollowUp={() => {}}
-    />
-  ));
-  const button = screen.getByRole("button", { name: "编辑关联" });
-  expect(button).toHaveProperty("disabled", false);
-  fireEvent.click(button);
-  const dialog = await screen.findByRole("dialog", { name: "编辑关联工单" });
+  render(() => {
+    const issueList = createIssueList();
+    return (
+      <IssueWorkspace
+        issue={{ ...issue, relatedIssues: [existing], workspace: { ...issue.workspace, runtimeReady: false, lastError: null } }}
+        issueList={issueList}
+        onOpenSource={() => {}}
+        onUpdated={async () => {}}
+        onCreatedFollowUp={() => {}}
+      />
+    );
+  });
+  await waitFor(() => expect(state.list).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "编辑工单" }));
+  const dialog = await screen.findByRole("dialog", { name: "编辑工单" });
   const selector = await waitFor(() => within(dialog).getByLabelText("编辑关联工单"));
   fireEvent.click(selector);
   fireEvent.click(within(await screen.findByRole("listbox")).getByText(/ISSUE-20261017-002/));
   await waitFor(() => expect(selector.closest(".ui-select")?.textContent).toContain("ISSUE-20261017-002"));
-  fireEvent.click(within(dialog).getByRole("button", { name: "保存关联" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
   expect((await within(dialog).findByRole("alert")).textContent).toContain("工作区尚未就绪");
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it("offers a read-only scope rebind on a resolved Issue but hides related editing", () => {
+it("offers a read-only scope rebind on a resolved Issue but hides editing", () => {
   const resolved: IssueDetail = { ...issue, status: "resolved", resolvedAt: "2026-10-19T00:00:00Z", workspace: { ...issue.workspace, status: "stopped" } };
   render(() => <Workspace issue={resolved} onOpenSource={() => {}} onUpdated={async () => {}} onCreatedFollowUp={() => {}} />);
   expect(screen.getByRole("button", { name: "变更处理范围" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "编辑关联" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "编辑工单" })).toBeNull();
 });
 
 it("shows a readable message instead of a raw retry error code", async () => {

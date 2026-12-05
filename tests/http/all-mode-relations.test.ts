@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { ISSUE_WORK_MODES } from "../../src/domain/contracts.ts";
 import { openDatabase } from "../../src/db/client.ts";
 import { issues, issueWorkspaces } from "../../src/db/schema.ts";
-import { createApiFixture, createIssue, createService, issuePayload } from "./fixture.ts";
+import { createApiFixture, createIssue, createService, editIssue, issuePayload } from "./fixture.ts";
 
 test("all work modes can create and edit related Issues without weakening reservation checks", async () => {
   const f = await createApiFixture();
@@ -21,16 +21,16 @@ test("all work modes can create and edit related Issues without weakening reserv
       const id = f.engine.enqueued.at(-1)!;
       f.engine.running.clear();
       // A never-run Issue has no prepared runtime view, but detaching relations needs none.
-      const detached = await f.app.inject({ method: "PUT", url: `/api/issues/${key}/related-issues`, payload: { relatedIssueKeys: [] } });
-      assert.equal(detached.statusCode, 204, `${workMode}: ${detached.body}`);
+      const detached = await editIssue(f.app, key, { relatedIssueKeys: [] });
+      assert.equal(detached.statusCode, 200, `${workMode}: ${detached.body}`);
       f.engine.running.clear();
-      const refusedAddition = await f.app.inject({ method: "PUT", url: `/api/issues/${key}/related-issues`, payload: { relatedIssueKeys: [evidence.id] } });
+      const refusedAddition = await editIssue(f.app, key, { relatedIssueKeys: [evidence.id] });
       assert.equal(refusedAddition.statusCode, 409, refusedAddition.body);
       assert.match(refusedAddition.body, /related_issue_context_unavailable/);
       f.engine.running.clear();
       await db.db.update(issueWorkspaces).set({ status: "ready", runtimeReady: true }).where(eq(issueWorkspaces.issueId, id));
-      const reattached = await f.app.inject({ method: "PUT", url: `/api/issues/${key}/related-issues`, payload: { relatedIssueKeys: [evidence.id] } });
-      assert.equal(reattached.statusCode, 204, reattached.body);
+      const reattached = await editIssue(f.app, key, { relatedIssueKeys: [evidence.id] });
+      assert.equal(reattached.statusCode, 200, reattached.body);
       f.engine.running.clear();
       // A relation edit invalidates the prepared view; restore it so later reservation checks stay meaningful.
       await db.db.update(issueWorkspaces).set({ status: "ready", runtimeReady: true }).where(eq(issueWorkspaces.issueId, id));
@@ -39,16 +39,16 @@ test("all work modes can create and edit related Issues without weakening reserv
         detail.relatedIssues.map((row: { id: string }) => row.id),
         [evidence.id],
       );
-      const self = await f.app.inject({ method: "PUT", url: `/api/issues/${key}/related-issues`, payload: { relatedIssueKeys: [key] } });
+      const self = await editIssue(f.app, key, { relatedIssueKeys: [key] });
       assert.equal(self.statusCode, 400, self.body);
       f.engine.running.add(evidenceId);
-      assert.equal((await f.app.inject({ method: "PUT", url: `/api/issues/${key}/related-issues`, payload: { relatedIssueKeys: [] } })).statusCode, 409);
+      assert.equal((await editIssue(f.app, key, { relatedIssueKeys: [] })).statusCode, 409);
       f.engine.running.clear();
-      const removed = await f.app.inject({ method: "PUT", url: `/api/issues/${key}/related-issues`, payload: { relatedIssueKeys: [] } });
-      assert.equal(removed.statusCode, 204, removed.body);
+      const removed = await editIssue(f.app, key, { relatedIssueKeys: [] });
+      assert.equal(removed.statusCode, 200, removed.body);
       f.engine.running.clear();
       await db.db.update(issues).set({ status: "resolved", resolvedAt: new Date() }).where(eq(issues.id, id));
-      assert.equal((await f.app.inject({ method: "PUT", url: `/api/issues/${key}/related-issues`, payload: { relatedIssueKeys: [evidence.id] } })).statusCode, 409);
+      assert.equal((await editIssue(f.app, key, { relatedIssueKeys: [evidence.id] })).statusCode, 409);
     }
   } finally {
     db.close();

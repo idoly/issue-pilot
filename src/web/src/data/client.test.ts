@@ -28,7 +28,6 @@ import {
   setIdentityLocked,
   setIssuePinned,
   updateIssue,
-  updateIssueRelatedIssues,
   updateService,
 } from "./client";
 
@@ -200,7 +199,7 @@ describe("API client", () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(JSON.stringify({ id: "ISSUE-20260810-001" }), { status: 200 }));
     vi.stubGlobal("fetch", fetch);
     const file = new File(["new evidence"], "new.txt", { type: "text/plain" });
-    const input = { title: "Updated", description: "Details", priority: "p2" as const, assigneeSubject: null, ccSubjects: [], expectedEditVersion: "a".repeat(64) };
+    const input = { title: "Updated", description: "Details", priority: "p2" as const, assigneeSubject: null, ccSubjects: [], relatedIssueKeys: [], expectedEditVersion: "a".repeat(64) };
 
     await updateIssue("ISSUE-20260810-001", input, ["attachment-1"], [file]);
 
@@ -215,7 +214,7 @@ describe("API client", () => {
   it("sends the pinned reset version in JSON and multipart and treats a lost edit receipt as unknown", async () => {
     const key = "ISSUE-20260810-001",
       expectedResetVersion = "b".repeat(64);
-    const input = { title: "Updated", description: "", priority: "p2" as const, assigneeSubject: null, ccSubjects: [], expectedEditVersion: "a".repeat(64) };
+    const input = { title: "Updated", description: "", priority: "p2" as const, assigneeSubject: null, ccSubjects: [], relatedIssueKeys: [], expectedEditVersion: "a".repeat(64) };
     const fetch = vi.fn<typeof globalThis.fetch>();
     vi.stubGlobal("fetch", fetch);
     for (const files of [[], [new File(["abc"], "abc.txt")]]) {
@@ -274,21 +273,6 @@ describe("API client", () => {
     for (const path of ["/api/issues", "/api/issue-pins", "/api/catalog", "/api/config", "/api/users", "/api/me"]) {
       expect(fetch).toHaveBeenCalledWith(path, expect.objectContaining({ signal: controller.signal }));
     }
-  });
-
-  it("replaces an Issue's related Issues", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
-    vi.stubGlobal("fetch", fetch);
-
-    await updateIssueRelatedIssues("ISSUE-20260810-001", ["ISSUE-20260809-099"]);
-
-    expect(fetch).toHaveBeenCalledWith(
-      "/api/issues/ISSUE-20260810-001/related-issues",
-      expect.objectContaining({
-        method: "PUT",
-        body: JSON.stringify({ relatedIssueKeys: ["ISSUE-20260809-099"] }),
-      }),
-    );
   });
 
   it("uses idempotent per-Issue pin endpoints", async () => {

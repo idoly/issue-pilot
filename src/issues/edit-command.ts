@@ -5,20 +5,21 @@ import type { AgentEventBus } from "../agent/events.ts";
 import { issueMetadataUpdatePrompt } from "../agent/prompts.ts";
 import { issueSessionHistory, resetIssueSession } from "../agent/session-reset.ts";
 import type { Database } from "../db/client.ts";
-import { environments, issueAttachments, issueCcRecipients, type issues, services, type subjects } from "../db/schema.ts";
-import { canWriteIssueCode, credentialOwnerSubject, requiresDeveloperOwner } from "../domain/contracts.ts";
+import { environments, issueAttachments, issueCcRecipients, type issues, issueWorkspaces, services, type subjects } from "../db/schema.ts";
+import { canWriteIssueCode, credentialOwnerSubject, relatedIssueUpdateRefusal, requiresDeveloperOwner } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
 import { strings } from "../domain/input.ts";
 import { OperationError } from "../operation-error.ts";
 import { type PendingAttachment, resolveSecureAttachmentFile, serializeAttachment } from "../workspace/attachments.ts";
 import { issueRoot } from "../workspace/state.ts";
 import { updateIssueRecord } from "./edit.ts";
-import { parseIssueMetadataInput, requireDevelopmentOwner } from "./form-input.ts";
+import { parseIssueMetadataInput, parseRelatedIssueKeys, requireDevelopmentOwner, validateRelatedIssues } from "./form-input.ts";
+import { currentRelations, writeIssueRelations } from "./relations.ts";
 
 type Issue = typeof issues.$inferSelect;
 
 /** Version only the edited state; Agent progress must not invalidate a draft. */
-export function issueEditVersion(issue: Issue, attachments: readonly { id: string }[], ccSubjects: readonly string[]): string {
+export function issueEditVersion(issue: Issue, attachments: readonly { id: string }[], ccSubjects: readonly string[], relatedIssueIds: readonly string[]): string {
   return createHash("sha256")
     .update(
       JSON.stringify([
@@ -32,6 +33,7 @@ export function issueEditVersion(issue: Issue, attachments: readonly { id: strin
         issue.type,
         attachments.map(({ id }) => id).sort(),
         [...ccSubjects].sort(),
+        [...relatedIssueIds].sort(),
       ]),
     )
     .digest("hex");
@@ -54,8 +56,24 @@ export function parseIssueEdit(input: Record<string, unknown>) {
   if (input.resetSession !== undefined && typeof input.resetSession !== "boolean") throw new DomainError("invalid_reset_session", "bad_request");
   const expectedResetVersion = input.resetSession === true ? version(input.expectedResetVersion, "invalid_reset_version") : undefined;
   const removedIds = new Set(strings(input.removedAttachmentIds ?? [], "attachment_ids"));
-  if (["serviceKey", "environmentKey", "type", "workMode", "relatedIssueKeys"].some((field) => Object.hasOwn(input, field))) throw new DomainError("issue_scope_update_not_allowed", "bad_request");
-  return { input, expectedEditVersion, expectedResetVersion, removedIds };
+  if (["serviceKey", "environmentKey", "type", "workMode"].some((field) => Object.hasOwn(input, field))) throw new DomainError("issue_scope_update_not_allowed", "bad_request");
+  // Unlike the other complete-form fields, an omitted relation set is kept, so a caller editing only
+  // metadata cannot detach relations by accident; [] clears it.
+  const relatedIssueKeys = Object.hasOwn(input, "relatedIssueKeys") ? parseRelatedIssueKeys(input) : undefined;
+  return { input, expectedEditVersion, expectedResetVersion, removedIds, relatedIssueKeys };
+}
+
+/**
+ * Whether an edit changes the related-Issue set. A change reserves the old and new related Issues too and
+ * follows the relation refusal rule; an unchanged set leaves related Issues out of the edit entirely.
+ */
+export function relationEdit(reader: Database, issue: Pick<Issue, "id">, edit: Pick<ReturnType<typeof parseIssueEdit>, "relatedIssueKeys">) {
+  const current = currentRelations(reader, issue.id);
+  const requested = edit.relatedIssueKeys;
+  if (!requested) return { current, requested: [], changed: false, onlyRemoves: true };
+  const currentKeys = new Set(current.map(({ key }) => key));
+  const changed = current.length !== requested.length || requested.some((key) => !currentKeys.has(key));
+  return { current, requested, changed, onlyRemoves: requested.every((key) => currentKeys.has(key)) };
 }
 
 /** The caller holds the scope and Issue reservation and has reauthorized the editor (developer for reset). */
@@ -82,15 +100,33 @@ export async function applyIssueEdit({
 }): Promise<void> {
   const attachments = await database.select().from(issueAttachments).where(eq(issueAttachments.issueId, issue.id));
   const recipients = await database.select({ subject: issueCcRecipients.subject }).from(issueCcRecipients).where(eq(issueCcRecipients.issueId, issue.id));
+  const relations = relationEdit(database, issue, edit);
   if (
     edit.expectedEditVersion !==
     issueEditVersion(
       issue,
       attachments,
       recipients.map(({ subject }) => subject),
+      relations.current.map(({ id }) => id),
     )
   )
     throw new DomainError("issue_edit_conflict", "conflict");
+  let relatedIssueIds = relations.current.map(({ id }) => id);
+  if (relations.changed) {
+    if (relations.requested.includes(issue.key)) throw new DomainError("invalid_related_issues", "bad_request");
+    // Detaching needs no rebuilt runtime view; additions still require one.
+    const [workspace] = await database.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, issue.id)).limit(1);
+    const refusal = relatedIssueUpdateRefusal({ status: issue.status, workspace }, { onlyRemoves: relations.onlyRemoves });
+    if (refusal) throw new DomainError(refusal, "conflict");
+    relatedIssueIds = (await validateRelatedIssues(database, relations.requested)).map(({ id }) => id);
+  }
+  const saveRelations = (transaction: Parameters<Parameters<Database["transaction"]>[0]>[0]) =>
+    writeIssueRelations(
+      transaction,
+      issue.id,
+      relations.current.map(({ id }) => id),
+      relatedIssueIds,
+    );
   if (edit.expectedResetVersion && issue.status === "resolved") throw new DomainError("resolved_issue_cannot_reset_session", "conflict");
   const currentSession = edit.expectedResetVersion ? (await issueSessionHistory(database, stateRoot, issue))[0] : undefined;
   if (edit.expectedResetVersion) {
@@ -118,8 +154,12 @@ export async function applyIssueEdit({
     removedAttachments: removed,
     addedAttachments: uploads,
     persist: async (save) => {
-      if (currentSession) await resetIssueSession(database, stateRoot, issue, editor.subject, currentSession.sessionId, save);
-      else database.transaction(save);
+      const saveAll = (transaction: Parameters<typeof save>[0]) => {
+        save(transaction);
+        saveRelations(transaction);
+      };
+      if (currentSession) await resetIssueSession(database, stateRoot, issue, editor.subject, currentSession.sessionId, saveAll);
+      else database.transaction(saveAll);
     },
     onFinalizeError,
   });

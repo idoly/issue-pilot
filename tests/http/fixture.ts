@@ -221,6 +221,27 @@ export async function issueEditVersion(app: FastifyInstance, key: unknown): Prom
   return editVersion;
 }
 
+/** A complete-form PATCH from the Issue's current detail, with the given fields changed. */
+export async function editIssue(app: FastifyInstance, key: unknown, changes: Record<string, unknown>, headers: Record<string, string> = {}) {
+  const current = await app.inject({ url: `/api/issues/${key}`, headers });
+  assert.equal(current.statusCode, 200, current.body);
+  const detail = current.json<{ title: string; description: string; priority: string; assigneeSubject: string | null; ccSubjects: string[]; editVersion: string }>();
+  return app.inject({
+    method: "PATCH",
+    url: `/api/issues/${key}`,
+    headers,
+    payload: {
+      title: detail.title,
+      description: detail.description,
+      priority: detail.priority,
+      assigneeSubject: detail.assigneeSubject,
+      ccSubjects: detail.ccSubjects,
+      expectedEditVersion: detail.editVersion,
+      ...changes,
+    },
+  });
+}
+
 export function issuePayload(serviceKey: string, environmentKey: EnvironmentKind = "test", title = "Test issue") {
   const workMode: IssueWorkMode = environmentKey === "dev" ? "development_fix" : environmentKey === "prod" ? "production_analysis" : "test_analysis";
   return { ...issueMetadataPayload(title), workMode, serviceKey };

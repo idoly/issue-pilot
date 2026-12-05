@@ -16,7 +16,7 @@ import { DomainError } from "../../src/domain/errors.ts";
 import { registerSourceBrowserRoutes } from "../../src/http/source-browser-routes.ts";
 import type { KeyedSerialQueue } from "../../src/serial.ts";
 import { WorkspaceLifecycleManager } from "../../src/workspace/lifecycle.ts";
-import { createApiFixture, createIssue, createService } from "./fixture.ts";
+import { createApiFixture, createIssue, createService, issueMetadataPayload } from "./fixture.ts";
 import { agentRecord } from "../helpers/engine.ts";
 
 for (const mode of ["queued", "steering", "steering-to-queued"] as const)
@@ -189,7 +189,7 @@ for (const kind of ["source", "status", "related", "release"] as const)
                 { method: "PATCH", url: `${base}/status`, payload: { status: "open" } },
               ]
             : kind === "related"
-              ? [{ method: "PUT", url: `${base}/related-issues`, payload: { relatedIssueKeys: [] } }]
+              ? [{ method: "PATCH", url: base, payload: { ...issueMetadataPayload(), relatedIssueKeys: [], expectedEditVersion: "0".repeat(64) } }]
               : [{ method: "DELETE", url: `${base}/workspace` }];
       for (const subject of ["unknown@example.test", disabled]) {
         for (const request of requests) {

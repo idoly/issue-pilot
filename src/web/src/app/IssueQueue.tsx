@@ -204,8 +204,8 @@ export function IssueQueue(props: {
   const [assigneeSubject, setAssigneeSubject] = createSignal<string | null>(null);
   const [ccSubjects, setCcSubjects] = createSignal<string[]>([]);
   const [relatedIssueKeys, setRelatedIssueKeys] = createSignal<string[]>([]);
+  // Related-Issue candidates come from the shared list, which the application stream keeps current.
   const relatedCandidates = props.issueList.items;
-  const [relatedLoading, setRelatedLoading] = createSignal(false);
   createEffect(
     () => ({ createOpen: createOpen(), subject: props.userSubject }),
     ({ createOpen, subject }) => {
@@ -217,18 +217,14 @@ export function IssueQueue(props: {
   const [createError, setCreateError] = createSignal("");
   const [receiptProblem, setReceiptProblem] = createSignal<CreationProblem>();
   let contextGeneration = 0;
-  const relatedTask = createLatestTask();
   onCleanup(() => {
     disposed = true;
     contextGeneration++;
     pinsTask.cancel();
-    relatedTask.cancel();
   });
   const closeCreateIssue = () => {
-    relatedTask.cancel();
     setCreateOpen(false);
     setReceiptProblem(undefined);
-    setRelatedLoading(false);
   };
   createEffect(
     () => ({ subject: props.userSubject, role: currentUser()?.role }),
@@ -249,20 +245,10 @@ export function IssueQueue(props: {
   );
   const availableWorkModes = createMemo(() => workModesFor(currentUser()?.role, catalog().services));
   const availableServices = createMemo(() => servicesForWorkMode(catalog().services, workMode()));
-  // Related-Issue candidates come from the shared list; opening the dialog refreshes it.
   const openCreateIssue = () => {
     if (!props.userSubject || saving()) return;
-    const request = relatedTask.begin();
     setCreateError("");
     setCreateOpen(true);
-    setRelatedLoading(true);
-    void props.issueList.refresh().finally(() => {
-      if (request.isCurrent()) {
-        if (props.issueList.error()) setCreateError(errorText(props.issueList.error()));
-        setRelatedLoading(false);
-      }
-      request.finish();
-    });
   };
   createEffect(
     () => ({ currentMode: workMode(), modes: availableWorkModes(), services: catalog().services, people: people() }),
@@ -582,7 +568,6 @@ export function IssueQueue(props: {
             <RelatedIssueSelect
               candidates={relatedCandidates()}
               value={relatedIssueKeys()}
-              loading={relatedLoading()}
               inputLabel="关联工单"
               onChange={(keys) => {
                 if (keys.length > sharedConfig.limits.relatedIssues) {

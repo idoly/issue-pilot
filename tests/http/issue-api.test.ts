@@ -9,7 +9,7 @@ import { eq } from "drizzle-orm";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { openDatabase } from "../../src/db/client.ts";
 import { agentSessions, issueKeySequences, issueRelations, issueRepositories, issues, issueWorkspaces } from "../../src/db/schema.ts";
-import { workspaceStatistics, issueEditVersion, createApiFixture, createIssue, createService, issueMetadataPayload, issuePayload, json } from "./fixture.ts";
+import { createApiFixture, createIssue, createService, editIssue, issueEditVersion, issueMetadataPayload, issuePayload, json, workspaceStatistics } from "./fixture.ts";
 
 for (const step of ["enqueue", "summary"] as const)
   test(`returns the committed Issue key if ${step} fails after creation`, async (t) => {
@@ -294,12 +294,23 @@ test("creates production smart-analysis Issues with related context", async () =
     assert.equal(missingRelated.statusCode, 400);
     assert.equal((await json(missingRelated)).error, "invalid_related_issues");
     fixture.engine.running.clear();
+    // An edit that keeps the set reserves no related Issue, so a running one does not block it.
+    fixture.engine.running.add(developmentId);
+    const unchanged = await editIssue(fixture.app, created.id, { relatedIssueKeys: [development.id] });
+    assert.equal(unchanged.statusCode, 200, unchanged.body);
+    // Each edit schedules a metadata round for the edited Issue; only the related Issue stays running.
+    fixture.engine.running.clear();
+    fixture.engine.running.add(developmentId);
+    const omitted = await editIssue(fixture.app, created.id, { title: "Relations kept when omitted" });
+    assert.equal(omitted.statusCode, 200, omitted.body);
+    fixture.engine.running.clear();
+    assert.deepEqual(
+      (await persisted.db.select().from(issueRelations)).map(({ relatedIssueId }) => relatedIssueId),
+      [developmentId],
+    );
     const enqueueCount = fixture.engine.enqueued.length;
-    const unchanged = await fixture.app.inject({ method: "PUT", url: `/api/issues/${created.id}/related-issues`, payload: { relatedIssueKeys: [development.id] } });
-    assert.equal(unchanged.statusCode, 204, unchanged.body);
-    assert.equal(fixture.engine.enqueued.length, enqueueCount);
 
-    const invalidUpdate = await fixture.app.inject({ method: "PUT", url: `/api/issues/${created.id}/related-issues`, payload: { relatedIssueKeys: [created.id] } });
+    const invalidUpdate = await editIssue(fixture.app, created.id, { relatedIssueKeys: [created.id] });
     assert.equal(invalidUpdate.statusCode, 400);
     assert.equal((await json(invalidUpdate)).error, "invalid_related_issues");
     assert.deepEqual(
@@ -308,7 +319,7 @@ test("creates production smart-analysis Issues with related context", async () =
     );
 
     fixture.engine.running.add(developmentId);
-    const runningRelated = await fixture.app.inject({ method: "PUT", url: `/api/issues/${created.id}/related-issues`, payload: { relatedIssueKeys: [] } });
+    const runningRelated = await editIssue(fixture.app, created.id, { relatedIssueKeys: [] });
     assert.equal(runningRelated.statusCode, 409);
     assert.equal((await json(runningRelated)).error, "issue_already_running");
     fixture.engine.running.delete(developmentId);
@@ -316,7 +327,7 @@ test("creates production smart-analysis Issues with related context", async () =
     fixture.engine.closeSessionHook = async () => {
       throw new Error("stop_failed");
     };
-    const closeFailure = await fixture.app.inject({ method: "PUT", url: `/api/issues/${created.id}/related-issues`, payload: { relatedIssueKeys: [] } });
+    const closeFailure = await editIssue(fixture.app, created.id, { relatedIssueKeys: [] });
     assert.equal(closeFailure.statusCode, 500);
     fixture.engine.closeSessionHook = undefined;
     assert.deepEqual(
@@ -324,8 +335,18 @@ test("creates production smart-analysis Issues with related context", async () =
       [developmentId],
     );
 
-    const removed = await fixture.app.inject({ method: "PUT", url: `/api/issues/${created.id}/related-issues`, payload: { relatedIssueKeys: [] } });
-    assert.equal(removed.statusCode, 204, removed.body);
+    // A stale draft cannot overwrite a relation change made after it was opened.
+    const staleVersion = (await fixture.app.inject({ url: `/api/issues/${created.id}` })).json().editVersion;
+    const removed = await editIssue(fixture.app, created.id, { relatedIssueKeys: [] });
+    assert.equal(removed.statusCode, 200, removed.body);
+    fixture.engine.running.clear();
+    const stale = await fixture.app.inject({
+      method: "PATCH",
+      url: `/api/issues/${created.id}`,
+      payload: { ...issueMetadataPayload(), relatedIssueKeys: [development.id], expectedEditVersion: staleVersion },
+    });
+    assert.equal(stale.statusCode, 409, stale.body);
+    assert.equal((await json(stale)).error, "issue_edit_conflict");
     assert.equal(fixture.engine.enqueued.length, enqueueCount + 1);
     assert.deepEqual(await persisted.db.select().from(issueRelations), []);
     const [updatedWorkspace] = await persisted.db
@@ -334,11 +355,7 @@ test("creates production smart-analysis Issues with related context", async () =
       .where(eq(issueWorkspaces.issueId, fixture.engine.enqueued.at(-1)!));
     assert.equal(updatedWorkspace?.runtimeReady, false);
 
-    const tooMany = await fixture.app.inject({
-      method: "PUT",
-      url: `/api/issues/${created.id}/related-issues`,
-      payload: { relatedIssueKeys: Array.from({ length: 21 }, (_, index) => `ISSUE-20260809-${String(index + 1).padStart(3, "0")}`) },
-    });
+    const tooMany = await editIssue(fixture.app, created.id, { relatedIssueKeys: Array.from({ length: 21 }, (_, index) => `ISSUE-20260809-${String(index + 1).padStart(3, "0")}`) });
     assert.equal(tooMany.statusCode, 400);
     assert.equal((await json(tooMany)).error, "related_issue_limit_exceeded");
     await persisted.close();

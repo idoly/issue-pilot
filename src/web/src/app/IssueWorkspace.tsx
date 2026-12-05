@@ -12,7 +12,6 @@ import { useApplicationResources } from "./ApplicationResources";
 import { AttachmentPreview } from "./AttachmentPreview";
 import { FollowUpDialog } from "./FollowUpDialog";
 import { IssueEditDialog } from "./IssueEditDialog";
-import { RelatedIssuesDialog } from "./RelatedIssuesDialog";
 import { ScopeTransitionDialog } from "./ScopeTransitionDialog";
 
 import { attachmentPreviewKind } from "./file-preview";
@@ -90,8 +89,7 @@ export function IssueWorkspace(props: {
   const [statusError, setStatusError] = createSignal("");
   const [scopeOpen, setScopeOpen] = createSignal(false);
   const [followUpOpen, setFollowUpOpen] = createSignal(false);
-  const [relatedOpen, setRelatedOpen] = createSignal(false);
-  let openRelated: (() => void) | undefined, openFollowUp: (() => void) | undefined, openScope: (() => void) | undefined, openEdit: ((issue: IssueDetail) => void) | undefined;
+  let openFollowUp: (() => void) | undefined, openScope: (() => void) | undefined, openEdit: ((issue: IssueDetail) => void) | undefined;
   const [previewAttachment, setPreviewAttachment] = createSignal<IssueAttachment | null>(null);
   const [descriptionExpanded, setDescriptionExpanded] = createSignal(false);
   const descriptionNeedsCollapse = () => props.issue.description.length > 180 || props.issue.description.split("\n").length > 4;
@@ -115,7 +113,6 @@ export function IssueWorkspace(props: {
     setStatusError("");
     setScopeOpen(false);
     setFollowUpOpen(false);
-    setRelatedOpen(false);
     setPreviewAttachment(null);
     setDescriptionExpanded(false);
   });
@@ -349,22 +346,9 @@ export function IssueWorkspace(props: {
             <MessageSquare size={16} />
             <h2 id="related-issues-title">关联工单</h2>
             <span>{props.issue.relatedIssues.length}</span>
-            <Show when={canEditRelatedIssues()}>
-              <Button
-                type="text"
-                icon={<Pencil size={14} />}
-                disabled={issueActive()}
-                onClick={() => {
-                  openRelated?.();
-                  setRelatedOpen(true);
-                }}
-              >
-                编辑关联
-              </Button>
-            </Show>
           </div>
           <div class="related-issue-list">
-            <For each={props.issue.relatedIssues} fallback={<div class="empty-band">暂无关联工单</div>}>
+            <For each={props.issue.relatedIssues} fallback={<div class="empty-band">暂无关联工单，可在「编辑工单」中添加</div>}>
               {(relatedIssue) => {
                 const assignee = relatedIssue.assignee || relatedIssue.assigneeSubject || "未分配";
                 const environment = () => environmentName(catalog().environments, relatedIssue.environmentKey);
@@ -450,18 +434,11 @@ export function IssueWorkspace(props: {
       </Show>
       <AttachmentPreview issueKey={props.issue.id} attachment={previewAttachment()} onClose={() => setPreviewAttachment(null)} />
       <Show keyed when={dialogContext()}>
-        <RelatedIssuesDialog
-          issue={props.issue}
-          issueList={props.issueList}
-          open={relatedOpen()}
-          register={(open) => (openRelated = open)}
-          onClose={() => setRelatedOpen(false)}
-          onSaved={props.onUpdated}
-        />
         <FollowUpDialog issue={props.issue} open={followUpOpen()} register={(open) => (openFollowUp = open)} onClose={() => setFollowUpOpen(false)} onCreated={props.onCreatedFollowUp} />
         <ScopeTransitionDialog issue={props.issue} open={scopeOpen()} register={(open) => (openScope = open)} onClose={() => setScopeOpen(false)} onApplied={props.onUpdated} />
         <IssueEditDialog
           issue={props.issue}
+          issueList={props.issueList}
           open={editOpen()}
           register={(open) => (openEdit = open)}
           onClose={() => setEditOpen(false)}

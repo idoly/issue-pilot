@@ -184,7 +184,7 @@ vi.mock("../data/client", async (importOriginal) => {
     ),
     listIssuePins: vi.fn<typeof import("../data/client").listIssuePins>(async (_signal?: AbortSignal) => [] as string[]),
     setIssuePinned: vi.fn<typeof import("../data/client").setIssuePinned>(async (_id: string, _pinned: boolean) => undefined),
-    updateIssueRelatedIssues: vi.fn<typeof import("../data/client").updateIssueRelatedIssues>(async (_id: string, _relatedIssueKeys: string[]) => undefined),
+    updateIssue: vi.fn<typeof import("../data/client").updateIssue>(async (key: string) => structuredClone(issues.find((issue) => issue.id === key)!)),
     resolveDmsScope: vi.fn<typeof import("../data/client").resolveDmsScope>(async (input: { schemaName: string }) => ({
       instanceId: input.schemaName === "mdm" ? "instance-2" : "instance-1",
       instanceHost: `${input.schemaName}.db.example.test`,
@@ -928,19 +928,19 @@ describe("issue pilot workspace", () => {
 
     const queue = await waitFor(() => screen.getByLabelText("工单队列"));
     fireEvent.click(await waitFor(() => within(queue).getByText("ISSUE-20260810-041")));
-    const editButton = await waitFor(() => screen.getByRole("button", { name: "编辑关联" }));
+    const editButton = await waitFor(() => screen.getByRole("button", { name: "编辑工单" }));
     fireEvent.click(editButton);
-    const dialog = await screen.findByRole("dialog", { name: "编辑关联工单" });
+    const dialog = await screen.findByRole("dialog", { name: "编辑工单" });
     const selector = await waitFor(() => within(dialog).getByLabelText("编辑关联工单"));
     fireEvent.click(selector);
     const options = await screen.findByRole("listbox");
     fireEvent.click(within(options).getByText(/ISSUE-20260810-038/));
     await waitFor(() => expect(selector.closest(".ui-select")?.textContent).toContain("ISSUE-20260810-038"));
-    fireEvent.click(within(dialog).getByRole("heading", { name: "编辑关联工单" }));
+    fireEvent.click(within(dialog).getByRole("heading", { name: "编辑工单" }));
     expect(selector.closest(".ui-select")?.textContent).toContain("ISSUE-20260810-038");
-    fireEvent.click(within(dialog).getByRole("button", { name: "保存关联" }));
-    await waitFor(() => expect(client.updateIssueRelatedIssues).toHaveBeenCalledWith("ISSUE-20260810-041", ["ISSUE-20260810-038"]));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "编辑关联工单" })).toBeNull());
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(client.updateIssue).toHaveBeenCalledWith("ISSUE-20260810-041", expect.objectContaining({ relatedIssueKeys: ["ISSUE-20260810-038"] }), [], [], undefined));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "编辑工单" })).toBeNull());
   });
 
   test("explains a related Issue save rejected because a selected Issue is running", async () => {
@@ -951,18 +951,18 @@ describe("issue pilot workspace", () => {
     developmentIssue.workspaceStatus = "ready";
     developmentIssue.agentRunning = false;
     vi.mocked(client.listIssues).mockResolvedValueOnce(loadedIssues).mockResolvedValueOnce(loadedIssues);
-    vi.mocked(client.updateIssueRelatedIssues).mockRejectedValueOnce(new Error("issue_already_running"));
+    vi.mocked(client.updateIssue).mockRejectedValueOnce(new Error("issue_already_running"));
     render(() => <App initialView="issues" />);
     const queue = await waitFor(() => screen.getByLabelText("工单队列"));
     fireEvent.click(await waitFor(() => within(queue).getByText("ISSUE-20260810-041")));
-    fireEvent.click(await waitFor(() => screen.getByRole("button", { name: "编辑关联" })));
-    const dialog = await screen.findByRole("dialog", { name: "编辑关联工单" });
+    fireEvent.click(await waitFor(() => screen.getByRole("button", { name: "编辑工单" })));
+    const dialog = await screen.findByRole("dialog", { name: "编辑工单" });
     const selector = await waitFor(() => within(dialog).getByLabelText("编辑关联工单"));
     fireEvent.click(selector);
     fireEvent.click(within(await screen.findByRole("listbox")).getByText(/ISSUE-20260810-038/));
     await waitFor(() => expect(selector.closest(".ui-select")?.textContent).toContain("ISSUE-20260810-038"));
-    fireEvent.click(within(dialog).getByRole("heading", { name: "编辑关联工单" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "保存关联" }));
+    fireEvent.click(within(dialog).getByRole("heading", { name: "编辑工单" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
     expect((await within(dialog).findByRole("alert")).textContent).toContain("所选关联工单正在处理");
   });
 
