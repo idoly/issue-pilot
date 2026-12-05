@@ -24,7 +24,7 @@ function parseServiceDeployment(input: unknown, repositoryAliases: Set<string>, 
   const development = isDevelopmentEnvironment(environmentKind);
   const capabilities = CAPABILITY_KEYS.filter((key) => selected.includes(key));
   if (development && capabilities.length) throw new DomainError("development_capabilities_inherited", "bad_request");
-  if (development && existing && Object.keys(existing).some((key) => key !== "archivedDevelopment")) throw new DomainError("development_configuration_layout_invalid", "conflict");
+  if (development && existing && Object.keys(existing).length) throw new DomainError("development_configuration_layout_invalid", "conflict");
   if (development && Array.isArray(deployment.repositoryBranches) && deployment.repositoryBranches.length) throw new DomainError("development_branches_inherited", "bad_request");
   const repositoryBranches = development
     ? []
@@ -139,8 +139,7 @@ export async function prepareServiceConfiguration(options: {
   const writes = parsed.deployments.flatMap((input) => {
     const environmentId = environmentsByKey.get(input.environmentKey)!.id;
     const previous = existingDeployments.find((row) => row.environmentId === environmentId);
-    const archivedDevelopment = previous?.config.archivedDevelopment;
-    const config = { ...(archivedDevelopment === undefined ? {} : { archivedDevelopment }), ...input.config };
+    const config = input.config;
     const current = branches.filter((row) => row.deploymentId === previous?.id);
     if (
       previous &&

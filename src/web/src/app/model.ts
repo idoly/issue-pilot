@@ -30,7 +30,7 @@ export const statusBadge: Record<IssueStatus, "default" | "processing" | "warnin
   resolved: "success",
 };
 
-export type ExecutionState = "running" | "preparing" | "failed" | IssueStatus;
+type ExecutionState = "running" | "preparing" | "failed" | IssueStatus;
 export const executionBadge: Record<ExecutionState, "default" | "processing" | "warning" | "success" | "error"> = {
   ...statusBadge,
   running: "processing",
@@ -61,7 +61,7 @@ export const workModeLabel: Record<IssueWorkMode, string> = {
   development_feature: "开发功能开发",
 };
 
-export const workModeOptions = ISSUE_WORK_MODES.map((value) => ({ value, label: workModeLabel[value] }));
+const workModeOptions = ISSUE_WORK_MODES.map((value) => ({ value, label: workModeLabel[value] }));
 
 /** Issue and deployment environment keys name the environment kind; an unknown key has no kind-based rules. */
 export function environmentKind(environmentKey: string): EnvironmentKind | undefined {

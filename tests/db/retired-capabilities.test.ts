@@ -51,7 +51,6 @@ test("deployment writes drop retired capability and binding keys but keep archiv
     const url = "git@example.test:team/orders.git";
     await database.db.insert(repositories).values({ name: "orders", url });
     const [service] = await database.db.insert(services).values({ key: "orders", name: "Orders" }).returning();
-    const archivedDevelopment = { branch: "historical", note: "retained evidence" };
     // Historical rows may still carry retired keys; the next write must not copy them forward.
     await database.client.execute({
       sql: "INSERT INTO service_deployments (id, service_id, environment_id, config, created_at, updated_at) VALUES ('deployment-prod', ?, ?, ?, unixepoch(), unixepoch())",
@@ -66,11 +65,10 @@ test("deployment writes drop retired capability and binding keys but keep archiv
           mq: { host: "mq.example.test", password: "mq-secret" },
           es: { url: "https://es.example.test", password: "es-secret" },
           mcpServices: ["old-binding"],
-          archivedDevelopment,
         }),
       ],
     });
-    await database.db.insert(serviceDeployments).values({ serviceId: service!.id, environmentId: development!.id, config: { archivedDevelopment } });
+    await database.db.insert(serviceDeployments).values({ serviceId: service!.id, environmentId: development!.id, config: {} });
 
     const prepared = await prepareServiceConfiguration({
       executor: database.db,
@@ -88,7 +86,7 @@ test("deployment writes drop retired capability and binding keys but keep archiv
     const rows = await database.db.select().from(serviceDeployments).where(eq(serviceDeployments.serviceId, service!.id));
     assert.equal(rows.length, 2);
     for (const row of rows) {
-      assert.deepEqual(row.config, { archivedDevelopment });
+      assert.deepEqual(row.config, {});
       for (const key of ["nacos", "db", "redis", "mq", "es", "mcpServices"]) assert.equal(key in row.config, false, key);
     }
   } finally {

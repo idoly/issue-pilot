@@ -121,7 +121,7 @@ curl -s -X POST "$BASE/api/mcp-services" -H "$ADMIN" -H 'Content-Type: applicati
 curl -s -X POST "$BASE/api/mcp-services/<id>/test" -H "$ADMIN"
 ```
 
-修改用 `PATCH /api/mcp-services/<id>`（只改名称或开关时可用 `"credentialUpdate":{"mode":"preserve"}` 保留原密钥），删除用 `DELETE`。有工单运行时写入会被拒绝，等待或中断后重试。钉钉偏好中的连接名称需与这里的名称一致（默认 `dingtalk`）。
+修改用 `PATCH /api/mcp-services/<id>`（只改名称或开关时可用 `"credentialUpdate":{"mode":"preserve"}` 保留原密钥），删除用 `DELETE`。钉钉偏好中的连接名称需与这里的名称一致（默认 `dingtalk`）。
 
 新建工单时，未指定映射就只读取唯一名为「提单人备注」的列；非空内容以「提单人备注」为标题追加到描述。重复导入返回已有工单，不更新描述。
 

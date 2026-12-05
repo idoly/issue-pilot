@@ -114,7 +114,7 @@ import type {
 } from "../../../http/contracts";
 export type { CurrentUser, IssueDetail, IssueExecutionItem, IssueListItem, IssueScopeTransitionPlan, ManagedRepository, ManagedUser, Person, WorkspaceStats, WorkspaceStatsState };
 import type { UserRole } from "../../../domain/contracts";
-export interface DmsScopeResolution {
+interface DmsScopeResolution {
   instanceId: string;
   instanceHost: string;
   instancePort: string;
@@ -166,7 +166,7 @@ export interface PersonalCredentialStatus {
 }
 export const loadPersonalCredentials = () => request<PersonalCredentialStatus>("/api/me/credentials");
 export const updatePersonalCredentials = (input: PersonalCredentialUpdate) => jsonRequest<PersonalCredentialStatus>("/api/me/credentials", "PUT", input);
-export type AgentConfigurationUpdate = AgentConfiguration & { expectedRevision: number; apiKey?: { mode: "replace"; value: string } | { mode: "clear" } };
+type AgentConfigurationUpdate = AgentConfiguration & { expectedRevision: number; apiKey?: { mode: "replace"; value: string } | { mode: "clear" } };
 export const updateAgentConfiguration = (input: AgentConfigurationUpdate) => jsonRequest<{ ok: true; revision: number }>("/api/config/agent", "PUT", input);
 export const loadManagedUsers = (signal?: AbortSignal) => request<ManagedUser[]>("/api/users/manage", signal ? { signal } : undefined);
 export const createUser = (input: ManagedUserInput) => jsonRequest<ManagedUser>("/api/users", "POST", input);
@@ -474,7 +474,7 @@ type RepositoryInput = Pick<ManagedRepository, "name" | "url" | "group">;
 export const registerRepository = (input: RepositoryInput) => jsonRequest<{ id: string }>("/api/repositories", "POST", input);
 export const updateRepository = (id: string, input: RepositoryInput & { expectedRevision: number }) => jsonRequest<{ ok: boolean }>(`/api/repositories/${encodeURIComponent(id)}`, "PATCH", input);
 export const deleteRepository = (id: string) => request<void>(`/api/repositories/${encodeURIComponent(id)}`, { method: "DELETE" });
-export type DbHubTargetSummary = Omit<import("../../../domain/contracts").DbHubTarget, "password"> & { passwordConfigured: boolean };
+type DbHubTargetSummary = Omit<import("../../../domain/contracts").DbHubTarget, "password"> & { passwordConfigured: boolean };
 export const loadServiceDbHubTargets = (key: string) =>
   request<{ revision: number; deployments: Array<{ environmentKey: string; dbhub: DbHubTargetSummary[] }> }>(`/api/services/${encodeURIComponent(key)}/dbhub-targets`);
 

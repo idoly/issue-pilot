@@ -57,9 +57,8 @@ export function agentMessageReceipt(entries: readonly ReceiptEntry[], request: A
   if (!entry) return undefined;
   if (typeof entry.id !== "string") throw new Error("agent_message_state_invalid");
   const data = object(entry.data);
-  const delivery = data.delivery ? object(data.delivery) : undefined;
-  // Legacy entries without a delivery snapshot are treated as already dispatched; transitions still override.
-  let state: DeliveryState = delivery?.state === undefined ? "started" : deliveryState(delivery.state);
+  // Every entry that records a request also records its delivery snapshot; transitions override it.
+  let state: DeliveryState = deliveryState(object(data.delivery).state);
   for (const item of entries) {
     const transition = deliveryTransition(item);
     if (transition?.entryId === entry.id) state = transition.state;

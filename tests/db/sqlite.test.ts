@@ -394,7 +394,7 @@ test("creates a private SQLite database with JSON, dates, transactions, and fore
       .values({
         serviceId: service!.id,
         environmentId: environment!.id,
-        config: { archivedDevelopment: { databases: [{ url: "mysql://db.example.test:3306/orders", username: "reader", password: "secret" }] } },
+        config: {},
       })
       .returning();
     await assert.rejects(
@@ -438,10 +438,7 @@ test("creates a private SQLite database with JSON, dates, transactions, and fore
     };
     await assert.rejects(db.update(serviceDeployments).set({ environmentId: prod!.id }).where(eq(serviceDeployments.id, testDeployment!.id)), deploymentIsUsed);
     await assert.rejects(db.delete(serviceDeployments).where(eq(serviceDeployments.id, testDeployment!.id)), deploymentIsUsed);
-    const [prodDeployment] = await db
-      .insert(serviceDeployments)
-      .values({ serviceId: service!.id, environmentId: prod!.id, config: { archivedDevelopment: { url: "http://es.example.test", username: "" } } })
-      .returning();
+    const [prodDeployment] = await db.insert(serviceDeployments).values({ serviceId: service!.id, environmentId: prod!.id, config: {} }).returning();
     const deployments = [testDeployment!, prodDeployment!];
     await db.insert(serviceDeploymentRepositories).values([
       { deploymentId: testDeployment!.id, repositoryId: repository!.id, baseBranch: "develop" },

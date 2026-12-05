@@ -3,7 +3,7 @@
  * signal and generation check after each await, and finish it in one place.
  * Beginning a newer task aborts the previous request and invalidates its results.
  */
-export interface LatestTask {
+interface LatestTask {
   begin(): { signal: AbortSignal; isCurrent(): boolean; finish(): void };
   cancel(): void;
   readonly active: boolean;

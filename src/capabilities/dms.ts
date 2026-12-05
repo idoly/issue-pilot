@@ -292,7 +292,7 @@ function mcpTextRecords(result: unknown, failureCode: string, invalidCode: strin
   });
 }
 
-export interface DmsScopeResolution {
+interface DmsScopeResolution {
   instanceId: string;
   instanceHost: string;
   instancePort: string;

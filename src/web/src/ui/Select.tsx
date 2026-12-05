@@ -15,7 +15,7 @@ import { createEffect, createMemo, For, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { ChevronDown, X } from "./icons";
 
-export interface SelectOption {
+interface SelectOption {
   value: string;
   label: JSX.Element;
   disabled?: boolean;

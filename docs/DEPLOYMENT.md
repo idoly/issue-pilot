@@ -116,7 +116,7 @@ node scripts/prune-web-assets.ts "$target"
 node scripts/prune-web-assets.ts "$target" --apply
 ```
 
-脚本清理当前清单未引用的哈希文件及其 `.br`/`.gz`，并移除旧流程生成的 `index.previous.html` 和 `.vite/manifest.previous.json`。不动图标目录及其他稳定命名文件。当前清单不完整、资源缺失或首页与清单不匹配时拒绝清理。
+脚本清理当前清单未引用的哈希文件及其 `.br`/`.gz`。不动图标目录及其他稳定命名文件。当前清单不完整、资源缺失或首页与清单不匹配时拒绝清理。
 
 不要在运行目录构建、安装依赖或覆盖旧进程仍会读取的工具文件。
 

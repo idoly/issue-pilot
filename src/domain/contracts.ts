@@ -193,8 +193,6 @@ export type DeploymentConfig = CapabilityConfiguration;
 export type StoredDeploymentConfig = Omit<CapabilityConfiguration, "dms" | "sls"> & {
   dms?: DmsScope & Partial<DmsCredentials>;
   sls?: SlsScope & Partial<SlsCredentials>;
-  /** Private pre-upgrade development settings; never projected or executed. */
-  archivedDevelopment?: unknown;
 };
 
 /** Credential owner is the assignee, else the reporter; callers still enforce that the owner is active. */

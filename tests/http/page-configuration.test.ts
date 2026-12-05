@@ -324,37 +324,6 @@ test("stale configuration revisions refuse repository and credential replacement
   }
 });
 
-test("saving current deployment settings preserves opaque archived development data", async () => {
-  const f = await createApiFixture();
-  try {
-    await createService(f.app, "Archive", ["prod", "dev"]);
-    const archive = { formerBranch: "develop", note: "retained historical evidence" };
-    const database = openDatabase(f.databaseFile);
-    try {
-      const row = (
-        await database.client.execute("SELECT d.id FROM service_deployments d JOIN services s ON s.id=d.service_id JOIN environments e ON e.id=d.environment_id WHERE s.key='archive' AND e.kind='dev'")
-      ).rows[0]!;
-      await database.db
-        .update(serviceDeployments)
-        .set({ config: { archivedDevelopment: archive } })
-        .where(eq(serviceDeployments.id, String(row.id)));
-      const input = servicePayload("Archive", ["prod", "dev"]);
-      const saved = await f.app.inject({ method: "PATCH", url: "/api/services/archive", headers, payload: { expectedRevision: 1, ...input } });
-      assert.equal(saved.statusCode, 200, saved.body);
-      const [current] = await database.db
-        .select()
-        .from(serviceDeployments)
-        .where(eq(serviceDeployments.id, String(row.id)));
-      assert.deepEqual(current!.config, { archivedDevelopment: archive });
-      assert.doesNotMatch((await f.app.inject({ method: "GET", url: "/api/config" })).body, /retained historical evidence/);
-    } finally {
-      await database.close();
-    }
-  } finally {
-    await f.cleanup();
-  }
-});
-
 test("service API retains structural validation after removing redundant UI checks", async () => {
   const f = await createApiFixture();
   try {

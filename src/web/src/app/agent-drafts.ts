@@ -15,7 +15,7 @@ export interface SubmittedAgentMessage {
   pasteEditor: PasteEditorModel;
 }
 
-export interface AgentDraftRecord {
+interface AgentDraftRecord {
   submitted?: SubmittedAgentMessage;
   text: string;
   images: AgentDraftImage[];

@@ -31,7 +31,6 @@ const messages: ErrorTexts = {
   service_is_used_by_issues: "已有工单属于该服务，不能删除。工单记录需要保留该服务。",
   deployment_is_used_by_issues: "已有工单属于要移除的环境部署，不能移除。请保留该环境部署后再保存。",
   service_has_running_issues: "相关环境有运行中的工单，请稍后重试。",
-  mcp_has_running_issues: "MCP 连接变更会影响所有工单，当前有工单正在运行，请稍后重试。",
   mcp_configuration_save_failed: "MCP 连接保存失败，请稍后重试；如持续失败请联系管理员查看服务日志。",
   capability_has_running_issues: "有使用该能力的工单正在处理，请等待处理结束或先中止 Agent 后重试。",
   mcp_name_conflict: "MCP 连接名称已存在，请换一个名称。",
