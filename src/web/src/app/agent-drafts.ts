@@ -39,7 +39,7 @@ function revoke(images: readonly AgentDraftImage[]): void {
  */
 export class AgentDraftStore {
   private readonly records = new Map<string, AgentDraftRecord>();
-  private readonly version = createSignal(0, { ownedWrite: true });
+  private readonly version = createSignal(0);
   readonly revision: Accessor<number> = this.version[0];
   private readonly setVersion = this.version[1];
 

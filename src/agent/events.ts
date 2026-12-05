@@ -46,6 +46,7 @@ function mergeMessageUpdates(previous: RunEvent, next: RunEvent): RunEvent | und
 export class AgentEventBus {
   private readonly listeners = new Map<string, Set<RunEventListener>>();
   private readonly replay = new Map<string, RunEvent[]>();
+  private readonly observers = new Set<RunEventListener>();
   private readonly onListenerError: (error: unknown) => void;
 
   constructor(onListenerError: (error: unknown) => void = () => undefined) {
@@ -54,6 +55,8 @@ export class AgentEventBus {
 
   publish(event: RunEvent): void {
     this.updateReplay(event);
+    // oxlint-disable-next-line unicorn/no-useless-spread -- Snapshot registrations before callbacks can add or remove observers.
+    for (const observer of [...this.observers]) if (!this.deliver(observer, event)) this.observers.delete(observer);
     const issueListeners = this.listeners.get(event.issueId);
     if (!issueListeners) return;
     // oxlint-disable-next-line unicorn/no-useless-spread -- Snapshot registrations before callbacks can add or remove listeners.
@@ -77,6 +80,12 @@ export class AgentEventBus {
 
   replayCurrent(issueId: string): RunEvent[] {
     return [...(this.replay.get(issueId) ?? [])];
+  }
+
+  /** Receives every Issue's events, for application-wide views such as the Issue list feed. */
+  observe(listener: RunEventListener): () => void {
+    this.observers.add(listener);
+    return () => this.observers.delete(listener);
   }
 
   subscribe(issueId: string, listener: RunEventListener): () => void {

@@ -27,7 +27,7 @@ afterEach(() => {
 const alice: Person = { subject: "alice", name: "Alice", email: "alice@example.test", role: "developer" };
 for (const outcome of ["success", "failure"] as const)
   it(`ignores a previous identity's repository load ${outcome}`, async () => {
-    const [user, setUser] = createSignal<Person>(alice, { ownedWrite: true });
+    const [user, setUser] = createSignal<Person>(alice);
     state.user = user;
     let finish!: () => void;
     state.load.mockImplementationOnce(

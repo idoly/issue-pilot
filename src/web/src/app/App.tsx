@@ -16,6 +16,7 @@ import { createIssueList, type QueueMembership, type QueueScope } from "./issue-
 import { errorText } from "./error-text";
 import { environmentKind } from "./model";
 import { AccountMenu } from "./AccountMenu";
+import { createApplicationStream } from "./application-stream";
 import { Preferences } from "@ui-sdk/solid/preferences";
 import { brand, colorScheme } from "../ui/preferences";
 
@@ -104,10 +105,12 @@ export function App(props: { initialView?: AppView } = {}) {
 function AppWorkspace(props: { initialView?: AppView }) {
   const { currentUser, selectCurrentUser, agentDrafts } = useApplicationResources();
   const linkedIssue = linkedIssueFromUrl();
-  const [view, setView] = createSignal<AppView>(props.initialView ?? (linkedIssue ? "issues" : "dashboard"), { ownedWrite: true });
-  const [selectedId, setSelectedId] = createSignal(linkedIssue, { ownedWrite: true });
+  const [view, setView] = createSignal<AppView>(props.initialView ?? (linkedIssue ? "issues" : "dashboard"));
+  const [selectedId, setSelectedId] = createSignal(linkedIssue);
   const listActive = createMemo(() => view() !== "configuration");
-  const issueList = createIssueList(listActive);
+  const stream = createApplicationStream();
+  onCleanup(() => stream.dispose());
+  const issueList = createIssueList(listActive, stream);
   const viewer = createMemo(() => {
     const user = currentUser();
     return user ? JSON.stringify([user.subject, user.role, Boolean(user.isAdmin)]) : null;
@@ -118,20 +121,20 @@ function AppWorkspace(props: { initialView?: AppView }) {
     return selection && selection.id === selectedId() && selection.viewer === viewer() ? (issueList.detail(selection.id) ?? null) : null;
   };
   const revisionsMatch = (detail: IssueDetail) => [detail, ...detail.relatedIssues].every((row) => issueList.summary(row.id)?.revision === row.revision);
-  const [loading, setLoading] = createSignal(true, { ownedWrite: true });
-  const [issueError, setIssueError] = createSignal("", { ownedWrite: true });
-  const [issueReloadToken, setIssueReloadToken] = createSignal(0, { ownedWrite: true });
-  const [keepExternalSelection, setKeepExternalSelection] = createSignal(Boolean(linkedIssue), { ownedWrite: true });
+  const [loading, setLoading] = createSignal(true);
+  const [issueError, setIssueError] = createSignal("");
+  const [issueReloadToken, setIssueReloadToken] = createSignal(0);
+  const [keepExternalSelection, setKeepExternalSelection] = createSignal(Boolean(linkedIssue));
   // The queue scope is application UI state: it survives remounting the Issue view within this app session.
-  const [queueScope, setQueueScope] = createSignal<QueueScope>("assigned", { ownedWrite: true });
-  const [queueReveal, setQueueReveal] = createSignal<{ key: string; subject: string; issue: QueueMembership } | undefined>(undefined, { ownedWrite: true });
-  const [dashboardTarget, setDashboardTarget] = createSignal(linkedIssue, { ownedWrite: true });
-  const [sourceExpanded, setSourceExpanded] = createSignal(false, { ownedWrite: true });
-  const [sourceAgentOpen, setSourceAgentOpen] = createSignal(true, { ownedWrite: true });
-  const [sourceDetailsOpen, setSourceDetailsOpen] = createSignal(true, { ownedWrite: true });
-  const [sourceDirty, setSourceDirty] = createSignal(false, { ownedWrite: true });
-  const [issueEditDirty, setIssueEditDirty] = createSignal(false, { ownedWrite: true });
-  const [sourceSizes, setSourceSizes] = createSignal<Partial<Record<SourcePanel, number>>>({}, { ownedWrite: true });
+  const [queueScope, setQueueScope] = createSignal<QueueScope>("assigned");
+  const [queueReveal, setQueueReveal] = createSignal<{ key: string; subject: string; issue: QueueMembership } | undefined>(undefined);
+  const [dashboardTarget, setDashboardTarget] = createSignal(linkedIssue);
+  const [sourceExpanded, setSourceExpanded] = createSignal(false);
+  const [sourceAgentOpen, setSourceAgentOpen] = createSignal(true);
+  const [sourceDetailsOpen, setSourceDetailsOpen] = createSignal(true);
+  const [sourceDirty, setSourceDirty] = createSignal(false);
+  const [issueEditDirty, setIssueEditDirty] = createSignal(false);
+  const [sourceSizes, setSourceSizes] = createSignal<Partial<Record<SourcePanel, number>>>({});
   const mayNavigate = () => {
     const dirty = (sourceExpanded() && sourceDirty()) || issueEditDirty();
     return !dirty || window.confirm("有未保存的修改，是否放弃这些修改？");
@@ -340,7 +343,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
         >
           <Switch>
             <Match when={view() === "dashboard"}>
-              <OverviewView issues={issueList} onSelectIssue={openIssueLink} />
+              <OverviewView issues={issueList} stream={stream} onSelectIssue={openIssueLink} />
             </Match>
             <Match when={view() === "issues"}>
               <IssueQueue

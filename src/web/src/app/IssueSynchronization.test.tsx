@@ -55,6 +55,19 @@ function deferred<T>() {
 }
 
 let current: IssueDetail;
+/** The page's open application stream; conversation streams are separate EventSources. */
+const applicationStream = () => EventSourceMock.instances.filter((source) => source.url === "/api/events" && !source.closed).at(-1)!;
+const agentStreams = () => EventSourceMock.instances.filter((source) => source.url.includes("/agent-stream"));
+/** A reconnect: the page re-reads the list, as after any gap in pushed changes. */
+const reread = async () => {
+  applicationStream().emit("ready");
+  await settle();
+};
+/** Changed summaries pushed by the server, stamped like list reads. */
+const push = async (changed: IssueExecutionItem[], removed: string[] = []) => {
+  applicationStream().emit("issues", { changed: changed.map(api.stamp), removed });
+  await settle();
+};
 const summary = (): IssueExecutionItem => {
   const { workspace, ...detail } = current;
   return { ...detail, workspaceStatus: workspace.status, agentRunning: current.agentRunning === true, resolvedAt: null };
@@ -103,7 +116,7 @@ afterEach(() => {
 async function open() {
   render(() => <App initialView="issues" />);
   await screen.findByRole("heading", { name: current.title });
-  const stream = EventSourceMock.instances.at(-1)!;
+  const stream = agentStreams().at(-1)!;
   stream.emit("snapshot_ready", {
     agent: { provider: "test", model: "model", thinkingLevel: "medium" },
     footer: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, costSource: null, latestCacheHitRate: null, contextPercent: null, contextWindow: 0, autoCompact: true },
@@ -162,7 +175,6 @@ it("updates the queue from selected details and ignores an older delayed list ro
 });
 
 it("reconciles a newer list change that arrived during a slow detail request", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const stream = await open();
   const stale = structuredClone(current);
   let finishDetail!: (detail: IssueDetail) => void;
@@ -175,7 +187,7 @@ it("reconciles a newer list change that arrived during a slow detail request", a
   stream.emit("message", { id: "slow", event: { type: "issue_status", status: "complete" } });
   await waitFor(() => expect(api.detail).toHaveBeenCalledTimes(2));
   current.title = "Newer list during the detail request";
-  await vi.advanceTimersByTimeAsync(10_000);
+  await push([summary()]);
   const queue = within(screen.getByLabelText("工单队列"));
   await queue.findByText(current.title);
   finishDetail(stale);
@@ -190,7 +202,7 @@ it("opens the home list's first Issue while a sample is in flight, showing its s
   const sample = deferred<IssueExecutionItem[]>();
   const detail = deferred<IssueDetail>();
   api.list.mockReturnValueOnce(sample.promise);
-  document.dispatchEvent(new Event("visibilitychange"));
+  applicationStream().emit("ready");
   await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
   const signal = api.list.mock.calls[1]![0];
   api.detail.mockReturnValueOnce(detail.promise);
@@ -235,7 +247,7 @@ it("shows the new summary instead of restoring a detail whose revision changed w
   await screen.findByRole("heading", { name: "运营总览" });
   current.title = "New summary";
   current.description = "New details";
-  document.dispatchEvent(new Event("visibilitychange"));
+  await push([summary()]);
   await within(screen.getByRole("list", { name: "待处理工单" })).findByText(current.title);
   const detail = deferred<IssueDetail>();
   api.detail.mockReturnValueOnce(detail.promise);
@@ -285,7 +297,7 @@ it("releases a hidden document's stream and replays once on return without losin
     hidden.mockReturnValue(false);
     document.dispatchEvent(new Event("visibilitychange"));
     document.dispatchEvent(new Event("visibilitychange"));
-    expect(EventSourceMock.instances).toHaveLength(2);
+    expect(agentStreams()).toHaveLength(2);
     expect(screen.queryByText("Stale frame")).toBeNull();
     expect(screen.getByLabelText("发送给 Agent")).toHaveProperty("value", "unsent");
   } finally {
@@ -302,31 +314,30 @@ it("reloads the same selected Issue when returning from another page", async () 
   expect(await screen.findByText(current.description)).toBeTruthy();
 });
 
-it("polls other Issues and refreshes a same-second detail edit while retaining unsent conversation text", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+it("applies pushed changes to other Issues and refreshes a same-second detail edit while retaining unsent conversation text", async () => {
   await open();
   fireEvent.input(screen.getByLabelText("发送给 Agent"), { target: { value: "keep this draft" } });
   const other = { ...summary(), id: "ISSUE-20261109-002", title: "Another updated Issue", status: "open" as const };
   current.description = "External detail change";
   current.revision = "detail-edited";
-  api.list.mockImplementation(async () => [summary(), other]);
-  await vi.advanceTimersByTimeAsync(10_000);
+  const calls = api.list.mock.calls.length;
+  await push([summary(), other]);
+  expect(api.list).toHaveBeenCalledTimes(calls);
   await within(screen.getByLabelText("工单队列")).findByText(other.title);
   await screen.findByText(current.description);
   expect(screen.getByLabelText("发送给 Agent")).toHaveProperty("value", "keep this draft");
 });
 
-it("keeps the last queue and draft visible when polling fails, then recovers", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+it("keeps the last queue and draft visible when a reconnect re-read fails, then recovers", async () => {
   await open();
   fireEvent.input(screen.getByLabelText("发送给 Agent"), { target: { value: "unsent" } });
   api.list.mockRejectedValueOnce(new Error("list_offline"));
-  await vi.advanceTimersByTimeAsync(10_000);
+  await reread();
   await screen.findByText("list_offline");
   expect(within(screen.getByLabelText("工单队列")).getByText(current.title)).toBeTruthy();
   expect(screen.getByRole("heading", { name: current.title })).toBeTruthy();
   expect(screen.getByLabelText("发送给 Agent")).toHaveProperty("value", "unsent");
-  await vi.advanceTimersByTimeAsync(10_000);
+  await reread();
   await waitFor(() => expect(screen.queryByText("list_offline")).toBeNull());
 });
 
@@ -342,7 +353,7 @@ it("keeps one snapshot across the queue and homepage while a fresh sample is pen
         finish = () => resolve([summary()]);
       }),
   );
-  document.dispatchEvent(new Event("visibilitychange"));
+  applicationStream().emit("ready");
   await waitFor(() => expect(finish).toBeTypeOf("function"));
   fireEvent.click(screen.getByRole("radio", { name: "首页" }));
   await within(await screen.findByRole("list", { name: "待处理工单" })).findByText(current.title);
@@ -373,8 +384,7 @@ it("ignores a refresh from the old workspace after returning to the same Issue",
   expect(screen.getByText(current.description)).toBeTruthy();
 });
 
-it("reports failed detail synchronization and retries on the next sample even when summary fields are unchanged", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+it("reports failed detail synchronization and retries on the next re-read even when summary fields are unchanged", async () => {
   const stream = await open();
   api.detail.mockRejectedValue(new Error("details_offline"));
   stream.emit("message", { id: "workspace", event: { type: "tool_execution_end", toolCallId: "workspace", toolName: "workspace", result: { content: [] }, isError: false } });
@@ -382,13 +392,12 @@ it("reports failed detail synchronization and retries on the next sample even wh
   expect(screen.getByRole("heading", { name: current.title })).toBeTruthy();
   current.description = "Recovered details";
   api.detail.mockImplementation(async () => structuredClone(current));
-  await vi.advanceTimersByTimeAsync(10_000);
+  await reread();
   await screen.findByText(current.description);
   await waitFor(() => expect(screen.queryByText("工单详情刷新失败：details_offline")).toBeNull());
 });
 
 it("refreshes related Issue cards independently of the selected Issue and preserves an open editor", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   let related: IssueExecutionItem = { ...summary(), id: "ISSUE-20261109-002", title: "Related original" };
   current.relatedIssues = [related];
   api.list.mockImplementation(async () => [summary(), related]);
@@ -398,19 +407,18 @@ it("refreshes related Issue cards independently of the selected Issue and preser
   const calls = api.detail.mock.calls.length;
   related = { ...related, title: "Related renamed", status: "resolved", assignee: "Bob", assigneeSubject: "bob" };
   current.relatedIssues = [related];
-  await vi.advanceTimersByTimeAsync(10_000);
+  await push([related]);
   await waitFor(() => expect(screen.getByRole("link", { name: `打开关联工单 ${related.id}` })).toHaveProperty("title", related.title));
   const card = screen.getByRole("link", { name: `打开关联工单 ${related.id}` });
   expect(within(card).getByText("已解决")).toBeTruthy();
   expect(within(card).getByText("Bob")).toBeTruthy();
   expect(screen.getByLabelText("编辑工单标题")).toHaveProperty("value", "unsaved title");
   expect(api.detail).toHaveBeenCalledTimes(calls + 1);
-  await vi.advanceTimersByTimeAsync(10_000);
+  await reread();
   expect(api.detail).toHaveBeenCalledTimes(calls + 1);
 });
 
 it("removes a disappeared related Issue without waiting for selected metadata to change", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   const related = { ...summary(), id: "ISSUE-20261109-002", title: "Related original" };
   current.relatedIssues = [related];
   api.list.mockResolvedValue([summary(), related]);
@@ -418,6 +426,6 @@ it("removes a disappeared related Issue without waiting for selected metadata to
   expect(screen.getByRole("link", { name: `打开关联工单 ${related.id}` })).toBeTruthy();
   current.relatedIssues = [];
   api.list.mockImplementation(async () => [summary()]);
-  await vi.advanceTimersByTimeAsync(10_000);
+  await push([], [related.id]);
   await waitFor(() => expect(screen.queryByRole("link", { name: `打开关联工单 ${related.id}` })).toBeNull());
 });

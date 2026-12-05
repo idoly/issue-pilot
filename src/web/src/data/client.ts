@@ -231,15 +231,16 @@ async function requestError(response: Response): Promise<Error> {
   return new RequestError(body?.error ?? `request_failed:${response.status}`, outcome === "committed" || outcome === "not_committed" || outcome === "unknown" ? outcome : undefined, response.status);
 }
 
-function requestHeaders(init?: HeadersInit): Headers {
+function requestHeaders(init?: HeadersInit, identity = true): Headers {
   const headers = new Headers(init);
-  const subject = identityLocked ? null : currentUserSubject();
+  const subject = identityLocked || !identity ? null : currentUserSubject();
   if (subject) headers.set("X-Issue-Pilot-Subject", subject);
   return headers;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers = requestHeaders(init?.headers);
+/** `identity: false` is for reads that carry no per-identity data, which then never send a page-selected subject. */
+async function request<T>(path: string, init?: RequestInit, identity = true): Promise<T> {
+  const headers = requestHeaders(init?.headers, identity);
   if (init?.body !== undefined && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   const response = await fetch(path, { ...init, headers });
   if (!response.ok) throw await requestError(response);
@@ -297,7 +298,8 @@ export const loadDingtalkSource = (signal?: AbortSignal) => request<DingtalkSour
 export const importDingtalkRecords = (input: DingtalkImportInput, signal?: AbortSignal) =>
   request<DingtalkImportResponse>("/api/dingtalk/import", { method: "POST", body: JSON.stringify(input), signal });
 
-export const listIssues = (signal?: AbortSignal) => request<IssueExecutionItem[]>("/api/issues", signal ? { signal } : undefined);
+// The list is identity-free; the application stream re-reads it on connect, possibly before /api/me settles the mode.
+export const listIssues = (signal?: AbortSignal) => request<IssueExecutionItem[]>("/api/issues", signal ? { signal } : undefined, false);
 export const listIssuePins = (signal?: AbortSignal) => request<string[]>("/api/issue-pins", signal ? { signal } : undefined);
 export const setIssuePinned = (key: string, pinned: boolean) => request<void>(issuePath(key, "/pin"), { method: pinned ? "PUT" : "DELETE" });
 export const updateIssueRelatedIssues = (key: string, relatedIssueKeys: string[]) => request<void>(issuePath(key, "/related-issues"), { method: "PUT", body: JSON.stringify({ relatedIssueKeys }) });

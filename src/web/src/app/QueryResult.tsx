@@ -59,9 +59,9 @@ type SlsResult = NonNullable<ReturnType<typeof readSlsResult>>;
 // Expanded cards own their optional full read. Collapse, navigation and identity changes discard it.
 export function QueryResult(props: { entry: ToolEntry; text: string; issueKey?: string; userSubject?: string }) {
   const latest = createLatestTask();
-  const [complete, setComplete] = createSignal<string | undefined>(undefined, { ownedWrite: true });
-  const [loading, setLoading] = createSignal(false, { ownedWrite: true });
-  const [failed, setFailed] = createSignal(false, { ownedWrite: true });
+  const [complete, setComplete] = createSignal<string | undefined>(undefined);
+  const [loading, setLoading] = createSignal(false);
+  const [failed, setFailed] = createSignal(false);
   const key = () => JSON.stringify([props.issueKey, props.userSubject, props.entry.result?.queryResult, props.entry.toolCallId]);
   let resetKey: string | undefined;
   createEffect(key, (value) => {
@@ -115,7 +115,7 @@ export function QueryResult(props: { entry: ToolEntry; text: string; issueKey?: 
 }
 
 function DmsResult(props: { entry: ToolEntry; text: string }) {
-  const [mode, setMode] = createSignal<"table" | "raw">("table", { ownedWrite: true });
+  const [mode, setMode] = createSignal<"table" | "raw">("table");
   const content = createMemo(() => {
     const entry = props.entry;
     if (entry.name !== "service_query" || entry.status !== "complete" || entry.result?.displayTruncated) return;
@@ -176,13 +176,13 @@ function QueryTable(props: { entry: ToolEntry; text: string }) {
     const text = tableText();
     return text ? readSlsResult(text) : undefined;
   });
-  const [mode, setMode] = createSignal<"table" | "raw">("table", { ownedWrite: true });
-  const [filter, setFilter] = createSignal("", { ownedWrite: true });
-  const [page, setPage] = createSignal(0, { ownedWrite: true });
-  const [sort, setSort] = createSignal<{ column: string; direction: "ascending" | "descending" } | undefined>(undefined, { ownedWrite: true });
-  const [selection, setSelection] = createSignal<{ result: SlsResult; row: SlsResult["rows"][number] } | undefined>(undefined, { ownedWrite: true });
+  const [mode, setMode] = createSignal<"table" | "raw">("table");
+  const [filter, setFilter] = createSignal("");
+  const [page, setPage] = createSignal(0);
+  const [sort, setSort] = createSignal<{ column: string; direction: "ascending" | "descending" } | undefined>(undefined);
+  const [selection, setSelection] = createSignal<{ result: SlsResult; row: SlsResult["rows"][number] } | undefined>(undefined);
   const selected = () => (selection()?.result === result() ? selection()?.row : undefined);
-  const [copyState, setCopyState] = createSignal<{ result: SlsResult; message: string; pending?: boolean; error?: boolean } | undefined>(undefined, { ownedWrite: true });
+  const [copyState, setCopyState] = createSignal<{ result: SlsResult; message: string; pending?: boolean; error?: boolean } | undefined>(undefined);
   const copyNotice = () => (copyState()?.result === result() ? copyState() : undefined);
   let disposed = false;
   onCleanup(() => {

@@ -12,7 +12,7 @@ export function IssueFiles(props: { issue: IssueDetail; hidden?: boolean }) {
   const { currentUser } = useApplicationResources();
   const originalAttachment = (file: IssueWorkFile) => props.issue.attachments.find((attachment) => attachment.storedFileName === file.path);
   const fileName = (file: IssueWorkFile) => originalAttachment(file)?.fileName ?? file.name;
-  const [preview, setPreview] = createSignal<IssueWorkFile | null>(null, { ownedWrite: true });
+  const [preview, setPreview] = createSignal<IssueWorkFile | null>(null);
   const previewAttachment = createMemo(() => {
     const file = preview();
     return file ? (originalAttachment(file) ?? { id: file.path, fileName: file.name, mediaType: workingFileMediaType(file.name) ?? "application/octet-stream", size: file.size, sha256: "" }) : null;
@@ -22,11 +22,11 @@ export function IssueFiles(props: { issue: IssueDetail; hidden?: boolean }) {
     const original = originalAttachment(file);
     return original ? attachmentPreviewKind(original) !== "unsupported" : !file.managed && Boolean(workingFileMediaType(file.name));
   };
-  const [directory, setDirectory] = createSignal("", { ownedWrite: true });
-  const [files, setFiles] = createSignal<IssueWorkFile[]>([], { ownedWrite: true });
-  const [error, setError] = createSignal("", { ownedWrite: true });
-  const [loading, setLoading] = createSignal(false, { ownedWrite: true });
-  const [refresh, setRefresh] = createSignal(0, { ownedWrite: true });
+  const [directory, setDirectory] = createSignal("");
+  const [files, setFiles] = createSignal<IssueWorkFile[]>([]);
+  const [error, setError] = createSignal("");
+  const [loading, setLoading] = createSignal(false);
+  const [refresh, setRefresh] = createSignal(0);
   createEffect(
     () => `${props.issue.id}:${currentUser()?.subject ?? ""}:${currentUser()?.role ?? ""}`,
     (key, previous) => {

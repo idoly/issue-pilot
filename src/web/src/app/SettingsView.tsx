@@ -18,9 +18,9 @@ const settingsPanels: Array<{ key: SettingsPanel; label: string }> = [
 ];
 export function SettingsView() {
   const { configurationLoaded, refreshConfiguration } = useApplicationResources();
-  const [serviceKey, setServiceKey] = createSignal("", { ownedWrite: true });
-  const [selectedPanel, setSelectedPanel] = createSignal<SettingsPanel>("users", { ownedWrite: true });
-  const [visitedPanels, setVisitedPanels] = createSignal<SettingsPanel[]>(["users"], { ownedWrite: true });
+  const [serviceKey, setServiceKey] = createSignal("");
+  const [selectedPanel, setSelectedPanel] = createSignal<SettingsPanel>("users");
+  const [visitedPanels, setVisitedPanels] = createSignal<SettingsPanel[]>(["users"]);
   const selectPanel = (panel: SettingsPanel) => {
     setVisitedPanels((current) => (current.includes(panel) ? current : [...current, panel]));
     setSelectedPanel(panel);

@@ -82,7 +82,7 @@ it("keeps managed metadata private and previews original attachments through the
 
 it("cancels old identity reads and ignores their late results", async () => {
   let finishOld!: (rows: IssueWorkFile[]) => void;
-  const [user, setUser] = createSignal({ subject: "alice", role: "developer" }, { ownedWrite: true });
+  const [user, setUser] = createSignal({ subject: "alice", role: "developer" });
   state.user = user;
   state.list.mockImplementationOnce(
     () =>

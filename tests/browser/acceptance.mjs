@@ -1270,9 +1270,12 @@ try {
   const synchronization = openDatabase(databaseFile);
   try {
     await synchronization.db.update(issues).set({ assigneeSubject: issuePilotConfig.bootstrapUser.subject, status: "pending", resolvedAt: null }).where(eq(issues.id, issue.id));
+    app.issueSummariesChanged();
     const [related] = await synchronization.db.select().from(issues).where(eq(issues.title, "Home scroll fixture 1"));
     await synchronization.db.update(issues).set({ assigneeSubject: issuePilotConfig.bootstrapUser.subject, status: "pending", resolvedAt: null }).where(eq(issues.id, related.id));
+    app.issueSummariesChanged();
     await synchronization.db.insert(issueRelations).values({ issueId: issue.id, relatedIssueId: related.id });
+    app.issueSummariesChanged();
     await page.setViewportSize({ width: 1680, height: 1050 });
     await page.goto(`${origin}/?issue=${issue.key}`);
     await page.getByRole("button", { name: "编辑工单", exact: true }).waitFor();
@@ -1288,6 +1291,7 @@ try {
     await page.getByTitle("中断当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor();
     const synchronizedTitle = "Synchronized browser Issue";
     await synchronization.db.update(issues).set({ title: synchronizedTitle, updatedAt: new Date() }).where(eq(issues.id, issue.id));
+    app.issueSummariesChanged();
     engine.running.delete(issue.id);
     publish({ type: "issue_run_state", state: "idle" });
     await page.getByTitle("中断当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor({ state: "hidden" });
@@ -1300,10 +1304,12 @@ try {
     await edit.getByRole("button", { name: "取消", exact: true }).click();
     const externallyEditedDescription = "Description changed without an updated timestamp";
     await synchronization.db.update(issues).set({ description: externallyEditedDescription }).where(eq(issues.id, issue.id));
+    app.issueSummariesChanged();
     await page.getByText(externallyEditedDescription, { exact: true }).waitFor();
     await page.getByRole("radio", { name: "首页", exact: true }).click();
     await page.getByRole("list", { name: "待处理工单", exact: true }).getByText(synchronizedTitle, { exact: true }).waitFor();
     await synchronization.db.update(issues).set({ description: "Description changed while viewing the homepage", updatedAt: new Date() }).where(eq(issues.id, issue.id));
+    app.issueSummariesChanged();
     await page.getByRole("radio", { name: "工单", exact: true }).click();
     await page.getByText("Description changed while viewing the homepage", { exact: true }).waitFor();
     // Changing only the related Issue must invalidate the embedded card, even with an open editor.
@@ -1324,12 +1330,14 @@ try {
     };
     page.on("dialog", dismissNavigation);
     await synchronization.db.update(issues).set({ title: "Related renamed externally", status: "resolved", resolvedAt: new Date(), updatedAt: new Date() }).where(eq(issues.id, related.id));
+    app.issueSummariesChanged();
     const card = page.getByRole("link", { name: `打开关联工单 ${related.key}`, exact: true });
     await page.waitForFunction((key) => document.querySelector(`[aria-label="打开关联工单 ${key}"]`)?.title === "Related renamed externally", related.key);
     await card.getByText("已解决", { exact: true }).waitFor();
     assert.equal(await edit.getByLabel("编辑工单标题", { exact: true }).inputValue(), "Unsaved linked-view title");
     // The current Issue can leave the filter without background navigation or a discard prompt.
     await synchronization.db.update(issues).set({ status: "resolved", resolvedAt: new Date(), updatedAt: new Date() }).where(eq(issues.id, issue.id));
+    app.issueSummariesChanged();
     await queue.getByText(synchronizedTitle, { exact: true }).waitFor({ state: "hidden" });
     await page.getByRole("heading", { name: synchronizedTitle, exact: true }).waitFor();
     assert.equal(await edit.getByLabel("编辑工单标题", { exact: true }).inputValue(), "Unsaved linked-view title");
@@ -1348,10 +1356,14 @@ try {
   try {
     const [foreign] = await scopeDatabase.db.select().from(issues).where(eq(issues.key, foreignIssue.id));
     await scopeDatabase.db.update(issues).set({ reporterSubject: "member-00@example.test", assigneeSubject: "member-01@example.test" }).where(eq(issues.id, foreign.id));
+    app.issueSummariesChanged();
     await scopeDatabase.db.insert(issueCcRecipients).values({ issueId: foreign.id, subject: issuePilotConfig.bootstrapUser.subject });
+    app.issueSummariesChanged();
     const [failed] = await scopeDatabase.db.select().from(issues).where(eq(issues.key, failedIssue.id));
     await scopeDatabase.db.update(issues).set({ assigneeSubject: issuePilotConfig.bootstrapUser.subject }).where(eq(issues.id, failed.id));
+    app.issueSummariesChanged();
     await scopeDatabase.db.update(issueWorkspaces).set({ status: "failed", lastError: "model_api_key_not_configured" }).where(eq(issueWorkspaces.issueId, failed.id));
+    app.issueSummariesChanged();
   } finally {
     scopeDatabase.close();
   }
@@ -1447,7 +1459,9 @@ try {
   try {
     [preparing] = await preparingDatabase.db.select().from(issues).where(eq(issues.key, preparingIssue.id));
     await preparingDatabase.db.update(issues).set({ assigneeSubject: issuePilotConfig.bootstrapUser.subject }).where(eq(issues.id, preparing.id));
+    app.issueSummariesChanged();
     await preparingDatabase.db.update(issueWorkspaces).set({ status: "preparing", lastError: null }).where(eq(issueWorkspaces.issueId, preparing.id));
+    app.issueSummariesChanged();
   } finally {
     preparingDatabase.close();
   }
@@ -1479,6 +1493,7 @@ try {
   const readyDatabase = openDatabase(databaseFile);
   try {
     await readyDatabase.db.update(issueWorkspaces).set({ status: "ready", runtimeReady: true }).where(eq(issueWorkspaces.issueId, preparing.id));
+    app.issueSummariesChanged();
   } finally {
     readyDatabase.close();
   }
@@ -1676,6 +1691,7 @@ try {
   const resolveEvidence = openDatabase(databaseFile);
   try {
     await resolveEvidence.db.update(issues).set({ status: "resolved", resolvedAt: new Date(), updatedAt: new Date() }).where(eq(issues.id, evidenceId));
+    app.issueSummariesChanged();
   } finally {
     resolveEvidence.close();
   }

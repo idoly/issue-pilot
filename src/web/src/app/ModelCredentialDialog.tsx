@@ -27,13 +27,13 @@ export function ModelCredentialDialog(props: {
   /** Controls shown above the fields, such as the shared/personal target switch. */
   children?: JSX.Element;
 }) {
-  const [provider, setProvider] = createSignal("", { ownedWrite: true });
-  const [model, setModel] = createSignal("", { ownedWrite: true });
-  const [thinkingLevel, setThinkingLevel] = createSignal<AgentModelSelection["thinkingLevel"]>("off", { ownedWrite: true });
-  const [codemode, setCodemode] = createSignal<AgentModelSelection["codemode"]>("on", { ownedWrite: true });
-  const [apiKey, setApiKey] = createSignal("", { ownedWrite: true });
-  const [saving, setSaving] = createSignal(false, { ownedWrite: true });
-  const [error, setError] = createSignal("", { ownedWrite: true });
+  const [provider, setProvider] = createSignal("");
+  const [model, setModel] = createSignal("");
+  const [thinkingLevel, setThinkingLevel] = createSignal<AgentModelSelection["thinkingLevel"]>("off");
+  const [codemode, setCodemode] = createSignal<AgentModelSelection["codemode"]>("on");
+  const [apiKey, setApiKey] = createSignal("");
+  const [saving, setSaving] = createSignal(false);
+  const [error, setError] = createSignal("");
   const providers = createMemo(() => [...new Set(props.models.map((option) => option.provider))]);
   const modelsOf = (value: string) => props.models.filter((option) => option.provider === value);
   const thinkingLevelsOf = (value: string, id: string) => props.models.find((option) => option.provider === value && option.id === id)?.thinkingLevels ?? [];

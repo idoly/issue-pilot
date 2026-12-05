@@ -16,10 +16,7 @@ export function focusNewTarget(root: HTMLElement | undefined) {
 
 export function DbHubTargetsEditor(props: { value: DbHubTarget[]; environment: string; onChange(value: DbHubTarget[]): void }) {
   let root: HTMLElement | undefined;
-  const [targets, setTargets] = createSignal(
-    untrack(() => props.value.map((value) => ({ ...value }))),
-    { ownedWrite: true },
-  );
+  const [targets, setTargets] = createSignal(untrack(() => props.value.map((value) => ({ ...value }))));
   const emit = (next: DbHubTarget[]) => {
     setTargets(next);
     props.onChange(next.map((value) => ({ ...value })));
@@ -103,10 +100,7 @@ export function DbHubTargetsEditor(props: { value: DbHubTarget[]; environment: s
 
 export function SlsTargetsEditor(props: { value: SlsTarget[]; deploymentIndex: number; onChange(value: SlsTarget[]): void }) {
   let root: HTMLElement | undefined;
-  const [targets, setTargets] = createSignal(
-    untrack(() => props.value.map((value) => ({ ...value, logstores: value.logstores.join(", ") }))),
-    { ownedWrite: true },
-  );
+  const [targets, setTargets] = createSignal(untrack(() => props.value.map((value) => ({ ...value, logstores: value.logstores.join(", ") }))));
   type Draft = ReturnType<typeof targets>[number];
   const emit = (next: Draft[]) => {
     setTargets(next);

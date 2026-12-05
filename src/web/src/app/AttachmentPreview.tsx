@@ -21,15 +21,15 @@ export interface PreviewAttachment {
 }
 
 export function AttachmentPreview(props: { issueKey: string; attachment: PreviewAttachment | null; loadFile?: (signal: AbortSignal) => Promise<Blob>; onClose: () => void }) {
-  const [attempt, setAttempt] = createSignal(0, { ownedWrite: true });
-  const [loading, setLoading] = createSignal(false, { ownedWrite: true });
-  const [text, setText] = createSignal("", { ownedWrite: true });
-  const [objectUrl, setObjectUrl] = createSignal("", { ownedWrite: true });
-  const [error, setError] = createSignal("", { ownedWrite: true });
-  const [copied, setCopied] = createSignal(false, { ownedWrite: true });
-  const [copyError, setCopyError] = createSignal("", { ownedWrite: true });
-  const [imageZoom, setImageZoom] = createSignal(1, { ownedWrite: true });
-  const [imageDragging, setImageDragging] = createSignal(false, { ownedWrite: true });
+  const [attempt, setAttempt] = createSignal(0);
+  const [loading, setLoading] = createSignal(false);
+  const [text, setText] = createSignal("");
+  const [objectUrl, setObjectUrl] = createSignal("");
+  const [error, setError] = createSignal("");
+  const [copied, setCopied] = createSignal(false);
+  const [copyError, setCopyError] = createSignal("");
+  const [imageZoom, setImageZoom] = createSignal(1);
+  const [imageDragging, setImageDragging] = createSignal(false);
   const latest = createLatestTask();
   const copyTask = createLatestTask();
   // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.

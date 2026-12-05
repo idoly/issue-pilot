@@ -29,10 +29,13 @@ vi.mock("./ApplicationResources", () => ({
 import { IssueQueue } from "./IssueQueue";
 import { createIssueList, type QueueScope } from "./issue-list";
 import { settle } from "../test-settle";
+import { fakeStream } from "../test-stream";
 
+let feed = fakeStream();
 function Queue(props: Omit<Parameters<typeof IssueQueue>[0], "issueList" | "scope" | "onScopeChange" | "onOpenIssue">) {
-  const issueList = createIssueList();
-  const [scope, setScope] = createSignal<QueueScope>("assigned", { ownedWrite: true });
+  feed = fakeStream();
+  const issueList = createIssueList(() => true, feed.stream);
+  const [scope, setScope] = createSignal<QueueScope>("assigned");
   return <IssueQueue {...props} issueList={issueList} scope={scope()} onScopeChange={setScope} onOpenIssue={() => true} />;
 }
 
@@ -68,10 +71,9 @@ afterEach(() => {
 
 for (const change of ["status", "assignee", "title"] as const)
   it(`preserves selection when a background ${change} change excludes it from the queue filter`, async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     let items = [rows()[0]!, { ...rows()[0]!, id: "second", title: "second task" }];
     mocks.list.mockImplementation(async () => items);
-    const [selected, setSelected] = createSignal("alice", { ownedWrite: true });
+    const [selected, setSelected] = createSignal("alice");
     const select = vi.fn<(key: string) => void>(setSelected);
     render(() => <Queue selectedId={selected()} userSubject="alice" onSelect={select} />);
     await screen.findByText("alice task");
@@ -80,8 +82,10 @@ for (const change of ["status", "assignee", "title"] as const)
     fireEvent.input(screen.getByLabelText("搜索工单"), { target: { value: "task" } });
     const updates = { status: { status: "resolved" as const }, assignee: { assigneeSubject: "bob" }, title: { title: "renamed" } };
     items = [{ ...items[0]!, ...updates[change], revision: "alice:2" }, items[1]!];
+    // Let the explicit filter settle first; the background change arrives later.
+    await settle();
     select.mockClear();
-    await vi.advanceTimersByTimeAsync(10_000);
+    feed.push({ changed: [items[0]!], removed: [] });
     await waitFor(() => expect(screen.queryByText("alice task")).toBeNull());
     expect(select).not.toHaveBeenCalled();
     expect(selected()).toBe("alice");
@@ -118,17 +122,16 @@ it("describes queue rows as openable with Enter or Space", async () => {
 });
 
 it("changes selection for an explicit identity change and for a removed Issue", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
   let items = rows();
   mocks.list.mockImplementation(async () => items);
-  const [selected, setSelected] = createSignal("alice", { ownedWrite: true });
-  const [subject, setSubject] = createSignal("alice", { ownedWrite: true });
+  const [selected, setSelected] = createSignal("alice");
+  const [subject, setSubject] = createSignal("alice");
   render(() => <Queue selectedId={selected()} userSubject={subject()} onSelect={setSelected} />);
   await screen.findByText("alice task");
   setSubject("bob");
   await waitFor(() => expect(selected()).toBe("bob"));
   items = items.filter((item) => item.id !== "bob");
-  await vi.advanceTimersByTimeAsync(10_000);
+  feed.push({ changed: [], removed: ["bob"] });
   await waitFor(() => expect(selected()).toBe(""));
 });
 
@@ -214,7 +217,7 @@ it("does not release a new identity's pin controls when the old preferences load
       finishCurrent = resolve;
     }),
   );
-  const [subject, setSubject] = createSignal("alice", { ownedWrite: true });
+  const [subject, setSubject] = createSignal("alice");
   render(() => <Queue selectedId="" userSubject={subject()} onSelect={() => {}} />);
   await screen.findByRole("button", { name: "固定 alice" });
   setSubject("bob");
@@ -227,7 +230,7 @@ it("does not release a new identity's pin controls when the old preferences load
 });
 
 it("waits for an identity before opening the creation dialog", async () => {
-  const [subject, setSubject] = createSignal("", { ownedWrite: true });
+  const [subject, setSubject] = createSignal("");
   render(() => <Queue selectedId="" userSubject={subject()} onSelect={() => {}} />);
   const create = screen.getByRole("button", { name: "新建工单" });
   expect(create).toHaveProperty("disabled", true);
@@ -285,7 +288,7 @@ it("keeps a newly created Issue when an older initial list finishes later", asyn
   );
   mocks.list.mockResolvedValueOnce([]).mockResolvedValueOnce([...rows(), created]);
   mocks.create.mockResolvedValueOnce(created);
-  const [selected, setSelected] = createSignal("", { ownedWrite: true });
+  const [selected, setSelected] = createSignal("");
   render(() => <Queue selectedId={selected()} userSubject="alice" onSelect={setSelected} />);
   try {
     fireEvent.click(screen.getByRole("button", { name: "新建工单" }));
@@ -374,7 +377,7 @@ for (const outcome of ["success", "failure"] as const)
             });
         }),
     );
-    const [subject, setSubject] = createSignal("alice", { ownedWrite: true });
+    const [subject, setSubject] = createSignal("alice");
     const selected = vi.fn<(key: string) => void>();
     render(() => <Queue selectedId="" userSubject={subject()} onSelect={selected} />);
     fireEvent.click(screen.getByRole("button", { name: "新建工单" }));
@@ -420,7 +423,7 @@ for (const outcome of ["success", "failure"] as const)
           finishCurrent = resolve;
         }),
     );
-    const [subject, setSubject] = createSignal("alice", { ownedWrite: true });
+    const [subject, setSubject] = createSignal("alice");
     render(() => <Queue selectedId="" userSubject={subject()} onSelect={() => {}} />);
     const previous = await screen.findByRole("button", { name: "固定 alice" });
     await waitFor(() => expect(previous).toHaveProperty("disabled", false));
@@ -473,8 +476,8 @@ it("reveals an external selection by widening to a scope that contains it", asyn
     { ...base, id: "copied", title: "copied task", assigneeSubject: "bob", ccSubjects: ["alice"] },
     { ...base, id: "unrelated", title: "unrelated task", assigneeSubject: "bob" },
   ]);
-  const [reveal, setReveal] = createSignal<Parameters<typeof IssueQueue>[0]["reveal"]>(undefined, { ownedWrite: true });
-  const [selected, setSelected] = createSignal("assigned", { ownedWrite: true });
+  const [reveal, setReveal] = createSignal<Parameters<typeof IssueQueue>[0]["reveal"]>(undefined);
+  const [selected, setSelected] = createSignal("assigned");
   render(() => <Queue selectedId={selected()} keepExternalSelection userSubject="alice" reveal={reveal()} onSelect={setSelected} />);
   await screen.findByText("assigned task");
   setSelected("copied");

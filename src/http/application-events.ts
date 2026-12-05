@@ -1,0 +1,123 @@
+import { desc } from "drizzle-orm";
+
+import { issuePilotConfig } from "../../issue-pilot.config.ts";
+import type { IssueExecutionItem } from "./contracts.ts";
+import { issues } from "../db/schema.ts";
+import { issueSummaryQuery, serializeIssueSummary } from "./issue-summary.ts";
+import type { ApiRouteContext } from "./route-context.ts";
+import { createOrderedSseWriter } from "./sse.ts";
+
+/** Events that can change an Issue summary outside a request: run state, round outcome and session resets. */
+const summaryEvents = new Set(["issue_run_state", "issue_status", "session_reset"]);
+/** Bursts of changes (a round ending, a batch import) collapse into one summary comparison. */
+const coalesceMs = 100;
+
+export type IssueListChange = { changed: IssueExecutionItem[]; removed: string[] };
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /**
+     * Requests a summary comparison after in-process writes that bypass requests, Agent events and
+     * workspace maintenance (test harnesses writing the database directly, for example).
+     */
+    issueSummariesChanged(): void;
+  }
+}
+
+/**
+ * The application event stream for open Web pages: changed Issue summaries and workspace statistics
+ * activity, so pages do not poll.
+ *
+ * Summaries change in requests, in Agent rounds and in workspace maintenance. Rather than every writer
+ * announcing its rows, each of those three origins asks for a comparison: the summaries are re-read in
+ * one statement and only rows whose revision changed are sent. A page subscribes first, then reads the
+ * list (`ready` marks the subscription), so a change committed in between arrives either in the list or
+ * as an event. Without connected pages nothing is compared.
+ */
+export function registerApplicationEvents({ app, database, engine, events, workspaces }: ApiRouteContext): void {
+  const clients = new Set<{ send(frame: string): void; end(): void }>();
+  let sent: Map<string, string> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let closing = false;
+
+  const summaries = () =>
+    issueSummaryQuery(database.db)
+      .orderBy(desc(issues.createdAt), desc(issues.key))
+      .all()
+      .map((row) => serializeIssueSummary(row, engine.getRunState(row.issue.id)));
+  const broadcast = (frame: string) => {
+    // oxlint-disable-next-line unicorn/no-useless-spread -- Snapshot registrations before callbacks can add or remove listeners.
+    for (const client of [...clients]) client.send(frame);
+  };
+  const compare = () => {
+    timer = undefined;
+    if (!clients.size || !sent) return;
+    const current = summaries();
+    const next = new Map(current.map((summary) => [summary.id, summary.revision]));
+    const change: IssueListChange = { changed: current.filter((summary) => sent!.get(summary.id) !== summary.revision), removed: [...sent.keys()].filter((id) => !next.has(id)) };
+    sent = next;
+    if (change.changed.length || change.removed.length) broadcast(`event: issues\ndata: ${JSON.stringify(change)}\n\n`);
+  };
+  const scheduleComparison = () => {
+    if (!clients.size || timer || closing) return;
+    timer = setTimeout(() => {
+      try {
+        compare();
+      } catch (error) {
+        app.log.error(error, "application_event_comparison_failed");
+      }
+    }, coalesceMs);
+    timer.unref();
+  };
+
+  app.decorate("issueSummariesChanged", scheduleComparison);
+  app.addHook("onResponse", async (request) => {
+    if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS") scheduleComparison();
+  });
+  const stopObserving = events.observe(({ event }) => {
+    if (summaryEvents.has(event.type)) scheduleComparison();
+  });
+  const stopStatistics = workspaces.subscribeStatistics(() => {
+    broadcast("event: workspace_stats\ndata: {}\n\n");
+    scheduleComparison();
+  });
+  app.addHook("preClose", async () => {
+    closing = true;
+    stopObserving();
+    stopStatistics();
+    if (timer) clearTimeout(timer);
+    // oxlint-disable-next-line unicorn/no-useless-spread -- Snapshot registrations before callbacks can add or remove listeners.
+    for (const client of [...clients]) client.end();
+  });
+
+  // Like GET /api/issues, the stream carries no per-identity data, so it needs no current user.
+  app.get("/api/events", async (request, reply) => {
+    if (closing) return reply.code(503).send({ error: "application_events_closing" });
+    reply.hijack();
+    reply.raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" });
+    let heartbeat: ReturnType<typeof setInterval> | undefined;
+    const client = {
+      send: (frame: string) => writer.write(frame),
+      end: () => {
+        if (!reply.raw.destroyed) reply.raw.end();
+      },
+    };
+    const cleanup = () => {
+      clients.delete(client);
+      if (heartbeat) clearInterval(heartbeat);
+      if (!clients.size) sent = undefined;
+    };
+    const writer = createOrderedSseWriter(reply.raw, (error) => {
+      request.log.error(error, "application_event_write_failed");
+      cleanup();
+      reply.raw.destroy();
+    });
+    reply.raw.once("close", cleanup);
+    // Comparisons are relative to what every connected page has been sent; the first page starts it from now.
+    sent ??= new Map(summaries().map((summary) => [summary.id, summary.revision]));
+    clients.add(client);
+    writer.write("event: ready\ndata: {}\n\n");
+    heartbeat = setInterval(() => writer.write("event: heartbeat\ndata: {}\n\n"), issuePilotConfig.http.sseHeartbeatMs);
+    heartbeat.unref();
+  });
+}

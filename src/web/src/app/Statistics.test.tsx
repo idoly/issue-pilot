@@ -4,6 +4,8 @@ import { createSignal } from "solid-js";
 
 import { loadWorkspaceStats, type IssueListItem, type WorkspaceStats } from "../data/client";
 import { Statistics } from "./Statistics";
+import { fakeStream } from "../test-stream";
+import { settle } from "../test-settle";
 
 vi.mock("../data/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../data/client")>()),
@@ -57,10 +59,11 @@ for (const reversed of [false, true])
   });
 
 test("team statistics use account identity rather than display name and react to reassignment", async () => {
-  const [issues, setIssues] = createSignal(
-    [issue({ id: "first", assigneeSubject: "person-a", assignee: "同名", status: "resolved" }), issue({ id: "second", assigneeSubject: "person-b", assignee: "同名" }), issue({ id: "third" })],
-    { ownedWrite: true },
-  );
+  const [issues, setIssues] = createSignal([
+    issue({ id: "first", assigneeSubject: "person-a", assignee: "同名", status: "resolved" }),
+    issue({ id: "second", assigneeSubject: "person-b", assignee: "同名" }),
+    issue({ id: "third" }),
+  ]);
   render(() => <Statistics issues={issues()} />);
   fireEvent.click(screen.getByRole("tab", { name: "团队" }));
   expect(screen.getAllByText("同名")).toHaveLength(2);
@@ -230,9 +233,10 @@ test("storage failures can be retried without visiting another page", async () =
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-test("resource polling preserves snapshots through updates and failures, and pauses offscreen", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+test("resource statistics follow pushed sampling activity and reconnects, and keep snapshots through failures", async () => {
+  const feed = fakeStream();
+  // jsdom reports a hidden document; the resources view only reads while visible.
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   const stats: WorkspaceStats = {
     sampledAt: "2026-11-13T00:00:00Z",
     totalBytes: 8192,
@@ -247,36 +251,36 @@ test("resource polling preserves snapshots through updates and failures, and pau
     .mockResolvedValueOnce({ snapshot: stats, sampling: false, error: "workspace_statistics_failed" })
     .mockRejectedValueOnce(new Error("network_failed"))
     .mockResolvedValue({ snapshot: { ...stats, totalBytes: 16384 }, sampling: false, error: null });
-  const view = render(() => <Statistics issues={[]} />);
+  const view = render(() => <Statistics issues={[]} stream={feed.stream} />);
   fireEvent.click(screen.getByRole("tab", { name: "资源" }));
   await screen.findByText("后台采样中，完成后自动更新");
   expect(screen.getByRole("button", { name: "重新采样" })).toHaveProperty("disabled", true);
-  await vi.advanceTimersByTimeAsync(10_000);
+  feed.workspaceStats();
   await screen.findByText("8.0 KB");
+  await waitFor(() => expect(screen.getByRole("button", { name: "重新采样" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: "重新采样" }));
   await screen.findByText("后台采样中，完成后自动更新");
   expect(screen.getByText("8.0 KB")).toBeTruthy();
-  await vi.advanceTimersByTimeAsync(10_000);
+  feed.workspaceStats();
   expect((await screen.findByRole("alert")).textContent).toContain("已保留上次结果");
   expect(screen.getByText("8.0 KB")).toBeTruthy();
-  await vi.advanceTimersByTimeAsync(10_000);
-  expect((await screen.findByRole("alert")).textContent).toBe("network_failed");
+  await waitFor(() => expect(screen.getByRole("button", { name: "重新采样" })).toHaveProperty("disabled", false));
+  feed.workspaceStats();
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("network_failed"));
   expect(screen.getByText("8.0 KB")).toBeTruthy();
   expect(loadWorkspaceStats).toHaveBeenCalledTimes(5);
-  hidden.mockReturnValue(true);
-  document.dispatchEvent(new Event("visibilitychange"));
-  await vi.advanceTimersByTimeAsync(60_000);
-  expect(loadWorkspaceStats).toHaveBeenCalledTimes(5);
-  hidden.mockReturnValue(false);
-  document.dispatchEvent(new Event("visibilitychange"));
+  // A reconnect (after the page was hidden, for example) re-reads.
+  feed.ready();
   await screen.findByText("16 KB");
   expect(screen.queryByRole("alert")).toBeNull();
+  // Other tabs and an unmounted view ignore stream activity.
   fireEvent.click(screen.getByRole("tab", { name: "团队" }));
-  await vi.advanceTimersByTimeAsync(60_000);
+  await settle();
+  feed.workspaceStats();
+  await settle();
   expect(loadWorkspaceStats).toHaveBeenCalledTimes(6);
   view.unmount();
-  await vi.advanceTimersByTimeAsync(60_000);
-  expect(loadWorkspaceStats).toHaveBeenCalledTimes(6);
+  expect(feed.listeners.size).toBe(0);
 });
 
 test("retention starts at resolution and old Issue keys do not imply eligibility", async () => {

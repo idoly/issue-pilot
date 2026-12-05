@@ -48,21 +48,21 @@ export function IssueQueue(props: {
 }) {
   const { catalog, people, currentUser, catalogError, peopleError, refreshCatalog } = useApplicationResources();
   // Rows keep the same summary objects between samples; a minute tick keeps "N 分钟前" truthful.
-  const [minute, setMinute] = createSignal(Date.now(), { ownedWrite: true });
+  const [minute, setMinute] = createSignal(Date.now());
   const minuteTimer = window.setInterval(() => setMinute(Date.now()), 60_000);
   onCleanup(() => window.clearInterval(minuteTimer));
   const { items: issues, error: loadError, refresh: loadIssues } = props.issueList;
   const loading = () => props.issueList.loading() || props.issueList.refreshing();
   const openHintId = createUniqueId();
-  const [pinError, setPinError] = createSignal("", { ownedWrite: true });
-  const [pinsLoading, setPinsLoading] = createSignal(false, { ownedWrite: true });
-  const [pinnedIssueKeys, setPinnedIssueKeys] = createSignal<string[]>([], { ownedWrite: true });
-  const [pinningIssueKeys, setPinningIssueKeys] = createSignal<string[]>([], { ownedWrite: true });
-  const [query, setQuery] = createSignal("", { ownedWrite: true });
+  const [pinError, setPinError] = createSignal("");
+  const [pinsLoading, setPinsLoading] = createSignal(false);
+  const [pinnedIssueKeys, setPinnedIssueKeys] = createSignal<string[]>([]);
+  const [pinningIssueKeys, setPinningIssueKeys] = createSignal<string[]>([]);
+  const [query, setQuery] = createSignal("");
   const scope = () => props.scope;
-  const [status, setStatus] = createSignal<QueueStatusFilter>("all", { ownedWrite: true });
-  const [environmentFilter, setEnvironmentFilter] = createSignal("all", { ownedWrite: true });
-  const [serviceFilter, setServiceFilter] = createSignal("all", { ownedWrite: true });
+  const [status, setStatus] = createSignal<QueueStatusFilter>("all");
+  const [environmentFilter, setEnvironmentFilter] = createSignal("all");
+  const [serviceFilter, setServiceFilter] = createSignal("all");
   // A reveal published before identity loaded (empty subject) applies once the identity is known.
   let appliedReveal: typeof props.reveal;
   createEffect(
@@ -195,26 +195,26 @@ export function IssueQueue(props: {
       }
     },
   );
-  const [createOpen, setCreateOpen] = createSignal(false, { ownedWrite: true });
-  const [title, setTitle] = createSignal("", { ownedWrite: true });
-  const [description, setDescription] = createSignal("", { ownedWrite: true });
-  const [service, setService] = createSignal("", { ownedWrite: true });
-  const [workMode, setWorkMode] = createSignal<IssueWorkMode>("production_analysis", { ownedWrite: true });
-  const [priority, setPriority] = createSignal<IssuePriority>("p2", { ownedWrite: true });
-  const [assigneeSubject, setAssigneeSubject] = createSignal<string | null>(null, { ownedWrite: true });
-  const [ccSubjects, setCcSubjects] = createSignal<string[]>([], { ownedWrite: true });
-  const [relatedIssueKeys, setRelatedIssueKeys] = createSignal<string[]>([], { ownedWrite: true });
+  const [createOpen, setCreateOpen] = createSignal(false);
+  const [title, setTitle] = createSignal("");
+  const [description, setDescription] = createSignal("");
+  const [service, setService] = createSignal("");
+  const [workMode, setWorkMode] = createSignal<IssueWorkMode>("production_analysis");
+  const [priority, setPriority] = createSignal<IssuePriority>("p2");
+  const [assigneeSubject, setAssigneeSubject] = createSignal<string | null>(null);
+  const [ccSubjects, setCcSubjects] = createSignal<string[]>([]);
+  const [relatedIssueKeys, setRelatedIssueKeys] = createSignal<string[]>([]);
   const relatedCandidates = props.issueList.items;
-  const [relatedLoading, setRelatedLoading] = createSignal(false, { ownedWrite: true });
+  const [relatedLoading, setRelatedLoading] = createSignal(false);
   createEffect(
     () => ({ createOpen: createOpen(), subject: props.userSubject }),
     ({ createOpen, subject }) => {
       if (subject && !createOpen) setAssigneeSubject(subject);
     },
   );
-  const [attachments, setAttachments] = createSignal<File[]>([], { ownedWrite: true });
-  const [saving, setSaving] = createSignal(false, { ownedWrite: true });
-  const [createError, setCreateError] = createSignal("", { ownedWrite: true });
+  const [attachments, setAttachments] = createSignal<File[]>([]);
+  const [saving, setSaving] = createSignal(false);
+  const [createError, setCreateError] = createSignal("");
   const [receiptProblem, setReceiptProblem] = createSignal<CreationProblem>();
   let contextGeneration = 0;
   const relatedTask = createLatestTask();
@@ -319,7 +319,7 @@ export function IssueQueue(props: {
       if (owner === contextGeneration) setSaving(false);
     }
   };
-  const [dingtalkOpen, setDingtalkOpen] = createSignal(false, { ownedWrite: true });
+  const [dingtalkOpen, setDingtalkOpen] = createSignal(false);
   return (
     <aside class="issue-queue" aria-label="工单队列" hidden={props.hidden}>
       <div class="queue-toolbar">

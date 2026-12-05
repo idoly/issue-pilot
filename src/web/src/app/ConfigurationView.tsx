@@ -146,9 +146,9 @@ function DmsDatabaseEditorRow(props: {
   onDelete: () => void;
 }) {
   let current = { ...props.database };
-  const [database, setDatabase] = createSignal(current, { ownedWrite: true });
-  const [loading, setLoading] = createSignal(false, { ownedWrite: true });
-  const [resolveError, setResolveError] = createSignal("", { ownedWrite: true });
+  const [database, setDatabase] = createSignal(current);
+  const [loading, setLoading] = createSignal(false);
+  const [resolveError, setResolveError] = createSignal("");
   let resolveTimer: ReturnType<typeof setTimeout> | undefined;
   const resolveTask = createLatestTask();
   const emit = (next: DmsDatabaseDraft) => {
@@ -253,25 +253,22 @@ function ServiceDeploymentEditorRow(props: {
   let currentDeployment = initialDeployment;
   let dmsTargets: HTMLDivElement | undefined;
   const codeOnly = initialDeployment.environmentKey === "dev";
-  const [expanded, setExpanded] = createSignal(false, { ownedWrite: true });
-  const [repositoryBranches, setRepositoryBranches] = createSignal(initialDeployment.repositoryBranches, { ownedWrite: true });
-  const [selectedCapabilities, setSelectedCapabilities] = createSignal<CapabilityName[]>([...initialDeployment.capabilities], { ownedWrite: true });
-  const [dbhubEnabled, setDbHubEnabled] = createSignal(Boolean(initialDeployment.dbhub?.length), { ownedWrite: true });
+  const [expanded, setExpanded] = createSignal(false);
+  const [repositoryBranches, setRepositoryBranches] = createSignal(initialDeployment.repositoryBranches);
+  const [selectedCapabilities, setSelectedCapabilities] = createSignal<CapabilityName[]>([...initialDeployment.capabilities]);
+  const [dbhubEnabled, setDbHubEnabled] = createSignal(Boolean(initialDeployment.dbhub?.length));
   let dbhubDraft = initialDeployment.dbhub ?? [];
   const abilityNames = { dms: "DMS", sls: "SLS", dbhub: "DBHub" };
   const selectedAbilities = () => [...selectedCapabilities(), ...(dbhubEnabled() ? ["dbhub" as const] : [])];
   let currentDmsDraft = { databases: initialDeployment.dms?.databases?.map((database) => ({ ...database })) ?? [newDmsDatabaseDraft()] };
-  const [dmsDraft, setDmsDraft] = createSignal(currentDmsDraft, { ownedWrite: true });
+  const [dmsDraft, setDmsDraft] = createSignal(currentDmsDraft);
   const initialSlsTarget = initialDeployment.sls?.targets?.[0] ?? initialDeployment.sls;
-  const [slsDraft, setSlsDraft] = createSignal(
-    {
-      region: initialSlsTarget?.region ?? "",
-      project: initialSlsTarget?.project ?? "",
-      logstores: initialSlsTarget?.logstores.join(", ") ?? "",
-      ...(initialDeployment.sls?.targets ? { targets: initialDeployment.sls.targets.map((target) => ({ ...target, logstores: [...target.logstores] })) } : {}),
-    },
-    { ownedWrite: true },
-  );
+  const [slsDraft, setSlsDraft] = createSignal({
+    region: initialSlsTarget?.region ?? "",
+    project: initialSlsTarget?.project ?? "",
+    logstores: initialSlsTarget?.logstores.join(", ") ?? "",
+    ...(initialDeployment.sls?.targets ? { targets: initialDeployment.sls.targets.map((target) => ({ ...target, logstores: [...target.logstores] })) } : {}),
+  });
   const dms = (value = dmsDraft()) => normalizeDmsScope(value);
   const sls = (value = slsDraft()) => {
     const fields = {
@@ -510,18 +507,18 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
   const canConfigure = () => canManageDevelopmentConfiguration(currentUser());
   let editorGeneration = 0,
     serviceRevisionDraft = 0;
-  const [dbhubLoading, setDbHubLoading] = createSignal(false, { ownedWrite: true });
-  const [saveConflict, setSaveConflict] = createSignal(false, { ownedWrite: true });
-  const [serviceOpen, setServiceOpen] = createSignal(false, { ownedWrite: true });
-  const [serviceName, setServiceName] = createSignal("", { ownedWrite: true });
-  const [description, setDescription] = createSignal("", { ownedWrite: true });
-  const [serviceRepositories, setServiceRepositories] = createSignal<ServiceRepositoryDraft[]>([], { ownedWrite: true });
+  const [dbhubLoading, setDbHubLoading] = createSignal(false);
+  const [saveConflict, setSaveConflict] = createSignal(false);
+  const [serviceOpen, setServiceOpen] = createSignal(false);
+  const [serviceName, setServiceName] = createSignal("");
+  const [description, setDescription] = createSignal("");
+  const [serviceRepositories, setServiceRepositories] = createSignal<ServiceRepositoryDraft[]>([]);
   const [serviceDeployments, setServiceDeployments] = createStore<ServiceDeploymentDraft[]>([]);
-  const [editingServiceKey, setEditingServiceKey] = createSignal<string | null>(null, { ownedWrite: true });
-  const [selectedServiceKey, setSelectedServiceKey] = createSignal("", { ownedWrite: true });
-  const [deleteTarget, setDeleteTarget] = createSignal<{ kind: "service"; key: string; name: string } | null>(null, { ownedWrite: true });
-  const [saving, setSaving] = createSignal(false, { ownedWrite: true });
-  const [configurationError, setConfigurationError] = createSignal("", { ownedWrite: true });
+  const [editingServiceKey, setEditingServiceKey] = createSignal<string | null>(null);
+  const [selectedServiceKey, setSelectedServiceKey] = createSignal("");
+  const [deleteTarget, setDeleteTarget] = createSignal<{ kind: "service"; key: string; name: string } | null>(null);
+  const [saving, setSaving] = createSignal(false);
+  const [configurationError, setConfigurationError] = createSignal("");
   const refresh = async (owner: number) => {
     try {
       await Promise.all([refreshConfiguration(), refreshCatalog()]);
@@ -543,8 +540,8 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
     },
   );
   const selectedService = createMemo(() => configuration().services.find((service) => service.key === selectedServiceKey()));
-  const [configurationDescription, setConfigurationDescription] = createSignal<{ serviceKey: string; subject: string; context: string } | null>(null, { ownedWrite: true });
-  const [descriptionError, setDescriptionError] = createSignal("", { ownedWrite: true });
+  const [configurationDescription, setConfigurationDescription] = createSignal<{ serviceKey: string; subject: string; context: string } | null>(null);
+  const [descriptionError, setDescriptionError] = createSignal("");
   const descriptionTask = createLatestTask();
   const [descriptionRetry, retryDescription] = createSignal(0);
   let descriptionKey: string | undefined;
@@ -618,9 +615,9 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
       setDeleteTarget(null);
     },
   );
-  const [repositoryChoices, setRepositoryChoices] = createSignal<ManagedRepository[]>([], { ownedWrite: true });
-  const [repositoryLoading, setRepositoryLoading] = createSignal(false, { ownedWrite: true });
-  const [repositoryError, setRepositoryError] = createSignal("", { ownedWrite: true });
+  const [repositoryChoices, setRepositoryChoices] = createSignal<ManagedRepository[]>([]);
+  const [repositoryLoading, setRepositoryLoading] = createSignal(false);
+  const [repositoryError, setRepositoryError] = createSignal("");
   const repositoryTask = createLatestTask();
   const loadRepositoryChoices = () => {
     const request = repositoryTask.begin();

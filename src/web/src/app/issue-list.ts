@@ -1,6 +1,7 @@
 import { type Accessor, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { errorMessage, listIssues, type IssueDetail, type IssueExecutionItem, type IssueListItem } from "../data/client";
 import { createLatestTask } from "../data/latest";
+import type { ApplicationStream, IssueListChange } from "./application-stream";
 
 /** Queue scopes relative to the current user. Pins remain assignee-only regardless of scope. */
 export const QUEUE_SCOPES = ["assigned", "reported", "cc", "all"] as const;
@@ -56,8 +57,11 @@ function summaryFromDetail(detail: IssueDetail): IssueExecutionItem {
  * One application-owned entity map for the queue, overview, statistics and selected detail.
  * Summaries and details of the same Issue share an entry; the server revision decides when
  * the detail must be refetched, so views do not maintain parallel copies.
+ *
+ * The application stream keeps it current: each connection's `ready` re-reads the list, and changed
+ * summaries are applied as they arrive. Without a stream (tests) only explicit refreshes update it.
  */
-export function createIssueList(active: Accessor<boolean> = () => true) {
+export function createIssueList(active: Accessor<boolean> = () => true, stream?: ApplicationStream) {
   const [entities, setEntities] = createSignal<ReadonlyMap<string, IssueEntity>>(new Map(), { equals: false });
   let previousItems: IssueExecutionItem[] = [];
   const items = createMemo(() => {
@@ -67,12 +71,14 @@ export function createIssueList(active: Accessor<boolean> = () => true) {
     previousItems = next;
     return next;
   });
-  const [loading, setLoading] = createSignal(true, { ownedWrite: true });
-  const [refreshing, setRefreshing] = createSignal(false, { ownedWrite: true });
-  const [error, setError] = createSignal("", { ownedWrite: true });
+  const [loading, setLoading] = createSignal(true);
+  const [refreshing, setRefreshing] = createSignal(false);
+  const [error, setError] = createSignal("");
   const latest = createLatestTask();
   let nextRead = 0;
-  const [listVersion, setListVersion] = createSignal(0, { ownedWrite: true });
+  const [listVersion, setListVersion] = createSignal(0);
+  // Read numbers of pushed removals: a list read that began earlier must not bring the Issue back.
+  const removedAt = new Map<string, number>();
   let disposed = false;
   const cancel = () => {
     latest.cancel();
@@ -89,6 +95,7 @@ export function createIssueList(active: Accessor<boolean> = () => true) {
       setEntities((previous) => {
         const next = new Map<string, IssueEntity>();
         for (const summary of values) {
+          if ((removedAt.get(summary.id) ?? 0) > read) continue;
           const entity = previous.get(summary.id);
           next.set(summary.id, entity && entity.summaryRead > read ? entity : { summary: reuseSummary(entity?.summary, summary), summaryRead: read, detail: entity?.detail });
         }
@@ -97,6 +104,7 @@ export function createIssueList(active: Accessor<boolean> = () => true) {
         for (const [id, entity] of previous) if (!next.has(id) && entity.summaryRead > read) next.set(id, entity);
         return next;
       });
+      for (const [id, removedRead] of removedAt) if (removedRead < read) removedAt.delete(id);
       setListVersion(read);
       setError("");
     } catch (cause) {
@@ -113,16 +121,28 @@ export function createIssueList(active: Accessor<boolean> = () => true) {
     if (visible) void refresh();
     else cancel();
   });
-  // Automatic samples never cancel slow reads. Explicit mutations/refreshes supersede older snapshots.
-  const sample = () => {
-    if (!document.hidden && active() && !latest.active) void refresh();
+  // A pushed summary is newer than any list read already in flight, so it takes a later read number.
+  const apply = ({ changed, removed }: IssueListChange) => {
+    if (disposed) return;
+    const read = ++nextRead;
+    for (const id of removed) removedAt.set(id, read);
+    setEntities((previous) => {
+      const next = new Map<string, IssueEntity>();
+      // New Issues are the newest; keep the list's newest-first order without waiting for a full read.
+      for (const summary of changed) if (!previous.has(summary.id)) next.set(summary.id, { summary, summaryRead: read });
+      for (const [id, entity] of previous) {
+        if (removed.includes(id)) continue;
+        const summary = changed.find((candidate) => candidate.id === id);
+        next.set(id, summary ? { summary: reuseSummary(entity.summary, summary), summaryRead: read, detail: entity.detail } : entity);
+      }
+      return next;
+    });
+    setListVersion(read);
   };
-  const timer = window.setInterval(sample, 10_000);
-  document.addEventListener("visibilitychange", sample);
+  const unsubscribe = stream?.subscribe({ ready: () => void refresh(), issues: apply });
   onCleanup(() => {
     disposed = true;
-    window.clearInterval(timer);
-    document.removeEventListener("visibilitychange", sample);
+    unsubscribe?.();
     cancel();
   });
   const clearDetail = (id: string) => {

@@ -31,19 +31,19 @@ const sharedGroups: readonly Group[] = ["model", "dms", "sls"];
 
 export function PersonalCredentials() {
   const { currentUser, configuration, configurationLoaded, refreshConfiguration } = useApplicationResources();
-  const [status, setStatus] = createSignal<PersonalCredentialStatus | null>(null, { ownedWrite: true });
-  const [sharedDms, setSharedDms] = createSignal<SharedDmsCredentialStatus | null>(null, { ownedWrite: true });
-  const [sharedSls, setSharedSls] = createSignal<SharedSlsCredentialStatus | null>(null, { ownedWrite: true });
-  const [error, setError] = createSignal("", { ownedWrite: true });
-  const [selected, setSelected] = createSignal<Group | null>(null, { ownedWrite: true });
+  const [status, setStatus] = createSignal<PersonalCredentialStatus | null>(null);
+  const [sharedDms, setSharedDms] = createSignal<SharedDmsCredentialStatus | null>(null);
+  const [sharedSls, setSharedSls] = createSignal<SharedSlsCredentialStatus | null>(null);
+  const [error, setError] = createSignal("");
+  const [selected, setSelected] = createSignal<Group | null>(null);
   // Admins edit the application shared group by default; clearing the checkbox edits their own credentials.
-  const [shared, setShared] = createSignal(false, { ownedWrite: true });
-  const [secret, setSecret] = createSignal("", { ownedWrite: true });
-  const [accessKeyId, setAccessKeyId] = createSignal("", { ownedWrite: true });
-  const [url, setUrl] = createSignal("", { ownedWrite: true });
-  const [saveError, setSaveError] = createSignal("", { ownedWrite: true });
-  const [conflict, setConflict] = createSignal(false, { ownedWrite: true });
-  const [saving, setSaving] = createSignal(false, { ownedWrite: true });
+  const [shared, setShared] = createSignal(false);
+  const [secret, setSecret] = createSignal("");
+  const [accessKeyId, setAccessKeyId] = createSignal("");
+  const [url, setUrl] = createSignal("");
+  const [saveError, setSaveError] = createSignal("");
+  const [conflict, setConflict] = createSignal(false);
+  const [saving, setSaving] = createSignal(false);
   const latest = createLatestTask();
   const isAdmin = () => hasAdministratorAccess(currentUser());
   const canEditPersonal = (group: Group) => group !== "git" || hasPersonalGitIdentity(currentUser()?.role);

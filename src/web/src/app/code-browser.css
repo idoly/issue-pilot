@@ -126,15 +126,9 @@
   height: 35px;
   flex: 0 0 35px;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   overflow: hidden;
-  padding: 0 8px 0 20px;
-  font-size: 11px;
-  white-space: nowrap;
-}
-.source-navigation-title > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  padding: 0 8px;
 }
 .source-navigation-title > .ui-button {
   width: 22px;

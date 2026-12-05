@@ -6,7 +6,7 @@ import { Button, Input, Modal, PasswordInput, Segmented, Select } from "./index"
 describe("local UI controls", () => {
   afterEach(() => cleanup());
   it("activates segment boundaries through the controlled selection and respects a refused change", async () => {
-    const [value, setValue] = createSignal("middle", { ownedWrite: true });
+    const [value, setValue] = createSignal("middle");
     const change = vi.fn<(next: string) => void>((next) => {
       if (next !== "last") setValue(next);
     });
@@ -24,7 +24,7 @@ describe("local UI controls", () => {
   });
 
   it("supports keyboard single selection and restores focus after Escape", async () => {
-    const [value, setValue] = createSignal("a", { ownedWrite: true });
+    const [value, setValue] = createSignal("a");
     const view = render(() => (
       <Select
         aria-label="选择"
@@ -53,7 +53,7 @@ describe("local UI controls", () => {
   });
 
   it("searches multiple options, retains selections and clears on an outside click", async () => {
-    const [value, setValue] = createSignal<string[]>([], { ownedWrite: true });
+    const [value, setValue] = createSignal<string[]>([]);
     const view = render(() => (
       <div>
         <Select
@@ -119,7 +119,7 @@ describe("local UI controls", () => {
   });
 
   it("does not commit a different value by typing on a closed trigger and closes when loading begins", async () => {
-    const [loading, setLoading] = createSignal(false, { ownedWrite: true });
+    const [loading, setLoading] = createSignal(false);
     const change = vi.fn<(value: string) => void>();
     render(() => (
       <Select
@@ -211,7 +211,7 @@ describe("local UI controls", () => {
     const disabled = { value: "a", label: "Alpha", disabled: true };
     const beta = { value: "", label: "Beta" };
     const delta = { value: "d", label: "Delta" };
-    const [options, setOptions] = createSignal([disabled, beta, delta], { ownedWrite: true });
+    const [options, setOptions] = createSignal([disabled, beta, delta]);
     const change = vi.fn<(value: string) => void>();
     render(() => <Select aria-label="选择" showSearch options={options()} onChange={change} />);
     fireEvent.click(screen.getByRole("combobox"));
@@ -249,7 +249,7 @@ describe("local UI controls", () => {
     });
 
   it("keeps a dialog and its draft when clicking or dragging onto the backdrop", async () => {
-    const [open, setOpen] = createSignal(true, { ownedWrite: true });
+    const [open, setOpen] = createSignal(true);
     const cancel = vi.fn<() => void>(() => setOpen(false));
     render(() => (
       <Modal open={open()} title="编辑" onOk={() => {}} onCancel={cancel}>
@@ -272,8 +272,8 @@ describe("local UI controls", () => {
   });
 
   it("routes the browser's cancel request to the open child dialog", async () => {
-    const [open, setOpen] = createSignal(false, { ownedWrite: true });
-    const [nested, setNested] = createSignal(false, { ownedWrite: true });
+    const [open, setOpen] = createSignal(false);
+    const [nested, setNested] = createSignal(false);
     const view = render(() => (
       <>
         <Button onClick={() => setOpen(true)}>打开</Button>

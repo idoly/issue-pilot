@@ -12,9 +12,9 @@ export function selectedChoice<T extends string>(value: unknown, allowed: readon
 }
 
 export function DescriptionField(props: { value: () => string; inputLabel: string; expandLabel: string; onChange: (value: string) => void }) {
-  const [expanded, setExpanded] = createSignal(false, { ownedWrite: true });
-  const [draft, setDraft] = createSignal("", { ownedWrite: true });
-  const [mode, setMode] = createSignal<"edit" | "preview">("edit", { ownedWrite: true });
+  const [expanded, setExpanded] = createSignal(false);
+  const [draft, setDraft] = createSignal("");
+  const [mode, setMode] = createSignal<"edit" | "preview">("edit");
   const open = () => {
     setDraft(props.value());
     setMode("edit");

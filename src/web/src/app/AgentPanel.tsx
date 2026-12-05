@@ -42,7 +42,7 @@ import type { AgentDraftImage, SubmittedAgentMessage, AgentDraftStore } from "./
 const sendErrors: ErrorTexts = { issue_already_running: "工单正在被其他操作处理，请稍后重试。" };
 
 function ToolEntry(props: { issue: IssueDetail; entry: Extract<ConversationEntry, { kind: "tool" }>; userSubject?: string }) {
-  const [expanded, setExpanded] = createSignal(false, { ownedWrite: true });
+  const [expanded, setExpanded] = createSignal(false);
   const label = createMemo(() => toolLabel(props.entry, props.issue.workingDirectory));
   const labelParts = createMemo(() => toolLabelParts(label()));
   const diff = createMemo(() => {
@@ -326,22 +326,19 @@ export function AgentPanel(props: {
   /** Mirrors the server role gate for code-writable Issues; omitting it leaves the composer to the server's answer. */
   codeWriteAllowed?: boolean;
 }) {
-  const [snapshotReady, setSnapshotReady] = createSignal(false, { ownedWrite: true });
-  const [sending, setSending] = createSignal(false, { ownedWrite: true });
-  const [runState, setRunState] = createSignal<AgentRunState | undefined>(undefined, { ownedWrite: true });
+  const [snapshotReady, setSnapshotReady] = createSignal(false);
+  const [sending, setSending] = createSignal(false);
+  const [runState, setRunState] = createSignal<AgentRunState | undefined>(undefined);
   const processing = () => (runState() === undefined ? props.issue.agentRunning : runState() !== "idle");
-  const [issueStatus, setIssueStatus] = createSignal<IssueStatus>(
-    untrack(() => props.issue.status),
-    { ownedWrite: true },
-  );
-  const [error, setError] = createSignal("", { ownedWrite: true });
+  const [issueStatus, setIssueStatus] = createSignal<IssueStatus>(untrack(() => props.issue.status));
+  const [error, setError] = createSignal("");
   /** Connection and refresh failures are not draft failures; a draft reload must not erase them. */
-  const [streamError, setStreamError] = createSignal("", { ownedWrite: true });
+  const [streamError, setStreamError] = createSignal("");
   const draftStore = props.drafts;
   let draftRecord = untrack(() => draftStore.get(props.issue.id));
-  const [submitted, setSubmitted] = createSignal<SubmittedAgentMessage | undefined>(draftRecord.submitted, { ownedWrite: true });
-  const [draft, setDraftValue] = createSignal(draftRecord.text, { ownedWrite: true });
-  const [images, setImagesValue] = createSignal<AgentDraftImage[]>(draftRecord.images, { ownedWrite: true });
+  const [submitted, setSubmitted] = createSignal<SubmittedAgentMessage | undefined>(draftRecord.submitted);
+  const [draft, setDraftValue] = createSignal(draftRecord.text);
+  const [images, setImagesValue] = createSignal<AgentDraftImage[]>(draftRecord.images);
   const setDraft = (value: string) => {
     draftRecord.text = value;
     setDraftValue(value);
@@ -359,14 +356,14 @@ export function AgentPanel(props: {
     setSending(draftRecord.sending);
     setSubmitted(draftRecord.submitted);
   };
-  const [entries, setEntries] = createSignal<ConversationEntry[]>([], { ownedWrite: true });
+  const [entries, setEntries] = createSignal<ConversationEntry[]>([]);
   let projection = new ConversationProjection();
-  const [unread, setUnread] = createSignal(0, { ownedWrite: true });
-  const [atLatest, setAtLatest] = createSignal(true, { ownedWrite: true });
-  const [activity, setActivity] = createSignal<AgentActivity | null>(null, { ownedWrite: true });
-  const [queue, setQueue] = createSignal<{ steering: string[]; followUp: string[] }>({ steering: [], followUp: [] }, { ownedWrite: true });
-  const [agent, setAgent] = createSignal({ provider: "", model: "", thinkingLevel: "" }, { ownedWrite: true });
-  const [footer, setFooter] = createSignal<AgentFooterStats>(emptyFooter(), { ownedWrite: true });
+  const [unread, setUnread] = createSignal(0);
+  const [atLatest, setAtLatest] = createSignal(true);
+  const [activity, setActivity] = createSignal<AgentActivity | null>(null);
+  const [queue, setQueue] = createSignal<{ steering: string[]; followUp: string[] }>({ steering: [], followUp: [] });
+  const [agent, setAgent] = createSignal({ provider: "", model: "", thinkingLevel: "" });
+  const [footer, setFooter] = createSignal<AgentFooterStats>(emptyFooter());
   // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.
   let panel: HTMLElement | undefined;
   // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.

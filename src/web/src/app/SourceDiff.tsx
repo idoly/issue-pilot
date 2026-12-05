@@ -9,8 +9,8 @@ export function SourceDiff(props: { value: { path: string; before: string; after
   let container!: HTMLDivElement;
   let code: monaco.editor.IStandaloneDiffEditor | undefined, models: monaco.editor.IDiffEditorModel | undefined;
   let current: typeof props.value | undefined, changed: monaco.IDisposable | undefined;
-  const [split, setSplit] = createSignal(window.innerWidth > 1550, { ownedWrite: true });
-  const [counts, setCounts] = createSignal({ added: 0, removed: 0 }, { ownedWrite: true });
+  const [split, setSplit] = createSignal(window.innerWidth > 1550);
+  const [counts, setCounts] = createSignal({ added: 0, removed: 0 });
   createEffect(
     () => ({ value: props.value, split: split() }),
     (state) => {

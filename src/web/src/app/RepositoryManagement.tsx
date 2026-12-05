@@ -15,8 +15,8 @@ const repositoryName = (url: string) =>
     ?.replace(/\.git$/, "") ?? "";
 export function RepositoryManagement(props: { onSelectService?: (key: string) => void } = {}) {
   const { currentUser, refreshConfiguration, refreshCatalog } = useApplicationResources();
-  const [rows, setRows] = createSignal<ManagedRepository[]>([], { ownedWrite: true });
-  const [group, setGroup] = createSignal("", { ownedWrite: true });
+  const [rows, setRows] = createSignal<ManagedRepository[]>([]);
+  const [group, setGroup] = createSignal("");
   const groupOptions = createMemo(() => [...new Set(rows().map((row) => row.group))].sort((a, b) => a.localeCompare(b)).map((value) => ({ value, label: value === "other" ? "其他" : value })));
   const sortedRows = createMemo(() => [...rows()].sort((left, right) => addressPrefix(left.url).localeCompare(addressPrefix(right.url)) || left.url.localeCompare(right.url)));
   const visibleRows = createMemo(() => {
@@ -28,23 +28,23 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
   createEffect(group, () => {
     if (list) list.scrollTop = 0;
   });
-  const [loading, setLoading] = createSignal(true, { ownedWrite: true });
+  const [loading, setLoading] = createSignal(true);
   // A load failure hides the table; an action or shared-refresh failure keeps the loaded rows visible.
-  const [loadError, setLoadError] = createSignal("", { ownedWrite: true });
-  const [actionError, setActionError] = createSignal("", { ownedWrite: true });
+  const [loadError, setLoadError] = createSignal("");
+  const [actionError, setActionError] = createSignal("");
   // The delete dialog shows its own failure; the page banner covers everything else.
   const error = () => loadError() || (remove() ? "" : actionError());
-  const [saveError, setSaveError] = createSignal("", { ownedWrite: true });
-  const [conflict, setConflict] = createSignal(false, { ownedWrite: true });
-  const [open, setOpen] = createSignal(false, { ownedWrite: true });
-  const [editing, setEditing] = createSignal<ManagedRepository | null>(null, { ownedWrite: true });
-  const [name, setName] = createSignal("", { ownedWrite: true });
-  const [url, setUrl] = createSignal("", { ownedWrite: true });
-  const [formGroup, setFormGroup] = createSignal<string | undefined>(undefined, { ownedWrite: true });
-  const [newGroup, setNewGroup] = createSignal("", { ownedWrite: true });
+  const [saveError, setSaveError] = createSignal("");
+  const [conflict, setConflict] = createSignal(false);
+  const [open, setOpen] = createSignal(false);
+  const [editing, setEditing] = createSignal<ManagedRepository | null>(null);
+  const [name, setName] = createSignal("");
+  const [url, setUrl] = createSignal("");
+  const [formGroup, setFormGroup] = createSignal<string | undefined>(undefined);
+  const [newGroup, setNewGroup] = createSignal("");
   const formGroupOptions = () => [...groupOptions(), ...(groupOptions().some(({ value }) => value === "other") ? [] : [{ value: "other", label: "其他" }]), { value: "", label: "新建分组…" }];
-  const [saving, setSaving] = createSignal(false, { ownedWrite: true });
-  const [remove, setRemove] = createSignal<ManagedRepository | null>(null, { ownedWrite: true });
+  const [saving, setSaving] = createSignal(false);
+  const [remove, setRemove] = createSignal<ManagedRepository | null>(null);
   let generation = 0;
   const loadTask = createLatestTask();
   const canEdit = () => canManageDevelopmentConfiguration(currentUser());

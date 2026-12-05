@@ -137,6 +137,7 @@ export class WorkspaceLifecycleManager {
   private lastStatistics: WorkspaceStatistics | null = null;
   private statisticsError: string | null = null;
   private sampling = 0;
+  private readonly statisticsListeners = new Set<() => void>();
   private statisticsRevision = 0;
   private maintenanceTimer:
     | {
@@ -235,6 +236,26 @@ export class WorkspaceLifecycleManager {
     });
   }
 
+  /**
+   * Called when a statistics sample or maintenance pass starts or ends, so readers can refresh instead of
+   * polling. A pass that ends may also have released workspaces.
+   */
+  subscribeStatistics(listener: () => void): () => void {
+    this.statisticsListeners.add(listener);
+    return () => this.statisticsListeners.delete(listener);
+  }
+
+  private notifyStatistics(): void {
+    // oxlint-disable-next-line unicorn/no-useless-spread -- Snapshot registrations before callbacks can add or remove listeners.
+    for (const listener of [...this.statisticsListeners]) {
+      try {
+        listener();
+      } catch {
+        // Observers cannot affect sampling or maintenance.
+      }
+    }
+  }
+
   /** HTTP reads never wait behind filesystem/Git work. Cold start and explicit retry share one sample. */
   readStats(refresh = false): { snapshot: WorkspaceStatistics | null; sampling: boolean; error: string | null } {
     if (this.stopping) throw new Error("workspace_lifecycle_closing");
@@ -250,6 +271,7 @@ export class WorkspaceLifecycleManager {
     if (this.statsRequest) return this.statsRequest;
     this.sampling++;
     this.statisticsError = null;
+    this.notifyStatistics();
     const revision = this.statisticsRevision;
     const promise = this.background(async () => {
       const value = await this.sampleStatistics();
@@ -265,6 +287,7 @@ export class WorkspaceLifecycleManager {
     } finally {
       this.sampling--;
       if (this.statsRequest === promise) this.statsRequest = undefined;
+      this.notifyStatistics();
     }
   }
 
@@ -366,6 +389,7 @@ export class WorkspaceLifecycleManager {
     const revision = this.statisticsRevision;
     this.sampling++;
     this.statisticsError = null;
+    this.notifyStatistics();
     return this.background(async () => {
       const { policy, issueRows } = await this.queue.run(async () => ({ policy: this.policy, issueRows: await this.issueRows() }));
       const failures: Array<{ issueKey: string; error: unknown }> = [];
@@ -466,6 +490,7 @@ export class WorkspaceLifecycleManager {
       })
       .finally(() => {
         this.sampling--;
+        this.notifyStatistics();
       });
   }
 

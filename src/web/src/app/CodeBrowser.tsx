@@ -100,9 +100,9 @@ function SourceStatusIcon(props: { status: SourceCommitFile["status"]; untracked
 }
 
 function Directory(props: { issueKey: string; repository: string; path: string; version: number; selected: string; recursive?: boolean; onSelect: (entry: SourceTreeEntry) => void }) {
-  const [entries, setEntries] = createSignal<SourceTreeEntry[]>([], { ownedWrite: true });
-  const [error, setError] = createSignal("", { ownedWrite: true });
-  const [loading, setLoading] = createSignal(true, { ownedWrite: true });
+  const [entries, setEntries] = createSignal<SourceTreeEntry[]>([]);
+  const [error, setError] = createSignal("");
+  const [loading, setLoading] = createSignal(true);
   let controller: AbortController | undefined;
   // A memo keeps the effect from re-running when a parent re-render publishes identical props; an effect
   // that returned early would already have run its cleanup and abort the in-flight request.
@@ -142,8 +142,8 @@ function Directory(props: { issueKey: string; repository: string; path: string; 
       </Show>
       <For each={entries()} keyed={(entry) => entry.path}>
         {(entry) => {
-          const [override, setOverride] = createSignal<boolean | undefined>(undefined, { ownedWrite: true });
-          const [recursive, setRecursive] = createSignal(false, { ownedWrite: true });
+          const [override, setOverride] = createSignal<boolean | undefined>(undefined);
+          const [recursive, setRecursive] = createSignal(false);
           const expanded = () => override() ?? (props.recursive || (props.path !== "" && entries().length === 1 && entry().type === "directory"));
           return (
             <li>
@@ -251,37 +251,37 @@ export default function CodeBrowser(props: {
   onDirtyChange?: (dirty: boolean) => void;
   onResize?: (panel: SourcePanel, size: number) => void;
 }) {
-  const [repositories, setRepositories] = createSignal<SourceRepository[]>([], { ownedWrite: true });
-  const [repository, setRepository] = createSignal("", { ownedWrite: true });
-  const [view, setView] = createSignal<View>(untrack(() => props.development) ? "changes" : "files", { ownedWrite: true });
-  const [selected, setSelected] = createSignal<{ repository: string; path: string; directory: boolean }>({ repository: "", path: "", directory: true }, { ownedWrite: true });
+  const [repositories, setRepositories] = createSignal<SourceRepository[]>([]);
+  const [repository, setRepository] = createSignal("");
+  const [view, setView] = createSignal<View>(untrack(() => props.development) ? "changes" : "files");
+  const [selected, setSelected] = createSignal<{ repository: string; path: string; directory: boolean }>({ repository: "", path: "", directory: true });
   const pathWritable = () => repoWritable(selected().repository || repository());
-  const [searchDocument, setSearchDocument] = createSignal<{ term: string; content: string } | null>(null, { ownedWrite: true });
-  const [searchSelection, setSearchSelection] = createSignal("", { ownedWrite: true });
-  const [file, setFile] = createSignal<SourceFile | null>(null, { ownedWrite: true });
-  const [draft, setDraft] = createSignal("", { ownedWrite: true });
-  const [comparison, setComparison] = createSignal<Comparison | null>(null, { ownedWrite: true });
-  const [blame, setBlame] = createSignal<SourceBlame | null>(null, { ownedWrite: true });
-  const [blameStatus, setBlameStatus] = createSignal("行信息", { ownedWrite: true });
-  const [error, setError] = createSignal("", { ownedWrite: true });
-  const [loading, setLoading] = createSignal(true, { ownedWrite: true });
-  const [fileLoading, setFileLoading] = createSignal(false, { ownedWrite: true });
-  const [mutating, setMutating] = createSignal(false, { ownedWrite: true });
-  const [saving, setSaving] = createSignal(false, { ownedWrite: true });
-  const [saveBlocked, setSaveBlocked] = createSignal(false, { ownedWrite: true });
+  const [searchDocument, setSearchDocument] = createSignal<{ term: string; content: string } | null>(null);
+  const [searchSelection, setSearchSelection] = createSignal("");
+  const [file, setFile] = createSignal<SourceFile | null>(null);
+  const [draft, setDraft] = createSignal("");
+  const [comparison, setComparison] = createSignal<Comparison | null>(null);
+  const [blame, setBlame] = createSignal<SourceBlame | null>(null);
+  const [blameStatus, setBlameStatus] = createSignal("行信息");
+  const [error, setError] = createSignal("");
+  const [loading, setLoading] = createSignal(true);
+  const [fileLoading, setFileLoading] = createSignal(false);
+  const [mutating, setMutating] = createSignal(false);
+  const [saving, setSaving] = createSignal(false);
+  const [saveBlocked, setSaveBlocked] = createSignal(false);
   const busy = () => mutating() || saving();
-  const [panelLoading, setPanelLoading] = createSignal(false, { ownedWrite: true });
-  const [version, setVersion] = createSignal(0, { ownedWrite: true });
-  const [query, setQuery] = createSignal("", { ownedWrite: true });
-  const [caseSensitive, setCaseSensitive] = createSignal(false, { ownedWrite: true });
-  const [matches, setMatches] = createSignal<SearchMatch[]>([], { ownedWrite: true });
-  const [wholeWord, setWholeWord] = createSignal(false, { ownedWrite: true });
-  const [searching, setSearching] = createSignal(false, { ownedWrite: true });
-  const [searched, setSearched] = createSignal(false, { ownedWrite: true });
-  const [visibleSearchLimit, setVisibleSearchLimit] = createSignal<number>(sharedConfig.web.sourceSearchPageMatches, { ownedWrite: true });
-  const [searchTruncated, setSearchTruncated] = createSignal(false, { ownedWrite: true });
-  const [searchTerm, setSearchTerm] = createSignal("", { ownedWrite: true });
-  const [reveal, setReveal] = createSignal({ line: 1, column: 1, length: 0 }, { ownedWrite: true });
+  const [panelLoading, setPanelLoading] = createSignal(false);
+  const [version, setVersion] = createSignal(0);
+  const [query, setQuery] = createSignal("");
+  const [caseSensitive, setCaseSensitive] = createSignal(false);
+  const [matches, setMatches] = createSignal<SearchMatch[]>([]);
+  const [wholeWord, setWholeWord] = createSignal(false);
+  const [searching, setSearching] = createSignal(false);
+  const [searched, setSearched] = createSignal(false);
+  const [visibleSearchLimit, setVisibleSearchLimit] = createSignal<number>(sharedConfig.web.sourceSearchPageMatches);
+  const [searchTruncated, setSearchTruncated] = createSignal(false);
+  const [searchTerm, setSearchTerm] = createSignal("");
+  const [reveal, setReveal] = createSignal({ line: 1, column: 1, length: 0 });
   const searchFiles = createMemo(() => {
     const files = new Map<string, { repository: string; path: string; matches: SearchMatch[] }>();
     for (const match of matches()) {
@@ -300,7 +300,7 @@ export default function CodeBrowser(props: {
       return [{ ...file, matches: visible, total: file.matches.length }];
     });
   });
-  const [changes, setChanges] = createSignal<Array<{ file: SourceCommitFile; staged: boolean }>>([], { ownedWrite: true });
+  const [changes, setChanges] = createSignal<Array<{ file: SourceCommitFile; staged: boolean }>>([]);
   const changeGroups = createMemo(() =>
     [
       {
@@ -321,19 +321,19 @@ export default function CodeBrowser(props: {
       },
     ].filter((group) => !group.staged || group.files.length > 0),
   );
-  const [commits, setCommits] = createSignal<SourceCommit[]>([], { ownedWrite: true });
-  const [historyCursor, setHistoryCursor] = createSignal<SourceHistoryCursor | null>(null, { ownedWrite: true });
-  const [historyLoading, setHistoryLoading] = createSignal(false, { ownedWrite: true });
+  const [commits, setCommits] = createSignal<SourceCommit[]>([]);
+  const [historyCursor, setHistoryCursor] = createSignal<SourceHistoryCursor | null>(null);
+  const [historyLoading, setHistoryLoading] = createSignal(false);
   const graphs = createMemo(() => historyGraph(commits()));
   const commitCard = createHoverCardController<SourceCommit>();
-  const [commitFiles, setCommitFiles] = createSignal<Record<string, SourceCommitFile[]>>({}, { ownedWrite: true });
-  const [historySelection, setHistorySelection] = createSignal("", { ownedWrite: true });
-  const [message, setMessage] = createSignal("", { ownedWrite: true });
-  const [cursor, setCursor] = createSignal({ line: 1, column: 1 }, { ownedWrite: true });
-  const [picker, setPicker] = createSignal<"commands" | "file" | null>(null, { ownedWrite: true });
-  const [pickerPath, setPickerPath] = createSignal("", { ownedWrite: true });
-  const [action, setAction] = createSignal<PathAction | null>(null, { ownedWrite: true });
-  const [pathDraft, setPathDraft] = createSignal("", { ownedWrite: true });
+  const [commitFiles, setCommitFiles] = createSignal<Record<string, SourceCommitFile[]>>({});
+  const [historySelection, setHistorySelection] = createSignal("");
+  const [message, setMessage] = createSignal("");
+  const [cursor, setCursor] = createSignal({ line: 1, column: 1 });
+  const [picker, setPicker] = createSignal<"commands" | "file" | null>(null);
+  const [pickerPath, setPickerPath] = createSignal("");
+  const [action, setAction] = createSignal<PathAction | null>(null);
+  const [pathDraft, setPathDraft] = createSignal("");
   const currentRepository = createMemo(() => repositories().find((row) => row.name === repository()));
   const roleRestricted = () => props.codeWriteAllowed === false;
   // The server refuses every source mutation from a non-developer; the UI hides the same actions.
@@ -358,7 +358,7 @@ export default function CodeBrowser(props: {
     loadedIssue = "";
   let savingRequest: { owner: number } | undefined;
   let changesController: AbortController | undefined;
-  const [changesError, setChangesError] = createSignal("", { ownedWrite: true });
+  const [changesError, setChangesError] = createSignal("");
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   let repositoryController: AbortController | undefined,
     fileController: AbortController | undefined,
@@ -1159,7 +1159,6 @@ export default function CodeBrowser(props: {
       <div class="source-body">
         <nav class={`source-navigation source-nav-${view()}`} aria-label="代码导航">
           <div class="source-navigation-title">
-            <span>{view() === "files" ? `${props.issueKey} (WORKSPACE)` : view() === "search" ? "SEARCH" : "SOURCE CONTROL"}</span>
             <Button
               type="text"
               icon={<Codicon name="refresh" size={14} />}
@@ -1212,8 +1211,8 @@ export default function CodeBrowser(props: {
             </Menu>
             <For each={repositories()} keyed={(row) => row.name}>
               {(row) => {
-                const [expanded, setExpanded] = createSignal(true, { ownedWrite: true });
-                const [recursive, setRecursive] = createSignal(false, { ownedWrite: true });
+                const [expanded, setExpanded] = createSignal(true);
+                const [recursive, setRecursive] = createSignal(false);
                 return (
                   <section class="source-repository-tree">
                     <button
@@ -1304,7 +1303,7 @@ export default function CodeBrowser(props: {
                   .sort((left, right) => left.name.localeCompare(right.name))}
               >
                 {(row) => {
-                  const [expanded, setExpanded] = createSignal(true, { ownedWrite: true });
+                  const [expanded, setExpanded] = createSignal(true);
                   return (
                     <details
                       class="source-search-repository"

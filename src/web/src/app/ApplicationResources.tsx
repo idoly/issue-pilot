@@ -61,15 +61,15 @@ function latestLoader<Value>(load: (signal: AbortSignal) => Promise<Value>, appl
 }
 
 export function ApplicationResourcesProvider(props: ParentProps) {
-  const [catalog, setCatalog] = createSignal<ConfigCatalog>(emptyCatalog(), { ownedWrite: true });
-  const [configuration, setConfiguration] = createSignal<Config>(emptyConfiguration(), { ownedWrite: true });
-  const [configurationLoaded, setConfigurationLoaded] = createSignal(false, { ownedWrite: true });
-  const [people, setPeople] = createSignal<Person[]>([], { ownedWrite: true });
-  const [currentUser, setCurrentUser] = createSignal<Person | null>(null, { ownedWrite: true });
-  const [identityLocked, setLocked] = createSignal(false, { ownedWrite: true });
-  const [catalogError, setCatalogError] = createSignal("", { ownedWrite: true });
-  const [configurationError, setConfigurationError] = createSignal("", { ownedWrite: true });
-  const [peopleError, setPeopleError] = createSignal("", { ownedWrite: true });
+  const [catalog, setCatalog] = createSignal<ConfigCatalog>(emptyCatalog());
+  const [configuration, setConfiguration] = createSignal<Config>(emptyConfiguration());
+  const [configurationLoaded, setConfigurationLoaded] = createSignal(false);
+  const [people, setPeople] = createSignal<Person[]>([]);
+  const [currentUser, setCurrentUser] = createSignal<Person | null>(null);
+  const [identityLocked, setLocked] = createSignal(false);
+  const [catalogError, setCatalogError] = createSignal("");
+  const [configurationError, setConfigurationError] = createSignal("");
+  const [peopleError, setPeopleError] = createSignal("");
 
   const agentDrafts = new AgentDraftStore();
   // Drafts live in application resources; warn before a reload or tab close discards them.

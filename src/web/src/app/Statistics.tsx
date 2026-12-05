@@ -5,6 +5,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 
 import { loadWorkspaceStats, type IssueListItem, type WorkspaceStats } from "../data/client";
 import { createLatestTask } from "../data/latest";
+import type { ApplicationStream } from "./application-stream";
 import { errorText } from "./error-text";
 import { fileSize, localDate, localDateTime, statusLabel, typeLabel } from "./model";
 
@@ -17,15 +18,15 @@ const insightTabs: Array<{ value: InsightView; label: string }> = [
   { value: "resources", label: "资源" },
 ];
 
-export function Statistics(props: { issues: IssueListItem[] }) {
-  const [workspaceStats, setWorkspaceStats] = createSignal<WorkspaceStats | null>(null, { ownedWrite: true });
-  const [loading, setLoading] = createSignal(true, { ownedWrite: true });
-  const [loadError, setLoadError] = createSignal("", { ownedWrite: true });
-  const [view, setView] = createSignal<InsightView>("distribution", { ownedWrite: true });
-  const [period, setPeriod] = createSignal<StatisticsPeriod>("30d", { ownedWrite: true });
+export function Statistics(props: { issues: IssueListItem[]; stream?: ApplicationStream | undefined }) {
+  const [workspaceStats, setWorkspaceStats] = createSignal<WorkspaceStats | null>(null);
+  const [loading, setLoading] = createSignal(true);
+  const [loadError, setLoadError] = createSignal("");
+  const [view, setView] = createSignal<InsightView>("distribution");
+  const [period, setPeriod] = createSignal<StatisticsPeriod>("30d");
   const latest = createLatestTask();
-  const [sampling, setSampling] = createSignal(false, { ownedWrite: true });
-  const [sampleError, setSampleError] = createSignal("", { ownedWrite: true });
+  const [sampling, setSampling] = createSignal(false);
+  const [sampleError, setSampleError] = createSignal("");
   const refresh = (force = false) => {
     const request = latest.begin();
     setLoading(true);
@@ -45,9 +46,6 @@ export function Statistics(props: { issues: IssueListItem[] }) {
         request.finish();
       });
   };
-  const poll = () => {
-    if (view() === "resources" && !document.hidden && !latest.active) refresh();
-  };
   const cancel = () => {
     latest.cancel();
     setLoading(false);
@@ -59,15 +57,13 @@ export function Statistics(props: { issues: IssueListItem[] }) {
       else cancel();
     },
   );
-  const visibility = () => {
-    if (document.hidden) cancel();
-    else poll();
+  // Sampling and maintenance announce themselves on the application stream; a reconnect re-reads.
+  const pushed = () => {
+    if (view() === "resources") refresh();
   };
-  const timer = window.setInterval(poll, 10_000);
-  document.addEventListener("visibilitychange", visibility);
+  const unsubscribe = props.stream?.subscribe({ ready: pushed, workspaceStats: pushed });
   onCleanup(() => {
-    window.clearInterval(timer);
-    document.removeEventListener("visibilitychange", visibility);
+    unsubscribe?.();
     cancel();
   });
 

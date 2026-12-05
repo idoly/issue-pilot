@@ -15,13 +15,13 @@ const historyErrors: ErrorTexts = { agent_session_file_incomplete: "该历史会
 /** Read-only session history stays available in every Issue status; resetting belongs to the edit dialog. */
 export function IssueSessionControls(props: { issue: IssueDetail }) {
   const { currentUser } = useApplicationResources();
-  const [historyOpen, setHistoryOpen] = createSignal(false, { ownedWrite: true });
-  const [sessions, setSessions] = createSignal<IssueSessionSummary[]>([], { ownedWrite: true });
-  const [selected, setSelected] = createSignal("", { ownedWrite: true });
-  const [entries, setEntries] = createSignal<ConversationEntry[]>([], { ownedWrite: true });
-  const [nextOffset, setNextOffset] = createSignal<number | null>(null, { ownedWrite: true });
-  const [busy, setBusy] = createSignal(false, { ownedWrite: true });
-  const [error, setError] = createSignal("", { ownedWrite: true });
+  const [historyOpen, setHistoryOpen] = createSignal(false);
+  const [sessions, setSessions] = createSignal<IssueSessionSummary[]>([]);
+  const [selected, setSelected] = createSignal("");
+  const [entries, setEntries] = createSignal<ConversationEntry[]>([]);
+  const [nextOffset, setNextOffset] = createSignal<number | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal("");
   const latest = createLatestTask();
   const closeHistory = () => {
     latest.cancel();

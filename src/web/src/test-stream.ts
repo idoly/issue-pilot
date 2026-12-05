@@ -1,0 +1,20 @@
+import type { ApplicationStream, ApplicationStreamListener, IssueListChange } from "./app/application-stream";
+
+/** An application stream the test drives directly: `ready` re-reads, `push` delivers changed summaries. */
+export function fakeStream() {
+  const listeners = new Set<ApplicationStreamListener>();
+  const stream: ApplicationStream = {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    dispose() {},
+  };
+  return {
+    stream,
+    listeners,
+    ready: () => listeners.forEach((listener) => listener.ready?.()),
+    push: (change: IssueListChange) => listeners.forEach((listener) => listener.issues?.(change)),
+    workspaceStats: () => listeners.forEach((listener) => listener.workspaceStats?.()),
+  };
+}

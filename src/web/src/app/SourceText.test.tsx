@@ -8,7 +8,7 @@ describe("Monaco source adapter", () => {
   afterEach(cleanup);
 
   it("passes file content to a model and disposes each replaced model", async () => {
-    const [path, setPath] = createSignal("main.ts", { ownedWrite: true });
+    const [path, setPath] = createSignal("main.ts");
     const source = 'const markup = "<script>alert(1)</script>";\n';
     const view = render(() => <SourceText path={path()} value={source} readonly onInput={() => {}} onSave={() => {}} onPosition={() => {}} />);
     expect(await screen.findByLabelText("代码内容 main.ts")).toHaveProperty("value", source);
@@ -26,7 +26,7 @@ describe("Monaco source adapter", () => {
     const saved = vi.fn<NonNullable<Parameters<typeof import("./SourceText").SourceText>[0]["onSave"]>>(),
       position = vi.fn<NonNullable<Parameters<typeof import("./SourceText").SourceText>[0]["onPosition"]>>(),
       changed = vi.fn<NonNullable<Parameters<typeof import("./SourceText").SourceText>[0]["onInput"]>>();
-    const [value, setValue] = createSignal("first\nsecond", { ownedWrite: true });
+    const [value, setValue] = createSignal("first\nsecond");
     render(() => (
       <SourceText
         path="notes.txt"
@@ -56,7 +56,7 @@ describe("Monaco source adapter", () => {
 
   it("reports the new default cursor even when Monaco does not emit another selection event", async () => {
     const position = vi.fn<NonNullable<Parameters<typeof import("./SourceText").SourceText>[0]["onPosition"]>>();
-    const [file, setFile] = createSignal({ path: "large.txt", value: "one\ntwo\nthree", reveal: { line: 3, column: 1, length: 0 } }, { ownedWrite: true });
+    const [file, setFile] = createSignal({ path: "large.txt", value: "one\ntwo\nthree", reveal: { line: 3, column: 1, length: 0 } });
     render(() => <SourceText path={file().path} value={file().value} reveal={file().reveal} readonly={false} onInput={() => {}} onSave={() => {}} onPosition={position} />);
     await screen.findByLabelText("代码内容 large.txt");
     expect(position).toHaveBeenLastCalledWith(3, 1);
@@ -66,7 +66,7 @@ describe("Monaco source adapter", () => {
   });
 
   it("reveals Unicode matches and updates read-only mode on the existing editor", async () => {
-    const [readonly, setReadonly] = createSignal(true, { ownedWrite: true });
+    const [readonly, setReadonly] = createSignal(true);
     render(() => (
       <SourceText path="notes.txt" value={"header\n订单 needle\n"} readonly={readonly()} reveal={{ line: 2, column: 4, length: 6 }} onInput={() => {}} onSave={() => {}} onPosition={() => {}} />
     ));

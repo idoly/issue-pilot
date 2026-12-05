@@ -29,7 +29,7 @@ describe("Monaco comparison adapter", () => {
   it("replaces both sides on a new comparison and disposes the old pair", async () => {
     const toolbar = document.createElement("div");
     document.body.append(toolbar);
-    const [value, setValue] = createSignal({ path: "a.txt", before: "first original", after: "first modified" }, { ownedWrite: true });
+    const [value, setValue] = createSignal({ path: "a.txt", before: "first original", after: "first modified" });
     render(() => <SourceDiff value={value()} toolbar={toolbar} disabled={false} onOpen={() => {}} />);
     await screen.findByText("first original");
     setValue({ path: "b.txt", before: "second original", after: "second modified" });

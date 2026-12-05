@@ -61,7 +61,7 @@ describe("Issue file links", () => {
     expect(view.container.textContent).toContain("unavailable");
   });
   it("keeps Markdown sanitization and isolates file resolution between Issue contexts", async () => {
-    const [selected, setSelected] = createSignal(issue, { ownedWrite: true });
+    const [selected, setSelected] = createSignal(issue);
     const view = render(() => <IssueMarkdown issue={selected()} source={'[下载](sandbox:/mnt/data/库存%20%231.xlsx) <img src="x" onerror="alert(1)">'} />);
     const link = view.container.querySelector("a");
     expect(link?.getAttribute("href")).toBe(`/api/issues/${issue.id}/files/download?path=${encodeURIComponent("库存 #1.xlsx")}`);

@@ -121,7 +121,7 @@ const uploadInput = (dialog: HTMLElement) => within(dialog).getByRole("group", {
 
 it("keeps the editor version across background refresh and preserves a conflicted draft until explicit reload", async () => {
   const latest = { ...issue, title: "Another editor's title", editVersion: "b".repeat(64) };
-  const [current, setCurrent] = createSignal(issue, { ownedWrite: true });
+  const [current, setCurrent] = createSignal(issue);
   state.update.mockRejectedValueOnce(new Error("issue_edit_conflict"));
   state.read.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(latest);
   render(() => <Workspace issue={current()} onOpenSource={() => {}} onUpdated={async () => {}} onCreatedFollowUp={() => {}} />);
@@ -281,8 +281,8 @@ for (const change of ["identity", "issue"] as const)
       if (failure === "committed cleanup") state.update.mockImplementationOnce(() => pending);
       else updated.mockImplementationOnce(() => pending);
       const attachment = { id: "existing", fileName: "existing.txt", storedFileName: "existing.txt", mediaType: "text/plain", size: 3, sha256: "a".repeat(64), createdAt: new Date().toISOString() };
-      const [currentIssue, setIssue] = createSignal({ ...issue, attachments: [attachment] }, { ownedWrite: true });
-      const [user, setUser] = createSignal({ subject: "developer", role: "developer" }, { ownedWrite: true });
+      const [currentIssue, setIssue] = createSignal({ ...issue, attachments: [attachment] });
+      const [user, setUser] = createSignal({ subject: "developer", role: "developer" });
       state.user = user;
       render(() => <Workspace issue={currentIssue()} onOpenSource={() => {}} onUpdated={updated} onCreatedFollowUp={() => {}} />);
       try {

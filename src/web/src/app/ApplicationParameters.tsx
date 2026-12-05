@@ -60,16 +60,16 @@ function parse(text: string, divisor: number, bounds: { minimum: number; maximum
 /** Admin view of the parameters that apply without restart. Values save together so cross-field rules stay consistent. */
 export function ApplicationParametersView() {
   const { currentUser, refreshCatalog } = useApplicationResources();
-  const [state, setState] = createSignal<ApplicationParameterEditorState | null>(null, { ownedWrite: true });
-  const [numbers, setNumbers] = createSignal<Partial<Record<NumberKey, string>>>({}, { ownedWrite: true });
-  const [lists, setLists] = createSignal<Partial<Record<ListKey, string>>>({}, { ownedWrite: true });
-  const [networkMode, setNetworkMode] = createSignal<ApplicationParameters["networkMode"]>("open", { ownedWrite: true });
-  const [searchDraft, setSearchDraft] = createSignal(emptySearchDraft, { ownedWrite: true });
-  const [loading, setLoading] = createSignal(true, { ownedWrite: true });
-  const [saving, setSaving] = createSignal(false, { ownedWrite: true });
-  const [error, setError] = createSignal("", { ownedWrite: true });
-  const [conflict, setConflict] = createSignal(false, { ownedWrite: true });
-  const [saved, setSaved] = createSignal(false, { ownedWrite: true });
+  const [state, setState] = createSignal<ApplicationParameterEditorState | null>(null);
+  const [numbers, setNumbers] = createSignal<Partial<Record<NumberKey, string>>>({});
+  const [lists, setLists] = createSignal<Partial<Record<ListKey, string>>>({});
+  const [networkMode, setNetworkMode] = createSignal<ApplicationParameters["networkMode"]>("open");
+  const [searchDraft, setSearchDraft] = createSignal(emptySearchDraft);
+  const [loading, setLoading] = createSignal(true);
+  const [saving, setSaving] = createSignal(false);
+  const [error, setError] = createSignal("");
+  const [conflict, setConflict] = createSignal(false);
+  const [saved, setSaved] = createSignal(false);
   const latest = createLatestTask();
   const isAdmin = () => hasAdministratorAccess(currentUser());
   const busy = () => loading() || saving();

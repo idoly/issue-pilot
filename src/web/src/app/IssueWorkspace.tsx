@@ -35,7 +35,7 @@ import {
 type IssueAttachment = IssueDetail["attachments"][number];
 
 function IssueFileRow(props: { fileName: string; label?: string; thumbnail?: string | undefined; detail: string; href: string; icon: JSX.Element; onPreview: (() => void) | undefined }) {
-  const [thumbnailFailed, setThumbnailFailed] = createSignal(false, { ownedWrite: true });
+  const [thumbnailFailed, setThumbnailFailed] = createSignal(false);
   return (
     <div class={`issue-attachment-row${props.thumbnail ? " has-thumbnail" : ""}`} title={props.fileName}>
       <Show when={props.thumbnail && !thumbnailFailed()} fallback={props.icon}>
@@ -82,18 +82,18 @@ export function IssueWorkspace(props: {
   onEditDirtyChange?: (dirty: boolean) => void;
 }) {
   const { catalog, currentUser } = useApplicationResources();
-  const [editOpen, setEditOpen] = createSignal(false, { ownedWrite: true });
-  const [retrying, setRetrying] = createSignal(false, { ownedWrite: true });
-  const [retryError, setRetryError] = createSignal("", { ownedWrite: true });
-  const [statusSaving, setStatusSaving] = createSignal(false, { ownedWrite: true });
+  const [editOpen, setEditOpen] = createSignal(false);
+  const [retrying, setRetrying] = createSignal(false);
+  const [retryError, setRetryError] = createSignal("");
+  const [statusSaving, setStatusSaving] = createSignal(false);
   const [statusCommittedAt, setStatusCommittedAt] = createSignal<string>();
-  const [statusError, setStatusError] = createSignal("", { ownedWrite: true });
-  const [scopeOpen, setScopeOpen] = createSignal(false, { ownedWrite: true });
-  const [followUpOpen, setFollowUpOpen] = createSignal(false, { ownedWrite: true });
-  const [relatedOpen, setRelatedOpen] = createSignal(false, { ownedWrite: true });
+  const [statusError, setStatusError] = createSignal("");
+  const [scopeOpen, setScopeOpen] = createSignal(false);
+  const [followUpOpen, setFollowUpOpen] = createSignal(false);
+  const [relatedOpen, setRelatedOpen] = createSignal(false);
   let openRelated: (() => void) | undefined, openFollowUp: (() => void) | undefined, openScope: (() => void) | undefined, openEdit: ((issue: IssueDetail) => void) | undefined;
-  const [previewAttachment, setPreviewAttachment] = createSignal<IssueAttachment | null>(null, { ownedWrite: true });
-  const [descriptionExpanded, setDescriptionExpanded] = createSignal(false, { ownedWrite: true });
+  const [previewAttachment, setPreviewAttachment] = createSignal<IssueAttachment | null>(null);
+  const [descriptionExpanded, setDescriptionExpanded] = createSignal(false);
   const descriptionNeedsCollapse = () => props.issue.description.length > 180 || props.issue.description.split("\n").length > 4;
   const issueKind = () => environmentKind(props.issue.environmentKey);
   // Active work conflicts with edits and related-Issue changes even when the server's rules pass.

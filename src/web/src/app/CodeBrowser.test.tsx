@@ -122,7 +122,7 @@ describe("native code browser", () => {
           finish = resolve;
         }),
     );
-    const [contentVersion, setContentVersion] = createSignal("first", { ownedWrite: true });
+    const [contentVersion, setContentVersion] = createSignal("first");
     render(() => (
       <CodeBrowser issueKey="ISSUE-20261017-001" contentVersion={contentVersion()} development={false} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />
     ));

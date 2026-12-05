@@ -269,7 +269,7 @@ test("hides the form from users without management access", async () => {
 
 for (const outcome of ["success", "failure"] as const)
   test(`switching administrators resets saving and ignores the previous save's ${outcome}`, async () => {
-    const [user, setUser] = createSignal<Person | null>(admin, { ownedWrite: true });
+    const [user, setUser] = createSignal<Person | null>(admin);
     state.user = user;
     state.load.mockResolvedValueOnce(parameterState({}, 1)).mockResolvedValue(parameterState({ maxConcurrentIssues: 6 }, 2));
     let finishPrevious!: () => void;
@@ -309,7 +309,7 @@ for (const outcome of ["success", "failure"] as const)
   });
 
 test("reloads parameters when the current user's management access changes", async () => {
-  const [user, setUser] = createSignal<Person | null>({ ...admin, isAdmin: false }, { ownedWrite: true });
+  const [user, setUser] = createSignal<Person | null>({ ...admin, isAdmin: false });
   state.user = user;
   state.load.mockResolvedValueOnce(parameterState({ maxConcurrentIssues: 4 }, 1)).mockResolvedValueOnce(parameterState({ maxConcurrentIssues: 6 }, 2));
   render(() => <ApplicationParametersView />);
@@ -326,7 +326,7 @@ test("reloads parameters when the current user's management access changes", asy
 });
 
 test("revoking management access removes the form and ignores an in-flight save failure", async () => {
-  const [user, setUser] = createSignal<Person | null>(admin, { ownedWrite: true });
+  const [user, setUser] = createSignal<Person | null>(admin);
   state.user = user;
   state.load.mockResolvedValue(parameterState({}, 1));
   let failSave!: () => void;

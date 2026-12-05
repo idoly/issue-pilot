@@ -226,7 +226,7 @@ test("switching identical model groups clears the API key draft and blocks targe
 
 for (const group of ["dms", "sls"] as const)
   test(`late shared ${group} save does not overwrite the next admin's status`, async () => {
-    const [user, setUser] = createSignal(admin, { ownedWrite: true });
+    const [user, setUser] = createSignal(admin);
     state.user = user;
     const save = group === "dms" ? state.saveDms : state.saveSls;
     let finish!: () => void;
@@ -264,7 +264,7 @@ for (const group of ["dms", "sls"] as const)
 
 for (const outcome of ["success", "failure"] as const)
   test(`late model save ${outcome} cannot mutate another identity's editor`, async () => {
-    const [user, setUser] = createSignal(admin, { ownedWrite: true });
+    const [user, setUser] = createSignal(admin);
     state.user = user;
     let finish!: () => void;
     state.saveAgent.mockImplementationOnce(
@@ -302,7 +302,7 @@ for (const outcome of ["success", "failure"] as const)
   });
 
 test("an identity change discards the previous admin's shared status", async () => {
-  const [user, setUser] = createSignal(admin, { ownedWrite: true });
+  const [user, setUser] = createSignal(admin);
   state.user = user;
   render(() => <PersonalCredentials />);
   await screen.findByText("API Key");

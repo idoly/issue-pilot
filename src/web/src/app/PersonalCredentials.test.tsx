@@ -39,7 +39,7 @@ test("shows exactly four personal credential groups without revealing secret val
 });
 
 test("ignores a credential response belonging to the previously selected user", async () => {
-  const [user, setUser] = createSignal({ subject: "alice", name: "Alice" }, { ownedWrite: true });
+  const [user, setUser] = createSignal({ subject: "alice", name: "Alice" });
   state.user = user;
   let finish!: (value: PersonalCredentialStatus) => void;
   state.load

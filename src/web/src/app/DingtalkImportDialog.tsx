@@ -55,14 +55,14 @@ export function DingtalkImport(props: { open: boolean; onClose: () => void; onCr
 export function DingtalkImportDialog(props: { user: Person; onClose: () => void; onCreated: () => void; onOpenIssue: (key: string) => boolean }) {
   const { catalog } = useApplicationResources(),
     subject = untrack(() => props.user.subject);
-  const [source, setSource] = createSignal<DingtalkSourceResponse | null>(null, { ownedWrite: true });
-  const [url, setUrl] = createSignal("", { ownedWrite: true });
-  const [busy, setBusy] = createSignal<"defaults" | "import" | "">("defaults", { ownedWrite: true });
-  const [error, setError] = createSignal("", { ownedWrite: true });
-  const [results, setResults] = createSignal<DingtalkImportResponse[]>([], { ownedWrite: true });
-  const [workMode, setWorkMode] = createSignal<IssueWorkMode>("production_analysis", { ownedWrite: true });
-  const [service, setService] = createSignal("", { ownedWrite: true });
-  const [priority, setPriority] = createSignal<IssuePriority>("p2", { ownedWrite: true });
+  const [source, setSource] = createSignal<DingtalkSourceResponse | null>(null);
+  const [url, setUrl] = createSignal("");
+  const [busy, setBusy] = createSignal<"defaults" | "import" | "">("defaults");
+  const [error, setError] = createSignal("");
+  const [results, setResults] = createSignal<DingtalkImportResponse[]>([]);
+  const [workMode, setWorkMode] = createSignal<IssueWorkMode>("production_analysis");
+  const [service, setService] = createSignal("");
+  const [priority, setPriority] = createSignal<IssuePriority>("p2");
   const latest = createLatestTask();
   let disposed = false;
   const begin = () => latest.begin();

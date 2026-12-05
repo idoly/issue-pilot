@@ -37,7 +37,7 @@ it("rejects a file that grew after listing before decoding or creating an object
 it("does not refetch a preview when an issue refresh recreates the same attachment object", async () => {
   const attachment = { id: "stable", fileName: "stable.txt", mediaType: "text/plain", size: 6 };
   const load = vi.fn<NonNullable<Parameters<typeof import("./AttachmentPreview").AttachmentPreview>[0]["loadFile"]>>().mockResolvedValue(new Blob(["stable"], { type: "text/plain" }));
-  const [selected, setSelected] = createSignal<PreviewAttachment>(attachment, { ownedWrite: true });
+  const [selected, setSelected] = createSignal<PreviewAttachment>(attachment);
   render(() => <AttachmentPreview issueKey="ISSUE-1" attachment={selected()} loadFile={load} onClose={() => {}} />);
   await screen.findByText("stable");
   expect(load).toHaveBeenCalledOnce();
@@ -58,7 +58,7 @@ for (const action of ["close", "switch"] as const)
     );
     vi.stubGlobal("fetch", fetchMock);
     const original = { id: "old", fileName: "old.txt", mediaType: "text/plain", size: 16 };
-    const [selected, setSelected] = createSignal<PreviewAttachment | null>(original, { ownedWrite: true });
+    const [selected, setSelected] = createSignal<PreviewAttachment | null>(original);
     render(() => <AttachmentPreview issueKey="ISSUE-1" attachment={selected()} onClose={() => setSelected(null)} />);
     try {
       await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
@@ -92,7 +92,7 @@ for (const outcome of ["success", "failure"] as const)
         }),
     );
     const original = { id: "old", fileName: "old.txt", mediaType: "text/plain", size: 16 };
-    const [selected, setSelected] = createSignal<PreviewAttachment>(original, { ownedWrite: true });
+    const [selected, setSelected] = createSignal<PreviewAttachment>(original);
     render(() => <AttachmentPreview issueKey="ISSUE-1" attachment={selected()} onClose={() => {}} />);
     try {
       await screen.findByText("old attachment text");

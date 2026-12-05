@@ -3,7 +3,7 @@ import { createSignal, onCleanup } from "solid-js";
 type Range = { current: number; minimum: number; maximum: number };
 
 export function PanelResizeHandle(props: { name: string; class: string; orientation: "vertical" | "horizontal"; reverse?: boolean; range: () => Range; onResize: (size: number) => void }) {
-  const [value, setValue] = createSignal<number | undefined>(undefined, { ownedWrite: true });
+  const [value, setValue] = createSignal<number | undefined>(undefined);
   let finish: (() => void) | undefined;
   const update = (size: number, range: Range) => {
     const next = Math.round(Math.max(range.minimum, Math.min(range.maximum, size)));

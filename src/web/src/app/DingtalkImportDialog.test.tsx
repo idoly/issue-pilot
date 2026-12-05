@@ -37,7 +37,7 @@ const user = { subject: "alice", name: "Alice", email: "alice@example.test", rol
 const url = "https://alidocs.dingtalk.com/notable/record?dentryUuid=base&sheetId=table&rowId=one";
 function Harness(props: { created: () => void; opened: (key: string) => boolean }) {
   const { currentUser, selectCurrentUser } = useApplicationResources();
-  const [open, setOpen] = createSignal(false, { ownedWrite: true });
+  const [open, setOpen] = createSignal(false);
   return (
     <>
       <button onClick={() => selectCurrentUser("bob")}>切换为 Bob</button>

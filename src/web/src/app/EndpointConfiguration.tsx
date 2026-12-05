@@ -14,12 +14,12 @@ const clientFormats = [
 
 export function EndpointConfiguration() {
   const { currentUser } = useApplicationResources();
-  const [endpoints, setEndpoints] = createSignal<ApplicationEndpoint[]>([], { ownedWrite: true });
-  const [loading, setLoading] = createSignal(true, { ownedWrite: true });
-  const [error, setError] = createSignal("", { ownedWrite: true });
-  const [copied, setCopied] = createSignal("", { ownedWrite: true });
-  const [copyError, setCopyError] = createSignal("", { ownedWrite: true });
-  const [format, setFormat] = createSignal<(typeof clientFormats)[number]["value"]>("json", { ownedWrite: true });
+  const [endpoints, setEndpoints] = createSignal<ApplicationEndpoint[]>([]);
+  const [loading, setLoading] = createSignal(true);
+  const [error, setError] = createSignal("");
+  const [copied, setCopied] = createSignal("");
+  const [copyError, setCopyError] = createSignal("");
+  const [format, setFormat] = createSignal<(typeof clientFormats)[number]["value"]>("json");
   const latest = createLatestTask();
   const load = async () => {
     const request = latest.begin();

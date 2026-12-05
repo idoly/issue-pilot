@@ -66,7 +66,7 @@ function configuration(): Config {
   };
 }
 beforeEach(() => {
-  const [value, setValue] = createSignal(configuration(), { ownedWrite: true });
+  const [value, setValue] = createSignal(configuration());
   state.configuration = value;
   state.replaceConfiguration = (next) => {
     setValue(next);
@@ -246,7 +246,7 @@ test("a service save finishing after navigation refreshes shared data without re
         finish = resolve;
       }),
   );
-  const [visible, setVisible] = createSignal(true, { ownedWrite: true });
+  const [visible, setVisible] = createSignal(true);
   render(() => (
     <Show when={visible()}>
       <ConfigurationView />

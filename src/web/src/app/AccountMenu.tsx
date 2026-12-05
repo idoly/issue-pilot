@@ -15,7 +15,7 @@ export function AccountMenu(props: { onSwitchUser: (subject: string) => void }) 
   const scheme = usePreference(colorScheme);
   const accent = usePreference(brand);
   const name = () => currentUser()?.name || currentUser()?.subject || "本地用户";
-  const [open, setOpen] = createSignal(false, { ownedWrite: true });
+  const [open, setOpen] = createSignal(false);
   let panel: HTMLDivElement | undefined;
   return (
     <Popover

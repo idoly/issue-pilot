@@ -1,11 +1,12 @@
 import { cleanup, render, waitFor } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { createSignal, flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import type { IssueExecutionItem } from "../data/client";
 const api = vi.hoisted(() => ({ list: vi.fn<typeof import("../data/client").listIssues>() }));
 vi.mock("../data/client", async (original) => ({ ...(await original<typeof import("../data/client")>()), listIssues: api.list }));
 import { createIssueList, type IssueListResource } from "./issue-list";
 import { settle } from "../test-settle";
+import { fakeStream } from "../test-stream";
 
 const row = (title: string): IssueExecutionItem => ({
   id: "ISSUE-20261109-001",
@@ -42,68 +43,54 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("lets slow samples finish and retains the last good list through failure and retry", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  const slow = deferred<IssueExecutionItem[]>();
+it("re-reads on every stream ready and keeps the last good list through a failed re-read", async () => {
+  const feed = fakeStream();
   api.list
-    .mockReturnValueOnce(slow.promise)
-    .mockRejectedValueOnce(new Error("poll_failed"))
+    .mockResolvedValueOnce([row("saved")])
+    .mockRejectedValueOnce(new Error("read_failed"))
     .mockResolvedValueOnce([row("recovered")]);
   let list!: IssueListResource;
-  function Probe() {
-    list = createIssueList();
-    return (
-      <output>
-        {JSON.stringify(list.items())}:{list.error()}
-      </output>
-    );
-  }
-  render(() => <Probe />);
-  await waitFor(() => expect(api.list).toHaveBeenCalledOnce());
-  const signal = api.list.mock.calls[0]![0] as AbortSignal;
-  await vi.advanceTimersByTimeAsync(20_000);
-  expect(api.list).toHaveBeenCalledOnce();
-  expect(signal.aborted).toBe(false);
-  slow.resolve([row("saved")]);
-  await waitFor(() => expect(list.items()[0]?.title).toBe("saved"));
-  await vi.advanceTimersByTimeAsync(10_000);
-  expect(list.error()).toBe("poll_failed");
-  expect(list.items()[0]?.title).toBe("saved");
-  await vi.advanceTimersByTimeAsync(10_000);
-  expect(list.error()).toBe("");
-  expect(list.items()[0]?.title).toBe("recovered");
-});
-
-it("skips hidden-tab polling and refreshes on return without interrupting a request", async () => {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  const hidden = vi.spyOn(document, "hidden", "get");
-  const changeVisibility = (value: boolean) => {
-    hidden.mockReturnValue(value);
-    document.dispatchEvent(new Event("visibilitychange"));
-  };
-  const returned = deferred<IssueExecutionItem[]>();
-  api.list.mockResolvedValueOnce([row("initial")]).mockReturnValueOnce(returned.promise);
-  let list!: IssueListResource;
-  const view = render(() => {
-    list = createIssueList();
+  render(() => {
+    list = createIssueList(() => true, feed.stream);
     return <output>{list.items()[0]?.title}</output>;
   });
-  await waitFor(() => expect(list.items()[0]?.title).toBe("initial"));
-  changeVisibility(true);
-  await vi.advanceTimersByTimeAsync(60_000);
-  expect(api.list).toHaveBeenCalledOnce();
-  changeVisibility(false);
+  await waitFor(() => expect(list.items()[0]?.title).toBe("saved"));
+  feed.ready();
+  await waitFor(() => expect(list.error()).toBe("read_failed"));
+  expect(list.items()[0]?.title).toBe("saved");
+  feed.ready();
+  await waitFor(() => expect(list.items()[0]?.title).toBe("recovered"));
+  expect(list.error()).toBe("");
+});
+
+it("applies pushed summaries without re-reading: new Issues first, removals dropped, newer than reads in flight", async () => {
+  const feed = fakeStream();
+  const first = row("first");
+  const slow = deferred<IssueExecutionItem[]>();
+  api.list.mockResolvedValueOnce([first]).mockReturnValueOnce(slow.promise);
+  let list!: IssueListResource;
+  const view = render(() => {
+    list = createIssueList(() => true, feed.stream);
+    return <output>{list.items().length}</output>;
+  });
+  await waitFor(() => expect(list.items()).toHaveLength(1));
+  const added = { ...row("added"), id: "ISSUE-20261109-002" };
+  const renamed = { ...first, title: "renamed", revision: "first:2" };
+  const detail = list.beginDetailRead();
+  feed.push({ changed: [renamed, added], removed: [] });
+  flush();
+  expect(list.items().map((item) => item.title)).toEqual(["added", "renamed"]);
+  expect(detail.hasNewerList()).toBe(true);
+  // A read that began before the next push must not roll it back.
+  const reading = list.refresh();
+  feed.push({ changed: [{ ...first, title: "latest", revision: "first:3" }], removed: [added.id] });
+  slow.resolve([first, added]);
+  await reading;
+  flush();
+  expect(list.items().map((item) => item.title)).toEqual(["latest"]);
   expect(api.list).toHaveBeenCalledTimes(2);
-  const signal = api.list.mock.calls[1]![0] as AbortSignal;
-  changeVisibility(true);
-  changeVisibility(false);
-  expect(api.list).toHaveBeenCalledTimes(2);
-  expect(signal.aborted).toBe(false);
-  returned.resolve([row("fresh")]);
-  await waitFor(() => expect(list.items()[0]?.title).toBe("fresh"));
   view.unmount();
-  changeVisibility(false);
-  expect(api.list).toHaveBeenCalledTimes(2);
+  expect(feed.listeners.size).toBe(0);
 });
 
 it("preserves unchanged summary objects across successful samples while publishing their freshness", async () => {
@@ -141,7 +128,7 @@ it("rejects old snapshots after explicit refresh, navigation and disposal", asyn
     .mockReturnValueOnce(leaving.promise)
     .mockResolvedValueOnce([row("home")])
     .mockReturnValueOnce(closing.promise);
-  const [active, setActive] = createSignal(true, { ownedWrite: true });
+  const [active, setActive] = createSignal(true);
   let list!: IssueListResource;
   function Probe() {
     list = createIssueList(active);

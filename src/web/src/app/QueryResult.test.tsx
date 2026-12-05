@@ -54,9 +54,9 @@ describe("saved complete query reads", () => {
   for (const change of ["identity", "result", "issue", "unmount"] as const)
     it(`aborts the old read and rejects late content after ${change} changes`, async () => {
       const { entry, text } = fullReadFixture();
-      const [user, setUser] = createSignal("alice", { ownedWrite: true });
-      const [issue, setIssue] = createSignal("ISSUE-20261114-001", { ownedWrite: true });
-      const [value, setValue] = createSignal(entry, { ownedWrite: true });
+      const [user, setUser] = createSignal("alice");
+      const [issue, setIssue] = createSignal("ISSUE-20261114-001");
+      const [value, setValue] = createSignal(entry);
       let resolve!: (text: string) => void;
       const read = vi.spyOn(client, "readIssueQueryResult").mockImplementation(
         () =>
@@ -185,7 +185,7 @@ function viewResult(entry: ToolEntry) {
 describe("SLS result view", () => {
   it("keeps an open record when only the tool timing changes", async () => {
     const initial = tool();
-    const [entry, setEntry] = createSignal(initial, { ownedWrite: true });
+    const [entry, setEntry] = createSignal(initial);
     const view = render(() => <QueryResult entry={entry()} text={resultText(entry())} />);
     try {
       fireEvent.click(screen.getByRole("button", { name: "查看第 1 条记录" }));

@@ -139,7 +139,7 @@ test("new personnel use a stable email account and failures retain the draft", a
 
 for (const outcome of ["success", "failure"] as const)
   test(`old identity personnel save ${outcome} cannot close or overwrite the next editor`, async () => {
-    const [user, setUser] = createSignal<Person>(alice, { ownedWrite: true });
+    const [user, setUser] = createSignal<Person>(alice);
     state.user = user;
     let finish!: () => void;
     state.createUser.mockImplementationOnce(
@@ -281,7 +281,7 @@ test("clearing removes the whole personal model group", async () => {
 });
 
 test("identity changes clear secret drafts and late credential success cannot mutate the next identity", async () => {
-  const [user, setUser] = createSignal<Person>(personalOnly, { ownedWrite: true });
+  const [user, setUser] = createSignal<Person>(personalOnly);
   state.user = user;
   let finish!: () => void;
   state.saveCredentials.mockImplementationOnce(

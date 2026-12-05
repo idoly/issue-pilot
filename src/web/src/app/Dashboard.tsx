@@ -15,7 +15,7 @@ function attentionRank(issue: IssueExecutionItem): number {
 export function Dashboard(props: { issues: IssueExecutionItem[]; loading: boolean; loadError: string; refreshing: boolean; onRefresh: () => void; onSelectIssue: (issueKey: string) => void }) {
   const { catalog } = useApplicationResources();
   // Rows keep the same summary objects between samples; a minute tick keeps "N 分钟前" truthful.
-  const [minute, setMinute] = createSignal(Date.now(), { ownedWrite: true });
+  const [minute, setMinute] = createSignal(Date.now());
   const minuteTimer = window.setInterval(() => setMinute(Date.now()), 60_000);
   onCleanup(() => window.clearInterval(minuteTimer));
   const activeIssues = createMemo(() => props.issues.filter((issue) => issue.status !== "resolved"));
