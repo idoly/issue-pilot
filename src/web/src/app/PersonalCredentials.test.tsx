@@ -70,3 +70,13 @@ test("reports credential status failures without showing false configuration sta
   expect((await screen.findByRole("alert")).textContent).toContain("credential_status_failed");
   expect(screen.queryByText("未配置")).toBeNull();
 });
+
+test("flags a model the catalog no longer offers in both columns", async () => {
+  state.user = () => ({ subject: "alice", name: "Alice", role: "developer" });
+  state.load.mockResolvedValue({ revision: 0, model: { provider: "fixture", model: "retired", thinkingLevel: "medium", codemode: "on" }, gitSshConfigured: false });
+  render(() => <PersonalCredentials />);
+  const row = (await screen.findByText("模型 API Key")).closest("tr")!;
+  // The fixture catalog is empty, so neither the personal "retired" model nor the shared "model" can run.
+  expect(within(row).getAllByText("模型不可用")).toHaveLength(2);
+  expect(within(row).getAllByText("模型不可用")[0]!.closest("[title]")?.getAttribute("title")).toContain("请更换模型");
+});

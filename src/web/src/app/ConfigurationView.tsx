@@ -530,7 +530,8 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
   createEffect(
     () => ({ services: configuration().services, selectedKey: selectedServiceKey() }),
     ({ services, selectedKey }) => {
-      if (!services.some((service) => service.key === selectedKey)) setSelectedServiceKey(services[0]?.key ?? "");
+      // Before the configuration arrives there is nothing to fall back to; keep a requested service until it can be checked.
+      if (services.length && !services.some((service) => service.key === selectedKey)) setSelectedServiceKey(services[0]!.key);
     },
   );
   createEffect(
@@ -783,7 +784,7 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
     }
   };
   return (
-    <main class="configuration-workspace">
+    <div class="configuration-workspace">
       <Show when={!configurationLoaded()}>
         <section class="queue-loading configuration-loading">
           <Show when={resourceError()} fallback={<Skeleton active paragraph={{ rows: 10 }} />}>
@@ -1069,6 +1070,6 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
           </div>
         </Show>
       </Modal>
-    </main>
+    </div>
   );
 }

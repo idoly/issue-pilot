@@ -88,8 +88,10 @@ export function ApplicationResourcesProvider(props: ParentProps) {
     () => currentUser()?.subject ?? null,
     (subject) => {
       // An unresolved identity (null) is not a switch: work created while /api/me was failing belongs to the
-      // identity that resolves next. Only replacing one known person with another cancels the old work.
-      if (lastSubject != null && subject != null && subject !== lastSubject) agentDrafts.clearAll();
+      // identity that resolves next. Only replacing one known person with another cancels the old work, so the
+      // last known person is kept across an unresolved stretch (A → null → B still clears A's work).
+      if (subject == null) return;
+      if (lastSubject != null && subject !== lastSubject) agentDrafts.clearAll();
       lastSubject = subject;
     },
   );

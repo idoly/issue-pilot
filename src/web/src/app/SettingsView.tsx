@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/solid/tabs";
 import { GitBranch, HardDrives, Plug, SlidersHorizontal, Users } from "../ui/icons";
 import { ApplicationParametersView } from "./ApplicationParameters";
@@ -26,12 +26,12 @@ export function SettingsView() {
     setVisitedPanels((current) => (current.includes(panel) ? current : [...current, panel]));
     setSelectedPanel(panel);
   };
-  createEffect(
-    () => selectedPanel() === "services" && !configurationLoaded(),
-    (needed) => {
-      if (needed) void refreshConfiguration().catch(() => undefined);
-    },
-  );
+  // Users show the shared model group and services need the full configuration. The memo keeps a move between
+  // those two panels from requesting it again while the first request is pending or has failed.
+  const configurationNeeded = createMemo(() => (selectedPanel() === "users" || selectedPanel() === "services") && !configurationLoaded());
+  createEffect(configurationNeeded, (needed) => {
+    if (needed) void refreshConfiguration().catch(() => undefined);
+  });
   return (
     <Tabs<SettingsPanel>
       render={(attrs) => <main {...attrs} />}

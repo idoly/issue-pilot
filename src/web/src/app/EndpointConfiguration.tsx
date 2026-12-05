@@ -73,7 +73,7 @@ export function EndpointConfiguration() {
     }
   };
   return (
-    <main class="endpoint-configuration">
+    <div class="endpoint-configuration">
       <header class="settings-page-header">
         <h2>MCP 端点</h2>
         <span>让 Pi、Cursor、Claude Code、VS Code、Codex 等客户端直接创建和跟进工单</span>
@@ -178,6 +178,6 @@ export function EndpointConfiguration() {
           </For>
         </Show>
       </section>
-    </main>
+    </div>
   );
 }

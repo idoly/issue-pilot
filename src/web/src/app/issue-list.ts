@@ -105,7 +105,8 @@ export function createIssueList(active: Accessor<boolean> = () => true, stream?:
         return next;
       });
       for (const [id, removedRead] of removedAt) if (removedRead < read) removedAt.delete(id);
-      setListVersion(read);
+      // A push applied while this sample was in flight is newer; finishing late must not move freshness back.
+      setListVersion((version) => Math.max(version, read));
       setError("");
     } catch (cause) {
       if (request.isCurrent() && !request.signal.aborted) setError(errorMessage(cause));

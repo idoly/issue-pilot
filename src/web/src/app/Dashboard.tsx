@@ -74,37 +74,39 @@ export function Dashboard(props: { issues: IssueExecutionItem[]; loading: boolea
             </div>
           </Show>
           <Show when={!props.loadError || props.issues.length > 0}>
-            <div class="dashboard-attention-list ip-scrollbar" role="list" aria-label="待处理工单" tabindex={0}>
-              <For each={focusIssues()} keyed={(row) => row.id} fallback={<div class="dashboard-empty">当前没有未解决工单</div>}>
-                {(issue) => {
-                  const state = () => executionState(issue());
-                  return (
-                    <div role="listitem">
-                      <button type="button" class="dashboard-attention-item" onClick={() => props.onSelectIssue(issue().id)}>
-                        <span class={`execution-state ${state().key}`}>
-                          <i />
-                          {state().label}
-                        </span>
-                        <div class="dashboard-attention-title">
-                          <strong title={issue().title}>{issue().title}</strong>
-                          <span>
-                            <code>{issue().id}</code> · {issue().service.name} · {environmentName(catalog().environments, issue().environmentKey)}
+            <Show when={focusIssues().length} fallback={<div class="dashboard-empty">当前没有未解决工单</div>}>
+              <div class="dashboard-attention-list ip-scrollbar" role="list" aria-label="待处理工单" tabindex={0}>
+                <For each={focusIssues()} keyed={(row) => row.id}>
+                  {(issue) => {
+                    const state = () => executionState(issue());
+                    return (
+                      <div role="listitem">
+                        <button type="button" class="dashboard-attention-item" onClick={() => props.onSelectIssue(issue().id)}>
+                          <span class={`execution-state ${state().key}`}>
+                            <i />
+                            {state().label}
                           </span>
-                        </div>
-                        <span class="dashboard-assignee" title={issue().assignee ?? "未分配"}>
-                          <i aria-hidden="true">{(issue().assignee ?? "未").slice(0, 1)}</i>
-                          {issue().assignee ?? "未分配"}
-                        </span>
-                        <time datetime={issue().updatedAt} title={localDateTime(issue().updatedAt)}>
-                          {relativeTime(issue().updatedAt, minute())}
-                        </time>
-                        <ChevronRight size={15} aria-hidden="true" />
-                      </button>
-                    </div>
-                  );
-                }}
-              </For>
-            </div>
+                          <div class="dashboard-attention-title">
+                            <strong title={issue().title}>{issue().title}</strong>
+                            <span>
+                              <code>{issue().id}</code> · {issue().service.name} · {environmentName(catalog().environments, issue().environmentKey)}
+                            </span>
+                          </div>
+                          <span class="dashboard-assignee" title={issue().assignee ?? "未分配"}>
+                            <i aria-hidden="true">{(issue().assignee ?? "未").slice(0, 1)}</i>
+                            {issue().assignee ?? "未分配"}
+                          </span>
+                          <time datetime={issue().updatedAt} title={localDateTime(issue().updatedAt)}>
+                            {relativeTime(issue().updatedAt, minute())}
+                          </time>
+                          <ChevronRight size={15} aria-hidden="true" />
+                        </button>
+                      </div>
+                    );
+                  }}
+                </For>
+              </div>
+            </Show>
           </Show>
         </Show>
       </section>

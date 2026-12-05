@@ -120,7 +120,7 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
       await requireAdmin(database, request);
       const current = await requireService(request.params.id);
       if (current.deploymentId) throw new DomainError("mcp_managed_by_service", "conflict");
-      await mutate(() => database.db.delete(mcpServices).where(eq(mcpServices.id, current.id)));
+      mutate(() => database.db.delete(mcpServices).where(eq(mcpServices.id, current.id)).run());
     });
     return reply.code(204).send();
   });

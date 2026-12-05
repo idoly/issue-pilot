@@ -93,6 +93,30 @@ it("applies pushed summaries without re-reading: new Issues first, removals drop
   expect(feed.listeners.size).toBe(0);
 });
 
+it("keeps a detail read stale when an older full read finishes after a newer push", async () => {
+  const feed = fakeStream();
+  const first = row("first");
+  const slow = deferred<IssueExecutionItem[]>();
+  api.list.mockResolvedValueOnce([first]).mockReturnValueOnce(slow.promise);
+  let list!: IssueListResource;
+  render(() => {
+    list = createIssueList(() => true, feed.stream);
+    return <output>{list.items().length}</output>;
+  });
+  await waitFor(() => expect(list.items()).toHaveLength(1));
+  const reading = list.refresh();
+  const detail = list.beginDetailRead();
+  feed.push({ changed: [{ ...first, title: "pushed", revision: "first:2" }], removed: [] });
+  flush();
+  expect(detail.hasNewerList()).toBe(true);
+  slow.resolve([first]);
+  await reading;
+  flush();
+  // The detail read began before the push, so it must still be told that a newer list exists.
+  expect(detail.hasNewerList()).toBe(true);
+  expect(list.items()[0]?.title).toBe("pushed");
+});
+
 it("preserves unchanged summary objects across successful samples while publishing their freshness", async () => {
   const first = row("first");
   const second = { ...row("second"), id: "ISSUE-20261109-002" };

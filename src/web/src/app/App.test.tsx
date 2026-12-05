@@ -1720,7 +1720,8 @@ describe("issue pilot workspace", () => {
     await within(credentials).findByText("模型 API Key");
     const members = await screen.findByRole("region", { name: "人员管理" });
     await within(members).findByText("严欣");
-    expect(client.loadConfig).not.toHaveBeenCalled();
+    // The users panel shows the shared model group, so it reads the configuration once.
+    await waitFor(() => expect(client.loadConfig).toHaveBeenCalledTimes(1));
     expect(client.loadRepositories).not.toHaveBeenCalled();
     expect(client.loadApplicationEndpoints).not.toHaveBeenCalled();
     expect(client.loadServiceConfigurationDescription).not.toHaveBeenCalled();
@@ -1736,7 +1737,7 @@ describe("issue pilot workspace", () => {
     expect(document.activeElement).toBe(repositories);
     await screen.findByRole("button", { name: "登记仓库" });
     await waitFor(() => expect(client.loadRepositories).toHaveBeenCalledTimes(1));
-    expect(client.loadConfig).not.toHaveBeenCalled();
+    expect(client.loadConfig).toHaveBeenCalledTimes(1);
     expect(client.loadApplicationEndpoints).not.toHaveBeenCalled();
     expect(list.getAllByRole("tab").filter((tab) => tab.tabIndex === 0)).toEqual([repositories]);
     fireEvent.keyDown(repositories, { key: "Home" });

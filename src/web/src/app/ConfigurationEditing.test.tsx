@@ -128,6 +128,15 @@ test("retries the selected description even when the service revision is unchang
   expect(state.description).toHaveBeenCalledTimes(2);
 });
 
+test("keeps a service requested before the configuration arrives", async () => {
+  const loaded = configuration();
+  loaded.services = [0, 1].map((index) => ({ ...loaded.services[0]!, key: `service-${index}`, name: `Service ${index}` }));
+  state.replaceConfiguration({ ...loaded, services: [] });
+  render(() => <ConfigurationView selectedServiceKey="service-1" />);
+  state.replaceConfiguration(loaded);
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Service 1" }).getAttribute("aria-selected")).toBe("true"));
+});
+
 test("keeps the vertical service list separate from actions with many long labels", async () => {
   const next = configuration();
   next.services = Array.from({ length: 20 }, (_, index) => ({ ...next.services[0]!, key: `service-${index}`, name: `digital-biz-projects/example-${index}/servers` }));

@@ -119,6 +119,14 @@ export function PersonalCredentials() {
     setSelected(group);
     resetDrafts(group, sharedTarget);
   };
+  // A selection the catalog no longer offers fails every round; say so where the owner can change it.
+  const unavailableModel = (selection: { provider: string; model: string } | null | undefined) =>
+    configurationLoaded() && Boolean(selection?.model) && !configuration().agentModels.some((option) => option.provider === selection!.provider && option.id === selection!.model);
+  const unavailableTag = () => (
+    <span class="credential-warning" title="模型目录里已没有这个模型或没有可用的密钥，使用它的工单会运行失败。请更换模型。">
+      <Tag color="red">模型不可用</Tag>
+    </span>
+  );
   const sharedModelSummary = () => {
     const agent = configuration().agent;
     return `${agent.model} · ${agent.thinkingLevel} · Codemode ${agent.codemode === "on" ? "开" : "关"}`;
@@ -128,6 +136,7 @@ export function PersonalCredentials() {
       <Show when={configured(group.key)} fallback={<span class="credential-note">{group.key === "git" ? "未配置" : "未配置，使用共享"}</span>}>
         <Tag color="green">已配置</Tag>
       </Show>
+      <Show when={group.key === "model" && unavailableModel(status()?.model)}>{unavailableTag()}</Show>
       <Button type="text" size="small" aria-label={`${configured(group.key) ? "更新" : "设置"}我的 ${group.label}`} disabled={saving()} onClick={() => open(group.key, false)}>
         {configured(group.key) ? "更新" : "设置"}
       </Button>
@@ -135,16 +144,19 @@ export function PersonalCredentials() {
   );
   const sharedCell = (group: (typeof groups)[number]) => (
     <Show when={sharedGroups.includes(group.key)} fallback={<span class="credential-note">不支持共享，开发 Git 只用本人身份</span>}>
-      <Show when={group.key === "model" && configuration().agent.model}>
-        <code class="credential-model">{sharedModelSummary()}</code>
-      </Show>
-      <Show when={isAdmin() || group.key === "model"} fallback={<span class="credential-note">由管理员维护</span>}>
-        <Tag color={sharedConfigured(group.key) ? "green" : "default"}>{sharedConfigured(group.key) ? "已配置" : "未配置"}</Tag>
-      </Show>
-      <Show when={isAdmin()}>
-        <Button type="text" size="small" aria-label={`编辑共享 ${group.label}`} disabled={saving()} onClick={() => open(group.key, true)}>
-          编辑
-        </Button>
+      <Show when={group.key !== "model" || configurationLoaded()} fallback={<span class="credential-note">—</span>}>
+        <Show when={group.key === "model" && configuration().agent.model}>
+          <code class="credential-model">{sharedModelSummary()}</code>
+        </Show>
+        <Show when={group.key === "model" && unavailableModel(configuration().agent)}>{unavailableTag()}</Show>
+        <Show when={isAdmin() || group.key === "model"} fallback={<span class="credential-note">由管理员维护</span>}>
+          <Tag color={sharedConfigured(group.key) ? "green" : "default"}>{sharedConfigured(group.key) ? "已配置" : "未配置"}</Tag>
+        </Show>
+        <Show when={isAdmin()}>
+          <Button type="text" size="small" aria-label={`编辑共享 ${group.label}`} disabled={saving()} onClick={() => open(group.key, true)}>
+            编辑
+          </Button>
+        </Show>
       </Show>
     </Show>
   );

@@ -195,6 +195,36 @@ describe("application configuration resources", () => {
     expect(currentUserSubject()).toBe("bob");
   });
 
+  it("clears the previous person's drafts when an unresolved identity resolves to someone else", async () => {
+    const client = await import("../data/client");
+    const alice: Person = { subject: "alice", name: "Alice", email: "alice@example.test", role: "developer" };
+    const bob: Person = { subject: "bob", name: "Bob", email: "bob@example.test", role: "developer" };
+    setCurrentUserSubject("alice");
+    // Alice is deactivated elsewhere: the next refresh loses her and /api/me refuses the selection.
+    vi.mocked(client.loadUsers).mockResolvedValueOnce([alice, bob]).mockResolvedValueOnce([bob]);
+    vi.mocked(client.loadCurrentUser)
+      .mockResolvedValueOnce({ ...alice, identityLocked: false })
+      .mockRejectedValueOnce(new Error("invalid_current_subject"))
+      .mockResolvedValue({ ...bob, identityLocked: false });
+    let resources!: ReturnType<typeof useApplicationResources>;
+    function Probe() {
+      resources = useApplicationResources();
+      return null;
+    }
+    render(() => (
+      <ApplicationResourcesProvider>
+        <Probe />
+      </ApplicationResourcesProvider>
+    ));
+    await waitFor(() => expect(resources.currentUser()?.subject).toBe("alice"));
+    resources.agentDrafts.get("issue").text = "alice draft";
+    await expect(resources.refreshPeople()).rejects.toThrow("invalid_current_subject");
+    expect(resources.currentUser()).toBeNull();
+    resources.selectCurrentUser("bob");
+    await waitFor(() => expect(resources.currentUser()?.subject).toBe("bob"));
+    expect(resources.agentDrafts.get("issue").text).toBe("");
+  });
+
   it("does not let an unmounted identity load replace another page's selection", async () => {
     const client = await import("../data/client"),
       current = deferred<CurrentUser>();
