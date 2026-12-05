@@ -991,14 +991,10 @@ try {
     assert.match(style.scrollbarColor, / rgba\(0, 0, 0, 0\)$/);
     assert.equal(style.scrollbarGutter, "auto");
   };
-  const assertHiddenScrollbar = async (area) => {
-    assert.equal(await area.evaluate((node) => getComputedStyle(node).scrollbarWidth), "none");
-  };
-  const scrollToEnd = async (area, visibleScrollbar = true) => {
+  const scrollToEnd = async (area) => {
     const tabsTop = (await settingsTabs.boundingBox()).y;
     assert.ok(await area.evaluate((node) => getComputedStyle(node).overflowY === "auto" && node.scrollHeight > node.clientHeight));
-    if (visibleScrollbar) await assertSubtleScrollbar(area);
-    else await assertHiddenScrollbar(area);
+    await assertSubtleScrollbar(area);
     await area.press("End");
     await page.waitForFunction((node) => node.scrollTop + node.clientHeight >= node.scrollHeight - 1, await area.elementHandle());
     assert.equal((await settingsTabs.boundingBox()).y, tabsTop);
@@ -1216,60 +1212,38 @@ try {
   const home = page.getByRole("main", { name: "首页", exact: true });
   const activity = home.getByRole("list", { name: "待处理工单" });
   const summary = home.getByRole("region", { name: "当前运营状态" });
-  const overviewTitle = home.getByRole("heading", { name: "运营总览", exact: true });
-  const insightTitle = home.getByRole("heading", { name: "运营洞察", exact: true });
-  const insightTabs = home.getByRole("tablist", { name: "统计分类" });
-  const output = insightTabs.getByRole("tab", { name: "产出" });
-  const assertHomeFixed = async () => {
-    assert.deepEqual(await home.evaluate((node) => [node.scrollTop, node.scrollLeft, node.parentElement.scrollTop, window.scrollY]), [0, 0, 0, 0]);
-  };
+  const attention = home.getByRole("region", { name: "需要关注" });
+  const statistics = home.getByRole("region", { name: "统计", exact: true });
+  const storage = home.getByRole("region", { name: "工作区存储" });
   await home.getByText("Home scroll fixture 1", { exact: true }).waitFor();
   for (const viewport of homeViewports) {
     await page.setViewportSize(viewport);
     const box = await home.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, `Home bounds ${box.x}+${box.width} exceed viewport ${viewport.width}`);
-    const summaryPosition = await summary.boundingBox();
-    const tabPosition = await insightTabs.boundingBox();
-    const overviewHeading = await overviewTitle.boundingBox();
-    const insightHeading = await insightTitle.boundingBox();
-    assert.equal(overviewHeading.x, summaryPosition.x);
-    assert.equal(insightHeading.x, tabPosition.x);
-    if (summaryPosition.x === tabPosition.x) assert.equal(summaryPosition.width, tabPosition.width);
-    else assert.equal(overviewHeading.y, insightHeading.y);
-    assert.ok(tabPosition.y + tabPosition.height < viewport.height, `Statistics tabs clipped at ${viewport.width}x${viewport.height}`);
-    await home.evaluate((node) => node.scrollTo(300, 300));
-    await page.mouse.move(summaryPosition.x + summaryPosition.width / 2, summaryPosition.y + summaryPosition.height / 2);
-    await page.mouse.wheel(0, 600);
-    await output.press("End");
-    await assertHomeFixed();
-
-    assert.ok(await activity.evaluate((node) => node.clientHeight > 0 && node.scrollHeight > node.clientHeight));
-    await assertHiddenScrollbar(activity);
+    // Nothing scrolls sideways; a short screen scrolls the home page itself, never the window.
+    assert.ok(await home.evaluate((node) => node.scrollWidth <= node.clientWidth));
+    const [summaryBox, attentionBox, statisticsBox] = await Promise.all([summary, attention, statistics].map((part) => part.boundingBox()));
+    const layout = JSON.stringify({ viewport, summaryBox, attentionBox, statisticsBox });
+    assert.ok(summaryBox.y + summaryBox.height <= attentionBox.y, layout);
+    // Wide screens put the statistics beside the Issues needing attention; narrow ones stack them.
+    if (viewport.width > 960) assert.ok(attentionBox.x + attentionBox.width <= statisticsBox.x && Math.abs(attentionBox.y - statisticsBox.y) < 1, layout);
+    else assert.ok(attentionBox.y + attentionBox.height <= statisticsBox.y, layout);
+    // The attention list scrolls inside its card instead of growing the page.
+    assert.ok(await activity.evaluate((node) => node.clientHeight > 0 && node.scrollHeight > node.clientHeight), layout);
     await activity.press("End");
     await page.waitForFunction((node) => node.scrollTop + node.clientHeight >= node.scrollHeight - 1, await activity.elementHandle());
-    await assertHomeFixed();
-    assert.deepEqual(await summary.boundingBox(), summaryPosition);
-    assert.deepEqual(await insightTabs.boundingBox(), tabPosition);
+    await activity.evaluate((node) => node.scrollTo(0, 0));
+    await storage.getByText("共享 Git 占用", { exact: true }).scrollIntoViewIfNeeded();
+    assert.ok(await storage.getByRole("button", { name: "重新采样" }).isVisible());
+    assert.equal(await page.evaluate(() => window.scrollY), 0);
+    if (process.env.ISSUE_PILOT_BROWSER_ARTIFACTS) await page.screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, `home-${viewport.width}x${viewport.height}.png`) });
+    await home.evaluate((node) => node.scrollTo(0, 0));
   }
-  await insightTabs.getByRole("tab", { name: "团队", exact: true }).click();
-  const assigneeTable = home.getByRole("region", { name: "处理人统计", exact: true });
-  assert.ok(await assigneeTable.evaluate((node) => node.scrollWidth > node.clientWidth));
-  await assertHiddenScrollbar(assigneeTable);
-  await assigneeTable.press("ArrowRight");
-  await page.waitForFunction((node) => node.scrollLeft > 0, await assigneeTable.elementHandle());
-  await assertHomeFixed();
-  await insightTabs.getByRole("tab", { name: "分布", exact: true }).click();
-  const distribution = home.getByRole("region", { name: "工单分布", exact: true });
-  await assertHiddenScrollbar(distribution);
-  await distribution.press("ArrowRight");
-  await page.waitForFunction((node) => node.scrollLeft > 0, await distribution.elementHandle());
-  await insightTabs.getByRole("tab", { name: "资源", exact: true }).click();
-  const resourcePanel = home.getByRole("tabpanel");
-  await resourcePanel.getByText("共享 Git 占用", { exact: true }).waitFor();
-  assert.ok(await resourcePanel.evaluate((node) => node.scrollHeight > node.clientHeight));
-  await resourcePanel.press("End");
-  await page.waitForFunction((node) => node.scrollTop + node.clientHeight >= node.scrollHeight - 1, await resourcePanel.elementHandle());
-  await assertHomeFixed();
+  // The period is a choice on the statistics card, not a separate page.
+  const statisticsPeriod = statistics.getByRole("radiogroup", { name: "统计周期" });
+  await statisticsPeriod.getByRole("radio", { name: "7 天" }).click();
+  assert.equal(await statisticsPeriod.getByRole("radio", { name: "7 天" }).getAttribute("aria-checked"), "true");
+  await statisticsPeriod.getByRole("radio", { name: "30 天" }).click();
   // One real SSE lifecycle updates the conversation, queue and details; navigation shares the list.
   const synchronization = openDatabase(databaseFile);
   try {

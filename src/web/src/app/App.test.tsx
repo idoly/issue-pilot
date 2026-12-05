@@ -482,7 +482,9 @@ describe("issue pilot workspace", () => {
       fireEvent.click(await screen.findByRole("link", { name: issue.title }));
     } else if (origin === "overview") {
       fireEvent.click(screen.getByRole("radio", { name: "首页" }));
-      const attention = await screen.findByRole("region", { name: "团队工单动态" });
+      const attention = await screen.findByRole("region", { name: "需要关注" });
+      // The card is present while the list loads; wait for its rows.
+      await within(attention).findByRole("list", { name: "待处理工单" });
       fireEvent.click(within(attention).getByText(issue.title).closest("button")!);
     } else {
       await chooseIdentity("刘宜展");
@@ -708,7 +710,9 @@ describe("issue pilot workspace", () => {
     render(() => <App />);
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "运营总览" })).toBeTruthy());
-    const attention = await waitFor(() => screen.getByRole("region", { name: "团队工单动态" }));
+    const attention = await waitFor(() => screen.getByRole("region", { name: "需要关注" }));
+    // The card is present while the list loads; wait for its rows.
+    await within(attention).findByRole("list", { name: "待处理工单" });
     expect(within(attention).getByText("执行失败")).toBeTruthy();
     expect(within(attention).getByText("执行中")).toBeTruthy();
     expect(screen.getByLabelText("当前运营状态").textContent).toContain("正在执行1");
@@ -738,7 +742,9 @@ describe("issue pilot workspace", () => {
     );
     render(() => <App />);
     try {
-      const attention = await screen.findByRole("region", { name: "团队工单动态" });
+      const attention = await screen.findByRole("region", { name: "需要关注" });
+      // The card is present while the list loads; wait for its rows.
+      await within(attention).findByRole("list", { name: "待处理工单" });
       fireEvent.click(within(attention).getByText("批量审批偶发超时").closest("button")!);
       await screen.findByRole("heading", { name: "批量审批偶发超时" });
       finish(users);
@@ -797,7 +803,11 @@ describe("issue pilot workspace", () => {
     try {
       render(() => <App />);
 
-      const attention = await waitFor(() => screen.getByRole("region", { name: "团队工单动态" }));
+      const attention = await waitFor(() => screen.getByRole("region", { name: "需要关注" }));
+
+      // The card is present while the list loads; wait for its rows.
+
+      await within(attention).findByRole("list", { name: "待处理工单" });
       fireEvent.click(within(attention).getByText("批量审批偶发超时").closest("button")!);
 
       await waitFor(() => expect(screen.getByRole("heading", { name: "批量审批偶发超时" })).toBeTruthy());
@@ -823,7 +833,11 @@ describe("issue pilot workspace", () => {
     vi.mocked(client.listIssues).mockResolvedValueOnce(manyIssues);
     render(() => <App />);
 
-    const attention = await waitFor(() => screen.getByRole("region", { name: "团队工单动态" }));
+    const attention = await waitFor(() => screen.getByRole("region", { name: "需要关注" }));
+
+    // The card is present while the list loads; wait for its rows.
+
+    await within(attention).findByRole("list", { name: "待处理工单" });
     expect(within(attention).getAllByRole("listitem")).toHaveLength(12);
   });
 
@@ -1187,12 +1201,10 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "重试处理" })).toBeNull());
 
     fireEvent.click(screen.getByRole("radio", { name: "首页" }));
-    await waitFor(() => expect(screen.getByRole("heading", { name: "运营洞察" })).toBeTruthy());
-    fireEvent.click(screen.getByRole("tab", { name: "产出" }));
-    const submitted = await waitFor(() => screen.getByText("周期新增"));
-    expect(submitted.parentElement?.textContent).toContain("3");
-    expect(screen.getByText("周期解决").parentElement?.textContent).toContain("0");
-    fireEvent.click(screen.getByRole("tab", { name: "资源" }));
+    // One screen: period statistics and workspace storage show together, without tabs.
+    const metrics = within(await screen.findByRole("group", { name: "周期产出指标" }));
+    expect(metrics.getByText("新增").parentElement?.textContent).toContain("3");
+    expect(metrics.getByText("解决").parentElement?.textContent).toContain("0");
     await waitFor(() => expect(screen.getByRole("heading", { name: "工作区存储" })).toBeTruthy());
     expect(await screen.findByText("每 15 分钟自动检查 · 已解决保留 7 天")).toBeTruthy();
     expect(screen.getByText("20.0 GB")).toBeTruthy();
@@ -1201,8 +1213,7 @@ describe("issue pilot workspace", () => {
     expect(screen.getByText("仓库记录不完整或混合")).toBeTruthy();
     expect(screen.getByText("仓库路径不一致")).toBeTruthy();
     expect(screen.getByText("仓库目录名冲突")).toBeTruthy();
-    fireEvent.click(screen.getByRole("tab", { name: "团队" }));
-    await waitFor(() => expect(screen.getByRole("heading", { name: "个人处理情况" })).toBeTruthy());
+    expect(screen.getByRole("heading", { name: "个人处理情况" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("radio", { name: "配置" }));
     await fireEvent.click(await screen.findByRole("tab", { name: "服务" }));
@@ -1794,8 +1805,7 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "结算页提交后订单状态未刷新" })).toBeTruthy());
 
     fireEvent.click(screen.getByRole("radio", { name: "首页" }));
-    await waitFor(() => expect(screen.getByRole("heading", { name: "运营洞察" })).toBeTruthy());
-    fireEvent.click(screen.getByRole("tab", { name: "资源" }));
+    await screen.findByRole("group", { name: "周期产出指标" });
     const workspaceSection = await waitFor(() => screen.getByRole("heading", { name: "工作区存储" }).closest("section"));
     expect(workspaceSection?.getAttribute("aria-busy")).toBe("true");
 

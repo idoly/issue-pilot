@@ -1,0 +1,622 @@
+/* Home: one screen of counts, Issues needing attention beside period statistics, then workspace storage. */
+.overview-view {
+  grid-column: 1 / -1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
+  background: var(--canvas);
+}
+/* Scrollbars appear only when the page or a list actually overflows. */
+.overview-view.ip-scrollbar,
+.overview-view .ip-scrollbar {
+  overflow-y: auto;
+  scrollbar-gutter: auto;
+}
+.overview-layout {
+  display: grid;
+  max-width: 1240px;
+  grid-template-columns: minmax(0, 1.45fr) minmax(320px, 1fr);
+  grid-template-areas:
+    "header header"
+    "kpi kpi"
+    "attention stats"
+    "storage storage";
+  gap: 14px;
+  margin: 0 auto;
+  padding: 20px clamp(16px, 3vw, 32px) 28px;
+}
+.overview-header {
+  display: flex;
+  min-width: 0;
+  grid-area: header;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+.overview-header > h1 {
+  margin: 0;
+  color: var(--text);
+  font: 600 18px / 26px var(--app-font);
+}
+.overview-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.overview-live::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+  content: "";
+}
+.overview-card {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: clip;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.overview-card-header {
+  display: flex;
+  min-height: 48px;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.overview-card-header > h2 {
+  margin: 0;
+  color: var(--text);
+  font: 600 13px / 20px var(--app-font);
+}
+.overview-card-header > span {
+  color: var(--text-3);
+  font-size: 12px;
+}
+.dashboard-empty,
+.dashboard-loading {
+  margin: 0;
+  padding: 24px 16px;
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: center;
+}
+.dashboard-error {
+  margin: 12px 16px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--fail-line);
+  border-radius: 8px;
+  background: var(--fail-soft);
+  color: var(--fail);
+  font-size: 12px;
+}
+
+/* Current counts. */
+.dashboard-summary {
+  display: grid;
+  grid-area: kpi;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.dashboard-kpi {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 2px;
+  padding: 12px 16px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.dashboard-kpi > span {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.dashboard-kpi > strong {
+  color: var(--text);
+  font: 600 26px / 34px var(--app-font);
+  font-variant-numeric: tabular-nums;
+}
+.dashboard-kpi.running > strong {
+  color: var(--run);
+}
+.dashboard-kpi.failed > strong {
+  color: var(--fail);
+}
+.dashboard-kpi.unassigned > strong {
+  color: var(--wait);
+}
+.dashboard-kpi > small {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+/* Issues needing attention; the list fills the row beside the statistics and scrolls inside it. */
+.dashboard-attention {
+  grid-area: attention;
+}
+.dashboard-attention-list {
+  min-height: 240px;
+  flex: 1 1 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dashboard-attention-list:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.dashboard-attention-item {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: 96px minmax(0, 1fr) minmax(64px, 112px) 64px 15px;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 16px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+[role="listitem"]:last-child > .dashboard-attention-item {
+  border-bottom: 0;
+}
+.dashboard-attention-item:hover {
+  background: var(--hover);
+}
+.dashboard-attention-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.dashboard-attention-title {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+.dashboard-attention-title > strong,
+.dashboard-attention-title > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dashboard-attention-title > strong {
+  font: 500 13px / 19px var(--app-font);
+}
+.dashboard-attention-title > span {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 17px;
+}
+.dashboard-attention-title code {
+  color: var(--text-2);
+  font: 11.5px / 17px var(--mono-font);
+}
+.dashboard-assignee {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dashboard-assignee > i {
+  display: inline-grid;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: normal 500 10px / 1 var(--app-font);
+}
+.dashboard-attention-item > time {
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+}
+.dashboard-attention-item > .ui-icon {
+  color: var(--text-3);
+}
+.execution-state {
+  display: inline-flex;
+  width: fit-content;
+  max-width: 100%;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.execution-state i {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+.execution-state:is(.running, .preparing, .in_progress) {
+  background: var(--run-soft);
+  color: var(--run);
+}
+.execution-state.failed {
+  background: var(--fail-soft);
+  color: var(--fail);
+}
+.execution-state:is(.open, .pending) {
+  background: var(--wait-soft);
+  color: var(--wait);
+}
+.execution-state.resolved {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* Period statistics. */
+.statistics-card {
+  grid-area: stats;
+}
+.statistics-body {
+  display: grid;
+  gap: 16px;
+  padding: 12px 16px 16px;
+}
+.statistics-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.statistics-metrics > div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--sunken);
+}
+.statistics-metrics span {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.statistics-metrics strong {
+  color: var(--text);
+  font: 600 18px / 24px var(--app-font);
+  font-variant-numeric: tabular-nums;
+}
+.statistics-block {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.statistics-block > h3 {
+  margin: 0;
+  color: var(--text-2);
+  font: 500 12px / 18px var(--app-font);
+}
+.statistics-empty {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.ranking-row {
+  display: grid;
+  grid-template-columns: minmax(56px, 96px) minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+.ranking-row > span {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ranking-row > div {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--hover);
+}
+.ranking-row i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.ranking-row > strong {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.type-bar {
+  display: flex;
+  height: 8px;
+  gap: 2px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+.type-bar > i {
+  display: block;
+  height: 100%;
+}
+.type-0 {
+  background: var(--accent);
+}
+.type-1 {
+  background: color-mix(in oklab, var(--accent) 55%, var(--surface));
+}
+.type-2,
+.type-3,
+.type-4 {
+  background: color-mix(in oklab, var(--accent) 28%, var(--surface));
+}
+.type-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.type-legend > li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.type-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.type-legend strong {
+  color: var(--text);
+  font-weight: 500;
+}
+.overview-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: left;
+}
+.overview-table thead th {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.overview-table tbody :is(th, td) {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 400;
+}
+.overview-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.overview-table :is(th, td):first-child {
+  padding-left: 0;
+}
+.overview-table :is(th, td):last-child {
+  padding-right: 0;
+}
+.assignee-table :is(th, td):not(:first-child) {
+  width: 64px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Workspace storage: totals and policy beside the Issues that hold space. */
+.workspace-storage {
+  grid-area: storage;
+}
+.workspace-storage-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.workspace-status {
+  margin: 10px 16px 0;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.workspace-storage-body {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.8fr) minmax(0, 1.4fr);
+  align-items: start;
+  gap: 24px;
+  padding: 14px 16px 16px;
+}
+.workspace-overview {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+.workspace-capacity-meter > div {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--hover);
+}
+.workspace-capacity-meter i {
+  display: block;
+  width: var(--meter-value);
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+}
+.workspace-target-marker {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text-2);
+}
+.workspace-current-usage {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.workspace-current-usage > strong {
+  color: var(--text);
+  font: 600 18px / 24px var(--app-font);
+  font-variant-numeric: tabular-nums;
+}
+.workspace-current-usage > span,
+.workspace-thresholds,
+.workspace-policy {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.workspace-thresholds strong {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.workspace-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.workspace-tiles > div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--sunken);
+}
+.workspace-tiles span {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workspace-tiles strong {
+  color: var(--text);
+  font: 600 15px / 22px var(--app-font);
+  font-variant-numeric: tabular-nums;
+}
+.workspace-table {
+  max-height: 320px;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.workspace-table:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.workspace-table thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--surface);
+}
+.workspace-table code {
+  color: var(--text);
+  font: 12px / 18px var(--mono-font);
+  white-space: nowrap;
+}
+.workspace-table td:nth-child(3) {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.workspace-table th:nth-child(3) {
+  text-align: right;
+}
+.workspace-release {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.workspace-release.scheduled {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+@media (max-width: 960px) {
+  .overview-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "header"
+      "kpi"
+      "attention"
+      "stats"
+      "storage";
+  }
+  .dashboard-attention-list {
+    max-height: min(60dvh, 480px);
+    flex-basis: auto;
+  }
+  .workspace-storage-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .overview-layout {
+    gap: 12px;
+    padding: 14px 12px 20px;
+  }
+  .dashboard-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .dashboard-attention-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 10px;
+    padding: 10px 12px;
+  }
+  .dashboard-attention-item > .execution-state {
+    grid-row: 1;
+    grid-column: 1;
+  }
+  .dashboard-attention-item > time {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .dashboard-attention-title {
+    grid-column: 1 / -1;
+  }
+  .dashboard-assignee {
+    grid-column: 1 / -1;
+  }
+  .dashboard-attention-item > .ui-icon {
+    display: none;
+  }
+  .statistics-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
