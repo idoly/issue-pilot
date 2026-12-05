@@ -40,6 +40,7 @@ function AgentWorkspace(props: {
   onResize: (panel: SourcePanel, size: number) => void;
 }) {
   const { agentDrafts, currentUser } = useApplicationResources();
+  const [workspaceActivity, setWorkspaceActivity] = createSignal(0);
   // Mirrors the server gate: a code-writable Issue runs the Agent with its developer owner's SSH identity.
   const codeWriteAllowed = () => canWriteIssueCode(currentUser(), environmentKind(props.issue.environmentKey));
   return (
@@ -57,6 +58,7 @@ function AgentWorkspace(props: {
         drafts={agentDrafts}
         hidden={props.sourceExpanded && !props.sourceAgentOpen}
         onRefresh={props.onRefresh}
+        onWorkspaceActivity={() => setWorkspaceActivity((count) => count + 1)}
         userSubject={currentUser()?.subject}
         codeWriteAllowed={codeWriteAllowed()}
       />
@@ -66,6 +68,7 @@ function AgentWorkspace(props: {
             issueKey={props.issue.id}
             repositoryVersion={JSON.stringify([props.issue.environmentKey, props.issue.status, props.issue.workspace.status, props.issue.workspace.sourceAvailable, props.issue.repositories])}
             contentVersion={props.issue.updatedAt}
+            workspaceActivity={workspaceActivity()}
             development={props.issue.environmentKey === "dev"}
             codeWriteAllowed={codeWriteAllowed()}
             agentOpen={props.sourceAgentOpen}

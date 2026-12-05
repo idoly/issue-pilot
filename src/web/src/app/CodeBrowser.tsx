@@ -238,6 +238,8 @@ export default function CodeBrowser(props: {
   issueKey: string;
   repositoryVersion?: string;
   contentVersion?: string;
+  /** Advances when Agent tools finish or the run state changes; refreshes the change list instead of polling Git. */
+  workspaceActivity?: number;
   development: boolean;
   /** Mirrors the server role gate: a code-writable Issue's source belongs to developers. */
   codeWriteAllowed?: boolean;
@@ -530,8 +532,14 @@ export default function CodeBrowser(props: {
   window.addEventListener("beforeunload", beforeUnload);
   onCleanup(() => window.removeEventListener("beforeunload", beforeUnload));
 
+  let changesStale = false;
   const refreshChanges = async () => {
-    if (view() !== "changes" || !repository() || mutating() || panelLoading() || document.hidden || changesController) return;
+    if (view() !== "changes" || !repository() || mutating() || panelLoading() || document.hidden) return;
+    // One read at a time; a change reported during it triggers one more read afterwards.
+    if (changesController) {
+      changesStale = true;
+      return;
+    }
     const request = new AbortController();
     changesController = request;
     const owner = scope,
@@ -555,7 +563,13 @@ export default function CodeBrowser(props: {
     } catch (cause) {
       if (owner === scope && !request.signal.aborted) setChangesError(errorText(cause));
     } finally {
-      if (changesController === request) changesController = undefined;
+      if (changesController === request) {
+        changesController = undefined;
+        if (changesStale) {
+          changesStale = false;
+          void refreshChanges();
+        }
+      }
     }
   };
   let changesInput!: { issueKey: string; repository: string; view: string };
@@ -567,21 +581,30 @@ export default function CodeBrowser(props: {
     const value = changesInput;
     changesController?.abort();
     changesController = undefined;
+    changesStale = false;
     if (value.view !== "changes" || !value.repository) return;
     const refresh = () => {
       void refreshChanges();
     };
-    const timer = setInterval(refresh, sharedConfig.web.sourceRefreshMs);
+    // Changes made outside the Agent (another viewer or an operator) appear on return to the tab.
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {
-      clearInterval(timer);
       changesController?.abort();
       changesController = undefined;
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
   });
+  createEffect(
+    () => props.workspaceActivity,
+    (value, previous) => {
+      if (value === previous) return;
+      untrack(() => {
+        void refreshChanges();
+      });
+    },
+  );
   createEffect(
     () => props.contentVersion,
     (value, previous) => {

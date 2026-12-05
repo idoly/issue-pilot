@@ -749,6 +749,41 @@ describe("Agent conversation state", () => {
     }
   });
 
+  it("reports workspace activity for tool completions, run-state changes and snapshots only", async () => {
+    EventSourceMock.instances.length = 0;
+    const issue = issueFixture({
+      id: "ISSUE-20260810-001",
+      title: "Test",
+      description: "",
+      editVersion: "a".repeat(64),
+      priority: "p1",
+      type: "defect_fix",
+      status: "pending",
+      assignee: null,
+      assigneeSubject: null,
+      service: { key: "service", name: "Service" },
+      updatedAt: new Date().toISOString(),
+      repositories: [],
+      attachments: [],
+      environmentKey: "dev",
+      workingDirectory: "/fixture/workspaces/issue",
+      workspace: { status: "ready", sourceAvailable: false },
+    });
+    const onWorkspaceActivity = vi.fn<() => void>();
+    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue, onWorkspaceActivity }));
+    try {
+      const source = EventSourceMock.instances[0]!;
+      source.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: "pending" }));
+      await waitFor(() => expect(onWorkspaceActivity).toHaveBeenCalledTimes(1));
+      source.emit("message", event({ type: "tool_execution_start", toolCallId: "edit", toolName: "edit", args: {} }));
+      source.emit("message", event({ type: "tool_execution_end", toolCallId: "edit", toolName: "edit", result: { content: [{ type: "text", text: "ok" }] }, isError: false }));
+      source.emit("message", event({ type: "issue_run_state", state: "idle" }));
+      await waitFor(() => expect(onWorkspaceActivity).toHaveBeenCalledTimes(3));
+    } finally {
+      view.unmount();
+    }
+  });
+
   it("updates auxiliary SDK usage without changing the main context or reconnecting", async () => {
     EventSourceMock.instances.length = 0;
     const issue = issueFixture({

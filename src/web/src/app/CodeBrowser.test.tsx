@@ -184,7 +184,7 @@ describe("native code browser", () => {
     expect(screen.getByLabelText("文件保存状态").textContent).toContain("草稿已保留");
   });
 
-  it("refreshes external changes and keeps Changes visible when Graph history fails", async () => {
+  it("refreshes changes after Agent activity and keeps Changes visible when Graph history fails", async () => {
     vi.useFakeTimers();
     vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     let modified = false;
@@ -193,10 +193,15 @@ describe("native code browser", () => {
       files: modified && !staged ? [changedFile] : [],
       truncated: false,
     }));
-    mount(true);
+    const [activity, setActivity] = createSignal(0);
+    render(() => <CodeBrowser issueKey="ISSUE-20261017-001" development workspaceActivity={activity()} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />);
     await vi.advanceTimersByTimeAsync(0);
     modified = true;
-    await vi.advanceTimersByTimeAsync(issuePilotConfig.web.sourceRefreshMs);
+    // Without Agent activity there is no background polling.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(screen.queryByRole("button", { name: "查看差异 a.txt" })).toBeNull();
+    setActivity(1);
+    await vi.advanceTimersByTimeAsync(0);
     expect(screen.getByRole("button", { name: "查看差异 a.txt" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "历史" }));
     await vi.advanceTimersByTimeAsync(0);

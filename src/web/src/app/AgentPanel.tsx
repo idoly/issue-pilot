@@ -319,6 +319,8 @@ export function AgentPanel(props: {
   issue: IssueDetail;
   hidden?: boolean;
   onRefresh: (issueKey: string) => Promise<unknown>;
+  /** Called when a tool finishes, the run state changes or the stream reconnects: workspace files may have changed. */
+  onWorkspaceActivity?: () => void;
   drafts: AgentDraftStore;
   userSubject?: string;
   /** Mirrors the server role gate for code-writable Issues; omitting it leaves the composer to the server's answer. */
@@ -583,10 +585,12 @@ export function AgentPanel(props: {
       const executionChanged = (payload.runState !== "idle") !== props.issue.agentRunning;
       const revisionChanged = payload.issueRevision !== props.issue.revision;
       if (statusChanged || executionChanged || revisionChanged || (replay.agentStarted && developmentRepositoriesPending())) refreshIssue(props.issue.id, generation);
+      props.onWorkspaceActivity?.();
       queueMicrotask(keepLatest);
     },
     onEvent: (envelope, generation) => {
       append(envelope);
+      if (envelope.event.type === "tool_execution_end" || envelope.event.type === "issue_run_state") props.onWorkspaceActivity?.();
       if (
         envelope.event.type === "issue_status" ||
         envelope.event.type === "issue_run_state" ||
