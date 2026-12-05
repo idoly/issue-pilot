@@ -4,7 +4,7 @@ import { PasswordInput as PasswordRoot, PasswordInputControl } from "@ui-sdk/sol
 import { Checkbox as CheckboxRoot, CheckboxIndicator } from "@ui-sdk/solid/checkbox";
 import { Textarea } from "@ui-sdk/solid/textarea";
 import { createSegmentedControlController, SegmentedControl, SegmentedControlItem } from "@ui-sdk/solid/segmented-control";
-import { For, omit, Show } from "solid-js";
+import { For, omit, onFlush, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import "./controls.css";
 
@@ -109,8 +109,10 @@ export function Badge(props: { status?: "default" | "processing" | "warning" | "
 
 export function Segmented<const T extends string>(props: { options: Array<{ value: T; label: JSX.Element }>; value: T; onChange: (value: T) => void; "aria-label": string }) {
   const controller = createSegmentedControlController<T>();
+  let root: HTMLDivElement | undefined;
   return (
     <SegmentedControl<T>
+      ref={(element: HTMLDivElement) => (root = element)}
       class="ui-segmented"
       controller={controller}
       onKeyDown={(event) => {
@@ -121,7 +123,8 @@ export function Segmented<const T extends string>(props: { options: Array<{ valu
         event.preventDefault();
         controller.setValue(target.value, { reason: "list-navigation", event });
         // Focus the accepted value, not the requested one: the caller may refuse to discard a draft.
-        queueMicrotask(() => controller.focus());
+        // The roving stop stays on the focused item, so focus the checked item once the caller's write lands.
+        onFlush(() => root?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus());
       }}
       aria-label={props["aria-label"]}
       value={props.value}
