@@ -68,6 +68,15 @@ interface IssueAgent {
   personalIdentity: boolean;
   /** A related Issue changed while this one prepared, before it had a session to mark. */
   scopeChangedBeforeSession: boolean;
+  /** Admitted inputs steered into the current round, in Pi's consumption order. */
+  steered: SteeredMessage[];
+}
+
+interface SteeredMessage {
+  entryId: string;
+  message: string;
+  images: ImageContent[];
+  gitIdentity?: GitCommitIdentity | undefined;
 }
 
 export class AgentEngine implements AgentController {
@@ -109,7 +118,7 @@ export class AgentEngine implements AgentController {
   private agent(issueId: string): IssueAgent {
     let agent = this.agents.get(issueId);
     if (!agent) {
-      agent = { activity: 0, rounds: new Set(), reserved: false, scheduledMessages: new Set(), personalIdentity: false, scopeChangedBeforeSession: false };
+      agent = { activity: 0, rounds: new Set(), reserved: false, scheduledMessages: new Set(), personalIdentity: false, scopeChangedBeforeSession: false, steered: [] };
       this.agents.set(issueId, agent);
     }
     return agent;
@@ -281,7 +290,6 @@ export class AgentEngine implements AgentController {
             await this.requeueSteeredMessage(issueId, messageIssue, entryId, userMessage, images, gitIdentity);
             return;
           }
-          const queuedBefore = managed.session.getSteeringMessages().length;
           try {
             await managed.session.steer(steered, images);
           } catch (error) {
@@ -292,15 +300,8 @@ export class AgentEngine implements AgentController {
           }
           // Pi may have accepted work before the old session was disposed; do not replay it.
           if (!this.isCurrentSession(issueId, managed)) throw new DomainError("agent_message_outcome_unknown", "conflict");
-          // The round can finish while Pi is still admitting the steer, leaving it undelivered in Pi's queue.
-          // Take it back and queue it for the next round instead of reporting it as delivered. Pi may rewrite the
-          // text (skills, templates, input handlers), so match by count; clearQueue() empties the whole queue,
-          // so only do this when this steer is the only entry waiting there.
-          if (!managed.streaming && queuedBefore === 0 && managed.session.getSteeringMessages().length === 1) {
-            managed.session.clearQueue();
-            await this.requeueSteeredMessage(issueId, messageIssue, entryId, userMessage, images, gitIdentity);
-            return;
-          }
+          // The round's completion takes back whatever Pi has not consumed by then (reconcileSteers).
+          this.agent(issueId).steered.push({ entryId, message: userMessage, images, gitIdentity });
         } else {
           await scheduleMessage();
         }
@@ -577,10 +578,20 @@ export class AgentEngine implements AgentController {
    * The session that received this admission was stopped (failed round, cancellation or scope change)
    * before Pi could take the steer. The input is recorded but undelivered, so hand it to the next round.
    */
-  private async requeueSteeredMessage(issueId: string, issue: { id: string; key: string }, entryId: string, message: string, images: ImageContent[], gitIdentity?: GitCommitIdentity): Promise<void> {
+  private async requeueSteeredMessage(
+    issueId: string,
+    issue: { id: string; key: string | undefined },
+    entryId: string,
+    message: string,
+    images: ImageContent[],
+    gitIdentity?: GitCommitIdentity,
+  ): Promise<void> {
     await this.sessionQueue.run(issueId, async () => {
       const current = this.agents.get(issueId)?.session;
-      const manager = current?.session.sessionManager ?? (await this.sessionManagerLocked(issue, await assertIssueRoot(this.stateRoot, issue.key)));
+      const { key } = issue;
+      // Without a live session the durable file is reopened; that needs the Issue key, which activity keeps.
+      if (!current && !key) throw new Error("agent_issue_key_missing");
+      const manager = current?.session.sessionManager ?? (await this.sessionManagerLocked({ id: issue.id, key: key! }, await assertIssueRoot(this.stateRoot, key!)));
       // Registration and admission share the session queue. An absent original is inconsistent;
       // never dispatch from an unbound copy of the text without the durable scope and delivery checks.
       if (!manager.getBranch().some((entry) => entry.id === entryId)) throw new Error("agent_message_state_changed");
@@ -883,14 +894,37 @@ export class AgentEngine implements AgentController {
     await this.promptRound(issueId, managed, promptWithRuntimeTime(message), images, message.startsWith("/") ? message : undefined);
   }
 
-  /** One round protocol for both a prepared session and a live session: prompt, verify, retire, finalize. */
+  /** One round protocol for both a prepared session and a live session: prompt, verify, reconcile, retire, finalize. */
   private async promptRound(issueId: string, managed: ManagedPiSession, prompt: string, images: ImageContent[], command: string | undefined): Promise<void> {
+    this.agent(issueId).steered = [];
     await managed.prompt(prompt, images, command, this.roundSignal(issueId));
     this.roundSignal(issueId);
     // A failure path elsewhere may have stopped this session mid-round; an aborted prompt is not a completed round.
     this.assertCurrentSession(issueId, managed);
+    await this.reconcileSteers(issueId, managed);
     if (managed.retireAfterRound || managed.scopeChanged) await this.stopSession(issueId, managed);
     await this.finalizeRun(issueId);
+  }
+
+  /**
+   * A round can end while Pi still holds steers it never consumed. Pi consumes them in order, so the undelivered
+   * ones are the last entries recorded for this round: take them back and queue them under their original
+   * entries for the next round. Holding the admission lane means no further steer can land after this check.
+   */
+  private async reconcileSteers(issueId: string, managed: ManagedPiSession): Promise<void> {
+    await this.steerQueue.run(issueId, async () => {
+      const agent = this.agent(issueId);
+      const steered = agent.steered;
+      agent.steered = [];
+      // Checked inside the lane: an admission still steering has finished and recorded its entry.
+      if (!steered.length) return;
+      const undelivered = managed.session.getSteeringMessages().length;
+      // A queue holding more steers than this round admitted cannot be attributed; leave it to Pi.
+      if (!undelivered || undelivered > steered.length) return;
+      managed.session.clearQueue();
+      for (const { entryId, message, images, gitIdentity } of steered.slice(-undelivered))
+        await this.requeueSteeredMessage(issueId, { id: issueId, key: agent.key }, entryId, message, images, gitIdentity);
+    });
   }
 
   private isCurrentSession(issueId: string, managed: ManagedPiSession): boolean {
@@ -955,6 +989,7 @@ export class AgentEngine implements AgentController {
     agent.personalGit = undefined;
     agent.personalIdentity = false;
     agent.scopeChangedBeforeSession = false;
+    agent.steered = [];
     this.release(issueId);
     const failures: unknown[] = [];
     try {

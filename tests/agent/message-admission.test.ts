@@ -658,11 +658,12 @@ for (const outcome of ["accepted", "late", "uncertain"] as const)
     const internal = engine as unknown as {
       promptExisting(): Promise<void>;
       waitForIdle(): Promise<void>;
+      reconcileSteers(issueId: string, managed: ManagedPiSession): Promise<void>;
     };
     internal.promptExisting = async () => {
       dispatches++;
     };
-    agentRecord(internal, issue.id).session = {
+    const managed = {
       get streaming() {
         return streaming;
       },
@@ -687,6 +688,7 @@ for (const outcome of ["accepted", "late", "uncertain"] as const)
         },
       },
     } as unknown as ManagedPiSession;
+    agentRecord(internal, issue.id).session = managed;
     try {
       const sent = engine.send(issue.id, "original steer", undefined, [], undefined, request);
       if (outcome === "uncertain")
@@ -696,6 +698,8 @@ for (const outcome of ["accepted", "late", "uncertain"] as const)
           return true;
         });
       else await sent;
+      // The round ends with the late steer still in Pi's queue; its completion takes it back.
+      if (outcome === "late") await internal.reconcileSteers(issue.id, managed);
       await internal.waitForIdle();
       await engine.send(issue.id, "original steer", undefined, [], undefined, request);
       const persisted = SessionManager.open(manager.getSessionFile()!);

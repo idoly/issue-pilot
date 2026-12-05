@@ -1,5 +1,6 @@
 /** Test access to the engine's per-Issue records; production code reaches them only through AgentEngine. */
 interface AgentRecord {
+  key?: string;
   session?: unknown;
   checkoutLease?: unknown;
   personalGit?: unknown;
