@@ -1,7 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { chmod, link, lstat, mkdir, mkdtemp, open, opendir, readdir, readFile, readlink, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, mkdtemp, opendir, readdir, readFile, readlink, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
@@ -238,14 +237,19 @@ async function sealSnapshotFiles(directory: string, root = directory): Promise<v
   }
 }
 
-/** Offline audit: every path, mode and byte of a snapshot must match its commit; Git status alone skips stat-matched files and empty directories. */
+/**
+ * Offline audit: a snapshot must hold exactly its commit's paths and modes, and Git must hash every file back
+ * to its blob. Git applies the same attribute conversions (such as eol=crlf) as checkout, and rereads content
+ * that a stat-based status would skip.
+ */
 async function assertCheckoutMatchesObjects(checkout: string, tree: string): Promise<void> {
   const expected = new Map<string, { mode: string; object: string }>();
   for (const record of tree.split("\0").filter(Boolean)) {
-    const match = /^(040000|100644|100755|120000) (?:blob|tree) ([a-f0-9]{40})\t([\s\S]+)$/.exec(record);
+    const match = /^(040000|100644|100755|120000|160000) (?:blob|tree|commit) ([a-f0-9]{40})\t([\s\S]+)$/.exec(record);
     if (!match) throw new Error("shared_checkout_not_reproducible");
     expected.set(match[3]!, { mode: match[1]!, object: match[2]! });
   }
+  const files: Array<{ path: string; object: string }> = [];
   async function verify(directory: string, prefix: string): Promise<void> {
     for (const name of await readdir(directory)) {
       if (!prefix && name === ".git") continue;
@@ -255,30 +259,31 @@ async function assertCheckoutMatchesObjects(checkout: string, tree: string): Pro
       expected.delete(key);
       const file = resolve(directory, name);
       const metadata = await lstat(file);
-      if (entry.mode === "040000" && metadata.isDirectory()) {
-        await verify(file, key + "/");
-        continue;
-      }
-      const hash = createHash("sha1");
-      if (entry.mode === "120000" && metadata.isSymbolicLink()) {
+      if (entry.mode === "040000" && metadata.isDirectory()) await verify(file, key + "/");
+      // Checkout writes a gitlink as an empty directory and never enters it.
+      else if (entry.mode === "160000" && metadata.isDirectory()) {
+        if ((await readdir(file)).length) throw new Error("shared_checkout_not_reproducible");
+      } else if (entry.mode === "120000" && metadata.isSymbolicLink()) {
         const bytes = await readlink(file, { encoding: "buffer" });
-        hash.update(`blob ${bytes.length}\0`).update(bytes);
-      } else if (metadata.isFile() && (entry.mode === "100755" ? Boolean(metadata.mode & 0o100) : entry.mode === "100644" && !(metadata.mode & 0o111))) {
-        const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-        try {
-          const opened = await handle.stat();
-          if (opened.dev !== metadata.dev || opened.ino !== metadata.ino || opened.size !== metadata.size) throw new Error("shared_checkout_not_reproducible");
-          hash.update(`blob ${opened.size}\0`);
-          for await (const bytes of handle.createReadStream({ autoClose: false })) hash.update(bytes);
-        } finally {
-          await handle.close();
-        }
-      } else throw new Error("shared_checkout_not_reproducible");
-      if (hash.digest("hex") !== entry.object) throw new Error("shared_checkout_not_reproducible");
+        if (createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex") !== entry.object) throw new Error("shared_checkout_not_reproducible");
+      } else if (metadata.isFile() && (entry.mode === "100755" ? Boolean(metadata.mode & 0o100) : entry.mode === "100644" && !(metadata.mode & 0o111))) files.push({ path: key, object: entry.object });
+      else throw new Error("shared_checkout_not_reproducible");
     }
   }
   await verify(checkout, "");
   if (expected.size) throw new Error("shared_checkout_not_reproducible");
+  if (!files.length) return;
+  // hash-object reads one path per line, so a path containing a newline cannot be audited this way.
+  if (files.some(({ path }) => path.includes("\n"))) throw new Error("shared_checkout_not_reproducible");
+  const result = await executeLocalCommand("git", trustedGitArgs(["-C", checkout, "hash-object", "--stdin-paths"]), {
+    input: Buffer.from(files.map(({ path }) => `${path}\n`).join("")),
+    timeout: issuePilotConfig.limits.process.gitOperationMs,
+    maxOutputBytes: null,
+    environment: trustedGitEnvironment(),
+  });
+  if (result.killed || result.code !== 0) throw new Error("shared_checkout_not_reproducible", { cause: new Error(result.stderr) });
+  const objects = result.stdout.split("\n").filter(Boolean);
+  if (objects.length !== files.length || files.some(({ object }, index) => objects[index] !== object)) throw new Error("shared_checkout_not_reproducible");
 }
 
 export class WorktreeManager {

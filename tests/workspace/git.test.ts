@@ -581,6 +581,33 @@ test("shared snapshots are read-only, unregistered Git views that share unchange
   }
 });
 
+test("the snapshot audit applies checkout conversions and accepts recorded gitlinks", async () => {
+  const root = await mkdtemp(join(tmpdir(), "issue-pilot-snapshot-audit-"));
+  try {
+    const source = join(root, "source"),
+      remote = join(root, "remote.git"),
+      state = join(root, "state");
+    await git(["init", "-b", "main", source]);
+    await writeFile(join(source, ".gitattributes"), "*.ps1 text eol=crlf\n");
+    await writeFile(join(source, "stop.ps1"), "Write-Host stop\nexit 0\n");
+    await git(["-C", source, "add", "."]);
+    await git(["-C", source, "commit", "-m", "baseline"]);
+    const commit = await git(["-C", source, "rev-parse", "HEAD"]);
+    await git(["-C", source, "update-index", "--add", "--cacheinfo", `160000,${commit},module`]);
+    await git(["-C", source, "commit", "-m", "record gitlink"]);
+    await git(["clone", "--bare", source, remote]);
+    const snapshot = await new WorktreeManager(state).prepareShared({ url: remote, baseBranch: "main" });
+    assert.equal(await readFile(join(snapshot.workspacePath, "stop.ps1"), "utf8"), "Write-Host stop\r\nexit 0\r\n");
+    assert.deepEqual(await readdir(join(snapshot.workspacePath, "module")), []);
+    await WorktreeManager.assertSharedState(state);
+    await chmod(join(snapshot.workspacePath, "stop.ps1"), 0o644);
+    await writeFile(join(snapshot.workspacePath, "stop.ps1"), "Write-Host changed\r\nexit 0\r\n");
+    await assert.rejects(WorktreeManager.assertSharedState(state), /shared_checkout_changed/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("refuses a shared checkout that is a registered Git worktree", async () => {
   const root = await mkdtemp(join(tmpdir(), "issue-pilot-snapshot-worktree-"));
   try {
