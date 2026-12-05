@@ -860,7 +860,7 @@ export function AgentPanel(props: {
       <div class="agent-transcript">
         <div
           ref={transcript}
-          class="agent-scroll ip-scrollbar ip-scrollbar-dark"
+          class="agent-scroll ip-scrollbar"
           onClick={focusConversation}
           onScroll={(event) => {
             const { clientHeight, scrollHeight, scrollTop } = event.currentTarget;
@@ -890,7 +890,7 @@ export function AgentPanel(props: {
           </Button>
         </Show>
       </div>
-      <div class="agent-dock ip-scrollbar ip-scrollbar-dark">
+      <div class="agent-dock ip-scrollbar">
         <Show when={queue().steering.length || queue().followUp.length}>
           <div class="agent-queue">
             <For each={queue().steering}>

@@ -329,6 +329,7 @@ import { EventSourceMock } from "../test-setup";
 import { setCurrentUserSubject, type IssueSearchHit } from "../data/client";
 import { App } from "./App";
 import { settle } from "../test-settle";
+import { accountTrigger, chooseIdentity } from "../test-account";
 
 /** A complete snapshot_ready payload for the selected fixture Issue; its revision matches the fixture's. */
 const snapshot = (runState: "idle" | "queued" | "running", issueStatus: "open" | "in_progress" | "pending" | "resolved", issueRevision = "ISSUE-20260810-042:1") => ({
@@ -426,7 +427,7 @@ describe("issue pilot workspace", () => {
     expect(screen.queryByRole("dialog", { name: "查找相似工单" })).toBeNull();
     // Opening never changes identity; the queue widens to the CC scope that contains the Issue.
     expect(client.currentUserSubject()).toBe("fixture-user");
-    expect(screen.getByLabelText("当前用户").closest(".identity")?.textContent).toContain("owner@example.test");
+    expect(accountTrigger().getAttribute("title")).toContain("owner@example.test");
     await waitFor(() => expect(queueScope().textContent).toContain("抄送我的"));
     const queue = screen.getByLabelText("工单队列");
     const row = (await within(queue).findByText(issue.key)).closest('[role="listitem"]');
@@ -485,8 +486,7 @@ describe("issue pilot workspace", () => {
       const attention = await screen.findByRole("region", { name: "团队工单动态" });
       fireEvent.click(within(attention).getByText(issue.title).closest("button")!);
     } else {
-      fireEvent.click(screen.getByLabelText("当前用户"));
-      fireEvent.click(await screen.findByText("刘宜展 · lyz@example.test"));
+      await chooseIdentity("刘宜展");
     }
     if (origin !== "account selector") await screen.findByRole("heading", { name: issue.title });
     // Opening another Issue keeps identity, so only the declined account switch asks for confirmation.
@@ -580,8 +580,9 @@ describe("issue pilot workspace", () => {
     try {
       render(() => <App initialView="issues" />);
       await waitFor(() => expect(queueScope().textContent).toContain("分配给我"));
-      await waitFor(() => expect(screen.getByRole("button", { name: "钉钉" })).toHaveProperty("disabled", false));
-      fireEvent.click(screen.getByRole("button", { name: "钉钉" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "更多新建方式" })).toHaveProperty("disabled", false));
+      fireEvent.click(screen.getByRole("button", { name: "更多新建方式" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "从钉钉导入" }));
       const link = await screen.findByRole("textbox", { name: "钉钉记录链接" });
       await waitFor(() => expect(link).toHaveProperty("disabled", false));
       fireEvent.input(link, { target: { value: "https://alidocs.dingtalk.com/notable/record?dentryUuid=base&sheetId=table&rowId=one" } });
@@ -591,7 +592,7 @@ describe("issue pilot workspace", () => {
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "导入" })).toBeNull());
       expect(client.importDingtalkRecords).toHaveBeenCalledOnce();
       expect(client.currentUserSubject()).toBe("fixture-user");
-      expect(screen.getByLabelText("当前用户").closest(".identity")?.textContent).toContain("owner@example.test");
+      expect(accountTrigger().getAttribute("title")).toContain("owner@example.test");
       await waitFor(() => expect(queueScope().textContent).toContain("我报告的"));
       const row = (await within(screen.getByLabelText("工单队列")).findByText(imported.id)).closest('[role="listitem"]');
       expect(row?.getAttribute("aria-current")).toBe("true");
@@ -723,7 +724,7 @@ describe("issue pilot workspace", () => {
     expect(personalQueue.querySelector(".queue-item.selected")?.textContent).toContain("ISSUE-20260810-038");
     expect(within(personalQueue).queryByText("ISSUE-20260810-042")).toBeNull();
     expect(client.currentUserSubject()).toBe("fixture-user");
-    expect(screen.getByLabelText("当前用户").closest(".identity")?.textContent).toContain("owner@example.test");
+    expect(accountTrigger().getAttribute("title")).toContain("owner@example.test");
   });
 
   test("keeps the current identity when an older user-list request finishes after dashboard navigation", async () => {
@@ -742,7 +743,7 @@ describe("issue pilot workspace", () => {
       fireEvent.click(within(attention).getByText("批量审批偶发超时").closest("button")!);
       await screen.findByRole("heading", { name: "批量审批偶发超时" });
       finish(users);
-      await waitFor(() => expect(screen.getByLabelText("当前用户").closest(".identity")?.textContent).toContain("owner@example.test"));
+      await waitFor(() => expect(accountTrigger().getAttribute("title")).toContain("owner@example.test"));
       expect(client.currentUserSubject()).toBe("fixture-user");
       // A reveal published before identity loads is applied once the identity is known.
       await waitFor(() => expect(queueScope().textContent).toContain("抄送我的"));
@@ -757,8 +758,10 @@ describe("issue pilot workspace", () => {
     localStorage.setItem("issue-pilot.current-user", "second-user");
     try {
       render(() => <App initialView="issues" />);
-      await waitFor(() => expect(screen.getByLabelText("当前用户").textContent).toBe("owner@example.test"));
-      expect(screen.queryByRole("combobox", { name: "当前用户" })).toBeNull();
+      await waitFor(() => expect(accountTrigger().getAttribute("title")).toBe("严欣 · owner@example.test"));
+      fireEvent.click(accountTrigger());
+      await screen.findByText("owner@example.test");
+      expect(screen.queryByRole("radiogroup", { name: "当前用户" })).toBeNull();
       // The forgotten page choice cannot reappear on the next load.
       expect(localStorage.getItem("issue-pilot.current-user")).toBeNull();
     } finally {
@@ -993,10 +996,9 @@ describe("issue pilot workspace", () => {
     fireEvent.click(screen.getByRole("radio", { name: "配置" }));
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("radio", { name: "工单" }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(screen.getByLabelText("当前用户"));
-    fireEvent.click(await screen.findByRole("option", { name: "刘宜展 · lyz@example.test" }));
+    await chooseIdentity("刘宜展");
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
-    expect(screen.getByLabelText("当前用户").closest(".identity")?.textContent).toContain("owner@example.test");
+    expect(accountTrigger().getAttribute("title")).toContain("owner@example.test");
     fireEvent.click(within(browser).getByRole("button", { name: "关闭代码浏览器" }));
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(3));
     fireEvent.click(screen.getByRole("link", { name: "打开关联工单 ISSUE-20260810-038" }));
@@ -1015,8 +1017,7 @@ describe("issue pilot workspace", () => {
     expect(initialClient.loadCatalog).toHaveBeenCalledTimes(1);
     expect(initialClient.loadConfig).not.toHaveBeenCalled();
     expect(screen.getByRole("radiogroup", { name: "工作台视图" })).toBeTruthy();
-    const currentUserSelect = screen.getByLabelText("当前用户");
-    expect(currentUserSelect.closest(".ui-select")?.textContent).toContain("owner@example.test");
+    expect(accountTrigger().getAttribute("title")).toContain("owner@example.test");
     expect(screen.queryByText("生产")).toBeNull();
     expect(screen.queryByText("ISSUE-20260810-038")).toBeNull();
     const agentRegion = screen.getByRole("region", { name: "ISSUE-20260810-042 Agent 会话" });
@@ -1177,12 +1178,11 @@ describe("issue pilot workspace", () => {
     expect(within(developmentSource).getByRole("button", { name: "工单详情" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(within(developmentSource).getByRole("button", { name: "关闭代码浏览器" }));
     const switchAccount = vi.spyOn(window, "confirm").mockReturnValueOnce(true);
-    fireEvent.click(screen.getByLabelText("当前用户"));
-    fireEvent.click(await screen.findByText("刘宜展 · lyz@example.test"));
-    await waitFor(() => expect(currentUserSelect.closest(".ui-select")?.textContent).toContain("lyz@example.test"));
+    await chooseIdentity("刘宜展");
+    await waitFor(() => expect(accountTrigger().getAttribute("title")).toContain("lyz@example.test"));
     expect(switchAccount).toHaveBeenCalledOnce();
     switchAccount.mockRestore();
-    await waitFor(() => expect(screen.getByText("ISSUE-20260810-038")).toBeTruthy());
+    await waitFor(() => expect(within(screen.getByLabelText("工单队列")).getByText("ISSUE-20260810-038")).toBeTruthy());
     const retryButton = await waitFor(() => screen.getByRole("button", { name: "重试处理" }));
     fireEvent.click(retryButton);
     await waitFor(() => expect(screen.queryByRole("button", { name: "重试处理" })).toBeNull());
@@ -1342,8 +1342,7 @@ describe("issue pilot workspace", () => {
     await fireEvent.click(await within(dialog).findByRole("checkbox", { name: "DMS" }));
     const target = await within(dialog).findByLabelText("dms database 2-1");
     fireEvent.input(target, { target: { value: "old_identity_schema" } });
-    fireEvent.click(screen.getByLabelText("当前用户"));
-    fireEvent.click(await screen.findByRole("option", { name: "刘宜展 · lyz@example.test" }));
+    await chooseIdentity("刘宜展");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "编辑服务" })).toBeNull());
     expect(target.isConnected).toBe(false);
     fireEvent.click(within(panel).getByRole("button", { name: "编辑" }));
@@ -1373,8 +1372,7 @@ describe("issue pilot workspace", () => {
         await waitFor(() => expect(save).toHaveProperty("disabled", false));
         fireEvent.click(save);
         await waitFor(() => expect(finish).toBeTypeOf("function"));
-        fireEvent.click(screen.getByLabelText("当前用户"));
-        fireEvent.click(await screen.findByRole("option", { name: "刘宜展 · lyz@example.test" }));
+        await chooseIdentity("刘宜展");
         await waitFor(() => expect(screen.queryByRole("dialog", { name: "编辑服务" })).toBeNull());
         fireEvent.click(within(panel).getByRole("button", { name: "编辑" }));
         const current = await screen.findByRole("dialog", { name: "编辑服务" });
@@ -1401,9 +1399,7 @@ describe("issue pilot workspace", () => {
     await fireEvent.click(await screen.findByRole("tab", { name: "服务" }));
     await screen.findByText("synthetic-private-password");
     expect(document.querySelector(".service-description table")).toBeTruthy();
-    const selector = screen.getByLabelText("当前用户");
-    fireEvent.click(selector);
-    fireEvent.click(await screen.findByRole("option", { name: "Viewer · viewer@example.test" }));
+    await chooseIdentity("Viewer");
     await waitFor(() => expect(screen.queryByText("synthetic-private-password")).toBeNull());
     const panel = document.querySelector(".service-panel") as HTMLElement;
     expect(within(panel).getByRole("button", { name: "编辑" })).toHaveProperty("disabled", true);
@@ -1451,8 +1447,7 @@ describe("issue pilot workspace", () => {
     await within(panel).findByLabelText("MCP 客户端配置");
     fireEvent.click(within(panel).getByRole("button", { name: "复制配置" }));
     await within(panel).findByRole("button", { name: "已复制配置" });
-    fireEvent.click(screen.getByLabelText("当前用户"));
-    fireEvent.click(await screen.findByRole("option", { name: "刘宜展 · lyz@example.test" }));
+    await chooseIdentity("刘宜展");
     await waitFor(() => expect(within(panel).getByLabelText("MCP 客户端配置").textContent).toContain('"X-Issue-Pilot-Subject": "second-user"'));
     expect(within(panel).queryByRole("button", { name: "已复制配置" })).toBeNull();
     fireEvent.click(within(panel).getByRole("button", { name: "复制配置" }));
@@ -1982,11 +1977,10 @@ describe("issue pilot workspace", () => {
     await updateIssueStatus("ISSUE-20260810-038", "resolved");
     render(() => <App initialView="issues" />);
     await waitFor(() => expect(screen.getByRole("heading", { name: "结算页提交后订单状态未刷新" })).toBeTruthy());
-    fireEvent.click(screen.getByLabelText("当前用户"));
-    fireEvent.click(await screen.findByText("刘宜展 · lyz@example.test"));
+    await chooseIdentity("刘宜展");
     fireEvent.click(screen.getByLabelText("按状态筛选"));
     fireEvent.click(await screen.findByText("全部工单"));
-    fireEvent.click(await screen.findByText("ISSUE-20260810-038"));
+    fireEvent.click(await within(screen.getByLabelText("工单队列")).findByText("ISSUE-20260810-038"));
     await waitFor(() => expect(screen.getByRole("button", { name: "重新打开" })).toBeTruthy());
     const resolvedIssue = await getIssue("ISSUE-20260810-038");
     let resolveDetail!: (issue: typeof resolvedIssue) => void;

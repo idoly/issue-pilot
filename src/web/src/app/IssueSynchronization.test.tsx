@@ -43,6 +43,7 @@ vi.mock("../data/client", async (original) => ({
 import { App } from "./App";
 import { setCurrentUserSubject } from "../data/client";
 import { settle } from "../test-settle";
+import { chooseIdentity } from "../test-account";
 
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (error: Error) => void;
@@ -261,8 +262,7 @@ it("does not reuse a previous viewer's detail or publish their late response", a
   // Both identities keep the same selection in the all-Issues scope.
   fireEvent.click(screen.getByLabelText("按范围筛选"));
   fireEvent.click(await screen.findByRole("option", { name: "全部" }));
-  fireEvent.click(screen.getByLabelText("当前用户"));
-  fireEvent.click(await screen.findByRole("option", { name: "Bob · bob@example.test" }));
+  await chooseIdentity("Bob");
   await screen.findByRole("status", { name: "正在加载工单详情" });
   old.resolve({ ...current, description: "Obsolete response" });
   await settle();

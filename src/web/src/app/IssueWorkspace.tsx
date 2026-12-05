@@ -189,11 +189,7 @@ export function IssueWorkspace(props: {
   };
   const branchName = () => props.issue.repositories[0]?.workingBranch ?? props.issue.repositories[0]?.baseBranch ?? "-";
   return (
-    <section
-      ref={props.elementRef}
-      class={`issue-workspace ip-scrollbar${props.sourcePanel ? ` ip-scrollbar-dark source-detail-panel${props.sourcePanelOpen ? " details-open" : ""}` : ""}`}
-      hidden={props.hidden}
-    >
+    <section ref={props.elementRef} class={`issue-workspace ip-scrollbar${props.sourcePanel ? ` source-detail-panel${props.sourcePanelOpen ? " details-open" : ""}` : ""}`} hidden={props.hidden}>
       <header class="issue-header">
         <div class="issue-heading">
           <div class="issue-heading-meta">

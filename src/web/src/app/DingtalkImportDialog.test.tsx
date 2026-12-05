@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 vi.mock("../data/client", async (original) => {
   const actual = await original<typeof import("../data/client")>();
@@ -30,16 +31,20 @@ vi.mock("../data/client", async (original) => {
 });
 import { importDingtalkRecords, setCurrentUserSubject, type DingtalkImportResponse } from "../data/client";
 import { ApplicationResourcesProvider, useApplicationResources } from "./ApplicationResources";
-import { DingtalkImportButton } from "./DingtalkImportDialog";
+import { DingtalkImport } from "./DingtalkImportDialog";
 import { settle } from "../test-settle";
 const user = { subject: "alice", name: "Alice", email: "alice@example.test", role: "developer" as const };
 const url = "https://alidocs.dingtalk.com/notable/record?dentryUuid=base&sheetId=table&rowId=one";
 function Harness(props: { created: () => void; opened: (key: string) => boolean }) {
-  const { selectCurrentUser } = useApplicationResources();
+  const { currentUser, selectCurrentUser } = useApplicationResources();
+  const [open, setOpen] = createSignal(false, { ownedWrite: true });
   return (
     <>
       <button onClick={() => selectCurrentUser("bob")}>切换为 Bob</button>
-      <DingtalkImportButton onCreated={props.created} onOpenIssue={props.opened} />
+      <button disabled={!currentUser()} onClick={() => setOpen(true)}>
+        从钉钉导入
+      </button>
+      <DingtalkImport open={open()} onClose={() => setOpen(false)} onCreated={props.created} onOpenIssue={props.opened} />
     </>
   );
 }
@@ -57,8 +62,8 @@ async function open(created = vi.fn<() => void>(), opened = vi.fn<(key: string) 
       <Harness created={created} opened={opened} />
     </ApplicationResourcesProvider>
   ));
-  await waitFor(() => expect(screen.getByRole("button", { name: "钉钉" })).toHaveProperty("disabled", false));
-  fireEvent.click(screen.getByRole("button", { name: "钉钉" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "从钉钉导入" })).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByRole("button", { name: "从钉钉导入" }));
   await waitFor(() => expect(screen.getByRole("textbox", { name: "钉钉记录链接" })).toHaveProperty("disabled", false));
   return { created, opened };
 }
@@ -169,8 +174,8 @@ test("retries a failed source load until the import form is usable", async () =>
       <Harness created={() => {}} opened={() => true} />
     </ApplicationResourcesProvider>
   ));
-  await waitFor(() => expect(screen.getByRole("button", { name: "钉钉" })).toHaveProperty("disabled", false));
-  fireEvent.click(screen.getByRole("button", { name: "钉钉" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "从钉钉导入" })).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByRole("button", { name: "从钉钉导入" }));
   fireEvent.click(await screen.findByRole("button", { name: "重新加载" }));
   await waitFor(() => expect(vi.mocked(loadDingtalkSource)).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(screen.queryByRole("button", { name: "重新加载" })).toBeNull());
@@ -185,8 +190,8 @@ test("explains an unavailable import connection instead of leaving the button si
       <Harness created={() => {}} opened={() => true} />
     </ApplicationResourcesProvider>
   ));
-  await waitFor(() => expect(screen.getByRole("button", { name: "钉钉" })).toHaveProperty("disabled", false));
-  fireEvent.click(screen.getByRole("button", { name: "钉钉" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "从钉钉导入" })).toHaveProperty("disabled", false));
+  fireEvent.click(screen.getByRole("button", { name: "从钉钉导入" }));
   expect((await screen.findByRole("alert")).textContent).toContain("尚未配置可用的钉钉导入连接");
   expect(screen.getByRole("button", { name: "导入工单" })).toHaveProperty("disabled", true);
   expect(screen.getByRole("button", { name: "重新加载" })).toBeTruthy();

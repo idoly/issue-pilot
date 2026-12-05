@@ -1,10 +1,9 @@
-import { AsyncBoundary, Button, Segmented, Select } from "../ui";
+import { AsyncBoundary, Button, Segmented } from "../ui";
 import { createEffect, createMemo, createSignal, lazy, Loading, Match, onCleanup, Show, Switch, untrack } from "solid-js";
 
 import { getIssue, type IssueDetail } from "../data/client";
 import { createLatestTask } from "../data/latest";
 import { canWriteIssueCode, parseIssueKey } from "../../../domain/contracts";
-import { DingtalkImportButton } from "./DingtalkImportDialog";
 import { AgentPanel } from "./AgentPanel";
 import { ApplicationResourcesProvider, useApplicationResources } from "./ApplicationResources";
 import { OverviewView } from "./OverviewView";
@@ -15,7 +14,10 @@ import type { SourcePanel } from "./CodeBrowser";
 
 import { createIssueList, type QueueMembership, type QueueScope } from "./issue-list";
 import { errorText } from "./error-text";
-import { environmentKind, personLabel } from "./model";
+import { environmentKind } from "./model";
+import { AccountMenu } from "./AccountMenu";
+import { Preferences } from "@ui-sdk/solid/preferences";
+import { brand, colorScheme } from "../ui/preferences";
 
 const CodeBrowser = lazy(() => import("./CodeBrowser"));
 const SettingsView = lazy(() => import("./SettingsView"), { export: "SettingsView" });
@@ -85,38 +87,17 @@ function AgentWorkspace(props: {
   );
 }
 
-function CurrentUserIdentity(props: { onChange: (subject: string) => void }) {
-  const { currentUser, people, identityLocked } = useApplicationResources();
-  const name = () => currentUser()?.name || currentUser()?.subject || "本地用户";
-  return (
-    <div class="identity" title={`${name()} · ${currentUser()?.email ?? ""}`}>
-      <span>{name().slice(0, 1)}</span>
-      {/* Behind a trusted gateway the identity is fixed; offering a switcher would diverge from the server. */}
-      <Show when={!identityLocked()} fallback={<strong aria-label="当前用户">{currentUser()?.email || name()}</strong>}>
-        <Select
-          aria-label="当前用户"
-          value={currentUser()?.subject}
-          options={people().map((user) => ({ value: user.subject, label: personLabel(user) }))}
-          labelRender={(selected) => people().find((user) => user.subject === selected.value)?.email ?? selected.label}
-          popupMatchSelectWidth={320}
-          onChange={(subject) => {
-            if (typeof subject === "string" && subject !== currentUser()?.subject) props.onChange(subject);
-          }}
-        />
-      </Show>
-    </div>
-  );
-}
-
 function linkedIssueFromUrl(): string {
   return parseIssueKey(new URLSearchParams(window.location.search).get("issue") ?? "") ?? "";
 }
 
 export function App(props: { initialView?: AppView } = {}) {
   return (
-    <ApplicationResourcesProvider>
-      <AppWorkspace initialView={props.initialView} />
-    </ApplicationResourcesProvider>
+    <Preferences preferences={[colorScheme, brand]}>
+      <ApplicationResourcesProvider>
+        <AppWorkspace initialView={props.initialView} />
+      </ApplicationResourcesProvider>
+    </Preferences>
   );
 }
 
@@ -335,10 +316,9 @@ function AppWorkspace(props: { initialView?: AppView }) {
                 }
               }}
             />
-            <DingtalkImportButton onCreated={() => void issueList.refresh()} onOpenIssue={openIssueLink} />
           </div>
-          <CurrentUserIdentity
-            onChange={(subject) => {
+          <AccountMenu
+            onSwitchUser={(subject) => {
               if (!mayNavigate() || !maySwitchUser(subject)) return;
               revealNavigation = undefined;
               setQueueReveal(undefined);
@@ -366,6 +346,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
               <IssueQueue
                 selectedId={selectedId()}
                 userSubject={currentUser()?.subject ?? ""}
+                onOpenIssue={openIssueLink}
                 issueList={issueList}
                 scope={queueScope()}
                 onScopeChange={setQueueScope}

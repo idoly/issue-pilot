@@ -22,6 +22,16 @@ import { prepareIssueRuntime } from "../../src/workspace/runtime.ts";
 import { createService, createIssue, modelCatalog, servicePayload, TestAgentController } from "../http/fixture.ts";
 
 // Playwright is optional verification tooling; install it outside the application checkout.
+/** The computed color of a theme token in the page's current scheme and brand. */
+const tokenColor = (page, token) =>
+  page.evaluate((name) => {
+    const probe = document.createElement("span");
+    probe.style.color = `var(${name})`;
+    document.body.append(probe);
+    const value = getComputedStyle(probe).color;
+    probe.remove();
+    return value;
+  }, token);
 const { chromium } = await import(process.env.ISSUE_PILOT_PLAYWRIGHT_MODULE ? pathToFileURL(process.env.ISSUE_PILOT_PLAYWRIGHT_MODULE).href : "playwright");
 const exec = promisify(execFile);
 const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-browser-"));
@@ -90,7 +100,8 @@ try {
   browser = process.env.ISSUE_PILOT_BROWSER_WS
     ? await chromium.connect(process.env.ISSUE_PILOT_BROWSER_WS, { headers: { "x-playwright-launch-options": JSON.stringify(launchOptions) } })
     : await chromium.launch(launchOptions);
-  page = await browser.newPage({ viewport: { width: 1680, height: 1050 }, permissions: ["clipboard-read", "clipboard-write"] });
+  // ISSUE_PILOT_BROWSER_COLOR_SCHEME=dark repeats the walkthrough with the system preference dark.
+  page = await browser.newPage({ viewport: { width: 1680, height: 1050 }, colorScheme: process.env.ISSUE_PILOT_BROWSER_COLOR_SCHEME ?? "light", permissions: ["clipboard-read", "clipboard-write"] });
   page.setDefaultTimeout(15000);
   // Exercise the Web's recovery from a known commit without creating a second Issue. The HTTP
   // owner tests separately inject real enqueue/summary failures after the SQLite commit.
@@ -496,7 +507,7 @@ try {
     const composer = getComputedStyle(element.closest(".agent-composer"));
     return { outline: composer.outlineStyle, borderWidth: composer.borderTopWidth, borderColor: composer.borderTopColor, inputOutline: getComputedStyle(element).outlineStyle };
   });
-  assert.deepEqual(composerFocus, { outline: "none", borderWidth: "2px", borderColor: "rgb(138, 190, 183)", inputOutline: "none" });
+  assert.deepEqual(composerFocus, { outline: "none", borderWidth: "2px", borderColor: await tokenColor(page, "--accent-text"), inputOutline: "none" });
   await page.getByRole("radio", { name: "首页", exact: true }).click();
   await page.getByRole("radio", { name: "工单", exact: true }).click();
   await draft.waitFor();
@@ -938,15 +949,16 @@ try {
       radius: getComputedStyle(element).borderRadius,
       border: getComputedStyle(element).borderBottomWidth,
     }));
-    assert.deepEqual(activeStyle, { background: "rgb(255, 255, 255)", radius: "6px", border: "0px" });
+    assert.deepEqual(activeStyle, { background: await tokenColor(page, "--surface"), radius: "6px", border: "0px" });
     assert.equal(await page.getByRole("combobox", { name: "选择服务", exact: true }).count(), 0);
     assert.equal(await serviceActions.getByRole("button", { name: "添加", exact: true }).isVisible(), true);
     assert.equal(await serviceActions.getByRole("button", { name: "编辑", exact: true }).isVisible(), true);
+    const toolbarHover = await tokenColor(page, "--hover");
     assert.equal(
-      await page.locator(".service-toolbar").evaluate((element) => {
+      await page.locator(".service-toolbar").evaluate((element, hover) => {
         const style = getComputedStyle(element);
-        return style.backgroundColor === "rgb(241, 244, 242)" && style.borderRadius === "8px" && style.borderTopWidth === "0px";
-      }),
+        return style.backgroundColor === hover && style.borderRadius === "8px" && style.borderTopWidth === "0px";
+      }, toolbarHover),
       true,
     );
     const toolbarBounds = await page.locator(".service-toolbar").boundingBox();
@@ -1344,13 +1356,13 @@ try {
     scopeDatabase.close();
   }
   engine.running.clear();
-  const identity = page.getByRole("combobox", { name: "当前用户", exact: true });
+  const identity = page.getByRole("button", { name: "账户与外观", exact: true });
   const scopeSelect = page.getByRole("combobox", { name: "按范围筛选", exact: true });
   const scopeQueue = page.getByLabel("工单队列", { exact: true });
   await page.setViewportSize({ width: 1680, height: 1050 });
   await page.goto(`${origin}/?issue=${failedIssue.id}`);
   await page.getByRole("heading", { name: "Failed round browser Issue", exact: true }).waitFor();
-  const identityText = await identity.innerText();
+  const identityText = await identity.getAttribute("title");
   assert.match(identityText, new RegExp(issuePilotConfig.bootstrapUser.email.replace(/[.]/g, "\\.")));
   assert.equal(await scopeSelect.innerText(), "分配给我");
   const failedRow = scopeQueue.locator(".queue-item", { hasText: "Failed round browser Issue" });
@@ -1382,19 +1394,16 @@ try {
   await page.getByRole("heading", { name: "Foreign cc browser Issue", exact: true }).waitFor();
   await scopeQueue.getByText("Foreign cc browser Issue", { exact: true }).waitFor();
   assert.equal(await scopeSelect.innerText(), "抄送我的");
-  assert.equal(await identity.innerText(), identityText);
-  // At 390px the identity collapses to an avatar whose combobox and tooltip still name the current user.
+  assert.equal(await identity.getAttribute("title"), identityText);
+  // At 390px the account trigger collapses to its avatar; its accessible name and tooltip still identify the user.
   const { name: bootstrapName, email: bootstrapEmail } = issuePilotConfig.bootstrapUser;
-  const identityHolder = page.locator(".app-header .identity");
   const assertCompactIdentity = async () => {
-    const avatar = identityHolder.locator(":scope > span");
+    const avatar = identity.locator(".account-avatar");
     assert.equal(await avatar.isVisible(), true);
     assert.equal(await avatar.textContent(), bootstrapName.slice(0, 1));
-    assert.equal(await identityHolder.getAttribute("title"), `${bootstrapName} · ${bootstrapEmail}`);
-    assert.equal(await identity.innerText(), identityText);
-    const [avatarBox, comboBox] = await Promise.all([avatar.boundingBox(), identity.boundingBox()]);
-    assert.ok(avatarBox.x + avatarBox.width <= 390 + 0.5, `Identity avatar clipped: ${JSON.stringify(avatarBox)}`);
-    assert.ok(comboBox.x <= avatarBox.x + 1 && comboBox.x + comboBox.width >= avatarBox.x + avatarBox.width - 1, "the focusable combobox covers the avatar");
+    assert.equal(await identity.getAttribute("title"), `${bootstrapName} · ${bootstrapEmail}`);
+    const box = await identity.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 390 + 0.5, `Account trigger clipped: ${JSON.stringify(box)}`);
   };
   await page.setViewportSize({ width: 390, height: 844 });
   await assertCompactIdentity();
@@ -1404,13 +1413,29 @@ try {
   await assertCompactIdentity();
   await identity.focus();
   await page.keyboard.press("Enter");
-  const identityOptions = page.getByRole("listbox", { name: "当前用户", exact: true });
+  const identityOptions = page.getByRole("radiogroup", { name: "当前用户", exact: true });
   await identityOptions.waitFor();
-  assert.equal(await identityOptions.getByRole("option", { selected: true }).count(), 1);
-  assert.match(await identityOptions.getByRole("option", { selected: true }).innerText(), new RegExp(bootstrapName));
-  const optionsBox = await identityOptions.boundingBox();
-  assert.ok(optionsBox.x >= 0 && optionsBox.x + optionsBox.width <= 390 + 0.5, `Identity options exceed 390px: ${JSON.stringify(optionsBox)}`);
+  assert.equal(await identityOptions.getByRole("radio", { checked: true }).count(), 1);
+  assert.match(await identityOptions.getByRole("radio", { checked: true }).innerText(), new RegExp(bootstrapName));
+  const optionsBox = await page.locator(".account-panel").boundingBox();
+  assert.ok(optionsBox.x >= 0 && optionsBox.x + optionsBox.width <= 390 + 0.5, `Account panel exceeds 390px: ${JSON.stringify(optionsBox)}`);
   if (process.env.ISSUE_PILOT_BROWSER_ARTIFACTS) await page.screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, "identity-390.png") });
+  // Appearance is a browser preference on <html>: it applies at once and is restored before the first paint.
+  const schemes = page.getByRole("radiogroup", { name: "颜色主题", exact: true });
+  await schemes.getByRole("radio", { name: "深色", exact: true }).click();
+  await page.getByRole("radiogroup", { name: "品牌色", exact: true }).getByRole("radio", { name: "靛紫", exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.colorScheme, document.documentElement.dataset.brand]), ["dark", "indigo"]);
+  const darkCanvas = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  await page.reload();
+  await page.getByRole("heading", { name: "Foreign cc browser Issue", exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.colorScheme, document.documentElement.dataset.brand]), ["dark", "indigo"]);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), darkCanvas);
+  if (process.env.ISSUE_PILOT_BROWSER_ARTIFACTS) await page.screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, "dark-indigo-390.png") });
+  await identity.click();
+  await schemes.getByRole("radio", { name: "跟随系统", exact: true }).click();
+  await page.getByRole("radiogroup", { name: "品牌色", exact: true }).getByRole("radio", { name: "海青", exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.colorScheme, document.documentElement.dataset.brand]), ["system", "ocean"]);
+  assert.notEqual(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), darkCanvas);
   await page.keyboard.press("Escape");
   await identityOptions.waitFor({ state: "hidden" });
   await assertCompactIdentity();
@@ -1697,8 +1722,8 @@ try {
     });
     // Stand in for the trusted gateway, which authenticates the browser and sets the subject itself.
     await gatewayPage.route(`${gatewayOrigin}/api/**`, (route) => route.continue({ headers: { ...route.request().headers(), "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subject } }));
-    const gatewayIdentity = gatewayPage.locator(".app-header .identity");
-    const gatewayEmail = gatewayIdentity.getByLabel("当前用户", { exact: true }).filter({ hasText: issuePilotConfig.bootstrapUser.email });
+    const gatewayIdentity = gatewayPage.getByRole("button", { name: "账户与外观", exact: true });
+    const gatewayEmail = gatewayPage.locator(".account-trigger", { has: gatewayPage.locator(".account-name", { hasText: issuePilotConfig.bootstrapUser.name }) });
     await gatewayPage.goto(`${gatewayOrigin}/`);
     await gatewayEmail.waitFor();
     assert.deepEqual(gatewayTraffic, ["/api/me resolved"], "a clean gateway page sends no subject header");
@@ -1708,7 +1733,11 @@ try {
     await gatewayPage.goto(`${gatewayOrigin}/?issue=${gatewayIssue.id}`);
     await gatewayPage.getByRole("heading", { name: "Gateway browser Issue", exact: true }).waitFor();
     await gatewayEmail.waitFor();
-    assert.equal(await gatewayPage.getByRole("combobox", { name: "当前用户", exact: true }).count(), 0, "gateway mode offers no account switcher");
+    assert.equal(await gatewayIdentity.getAttribute("title"), `${issuePilotConfig.bootstrapUser.name} · ${issuePilotConfig.bootstrapUser.email}`);
+    await gatewayIdentity.click();
+    await gatewayPage.locator(".account-panel").getByText(issuePilotConfig.bootstrapUser.email, { exact: true }).waitFor();
+    assert.equal(await gatewayPage.getByRole("radiogroup", { name: "当前用户", exact: true }).count(), 0, "gateway mode offers no account switcher");
+    await gatewayPage.keyboard.press("Escape");
     assert.equal(await gatewayPage.evaluate(() => localStorage.getItem("issue-pilot.current-user")), null, "gateway mode forgets the remembered subject");
     // Known gap: until the first /api/me response the page cannot know the mode, so its startup reads still carry
     // the stale remembered subject (the gateway overwrites it). Nothing after that response may carry one.
@@ -1833,10 +1862,11 @@ try {
           "queue scopes filter by the current identity; opening another person's Issue from the homepage widens the scope without changing identity",
           "failed rounds show the 执行失败 badge in the queue and header with the unified error text",
           "resolved Issues show 查看历史 in the header without an edit action, desktop and 390px",
-          "at 390px the identity avatar and its combobox/tooltip name the current user, unchanged after opening another person's Issue",
+          "at 390px the account trigger collapses to an avatar whose name and tooltip identify the current user, unchanged after opening another person's Issue; the account panel lists identities and fits 390px",
+          "dark scheme and a brand chosen in the account panel apply to <html> at once and survive a reload; choosing 跟随系统 and 海青 restores the defaults",
           "Workspace preparation and an active round show 环境准备中/执行中 in the queue and header, then return to the business status",
           "two HTTP session resets list two read-only historical transcripts on open and resolved Issues, desktop and 390px",
-          "gateway identity hides the switcher, shows the gateway user's email, clears the remembered subject and sends no subject header",
+          "gateway identity hides the switcher, shows the gateway user in the account panel, clears the remembered subject and sends no subject header",
         ],
         resources,
       },

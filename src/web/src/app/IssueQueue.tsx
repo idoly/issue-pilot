@@ -1,7 +1,9 @@
 import { Badge, Button, Input, Modal, Select, Skeleton, Tag } from "../ui";
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack } from "solid-js";
 
-import { ChevronRight, Pin, Plus, Search } from "../ui/icons";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/solid/menu";
+import { ChevronDown, ChevronRight, Download, Pin, Plus, Search } from "../ui/icons";
+import { DingtalkImport } from "./DingtalkImportDialog";
 import { canUseIssueWorkMode } from "../../../domain/contracts";
 import { createIssue, listIssuePins, setIssuePinned, type IssuePriority, type IssueWorkMode } from "../data/client";
 import { creationProblem, IssueCreationNotice, type CreationProblem } from "./IssueCreationNotice";
@@ -41,6 +43,8 @@ export function IssueQueue(props: {
   keepExternalSelection?: boolean;
   reveal?: { key: string; subject: string; issue: QueueMembership };
   onSelect: (id: string) => void;
+  /** Opens an Issue created elsewhere, such as by a DingTalk import; false when navigation was refused. */
+  onOpenIssue: (key: string) => boolean;
 }) {
   const { catalog, people, currentUser, catalogError, peopleError, refreshCatalog } = useApplicationResources();
   // Rows keep the same summary objects between samples; a minute tick keeps "N 分钟前" truthful.
@@ -315,11 +319,31 @@ export function IssueQueue(props: {
       if (owner === contextGeneration) setSaving(false);
     }
   };
+  const [dingtalkOpen, setDingtalkOpen] = createSignal(false, { ownedWrite: true });
   return (
     <aside class="issue-queue" aria-label="工单队列" hidden={props.hidden}>
       <div class="queue-toolbar">
         <Input aria-label="搜索工单" placeholder="搜索工单" allowClear prefix={<Search size={15} />} value={query()} onValueChange={setQuery} />
-        <Button class="icon-button" type="primary" shape="circle" icon={<Plus size={16} />} title="新建工单" aria-label="新建工单" disabled={!props.userSubject} onClick={openCreateIssue} />
+        <div class="queue-create" role="group" aria-label="新建">
+          <Button type="primary" icon={<Plus size={15} />} aria-label="新建工单" disabled={!props.userSubject} onClick={openCreateIssue}>
+            新建
+          </Button>
+          <Menu>
+            <MenuTrigger class="queue-create-more" aria-label="更多新建方式" disabled={!props.userSubject}>
+              <ChevronDown size={14} />
+            </MenuTrigger>
+            <MenuContent class="app-menu" side="bottom" align="end" sideOffset={6}>
+              <MenuItem value="create" onSelect={openCreateIssue}>
+                <Plus size={14} aria-hidden="true" />
+                新建工单
+              </MenuItem>
+              <MenuItem value="dingtalk" onSelect={() => setDingtalkOpen(true)}>
+                <Download size={14} aria-hidden="true" />
+                从钉钉导入
+              </MenuItem>
+            </MenuContent>
+          </Menu>
+        </div>
       </div>
       <div class="queue-filter">
         <div class="queue-filter-controls">
@@ -583,6 +607,7 @@ export function IssueQueue(props: {
         </div>
       </Modal>
       <IssueCreationNotice problem={receiptProblem()} onClose={closeCreateIssue} />
+      <DingtalkImport open={dingtalkOpen()} onClose={() => setDingtalkOpen(false)} onCreated={() => void props.issueList.refresh()} onOpenIssue={props.onOpenIssue} />
     </aside>
   );
 }

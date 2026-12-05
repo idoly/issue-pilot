@@ -1,0 +1,126 @@
+/*
+ * Color tokens. Every color in the application comes from these.
+ *
+ * Light and dark values live together in light-dark(); `color-scheme` on the root picks one. The
+ * color-scheme preference sets data-color-scheme on <html>; without it the page follows the system.
+ * The brand preference sets data-brand; a brand is its hue, how much of that hue the neutrals carry
+ * (--brand-n, 0 for the neutral graphite brand), its accent pairs and the running-status hue.
+ * ui/theme.test.ts parses this file, so keep every color an oklch() literal or a
+ * light-dark() pair of them.
+ */
+:root {
+  color-scheme: light dark;
+
+  --brand-h: 232;
+  --brand-n: 1;
+  --run-h: 263;
+  --accent: light-dark(oklch(0.467 0.09 232), oklch(0.53 0.1 231));
+  --accent-hover: light-dark(oklch(0.406 0.078 232), oklch(0.47 0.105 231));
+  --accent-soft: light-dark(oklch(0.943 0.018 224), oklch(0.271 0.043 240));
+  --accent-text: light-dark(oklch(0.467 0.09 232), oklch(0.768 0.096 227));
+  --on-accent: light-dark(oklch(1 0 0), oklch(1 0 0));
+  --accent-line: light-dark(oklch(0.85 calc(0.04 * var(--brand-n)) var(--brand-h)), oklch(0.42 calc(0.06 * var(--brand-n)) var(--brand-h)));
+
+  --canvas: light-dark(oklch(0.968 calc(0.0045 * var(--brand-n)) var(--brand-h)), oklch(0.182 calc(0.011 * var(--brand-n)) var(--brand-h)));
+  --surface: light-dark(oklch(1 0 0), oklch(0.216 calc(0.015 * var(--brand-n)) var(--brand-h)));
+  --sunken: light-dark(oklch(0.978 calc(0.0035 * var(--brand-n)) var(--brand-h)), oklch(0.199 calc(0.013 * var(--brand-n)) var(--brand-h)));
+  --hover: light-dark(oklch(0.955 calc(0.007 * var(--brand-n)) var(--brand-h)), oklch(0.257 calc(0.019 * var(--brand-n)) var(--brand-h)));
+  --border: light-dark(oklch(0.921 calc(0.01 * var(--brand-n)) var(--brand-h)), oklch(0.301 calc(0.026 * var(--brand-n)) var(--brand-h)));
+  --border-strong: light-dark(oklch(0.861 calc(0.015 * var(--brand-n)) var(--brand-h)), oklch(0.371 calc(0.028 * var(--brand-n)) var(--brand-h)));
+  --text: light-dark(oklch(0.236 calc(0.02 * var(--brand-n)) var(--brand-h)), oklch(0.932 calc(0.011 * var(--brand-n)) var(--brand-h)));
+  --text-2: light-dark(oklch(0.48 calc(0.025 * var(--brand-n)) var(--brand-h)), oklch(0.76 calc(0.025 * var(--brand-n)) var(--brand-h)));
+  --text-3: light-dark(oklch(0.6 calc(0.021 * var(--brand-n)) var(--brand-h)), oklch(0.62 calc(0.027 * var(--brand-n)) var(--brand-h)));
+
+  --run: light-dark(oklch(0.509 0.2 var(--run-h)), oklch(0.74 0.14 var(--run-h)));
+  --run-soft: light-dark(oklch(0.955 0.025 var(--run-h)), oklch(0.29 0.06 var(--run-h)));
+  --wait: light-dark(oklch(0.54 0.12 66), oklch(0.79 0.125 77));
+  --wait-soft: light-dark(oklch(0.965 0.03 80), oklch(0.29 0.045 75));
+  --fail: light-dark(oklch(0.53 0.175 30), oklch(0.75 0.13 33));
+  --fail-soft: light-dark(oklch(0.955 0.022 30), oklch(0.285 0.055 30));
+  --fail-line: light-dark(oklch(0.84 0.07 28), oklch(0.45 0.1 30));
+  --ok: light-dark(oklch(0.515 0.11 158), oklch(0.78 0.124 158));
+  --ok-soft: light-dark(oklch(0.955 0.03 158), oklch(0.29 0.05 158));
+
+  /* Categorical hues for series that need telling apart (history graph lanes, thinking levels). */
+  --cat-1: light-dark(oklch(0.55 0.1 190), oklch(0.78 0.1 190));
+  --cat-2: light-dark(oklch(0.53 0.15 250), oklch(0.76 0.11 250));
+  --cat-3: light-dark(oklch(0.52 0.17 300), oklch(0.76 0.12 300));
+  --cat-4: light-dark(oklch(0.55 0.2 345), oklch(0.76 0.15 345));
+  --cat-5: light-dark(oklch(0.58 0.14 60), oklch(0.8 0.13 70));
+
+  --shadow-color: light-dark(oklch(0.25 0.02 var(--brand-h)), oklch(0 0 0));
+  --overlay: light-dark(oklch(0.25 0.02 var(--brand-h) / 40%), oklch(0 0 0 / 60%));
+  --shadow-sm: 0 1px 2px color-mix(in oklab, var(--shadow-color) 8%, transparent);
+  --shadow-md: 0 1px 2px color-mix(in oklab, var(--shadow-color) 8%, transparent), 0 8px 24px color-mix(in oklab, var(--shadow-color) 10%, transparent);
+  --shadow-lg: 0 2px 4px color-mix(in oklab, var(--shadow-color) 10%, transparent), 0 18px 48px color-mix(in oklab, var(--shadow-color) 18%, transparent);
+
+  /* @ui-sdk components read these. */
+  --ui-primary: var(--accent);
+  --ui-primary-hover: var(--accent-hover);
+  --ui-border: var(--border-strong);
+  --ui-muted: var(--text-2);
+}
+:root[data-color-scheme="light"] {
+  color-scheme: light;
+}
+:root[data-color-scheme="dark"] {
+  color-scheme: dark;
+}
+
+:root[data-brand="green"] {
+  --brand-h: 177;
+  --accent: light-dark(oklch(0.475 0.081 177), oklch(0.53 0.09 175));
+  --accent-hover: light-dark(oklch(0.421 0.072 176), oklch(0.47 0.095 175));
+  --accent-soft: light-dark(oklch(0.943 0.016 173), oklch(0.286 0.035 177));
+  --accent-text: light-dark(oklch(0.475 0.081 177), oklch(0.751 0.094 177));
+}
+:root[data-brand="graphite"] {
+  --brand-h: 286;
+  --brand-n: 0;
+  --accent: light-dark(oklch(0.241 0 0), oklch(0.944 0 0));
+  --accent-hover: light-dark(oklch(0.33 0 0), oklch(1 0 0));
+  --accent-soft: light-dark(oklch(0.944 0 0), oklch(0.29 0 0));
+  --accent-text: light-dark(oklch(0.241 0 0), oklch(0.944 0 0));
+  --on-accent: light-dark(oklch(1 0 0), oklch(0.2 0 0));
+}
+:root[data-brand="cobalt"] {
+  --brand-h: 265;
+  /* Running status would read as the brand; move it to violet. */
+  --run-h: 292;
+  --accent: light-dark(oklch(0.514 0.19 265), oklch(0.53 0.18 265));
+  --accent-hover: light-dark(oklch(0.443 0.171 265), oklch(0.47 0.18 265));
+  --accent-soft: light-dark(oklch(0.945 0.022 266), oklch(0.269 0.053 266));
+  --accent-text: light-dark(oklch(0.476 0.184 265), oklch(0.764 0.12 266));
+}
+:root[data-brand="indigo"] {
+  --brand-h: 283;
+  --accent: light-dark(oklch(0.498 0.189 283), oklch(0.53 0.19 284));
+  --accent-hover: light-dark(oklch(0.43 0.17 283), oklch(0.47 0.19 284));
+  --accent-soft: light-dark(oklch(0.947 0.022 295), oklch(0.271 0.069 287));
+  --accent-text: light-dark(oklch(0.472 0.183 282), oklch(0.779 0.12 289));
+}
+
+body {
+  background: var(--canvas);
+  color: var(--text);
+}
+::selection {
+  background: color-mix(in oklab, var(--accent) 28%, transparent);
+}
+
+/* Fixed samples for the brand picker, one per brand regardless of the active one. */
+[data-brand-swatch="ocean"] {
+  --swatch: oklch(0.467 0.09 232);
+}
+[data-brand-swatch="green"] {
+  --swatch: oklch(0.475 0.081 177);
+}
+[data-brand-swatch="graphite"] {
+  --swatch: oklch(0.241 0 0);
+}
+[data-brand-swatch="cobalt"] {
+  --swatch: oklch(0.514 0.19 265);
+}
+[data-brand-swatch="indigo"] {
+  --swatch: oklch(0.498 0.189 283);
+}

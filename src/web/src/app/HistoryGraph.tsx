@@ -21,8 +21,9 @@ interface GraphRow {
   paths: { d: string; color: string }[];
   merge: boolean;
 }
-const referenceColor = "#59a4f9";
-const branchColors = ["#ffb000", "#dc267f", "#994f00", "#40b0a6", "#b66dff"];
+// Theme tokens: SVG presentation attributes cannot read custom properties, so these go through style.
+const referenceColor = "var(--accent-text)";
+const branchColors = ["var(--cat-5)", "var(--cat-4)", "var(--cat-1)", "var(--cat-3)", "var(--cat-2)"];
 
 /** Keep lanes between rows, including through each commit's expanded file list. */
 export function historyGraph(commits: SourceCommit[]): Map<string, GraphRow> {
@@ -85,13 +86,15 @@ export function HistoryGraph(props: { value: GraphRow; expanded?: boolean; files
           <path
             d={path.d}
             fill="none"
-            stroke={path.color}
+            style={{ stroke: path.color }}
             stroke-width={props.files ? (index() === props.value.column ? 3 : 1) : props.expanded && index() === props.value.paths.length - 1 ? 3 : 1}
             stroke-linecap="round"
           />
         )}
       </For>
-      <For each={props.files ? [] : props.value.merge ? [6, 3] : [5]}>{(radius) => <circle cx={11 * (props.value.column + 1)} cy="11" r={radius} fill={props.value.color} stroke-width="2" />}</For>
+      <For each={props.files ? [] : props.value.merge ? [6, 3] : [5]}>
+        {(radius) => <circle cx={11 * (props.value.column + 1)} cy="11" r={radius} style={{ fill: props.value.color }} stroke-width="2" />}
+      </For>
     </svg>
   );
 }

@@ -8,7 +8,9 @@ import { promisify } from "node:util";
 import { brotliCompress, constants, gzip } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
 import solidPlugin from "@solidjs/vite-plugin";
+import { preferencesScript } from "@ui-sdk/core";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
+import { brand, colorScheme } from "./src/ui/preferences.ts";
 
 const require = createRequire(import.meta.url);
 const materialRoot = path.dirname(require.resolve("material-icon-theme/package.json"));
@@ -51,6 +53,26 @@ function editorIconAssets(): Plugin {
   };
 }
 
+// Puts saved appearance preferences on <html> before the first paint. The CSP forbids inline scripts,
+// so the generated script is a stable same-origin file loaded synchronously from <head>.
+function preferenceBoot(): Plugin {
+  const file = "assets/preferences.js";
+  const source = preferencesScript([colorScheme, brand]);
+  return {
+    name: "preference-boot",
+    configureServer(server) {
+      server.middlewares.use(`/${file}`, (_request, response) => {
+        response.setHeader("Content-Type", "text/javascript; charset=utf-8");
+        response.end(source);
+      });
+    },
+    transformIndexHtml: () => [{ tag: "script", attrs: { src: `/${file}` }, injectTo: "head-prepend" }],
+    generateBundle() {
+      this.emitFile({ type: "asset", fileName: file, source });
+    },
+  };
+}
+
 // Static assets are immutable; compress once at build time instead of on every request.
 function compressedAssets(): Plugin {
   const brotli = promisify(brotliCompress);
@@ -82,7 +104,7 @@ const apiProxy = {
 export default defineConfig({
   root: import.meta.dirname,
   cacheDir: "../../node_modules/.vite/issue-pilot-web",
-  plugins: [editorIconAssets(), solidPlugin(), compressedAssets()],
+  plugins: [preferenceBoot(), editorIconAssets(), solidPlugin(), compressedAssets()],
   resolve: { alias: { "monaco-editor-codicons.css": path.join(monacoRoot, "esm/vs/base/browser/ui/codicons/codicon/codicon.css") } },
   server: {
     host: issuePilotConfig.web.host,

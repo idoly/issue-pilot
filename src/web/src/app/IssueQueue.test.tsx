@@ -30,10 +30,10 @@ import { IssueQueue } from "./IssueQueue";
 import { createIssueList, type QueueScope } from "./issue-list";
 import { settle } from "../test-settle";
 
-function Queue(props: Omit<Parameters<typeof IssueQueue>[0], "issueList" | "scope" | "onScopeChange">) {
+function Queue(props: Omit<Parameters<typeof IssueQueue>[0], "issueList" | "scope" | "onScopeChange" | "onOpenIssue">) {
   const issueList = createIssueList();
   const [scope, setScope] = createSignal<QueueScope>("assigned", { ownedWrite: true });
-  return <IssueQueue {...props} issueList={issueList} scope={scope()} onScopeChange={setScope} />;
+  return <IssueQueue {...props} issueList={issueList} scope={scope()} onScopeChange={setScope} onOpenIssue={() => true} />;
 }
 
 const rows = (): IssueExecutionItem[] =>

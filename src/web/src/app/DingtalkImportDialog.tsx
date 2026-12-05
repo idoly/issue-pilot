@@ -37,23 +37,19 @@ const errors: ErrorTexts = {
 };
 const message = (error: unknown) => (error instanceof Error ? errorText(error, errors, "导入失败，请检查配置后重试。") : "导入失败，请重试。");
 
-export function DingtalkImportButton(props: { onCreated: () => void; onOpenIssue: (key: string) => boolean }) {
+/**
+ * The DingTalk import dialog for the "新建" menu. The caller owns `open`; an identity change closes it so
+ * no import is started or reported under the previous identity.
+ */
+export function DingtalkImport(props: { open: boolean; onClose: () => void; onCreated: () => void; onOpenIssue: (key: string) => boolean }) {
   const { currentUser } = useApplicationResources();
-  const [open, setOpen] = createSignal(false, { ownedWrite: true });
   createEffect(
     () => currentUser()?.subject,
     (subject, previous) => {
-      if (previous !== undefined && subject !== previous) setOpen(false);
+      if (previous !== undefined && subject !== previous) props.onClose();
     },
   );
-  return (
-    <>
-      <Button class="dingtalk-nav-button" disabled={!currentUser()} onClick={() => setOpen(true)}>
-        钉钉
-      </Button>
-      <Show when={open() && currentUser()}>{(user) => <DingtalkImportDialog user={user()} onClose={() => setOpen(false)} onCreated={props.onCreated} onOpenIssue={props.onOpenIssue} />}</Show>
-    </>
-  );
+  return <Show when={props.open && currentUser()}>{(user) => <DingtalkImportDialog user={user()} onClose={props.onClose} onCreated={props.onCreated} onOpenIssue={props.onOpenIssue} />}</Show>;
 }
 
 export function DingtalkImportDialog(props: { user: Person; onClose: () => void; onCreated: () => void; onOpenIssue: (key: string) => boolean }) {

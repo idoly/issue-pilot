@@ -153,7 +153,7 @@ export function IssueSessionControls(props: { issue: IssueDetail }) {
             </div>
           </Show>
           <Show when={entries().length}>
-            <div class="agent-panel session-history ip-scrollbar ip-scrollbar-dark" role="region" aria-label="历史对话" aria-busy={busy() ? "true" : "false"} tabindex={0}>
+            <div class="agent-panel session-history ip-scrollbar" role="region" aria-label="历史对话" aria-busy={busy() ? "true" : "false"} tabindex={0}>
               <For each={entries()}>{(entry) => <ConversationItem issue={props.issue} entry={entry} userSubject={currentUser()?.subject} />}</For>
             </div>
           </Show>

@@ -33,6 +33,6 @@ describe("Git history graph", () => {
     expect(paths).toHaveLength(2);
     expect(paths[0]?.getAttribute("stroke-width")).toBe("3");
     expect(paths[1]?.getAttribute("stroke-width")).toBe("1");
-    expect(paths[0]?.getAttribute("stroke")).not.toBe(paths[1]?.getAttribute("stroke"));
+    expect(paths[0]?.style.stroke).not.toBe(paths[1]?.style.stroke);
   });
 });

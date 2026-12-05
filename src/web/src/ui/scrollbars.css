@@ -1,24 +1,15 @@
 :root {
-  --ip-github-scrollbar-track: #0d1117;
-  --ip-github-scrollbar-thumb: #484f58;
-  --ip-github-scrollbar-thumb-hover: #6e7681;
   --ip-scrollbar-size: 10px;
 }
 
 .ip-scrollbar {
-  --ip-scrollbar-track: #eef1ef;
-  --ip-scrollbar-thumb: #a8b2ad;
-  --ip-scrollbar-thumb-hover: #7d8983;
+  --ip-scrollbar-track: transparent;
+  --ip-scrollbar-thumb: var(--border-strong);
+  --ip-scrollbar-thumb-hover: var(--text-3);
   overflow-y: scroll;
   scrollbar-color: var(--ip-scrollbar-thumb) var(--ip-scrollbar-track);
   scrollbar-gutter: stable;
   scrollbar-width: thin;
-}
-
-.ip-scrollbar-dark {
-  --ip-scrollbar-track: var(--ip-github-scrollbar-track);
-  --ip-scrollbar-thumb: var(--ip-github-scrollbar-thumb);
-  --ip-scrollbar-thumb-hover: var(--ip-github-scrollbar-thumb-hover);
 }
 
 .ip-scrollbar::-webkit-scrollbar {
@@ -31,7 +22,7 @@
 }
 
 .ip-scrollbar::-webkit-scrollbar-thumb {
-  border: 2px solid var(--ip-scrollbar-track);
+  border: 2px solid transparent;
   border-radius: 4px;
   background: var(--ip-scrollbar-thumb);
   background-clip: padding-box;
