@@ -26,11 +26,7 @@
   overflow: hidden;
   background: var(--surface);
   color: var(--text);
-  font:
-    13px / 1.4 system-ui,
-    Ubuntu,
-    "Droid Sans",
-    sans-serif;
+  font: 13px / 1.45 var(--app-font);
 }
 .source-browser-header {
   display: grid;
@@ -42,7 +38,7 @@
   padding: 5px 8px 5px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
-  font: 16px / normal var(--app-font);
+  font: 13px / normal var(--app-font);
   color: var(--text);
 }
 .source-browser-title {
@@ -53,7 +49,7 @@
   color: var(--accent-text);
 }
 .source-browser-title strong {
-  font: 12px var(--app-font);
+  font: 600 13px var(--app-font);
   color: var(--text);
 }
 .source-browser-title small {
@@ -79,6 +75,7 @@
 .source-browser .ui-button-circle {
   width: 32px;
   min-width: 32px;
+  border-radius: 8px;
 }
 .source-browser .ui-button[data-variant="text"] {
   border-color: transparent;
@@ -86,8 +83,8 @@
   box-shadow: none;
 }
 .source-browser .ui-button[aria-pressed="true"] {
-  background: var(--border);
-  color: var(--on-accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 .source-browser .ui-button[data-variant="solid"] {
   border-color: var(--accent);
@@ -119,7 +116,7 @@
   flex-direction: column;
   overflow: auto;
   box-shadow: inset -1px 0 var(--border);
-  background: var(--sunken);
+  background: var(--surface);
 }
 .source-navigation-title {
   display: flex;
@@ -143,12 +140,14 @@
 }
 .source-section-title {
   display: flex;
-  height: 22px;
-  flex: 0 0 22px;
+  height: 26px;
+  flex: 0 0 26px;
   align-items: center;
   gap: 2px;
-  padding: 0 4px;
-  font-size: 11px;
+  padding: 0 6px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
 }
 .source-section-title > span:not(.source-history-auto) {
   flex: 1;
@@ -169,7 +168,7 @@
 .source-repository-list > button {
   display: flex;
   width: 100%;
-  height: 22px;
+  height: 26px;
   align-items: center;
   gap: 5px;
   padding: 0 30px;
@@ -186,7 +185,7 @@
 .source-repository-root {
   display: flex;
   width: 100%;
-  height: 22px;
+  height: 26px;
   align-items: center;
   gap: 5px;
   padding: 0 12px;
@@ -211,12 +210,13 @@
 .source-tree button {
   display: flex;
   width: 100%;
-  height: 22px;
+  height: 26px;
   align-items: center;
   gap: 5px;
   overflow: hidden;
-  padding: 0;
+  padding: 0 6px 0 0;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -240,6 +240,7 @@
 }
 .source-tree button.selected {
   background: var(--accent-soft);
+  color: var(--accent-text);
 }
 .editor-file-icon {
   display: block;
@@ -934,25 +935,15 @@
   justify-content: space-between;
   padding: 0 8px 0 18px;
   border-top: 1px solid var(--border);
-  background: var(--sunken);
-  font-size: 11px;
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 600;
 }
 .source-agent-caption > span,
 .source-details-caption > span {
-  position: relative;
   display: flex;
   height: 35px;
   align-items: center;
-}
-.source-agent-caption > span::after,
-.source-details-caption > span::after {
-  position: absolute;
-  right: 0;
-  bottom: 5px;
-  left: 0;
-  height: 1px;
-  background: var(--accent);
-  content: "";
 }
 .source-agent-caption > .ui-button,
 .source-details-caption > .ui-button {
@@ -974,8 +965,10 @@
   justify-content: space-between;
   padding: 0 8px 0 19px;
   border-left: 1px solid var(--border);
-  background: var(--sunken);
-  font-size: 11px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 600;
 }
 .source-details-caption::after {
   position: absolute;

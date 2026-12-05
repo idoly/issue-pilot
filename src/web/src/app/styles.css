@@ -874,7 +874,7 @@ textarea {
   min-height: 0;
   padding: 14px 14px 28px;
   border-left: 1px solid var(--border);
-  background: var(--sunken);
+  background: var(--surface);
   color: var(--text);
 }
 .app-content.source-expanded .source-detail-panel:not(.details-open) {

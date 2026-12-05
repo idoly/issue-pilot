@@ -1741,7 +1741,7 @@ export default function CodeBrowser(props: {
         </div>
         <Show when={props.agentOpen}>
           <div class="source-agent-caption">
-            <span>AGENT</span>
+            <span>Agent</span>
             <Button type="text" icon={<X size={14} />} aria-label="关闭 Agent 面板" onClick={props.onToggleAgent} />
           </div>
         </Show>
