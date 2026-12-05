@@ -50,6 +50,9 @@
 
   --shadow-color: light-dark(oklch(0.25 0.02 var(--brand-h)), oklch(0 0 0));
   --overlay: light-dark(oklch(0.25 0.02 var(--brand-h) / 40%), oklch(0 0 0 / 60%));
+  /* Controls laid over images: the image decides the backdrop, so neither scheme changes them. */
+  --scrim: oklch(0 0 0 / 72%);
+  --on-scrim: oklch(1 0 0);
   --shadow-sm: 0 1px 2px color-mix(in oklab, var(--shadow-color) 8%, transparent);
   --shadow-md: 0 1px 2px color-mix(in oklab, var(--shadow-color) 8%, transparent), 0 8px 24px color-mix(in oklab, var(--shadow-color) 10%, transparent);
   --shadow-lg: 0 2px 4px color-mix(in oklab, var(--shadow-color) 10%, transparent), 0 18px 48px color-mix(in oklab, var(--shadow-color) 18%, transparent);

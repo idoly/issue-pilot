@@ -2084,9 +2084,8 @@ summary.agent-tool-head > svg {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  /* A scrim over an image stays dark in every theme, so its mark stays white. */
-  background: oklch(0 0 0 / 72%);
-  color: oklch(1 0 0);
+  background: var(--scrim);
+  color: var(--on-scrim);
   font: 16px / 1 sans-serif;
   cursor: pointer;
 }

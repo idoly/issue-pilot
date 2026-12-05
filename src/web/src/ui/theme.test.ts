@@ -56,6 +56,7 @@ const readable: Array<[string, string[]]> = [
   ["--text-2", ["--canvas", "--surface", "--sunken", "--hover"]],
   ["--accent-text", ["--canvas", "--surface", "--sunken", "--accent-soft"]],
   ["--on-accent", ["--accent", "--accent-hover"]],
+  ["--on-scrim", ["--scrim"]],
   ["--run", ["--surface", "--run-soft"]],
   ["--wait", ["--surface", "--wait-soft"]],
   ["--fail", ["--surface", "--fail-soft"]],
