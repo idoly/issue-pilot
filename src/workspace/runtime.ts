@@ -52,7 +52,6 @@ export async function resolveRecordedRepository(
   repository: typeof issueRepositories.$inferSelect,
   name: string,
   state: Exclude<RepositoryState, "invalid">,
-  checkedCheckouts?: Set<string>,
 ): Promise<{ root: string; store?: string }> {
   try {
     if (state === "development_workspace") {
@@ -65,7 +64,7 @@ export async function resolveRecordedRepository(
       return { root, store };
     }
     const { commit } = await recordedSharedSnapshot(stateRoot, issueKey, repository, name, state);
-    return { root: await new WorktreeManager(stateRoot).openSharedCheckout(repository.url, commit, checkedCheckouts, state === "development_snapshot" ? repository.workingBranch! : undefined) };
+    return { root: await new WorktreeManager(stateRoot).openSharedCheckout(repository.url, commit, state === "development_snapshot" ? repository.workingBranch! : undefined) };
   } catch (error) {
     // Classified owner failures (missing root, uncertain outcome, operational damage) keep their category.
     if (isClassifiedOwnerFailure(error)) throw error;

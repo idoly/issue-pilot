@@ -406,11 +406,8 @@ test("uses unified issue runtimes while preserving read-only and writable Agent 
     await bashFor(starts[2]!)(`test "$(git -C ${relatedCode} show HEAD:README.md)" = "new production snapshot" && test ! -r ${oldFile} && printf SCOPE_OK`);
 
     const currentCheckout = await git(["-C", path.join(prodRoot, prodRuntimeName), "rev-parse", "--show-toplevel"]);
-    const evidence = path.join(currentCheckout, "unexpected.txt");
-    await writeFile(evidence, "preserve related checkout evidence");
-    await assert.rejects(internal.run(devIssue!.id), /related_issue_context_unavailable/);
-    assert.equal(await readFile(evidence, "utf8"), "preserve related checkout evidence");
-    await rm(evidence);
+    // Snapshot files share inodes across commits, so they stay read-only even outside the sandbox.
+    await assert.rejects(writeFile(path.join(currentCheckout, "README.md"), "changed"), { code: "EACCES" });
 
     await database.db
       .update(serviceDeploymentRepositories)

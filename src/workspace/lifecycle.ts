@@ -789,6 +789,7 @@ export class WorkspaceLifecycleManager {
       await this.worktrees.removeBatch({
         issueKey: issue.key,
         mode,
+        preserveUncommitted: true,
         worktrees: repositories.map((repository) => ({
           workspaceName: names.get(repository.url)!,
           url: repository.url,
@@ -859,7 +860,7 @@ export class WorkspaceLifecycleManager {
             workspaceRoot,
             repositories.map((repository) => repository.localPath!),
           );
-          for (const repository of repositories) await this.worktrees.assertClean(repository.url, repository.localPath!, repository.workingBranch!);
+          for (const repository of repositories) await this.worktrees.assertReleasable(repository.url, repository.localPath!, repository.workingBranch!);
         } catch (error) {
           blockedReason = stableErrorReason(error, "workspace_inspection_failed");
         }

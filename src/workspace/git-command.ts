@@ -19,6 +19,9 @@ const trustedGitConfiguration = [
   "submodule.recurse=false",
   "-c",
   "core.hooksPath=/dev/null",
+  // Issue stores borrow objects from the shared stores through alternates; automatic GC after a fetch must never delete them.
+  "-c",
+  "gc.pruneExpire=never",
 ] as const;
 
 export function trustedGitArgs(args: readonly string[]): string[] {

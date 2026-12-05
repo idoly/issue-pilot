@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { access, chmod, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { test } from "node:test";
-import { promisify } from "node:util";
 
 import {
   issueRepositoryStorePath,
@@ -13,14 +11,13 @@ import {
   repositoryWorkspaceNames,
   retainedSnapshotRef,
   SharedCheckoutLease,
+  uncommittedCaptureRef,
   WorktreeManager,
   WorktreeRemovalFailure,
 } from "../../src/workspace/git.ts";
 import { publishIssueBranch } from "../../src/workspace/issue-git.ts";
 import { claimIssueRoot, issueRoot, sharedCheckoutsRoot } from "../../src/workspace/state.ts";
 import { git } from "../helpers/git.ts";
-
-const execFileAsync = promisify(execFile);
 
 test("Git preparation rejects missing and redirected Issue roots before touching repositories", async () => {
   const state = await mkdtemp(join(tmpdir(), "issue-pilot-git-root-"));
@@ -218,6 +215,84 @@ test("worktree removal preserves ignored files until they are explicitly removed
     await rm(join(prepared.workspacePath, "scratch"), { recursive: true });
     await manager.remove(remote, prepared.workspacePath, branch);
     await assert.rejects(access(prepared.workspacePath), { code: "ENOENT" });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("release captures every uncommitted file and reopening restores the exact working state", async () => {
+  const root = await mkdtemp(join(tmpdir(), "issue-pilot-release-capture-"));
+  try {
+    const source = join(root, "source"),
+      remote = join(root, "remote.git"),
+      state = join(root, "state");
+    await git(["init", "-b", "main", source]);
+    await writeFile(join(source, ".gitignore"), "ignored/\n*.log\n");
+    for (const name of ["staged.txt", "modified.txt", "deleted.txt"]) await writeFile(join(source, name), `${name}\n`);
+    await git(["-C", source, "add", "."]);
+    await git(["-C", source, "commit", "-m", "baseline"]);
+    await git(["clone", "--bare", source, remote]);
+    const manager = new WorktreeManager(state);
+    const input = { issueKey: "ISSUE-20261205-901", workspaceName: "repo", url: remote, baseBranch: "main", mode: "hotfix" as const };
+    await claimIssueRoot(state, input.issueKey);
+    const prepared = await manager.prepare(input);
+    const workspace = prepared.workspacePath,
+      branch = prepared.workingBranch!;
+    await writeFile(join(workspace, "staged.txt"), "staged\n");
+    await git(["-C", workspace, "add", "staged.txt"]);
+    await writeFile(join(workspace, "staged.txt"), "staged\nthen edited\n");
+    await writeFile(join(workspace, "modified.txt"), "modified\n");
+    await unlink(join(workspace, "deleted.txt"));
+    await writeFile(join(workspace, "run.sh"), "#!/bin/sh\n", { mode: 0o755 });
+    await symlink("modified.txt", join(workspace, "link"));
+    await mkdir(join(workspace, "ignored"));
+    await writeFile(join(workspace, "ignored", "RegressionTest.java"), "class RegressionTest {}\n");
+    await writeFile(join(workspace, "build.log"), "log\n");
+    const status = () => git(["-C", workspace, "status", "--porcelain=v1", "--ignored", "--untracked-files=all"]);
+    const before = await status();
+    const batch = { issueKey: input.issueKey, mode: input.mode, worktrees: [{ workspaceName: "repo", url: remote, workingBranch: branch, workspacePath: workspace }] };
+
+    // Without preservation, removal keeps refusing changed worktrees.
+    await assert.rejects(manager.removeBatch(batch), /workspace_has_changes/);
+    // A nested repository cannot be captured; the worktree stays untouched.
+    await git(["init", "-q", join(workspace, "nested")]);
+    await assert.rejects(manager.removeBatch({ ...batch, preserveUncommitted: true }), /workspace_git_inspection_failed/);
+    await git(["-C", join(workspace, "nested"), "commit", "-q", "--allow-empty", "-m", "nested"]);
+    await assert.rejects(manager.removeBatch({ ...batch, preserveUncommitted: true }), /workspace_has_changes/);
+    assert.equal(await readFile(join(workspace, "staged.txt"), "utf8"), "staged\nthen edited\n");
+    await rm(join(workspace, "nested"), { recursive: true });
+    assert.equal(await status(), before);
+
+    await manager.removeBatch({ ...batch, preserveUncommitted: true });
+    await assert.rejects(access(workspace), { code: "ENOENT" });
+    const tip = await git(["-C", prepared.cachePath, "rev-parse", `refs/heads/${branch}`]);
+    assert.equal(await git(["-C", prepared.cachePath, "rev-parse", `${uncommittedCaptureRef(branch)}^1`]), tip);
+
+    const reopen = { ...input, workingBranch: branch, expectedWorkingCommit: tip, existingBaseCommit: prepared.baseCommit };
+    await manager.prepare(reopen);
+    assert.equal(await status(), before);
+    assert.equal(await git(["-C", workspace, "show", ":staged.txt"]), "staged");
+    assert.equal(await readFile(join(workspace, "ignored", "RegressionTest.java"), "utf8"), "class RegressionTest {}\n");
+    assert.equal(await readlink(join(workspace, "link")), "modified.txt");
+    assert.equal((await lstat(join(workspace, "run.sh"))).mode & 0o111, 0o111);
+
+    // Discarded changes must not come back from an older capture.
+    await git(["-C", workspace, "reset", "-q", "--hard"]);
+    await git(["-C", workspace, "clean", "-q", "-fdx"]);
+    await manager.removeBatch({ ...batch, preserveUncommitted: true });
+    assert.equal(await git(["-C", prepared.cachePath, "for-each-ref", uncommittedCaptureRef(branch)]), "");
+    await manager.prepare(reopen);
+    assert.equal(await status(), "");
+
+    // A plain removal (scope change) clears an earlier capture, so its rollback restores a clean worktree.
+    await writeFile(join(workspace, "modified.txt"), "captured again\n");
+    await manager.removeBatch({ ...batch, preserveUncommitted: true });
+    await manager.prepare(reopen);
+    await git(["-C", workspace, "checkout", "--", "modified.txt"]);
+    const plainRemoval = await manager.remove(remote, workspace, branch);
+    assert.equal(await git(["-C", prepared.cachePath, "for-each-ref", uncommittedCaptureRef(branch)]), "");
+    await manager.restoreLocal({ ...input, workingBranch: branch, expectedCommit: plainRemoval, workspacePath: workspace });
+    assert.equal(await status(), "");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -447,28 +522,77 @@ for (const malformed of [true, false])
     }
   });
 
-test("refuses to reuse a shared checkout containing ignored files and preserves the evidence", async () => {
-  const root = await mkdtemp(join(tmpdir(), "issue-pilot-shared-ignored-"));
+test("shared snapshots are read-only, unregistered Git views that share unchanged files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "issue-pilot-snapshot-"));
   try {
     const source = join(root, "source"),
       remote = join(root, "remote.git");
     await git(["init", "-b", "main", source]);
-    await writeFile(join(source, ".gitignore"), "private-cache/\n");
+    await mkdir(join(source, "lib"));
+    await writeFile(join(source, "lib", "unchanged.txt"), "shared\n");
+    await writeFile(join(source, "changed.txt"), "first\n");
+    await writeFile(join(source, "run.sh"), "#!/bin/sh\n", { mode: 0o755 });
+    await symlink("changed.txt", join(source, "link"));
     await git(["-C", source, "add", "."]);
-    await git(["-C", source, "commit", "-m", "baseline"]);
+    await git(["-C", source, "commit", "-m", "first"]);
     await git(["clone", "--bare", source, remote]);
+    await git(["-C", source, "remote", "add", "origin", remote]);
     const manager = new WorktreeManager(join(root, "state"));
-    const prepared = await manager.prepareShared({ url: remote, baseBranch: "main" });
-    const evidence = join(prepared.workspacePath, "private-cache", "evidence.txt");
-    await mkdir(join(prepared.workspacePath, "private-cache"));
-    await writeFile(evidence, "preserve ignored evidence\n");
-    assert.equal(await git(["-C", prepared.workspacePath, "status", "--porcelain"]), "");
-    await assert.rejects(manager.prepareShared({ url: remote, baseBranch: "main" }), /shared_checkout_changed/);
-    await assert.rejects(manager.evictSharedCheckout({ checkout: prepared.workspacePath, commonDirectory: prepared.cachePath, commit: prepared.baseCommit }), /shared_checkout_changed/);
-    assert.equal(await readFile(evidence, "utf8"), "preserve ignored evidence\n");
+    const first = await manager.prepareShared({ url: remote, baseBranch: "main" });
+    await writeFile(join(source, "changed.txt"), "second\n");
+    await git(["-C", source, "commit", "-am", "second"]);
+    await git(["-C", source, "push", "-q", "origin", "main"]);
+    const second = await manager.prepareShared({ url: remote, baseBranch: "main" });
+
+    for (const snapshot of [first, second]) {
+      assert.equal(await git(["-C", snapshot.workspacePath, "status", "--porcelain", "--ignored=matching", "--untracked-files=all"]), "");
+      assert.equal(await git(["-C", snapshot.workspacePath, "rev-parse", "HEAD"]), snapshot.baseCommit);
+      assert.equal(await git(["-C", snapshot.workspacePath, "rev-parse", "--path-format=absolute", "--git-common-dir"]), snapshot.cachePath);
+      assert.equal((await lstat(join(snapshot.workspacePath, "changed.txt"))).mode & 0o777, 0o444);
+      assert.equal((await lstat(join(snapshot.workspacePath, "run.sh"))).mode & 0o777, 0o555);
+      assert.equal(await readlink(join(snapshot.workspacePath, "link")), "changed.txt");
+      await assert.rejects(writeFile(join(snapshot.workspacePath, "changed.txt"), "edited\n"), { code: "EACCES" });
+    }
+    assert.match(await git(["-C", second.workspacePath, "log", "--format=%s"]), /^second\nfirst$/);
+    assert.doesNotMatch(await git(["-C", second.cachePath, "worktree", "list", "--porcelain"]), /checkouts/);
+    const [unchangedFirst, unchangedSecond, changedFirst, changedSecond] = await Promise.all([
+      lstat(join(first.workspacePath, "lib", "unchanged.txt")),
+      lstat(join(second.workspacePath, "lib", "unchanged.txt")),
+      lstat(join(first.workspacePath, "changed.txt")),
+      lstat(join(second.workspacePath, "changed.txt")),
+    ]);
+    assert.equal(unchangedSecond.ino, unchangedFirst.ino);
+    assert.notEqual(changedSecond.ino, changedFirst.ino);
+    assert.equal(await readFile(join(second.workspacePath, "changed.txt"), "utf8"), "second\n");
+    await WorktreeManager.assertSharedState(join(root, "state"));
+
+    // The offline audit compares bytes; ordinary opens only check the read-only Git view.
+    await chmod(join(first.workspacePath, "changed.txt"), 0o644);
+    await writeFile(join(first.workspacePath, "changed.txt"), "tampered\n");
+    await chmod(join(first.workspacePath, "changed.txt"), 0o444);
+    await assert.rejects(WorktreeManager.assertSharedState(join(root, "state")), /shared_checkout_changed/);
+    await chmod(join(first.workspacePath, ".git", "HEAD"), 0o644);
+    await writeFile(join(first.workspacePath, ".git", "HEAD"), `${second.baseCommit}\n`);
+    await assert.rejects(manager.openSharedCheckout(remote, first.baseCommit), /shared_checkout_changed/);
+    await assert.rejects(manager.evictSharedCheckout({ checkout: first.workspacePath, commonDirectory: first.cachePath, commit: first.baseCommit }), /shared_checkout_changed/);
+    await access(first.workspacePath);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("refuses a shared checkout that is a registered Git worktree", async () => {
+  const root = await mkdtemp(join(tmpdir(), "issue-pilot-snapshot-worktree-"));
+  try {
+    const remote = join(root, "remote");
+    await git(["init", "-b", "main", remote]);
+    await git(["-C", remote, "commit", "--allow-empty", "-m", "baseline"]);
+    const state = join(root, "state");
+    const prepared = await new WorktreeManager(state).prepareShared({ url: remote, baseBranch: "main" });
+    await rm(prepared.workspacePath, { recursive: true });
+    await git(["-C", prepared.cachePath, "worktree", "add", "--detach", prepared.workspacePath, prepared.baseCommit]);
+    await assert.rejects(new WorktreeManager(state).prepareShared({ url: remote, baseBranch: "main" }), /shared_checkout_changed/);
     assert.equal(await git(["-C", prepared.workspacePath, "rev-parse", "HEAD"]), prepared.baseCommit);
-    await rm(join(prepared.workspacePath, "private-cache"), { recursive: true });
-    assert.equal((await manager.prepareShared({ url: remote, baseBranch: "main" })).workspacePath, prepared.workspacePath);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -486,43 +610,22 @@ test("evicts only idle shared checkouts and restores the exact commit without th
     const manager = new WorktreeManager(state);
     const lease = new SharedCheckoutLease();
     const { workspacePath: checkout, cachePath: commonDirectory, baseCommit: commit } = await lease.run(() => manager.prepareShared({ url: remote, baseBranch: "main" }));
+    assert.equal(await git(["-C", commonDirectory, "show-ref", "--hash", retainedSnapshotRef(commit)]), commit);
     const fail = (error: unknown) => {
       throw error;
     };
     await manager.reclaimSharedCheckouts(1, 0, fail, () => false);
     assert.equal(await readFile(join(checkout, "fixture.txt"), "utf8"), "original snapshot\n");
     lease.close();
-    await mkdir(join(checkout, "untracked-empty-directory"));
-    await assert.rejects(manager.evictSharedCheckout({ checkout, commonDirectory, commit }), /shared_checkout_not_reproducible/);
-    await access(join(checkout, "untracked-empty-directory"));
-    await rm(join(checkout, "untracked-empty-directory"), { recursive: true });
     await rename(remote, join(root, "unavailable-origin"));
     await manager.reclaimSharedCheckouts(1, 0, fail, () => false);
     await assert.rejects(access(checkout), { code: "ENOENT" });
-    assert.equal(await git(["-C", commonDirectory, "show-ref", "--hash", retainedSnapshotRef(commit)]), commit);
+    assert.deepEqual(await readdir(join(state, "control")), []);
     const afterRestart = new WorktreeManager(state);
     assert.equal(await afterRestart.openSharedCheckout(remote, commit), checkout);
     assert.equal(await readFile(join(checkout, "fixture.txt"), "utf8"), "original snapshot\n");
-    const blob = await git(["-C", commonDirectory, "rev-parse", `${commit}:fixture.txt`]);
-    const object = join(commonDirectory, "objects", blob.slice(0, 2), blob.slice(2));
-    await rename(object, join(root, "object-under-test"));
-    await assert.rejects(afterRestart.evictSharedCheckout({ checkout, commonDirectory, commit }));
-    assert.equal(await readFile(join(checkout, "fixture.txt"), "utf8"), "original snapshot\n");
-    await rename(join(root, "object-under-test"), object);
-    const wrapper = join(root, "fake-bin");
-    await mkdir(wrapper);
-    await writeFile(join(wrapper, "git"), '#!/bin/sh\ncase "$*" in *"worktree remove "*/shared-checkout-eviction-*/checkout) exit 42;; esac\nexec "$ISSUE_TEST_REAL_GIT" "$@"\n', { mode: 0o700 });
-    const realGit = (await execFileAsync("sh", ["-c", "command -v git"])).stdout.trim();
-    await assert.rejects(
-      afterRestart.withGitEnvironment({ PATH: `${wrapper}:${process.env.PATH}`, ISSUE_TEST_REAL_GIT: realGit }, () => afterRestart.evictSharedCheckout({ checkout, commonDirectory, commit })),
-      { code: 42 },
-    );
-    await assert.rejects(access(checkout), { code: "ENOENT" });
-    const [quarantine] = await readdir(join(state, "control"));
-    assert.equal(await readFile(join(state, "control", quarantine!, "checkout", "fixture.txt"), "utf8"), "original snapshot\n");
-    assert.equal(await afterRestart.openSharedCheckout(remote, commit), checkout);
+    assert.equal(await afterRestart.evictSharedCheckout({ checkout, commonDirectory, commit }), true);
     await git(["-C", commonDirectory, "update-ref", "-d", retainedSnapshotRef(commit)]);
-    await git(["-C", commonDirectory, "worktree", "remove", checkout]);
     await assert.rejects(afterRestart.openSharedCheckout(remote, commit));
     await assert.rejects(access(checkout), { code: "ENOENT" });
   } finally {

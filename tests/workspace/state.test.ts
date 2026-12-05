@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { git } from "../helpers/git.ts";
 import { execFile } from "node:child_process";
-import fs, { mkdir, mkdtemp, readFile, readdir, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
+import fs, { chmod, mkdir, mkdtemp, readFile, readdir, rm, rmdir, stat, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -67,7 +67,9 @@ async function createSharedCheckout(root: string, repositoryKey = "a".repeat(20)
   const checkout = path.join(sharedCheckoutsRoot(root), repositoryKey, commit);
   await Promise.all([mkdir(path.dirname(checkout), { recursive: true }), mkdir(path.dirname(repository), { recursive: true })]);
   await exec("git", ["clone", "--bare", "--quiet", source, repository]);
-  await exec("git", ["-C", repository, "worktree", "add", "--detach", checkout, commit]);
+  // The production builder, addressed by an explicit store key instead of a URL hash.
+  const builder = new WorktreeManager(root) as unknown as { prepareCommitCheckout(store: string, key: string, commit: string): Promise<string> };
+  assert.equal(await builder.prepareCommitCheckout(repository, repositoryKey, commit), checkout);
   return checkout;
 }
 
@@ -183,7 +185,7 @@ test("preserves unowned repositories disguised as shared checkouts", async () =>
     const repositoryKey = path.basename(path.dirname(managedCheckout));
     const commit = path.basename(managedCheckout);
     const repository = path.join(repositoriesRoot(root), repositoryKey);
-    await exec("git", ["-C", repository, "worktree", "remove", managedCheckout]);
+    await rm(managedCheckout, { recursive: true });
     await exec("git", ["clone", "--quiet", repository, managedCheckout]);
     await exec("git", ["-C", managedCheckout, "checkout", "--detach", commit]);
     await writeFile(path.join(issueRuntime, "manifest.json"), "preserve runtime evidence\n", "utf8");
@@ -216,18 +218,17 @@ test("preserves changed shared checkouts and generated runtimes as evidence", as
   }
 });
 
-test("refuses a shared snapshot with a changed registration and preserves both pointers", async () => {
+test("refuses a shared snapshot whose Git directory points elsewhere and preserves it", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-shared-checkout-binding-"));
   try {
     const checkout = await createSharedCheckout(root);
-    const gitDirectory = (await exec("git", ["-C", checkout, "rev-parse", "--absolute-git-dir"])).stdout.trim();
-    const backPointer = path.join(gitDirectory, "gitdir");
-    const wrongPointer = path.join(root, "preserve-other-registration", ".git") + "\n";
-    const checkoutPointer = await readFile(path.join(checkout, ".git"), "utf8");
-    await writeFile(backPointer, wrongPointer);
+    const common = path.join(checkout, ".git", "commondir");
+    const wrongPointer = path.join(root, "preserve-other-store") + "\n";
+    await chmod(common, 0o644);
+    await writeFile(common, wrongPointer);
     await assert.rejects(WorktreeManager.assertSharedState(root), /shared_checkout_changed/);
-    assert.equal(await readFile(backPointer, "utf8"), wrongPointer);
-    assert.equal(await readFile(path.join(checkout, ".git"), "utf8"), checkoutPointer);
+    assert.equal(await readFile(common, "utf8"), wrongPointer);
+    assert.equal(await readFile(path.join(checkout, "README.md"), "utf8"), "shared checkout\n");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -1173,35 +1173,30 @@ test("releases clean workspaces while preserving attachments, sessions, and bran
       maintenanceIntervalMs: 0,
       taskConcurrency: 1,
     });
-    await writeFile(path.join(prepared[1]!.workspacePath, "untracked.txt"), "do not delete\n", "utf8");
-    const dirtyInspection = await lifecycle.inspectIssue(issue!.id);
-    assert.equal(dirtyInspection.releasable, false);
-    assert.equal(dirtyInspection.blockedReason, "workspace_has_changes");
+    // Ordinary uncommitted files are captured at release; only state a capture cannot represent blocks it.
+    await writeFile(path.join(prepared[1]!.workspacePath, "untracked.txt"), "captured at release\n", "utf8");
+    assert.equal((await lifecycle.inspectIssue(issue!.id)).releasable, true);
+    await unlink(path.join(prepared[1]!.workspacePath, "untracked.txt"));
+    const [tracked] = (await git(["-C", prepared[1]!.workspacePath, "ls-files"])).split("\n");
+    await git(["-C", prepared[1]!.workspacePath, "update-index", "--skip-worktree", "--", tracked!]);
+    const hiddenInspection = await lifecycle.inspectIssue(issue!.id);
+    assert.equal(hiddenInspection.releasable, false);
+    assert.equal(hiddenInspection.blockedReason, "workspace_has_changes");
     await assert.rejects(lifecycle.releaseIssue(issue!.id), (error: unknown) => error instanceof WorkspaceReleaseRefusal && error.code === "workspace_has_changes");
     await Promise.all(prepared.map((worktree) => access(worktree.workspacePath)));
-    const dirtyRows = await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id));
-    assert.equal(
-      dirtyRows.every((repository) => repository.localPath !== null),
-      true,
-    );
-
-    await unlink(path.join(prepared[1]!.workspacePath, "untracked.txt"));
-    await writeFile(path.join(prepared[1]!.cachePath, "info/exclude"), "ignored-evidence.txt\n");
-    const ignoredEvidence = path.join(prepared[1]!.workspacePath, "ignored-evidence.txt");
-    await writeFile(ignoredEvidence, "uncommitted evidence");
-    assert.equal((await lifecycle.inspectIssue(issue!.id)).blockedReason, "workspace_has_changes");
-    await assert.rejects(lifecycle.releaseIssue(issue!.id), (error) => error instanceof WorkspaceReleaseRefusal && error.code === "workspace_has_changes");
-    assert.equal(await readFile(ignoredEvidence, "utf8"), "uncommitted evidence");
     assert.equal(
       (await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id))).every((repository) => repository.localPath !== null),
       true,
     );
-    await unlink(ignoredEvidence);
+    await git(["-C", prepared[1]!.workspacePath, "update-index", "--no-skip-worktree", "--", tracked!]);
     const statsBeforeRelease = await lifecycle.sampleStats();
     assert.equal(statsBeforeRelease.totalBytes > 0, true);
     assert.equal(statsBeforeRelease.workspaces[0]?.releasable, true);
     const checkpoint = path.join(path.dirname(prepared[0]!.workspacePath), "checkpoint.json");
     await writeFile(checkpoint, '{"remaining":10}\n');
+    // Uncommitted work leaves with the worktree and returns, even after reopen attempts that roll back.
+    const uncommitted = path.join(prepared[0]!.workspacePath, "uncommitted-fix.txt");
+    await writeFile(uncommitted, "kept across release\n");
     const released = await lifecycle.releaseIssue(issue!.id);
     assert.equal(released.alreadyReleased, false);
     // A released code view invalidates live sessions of Issues that read it, without reserving them.
@@ -1295,6 +1290,8 @@ test("releases clean workspaces while preserving attachments, sessions, and bran
     await assert.rejects(lstat(prepared[0]!.workspacePath), { code: "ENOENT" });
     const reopenedIssue = await lifecycle.reopenIssue(issue!.id);
     assert.equal(reopenedIssue.status, "open");
+    assert.equal(await readFile(uncommitted, "utf8"), "kept across release\n");
+    await unlink(uncommitted);
     assert.equal(reopenedIssue.resolvedAt, null);
     assert.deepEqual(engine.markedScopes, [[related!.id], [related!.id]]);
     const restoredRows = await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id));
@@ -1338,13 +1335,18 @@ test("releases clean workspaces while preserving attachments, sessions, and bran
     assert.equal((await lifecycle.inspectIssue(issue!.id)).blockedReason, "workspace_path_does_not_match_repository");
     await assert.rejects(lifecycle.releaseIssue(issue!.id), (error: unknown) => error instanceof WorkspaceReleaseRefusal && error.code === "workspace_path_does_not_match_repository");
     await database.db.update(issueRepositories).set({ workspaceName: "alpha" }).where(eq(issueRepositories.id, restoredRows[0]!.id));
-    // Git removal is the WorktreeManager boundary: change a worktree between the batch's removals.
+    // Git removal is the WorktreeManager boundary: between the batch's removals, hide a change from Git status.
     const removeWorktree = WorktreeManager.prototype.remove;
     let removalCount = 0;
-    let removal = t.mock.method(WorktreeManager.prototype, "remove", async function (this: WorktreeManager, url: string, workspacePath: string, branch: string) {
+    let hiddenPath = "";
+    let removal = t.mock.method(WorktreeManager.prototype, "remove", async function (this: WorktreeManager, ...args: Parameters<WorktreeManager["remove"]>) {
       removalCount += 1;
-      if (removalCount === 2) await writeFile(path.join(workspacePath, "concurrent-change.txt"), "preserve\n", "utf8");
-      return removeWorktree.call(this, url, workspacePath, branch);
+      if (removalCount === 2) {
+        hiddenPath = args[1];
+        const [tracked] = (await git(["-C", hiddenPath, "ls-files"])).split("\n");
+        await git(["-C", hiddenPath, "update-index", "--skip-worktree", "--", tracked!]);
+      }
+      return removeWorktree.call(this, ...args);
     });
     await assert.rejects(lifecycle.releaseIssue(issue!.id), (error: unknown) => error instanceof WorkspaceReleaseRefusal && error.code === "workspace_has_changes");
     removal.mock.restore();
@@ -1352,17 +1354,16 @@ test("releases clean workspaces while preserving attachments, sessions, and bran
       await access(repository.localPath!);
       assert.equal(await git(["-C", repository.localPath!, "branch", "--show-current"]), repository.workingBranch);
     }
-    const concurrentChange = path.join(restoredRows[1]!.localPath!, "concurrent-change.txt");
-    assert.equal(await readFile(concurrentChange, "utf8"), "preserve\n");
-    await unlink(concurrentChange);
+    assert.match(await git(["-C", hiddenPath, "ls-files", "-v"]), /^S /m);
+    await git(["-C", hiddenPath, "update-index", "--no-skip-worktree", "--", (await git(["-C", hiddenPath, "ls-files"])).split("\n")[0]!]);
     const rowsAfterRollback = await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id));
     assert.deepEqual(rowsAfterRollback.map((repository) => repository.localPath).sort(), restoredRows.map((repository) => repository.localPath).sort());
 
     removalCount = 0;
     const concurrentRootEntry = path.join(issueRoot(root, issue!.key), "concurrent-root.txt");
-    removal = t.mock.method(WorktreeManager.prototype, "remove", async function (this: WorktreeManager, url: string, workspacePath: string, branch: string) {
+    removal = t.mock.method(WorktreeManager.prototype, "remove", async function (this: WorktreeManager, ...args: Parameters<WorktreeManager["remove"]>) {
       removalCount += 1;
-      const commit = await removeWorktree.call(this, url, workspacePath, branch);
+      const commit = await removeWorktree.call(this, ...args);
       if (removalCount === restoredRows.length) await writeFile(concurrentRootEntry, "preserve root entry\n", "utf8");
       return commit;
     });
@@ -1971,6 +1972,8 @@ test("cached storage eligibility cannot release a subsequently changed checkout"
     });
     const initial = await manager.sampleStats();
     assert.equal(initial.workspaces[0]!.releasable, true);
+    // A hidden index flag set after sampling must be found again at release, not trusted from the cache.
+    await git(["-C", prepared.workspacePath, "update-index", "--assume-unchanged", "--", "README.md"]);
     await writeFile(path.join(prepared.workspacePath, "README.md"), "new working changes\n");
     assert.equal(manager.readStats().snapshot?.sampledAt, initial.sampledAt);
     assert.equal(manager.readStats().snapshot?.workspaces[0]!.releasable, true);

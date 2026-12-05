@@ -136,7 +136,7 @@ export function Statistics(props: { issues: IssueListItem[] }) {
     const labels: Record<string, string> = {
       issue_already_running: "Agent 运行中",
       workspace_busy: "Agent 运行中",
-      workspace_has_changes: "含未提交或忽略文件",
+      workspace_has_changes: "含合并中、索引隐藏标记或嵌套仓库",
       workspace_has_untracked_files: "存在未知文件",
       workspace_repository_missing: "仓库目录缺失",
       development_repository_state_invalid: "仓库记录不完整或混合",

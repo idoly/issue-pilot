@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -170,10 +170,11 @@ test("repository-controlled fsmonitor never runs during trusted Git inspection",
     await assert.rejects(f.manager.remove(f.source, f.workspacePath, f.prepared.workingBranch!), { message: "workspace_has_changes" });
     assert.equal(await markerExists(f.marker), false, "recorded gitlinks must not be recursed into");
 
-    // Shared snapshot inspection is hardened the same way.
+    // Opening a shared snapshot runs no Git in it; the offline audit compares files without running repository programs.
     const shared = await f.manager.prepareShared({ url: f.source, baseBranch: "main" });
     await hostileNestedRepository(path.join(shared.workspacePath, "embedded"), f.marker);
-    await assert.rejects(f.manager.assertSharedCheckout(shared.workspacePath, shared.baseCommit, shared.cachePath), { message: "shared_checkout_changed" });
+    await f.manager.assertSharedCheckout(shared.workspacePath, shared.baseCommit, shared.cachePath);
+    await assert.rejects(WorktreeManager.assertSharedState(path.join(f.root, "state")), /shared_checkout_changed/);
     assert.equal(await markerExists(f.marker), false, "shared checkout inspection must not run a nested fsmonitor");
   } finally {
     await f.close();
@@ -312,5 +313,25 @@ test("gitlink cleanup settles after cancellation without discarding unrelated in
     assert.equal(await git(["-C", f.workspacePath, "show", ":README.md"]), "staged work");
   } finally {
     await f.close();
+  }
+});
+
+test("trusted Git garbage collection keeps old unreachable objects that Issue stores may borrow", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-gc-"));
+  try {
+    const store = path.join(root, "shared.git");
+    await git(["init", "--bare", "--quiet", store]);
+    const blob = path.join(root, "blob");
+    await writeFile(blob, "borrowed by an Issue store\n");
+    const object = (await git(["-C", store, "hash-object", "-w", blob])).trim();
+    const loose = path.join(store, "objects", object.slice(0, 2), object.slice(2));
+    const old = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+    await utimes(loose, old, old);
+    // Plain gc prunes an unreachable object of this age; the trusted configuration must not.
+    const gc = await executeLocalCommand("git", trustedGitArgs(["-C", store, "gc", "--quiet"]));
+    assert.equal(gc.code, 0, gc.stderr);
+    assert.equal((await executeLocalCommand("git", trustedGitArgs(["-C", store, "cat-file", "-e", object]))).code, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

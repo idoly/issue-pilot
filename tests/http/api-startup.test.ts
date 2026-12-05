@@ -2,7 +2,7 @@ import { OperationError } from "../../src/operation-error.ts";
 import assert from "node:assert/strict";
 import { git } from "../helpers/git.ts";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Server } from "node:net";
@@ -171,16 +171,18 @@ test("serves recorded Issue code after restart without fetching or rebuilding hi
     assert.equal(await readFile(unrelatedEvidence, "utf8"), "preserve unrelated snapshot evidence");
 
     const entry = path.join(workspace, "remote");
-    const selectedEvidence = path.join(await realpath(entry), "untracked-evidence.txt");
+    const selectedHead = path.join(await realpath(entry), ".git", "HEAD");
     const download = `/api/issues/${record!.key}/files/download?path=remote/README.md`;
     assert.equal((await app.inject(download)).body, "recorded version");
-    await writeFile(selectedEvidence, "preserve selected snapshot evidence");
+    const recordedHead = await readFile(selectedHead, "utf8");
+    await chmod(selectedHead, 0o644);
+    await writeFile(selectedHead, `${advanced.baseCommit}\n`);
     for (const response of [await readCode(), await app.inject(download)]) {
       assert.equal(response.statusCode, 409, response.body);
       assert.deepEqual(response.json(), { error: "source_git_binding_invalid" });
     }
-    assert.equal(await readFile(selectedEvidence, "utf8"), "preserve selected snapshot evidence");
-    await unlink(selectedEvidence);
+    assert.equal(await readFile(selectedHead, "utf8"), `${advanced.baseCommit}\n`);
+    await writeFile(selectedHead, recordedHead);
     assert.equal((await readCode()).statusCode, 200);
 
     await unlink(entry);

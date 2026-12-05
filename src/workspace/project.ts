@@ -173,7 +173,7 @@ export class IssueProjectManager {
     });
   }
 
-  private async prepareRelatedIssueRuntimes(issueId: string, agent?: { readRoots: Set<string>; checkedCheckouts: Set<string> }): Promise<RelatedIssueRuntime[]> {
+  private async prepareRelatedIssueRuntimes(issueId: string, agent?: { readRoots: Set<string> }): Promise<RelatedIssueRuntime[]> {
     const relations = await this.database.select().from(issueRelations).where(eq(issueRelations.issueId, issueId)).orderBy(asc(issueRelations.createdAt), asc(issueRelations.relatedIssueId));
     const relatedIssues: RelatedIssueRuntime[] = [];
     for (const relation of relations) {
@@ -198,7 +198,7 @@ export class IssueProjectManager {
           if (state === "development_snapshot" && !related.releasedAt) throw domainError("source_repository_state_invalid");
           if (state !== "invalid") {
             for (const [index, repository] of repositoryRows.entries()) {
-              const { root, store } = await resolveRecordedRepository(this.stateRoot, related.issue.key, repository, names.get(repository.url)!, state, agent.checkedCheckouts);
+              const { root, store } = await resolveRecordedRepository(this.stateRoot, related.issue.key, repository, names.get(repository.url)!, state);
               allowRepositoryRead(agent.readRoots, repositoryStorePath(this.stateRoot, repository.url), root, store);
               if (state === "development_snapshot") {
                 const name = `.related-${related.issue.key.toLowerCase()}-code-${index + 1}`;
@@ -524,15 +524,14 @@ export class IssueProjectManager {
     };
 
     const readRoots = new Set<string>();
-    const checkedCheckouts = new Set<string>();
     signal?.throwIfAborted();
-    const relatedIssues = await this.prepareRelatedIssueRuntimes(issue.id, { readRoots, checkedCheckouts });
+    const relatedIssues = await this.prepareRelatedIssueRuntimes(issue.id, { readRoots });
     let prepared: PreparedWorktree[];
     if (shared) {
       prepared = [];
       for (const { repository, baseBranch } of repositoryRows) {
         signal?.throwIfAborted();
-        prepared.push(await this.worktrees.prepareShared({ url: repository.url, baseBranch }, checkedCheckouts));
+        prepared.push(await this.worktrees.prepareShared({ url: repository.url, baseBranch }));
       }
       signal?.throwIfAborted();
     } else {
