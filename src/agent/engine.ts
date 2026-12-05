@@ -354,8 +354,16 @@ export class AgentEngine implements AgentController {
     // Admission checks the stopping flag after its waits. Drain it before cancelling durable inputs.
     await this.steerQueue.run(issueId, async () => undefined);
     await this.sessionQueue.run(issueId, async () => undefined);
-    const managed = this.agents.get(issueId)?.session;
+    const agent = this.agents.get(issueId);
+    const managed = agent?.session;
+    // The steers clearQueue drops are the round's last admissions (the reconcileSteers counting rule).
+    let clearedSteers: string[] = [];
     try {
+      if (agent && managed) {
+        const undelivered = managed.session.getSteeringMessages().length;
+        if (undelivered && undelivered <= agent.steered.length) clearedSteers = agent.steered.slice(-undelivered).map((steer) => steer.entryId);
+        agent.steered = [];
+      }
       managed?.session.clearQueue();
       await managed?.session.abort();
     } catch (error) {
@@ -369,7 +377,7 @@ export class AgentEngine implements AgentController {
         const [binding] = await this.database.select().from(agentSessions).where(eq(agentSessions.issueId, issueId)).limit(1);
         if (binding) {
           const manager = await this.sessionManagerLocked(issue, issueRoot(this.stateRoot, issue.key));
-          cancelPendingAgentMessages(manager);
+          cancelPendingAgentMessages(manager, clearedSteers);
         }
       });
     } catch (error) {
@@ -535,6 +543,15 @@ export class AgentEngine implements AgentController {
           return;
         }
         const cleanupFailures: unknown[] = [];
+        // Steers Pi never consumed were admitted and recorded; queue them for the next round before the session goes.
+        const failedSession = agent.session;
+        if (failedSession) {
+          try {
+            await this.reconcileSteers(issueId, failedSession);
+          } catch (reconcileError) {
+            cleanupFailures.push(reconcileError);
+          }
+        }
         try {
           await this.stopSession(issueId);
         } catch (cleanupError) {

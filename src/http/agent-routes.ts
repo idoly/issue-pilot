@@ -330,7 +330,9 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
     const person = await requireCurrentUser(database, request);
     const issue = requireIssue(database, request.params.key);
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(request.params.id)) throw new DomainError("invalid_agent_message_id", "bad_request");
-    return runScopeExclusive(() => engine.messageReceipt(issue, { id: request.params.id, subject: person.subject }, () => requireCurrentUser(database, request)));
+    // The engine's admission lane and reservation already exclude reset and deletion; waiting on one Issue's
+    // lane must not hold the application-wide scope queue.
+    return engine.messageReceipt(issue, { id: request.params.id, subject: person.subject }, () => requireCurrentUser(database, request));
   });
 
   app.post<{ Params: { key: string } }>("/api/issues/:key/agent-messages", async (request, reply) => {

@@ -124,10 +124,12 @@ export function selectAgentMessage(manager: SessionManager, scope: AgentMessageS
 }
 
 /** Keep visible inputs, but never replay explicitly cancelled queued work on retry. */
-export function cancelPendingAgentMessages(manager: SessionManager): void {
+export function cancelPendingAgentMessages(manager: SessionManager, clearedSteers: readonly string[] = []): void {
   for (const message of pendingAgentMessages(manager)) {
     manager.appendCustomEntry(deliveryType, { version: 1, entryId: message.id, state: "rejected", reason: "cancelled" });
   }
+  // Steers Pi still held when a stop cleared its queue were started but never delivered; their receipts end cancelled.
+  for (const entryId of clearedSteers) manager.appendCustomEntry(deliveryType, { version: 1, entryId, state: "rejected", reason: "cancelled" });
 }
 
 /** A started marker is conservative: a crash immediately afterwards must not replay the input. */

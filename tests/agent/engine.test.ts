@@ -522,11 +522,12 @@ test("queues slash commands sent while streaming for the next round instead of s
 });
 
 /** A live session whose prompt runs until released; steers land in a Pi-like queue the test inspects. */
-function lateSteerFixture(engine: AgentEngine, issueKey: string, sessionManager: unknown, steering: string[] = []) {
+function lateSteerFixture(engine: AgentEngine, issueKey: string, sessionManager: unknown, steering: string[] = [], outcome: "complete" | "fail" = "complete") {
   const internal = engine as unknown as {
     schedule(issueId: string, operation: () => Promise<void>): void;
     promptRound(issueId: string, managed: unknown, prompt: string, images: unknown[], command: undefined): Promise<void>;
     finalizeRun(issueId: string): Promise<void>;
+    waitForIdle(): Promise<void>;
   };
   internal.finalizeRun = async () => undefined;
   const state = { streaming: false, steering, cleared: 0 };
@@ -547,6 +548,7 @@ function lateSteerFixture(engine: AgentEngine, issueKey: string, sessionManager:
       async steer(message: string) {
         state.steering = [...state.steering, `expanded: ${message}`];
       },
+      async abort() {},
     },
     async prompt() {
       state.streaming = true;
@@ -554,6 +556,8 @@ function lateSteerFixture(engine: AgentEngine, issueKey: string, sessionManager:
         finishPrompt = resolve;
       });
       state.streaming = false;
+      // Pi returns on a model error without draining its steering queue.
+      if (outcome === "fail") throw new Error("model_response_failed");
     },
     async stop() {},
   };
@@ -561,17 +565,23 @@ function lateSteerFixture(engine: AgentEngine, issueKey: string, sessionManager:
   agent.session = managed;
   agent.key = issueKey;
   // The round runs through the real scheduler, which holds its activity; later rounds are only recorded.
+  // A failing round must reach the scheduler's failure cleanup, so it is not wrapped like a completing one.
   const round = new Promise<void>((resolve, reject) => {
-    internal.schedule("issue-1", () => internal.promptRound("issue-1", managed, "work", [], undefined).then(resolve, reject));
+    internal.schedule("issue-1", () =>
+      outcome === "fail" ? internal.promptRound("issue-1", managed, "work", [], undefined) : internal.promptRound("issue-1", managed, "work", [], undefined).then(resolve, reject),
+    );
   });
+  round.catch(() => undefined);
   const scheduled: Array<() => Promise<void>> = [];
   internal.schedule = (_issueId, operation) => void scheduled.push(operation);
   // Pi ends the run without consuming what is still in its steering queue.
   const finish = async () => {
     finishPrompt();
-    await round;
+    // A failed round settles in the scheduler's cleanup, after the prompt rejects.
+    if (outcome === "fail") await internal.waitForIdle();
+    else await round;
   };
-  return { state, scheduled, finish };
+  return { state, scheduled, finish, release: () => finishPrompt() };
 }
 
 test("steers Pi has not consumed when the round ends are taken back in order and queued for the next round", async () => {
@@ -614,6 +624,64 @@ test("a consumed steer stays delivered and only the unconsumed tail returns to t
     ["late input"],
   );
   assert.equal(scheduled.length, 1);
+});
+
+test("steers Pi has not consumed when a round fails are queued for the next round instead of being lost", async () => {
+  const database = {
+    select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: "ISSUE-20261103-005", status: "in_progress", serviceId: "service", environmentId: "environment" }] }) }) }),
+    // The failed state write is not under test; the steer must be recovered before the session is stopped.
+    transaction: () => undefined,
+  };
+  const root = issueRoot(unusedStateRoot, "ISSUE-20261103-005");
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const manager = await createPrivateSessionManager(root, root);
+  const engine = new AgentEngine(database as never, unusedStateRoot, undefined, () => undefined);
+  const { state, scheduled, finish } = lateSteerFixture(engine, "ISSUE-20261103-005", manager, [], "fail");
+  await engine.send("issue-1", "late input");
+  assert.equal(state.steering.length, 1);
+  await finish();
+  assert.equal(state.cleared, 1);
+  assert.deepEqual(
+    pendingAgentMessages(manager).map((entry) => entry.message),
+    ["late input"],
+  );
+  assert.equal(scheduled.length, 1);
+});
+
+test("steers an abort clears from Pi's queue end with a cancelled receipt instead of staying started", async () => {
+  const database = {
+    // The abort reopens the Issue's session by id; the live session answers it.
+    select: () => ({
+      from: () => ({ where: () => ({ limit: async () => [{ id: "issue-1", key: "ISSUE-20261103-006", status: "in_progress", serviceId: "service", environmentId: "environment" }] }) }),
+    }),
+    transaction: () => undefined,
+  };
+  const root = issueRoot(unusedStateRoot, "ISSUE-20261103-006");
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const manager = await createPrivateSessionManager(root, root);
+  const engine = new AgentEngine(database as never, unusedStateRoot, undefined, () => undefined);
+  const { state, scheduled, release } = lateSteerFixture(engine, "ISSUE-20261103-006", manager);
+  await engine.send("issue-1", "late input");
+  const aborting = engine.abort("issue-1");
+  // Let the abort cancel the round before Pi's prompt returns, as a real stop does.
+  await new Promise<void>((resolve) => {
+    setImmediate(resolve);
+  });
+  release();
+  await aborting;
+  assert.equal(state.cleared, 1);
+  assert.equal(scheduled.length, 0);
+  assert.deepEqual(pendingAgentMessages(manager), []);
+  const delivery = manager
+    .getBranch()
+    .filter((entry) => entry.type === "custom" && entry.customType === "issue-pilot-user-delivery")
+    .map((entry) => (entry as { data: { entryId: string; state: string; reason?: string } }).data);
+  assert.deepEqual(delivery.at(-1), { version: 1, entryId: delivery.at(-1)?.entryId, state: "rejected", reason: "cancelled" });
+  // The steer was admitted already started (in its own entry); the abort's rejection is the only transition after it.
+  assert.deepEqual(
+    delivery.map((transition) => transition.state),
+    ["rejected"],
+  );
 });
 
 test("does not clear steers this round did not admit when taking back undelivered input", async () => {

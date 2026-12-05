@@ -643,6 +643,51 @@ test("HTTP receipts preserve sender identity and admission across session reset 
   }
 });
 
+test("a receipt waiting on its Issue's admission lane does not hold the application scope queue", async () => {
+  const { root, file, database, issue } = await fixture();
+  const engine = new AgentEngine(database.db, root);
+  const app = await buildApi({ stateRoot: root, databaseFile: file, engine, modelCatalog, logger: false });
+  const headers = { "x-issue-pilot-subject": "admit-owner" };
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // Stand in for a slow admission (for example a session still starting) holding this Issue's lane.
+  const held = (engine as unknown as { steerQueue: { run(id: string, operation: () => Promise<void>): Promise<void> } }).steerQueue.run(issue.id, () => gate);
+  // Signal once the receipt is waiting inside the engine, so the next request is ordered after it.
+  let entered!: () => void;
+  const receiptEntered = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const messageReceipt = engine.messageReceipt.bind(engine);
+  engine.messageReceipt = (...args) => {
+    entered();
+    return messageReceipt(...args);
+  };
+  try {
+    const receipt = app.inject({ method: "GET", url: `/api/issues/${issue.key}/agent-messages/request-1`, headers });
+    await receiptEntered;
+    let timer: NodeJS.Timeout | undefined;
+    const blocked = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("catalog_blocked_by_receipt")), 5_000);
+    });
+    try {
+      const catalog = await Promise.race([app.inject({ method: "GET", url: "/api/catalog", headers }), blocked]);
+      assert.equal(catalog.statusCode, 200, catalog.body);
+    } finally {
+      clearTimeout(timer);
+    }
+    release();
+    assert.deepEqual((await receipt).json(), { state: "unknown" });
+  } finally {
+    release();
+    await held;
+    await app.close();
+    await database.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 for (const outcome of ["accepted", "late", "uncertain"] as const)
   test(`streaming admission is durable before ${outcome} steering and never duplicates its input`, async () => {
     const { root, database, issue } = await fixture();
