@@ -22,6 +22,13 @@ import { prepareIssueRuntime } from "../../src/workspace/runtime.ts";
 import { createService, createIssue, modelCatalog, servicePayload, TestAgentController } from "../http/fixture.ts";
 
 // Playwright is optional verification tooling; install it outside the application checkout.
+/** Resizes the page; narrow screens show one Issue pane at a time, so pick the one the next checks read. */
+async function setWidth(target, width, height, pane) {
+  await target.setViewportSize({ width, height });
+  if (!pane) return;
+  const switcher = target.getByRole("radiogroup", { name: "工单视图", exact: true });
+  if (await switcher.isVisible()) await switcher.getByRole("radio", { name: pane, exact: true }).click();
+}
 /** The computed color of a theme token in the page's current scheme and brand. */
 const tokenColor = (page, token) =>
   page.evaluate((name) => {
@@ -507,7 +514,7 @@ try {
     const composer = getComputedStyle(element.closest(".agent-composer"));
     return { outline: composer.outlineStyle, borderWidth: composer.borderTopWidth, borderColor: composer.borderTopColor, inputOutline: getComputedStyle(element).outlineStyle };
   });
-  assert.deepEqual(composerFocus, { outline: "none", borderWidth: "2px", borderColor: await tokenColor(page, "--accent-text"), inputOutline: "none" });
+  assert.deepEqual(composerFocus, { outline: "none", borderWidth: "1px", borderColor: await tokenColor(page, "--accent"), inputOutline: "none" });
   await page.getByRole("radio", { name: "首页", exact: true }).click();
   await page.getByRole("radio", { name: "工单", exact: true }).click();
   await draft.waitFor();
@@ -571,7 +578,7 @@ try {
   await usageGroup.getByText("$5.767 (估算)", { exact: true }).waitFor();
   assert.equal(await usageGroup.getByText("CH46.9%", { exact: true }).getAttribute("title"), "最近一次主模型请求的缓存命中率");
   for (const width of [1680, 1200, 980, 520, 390]) {
-    await page.setViewportSize({ width, height: 900 });
+    await setWidth(page, width, 900, "对话");
     const layout = await usageGroup.evaluate((element) => {
       const footer = element.closest("footer").getBoundingClientRect();
       return [...element.children].map((metric) => {
@@ -688,7 +695,7 @@ try {
   publish({ type: "issue_run_state", state: "idle" });
   await page.getByTitle("中断当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor({ state: "hidden" });
   for (const width of [1680, 980, 390]) {
-    await page.setViewportSize({ width, height: 900 });
+    await setWidth(page, width, 900, "对话");
     const bounds = await queryCard.evaluate((element) => {
       const scroll = element.querySelector(".agent-query-scroll");
       return { right: element.getBoundingClientRect().right, width: element.clientWidth, content: element.scrollWidth, scrollHeight: scroll.clientHeight };

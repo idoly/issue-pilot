@@ -391,13 +391,16 @@ textarea {
   height: 100%;
 }
 
+.issue-pane-switch {
+  display: none;
+}
 .issue-queue {
   display: flex;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  border-right: 1px solid var(--border-strong);
-  background: var(--sunken);
+  border-right: 1px solid var(--border);
+  background: var(--surface);
 }
 .issue-queue[hidden],
 .issue-workspace[hidden],
@@ -408,48 +411,55 @@ textarea {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
-  padding: 11px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--sunken);
+  padding: 12px 12px 8px;
 }
 .icon-button {
   --ui-button-padding-inline: 0px;
 }
 .queue-filter {
-  padding: 8px 12px;
+  padding: 0 12px 10px;
   color: var(--text-2);
   border-bottom: 1px solid var(--border);
-  background: var(--hover);
 }
+/* The four filters read as one row of chips; each stays a labelled select. */
 .queue-filter-controls {
-  display: grid;
+  display: flex;
   min-width: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex-wrap: wrap;
   gap: 6px;
 }
 .queue-filter-controls .ui-select {
-  width: 100%;
+  width: auto;
   min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+.queue-filter-controls .ui-select-selector {
+  min-height: 26px;
+  gap: 4px;
+  padding: 2px 6px 2px 10px;
+  border-color: var(--border);
+  border-radius: 999px;
+  font-size: 12px;
 }
 .queue-filter-controls .ui-select-selector > span:first-child {
-  max-width: calc(100% - 24px) !important;
+  max-width: 9em !important;
 }
 .queue-list {
   min-height: 0;
   overflow-y: auto;
-  background: var(--sunken);
+  padding: 4px 6px 12px;
 }
 .queue-item {
   position: relative;
   display: grid;
   width: 100%;
-  min-height: 88px;
-  gap: 5px;
-  padding: 12px 32px 12px 16px;
+  gap: 3px;
+  padding: 9px 30px 9px 10px;
   text-align: left;
   border: 0;
-  border-bottom: 1px solid var(--border);
-  background: var(--sunken);
+  border-radius: 8px;
+  background: transparent;
   color: var(--text);
   cursor: pointer;
   transition:
@@ -457,11 +467,7 @@ textarea {
     box-shadow var(--motion-ui);
 }
 .queue-item:hover {
-  z-index: 1;
   background: var(--hover);
-  box-shadow:
-    inset 0 1px var(--border),
-    inset 0 -1px var(--border);
 }
 .queue-item:focus-visible {
   z-index: 2;
@@ -469,15 +475,7 @@ textarea {
   outline-offset: -2px;
 }
 .queue-item.selected {
-  z-index: 1;
   background: var(--accent-soft);
-  box-shadow:
-    inset 4px 0 var(--accent),
-    inset 0 1px var(--accent-line),
-    inset 0 -1px var(--accent-line);
-}
-.queue-item.pinned:not(.selected) {
-  background: var(--sunken);
 }
 .queue-pin {
   position: absolute;
@@ -535,11 +533,11 @@ textarea {
 }
 .issue-key {
   overflow: hidden;
-  color: var(--accent-text);
+  color: var(--text-2);
   font-family: var(--mono-font);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 16px;
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -554,9 +552,9 @@ textarea {
 }
 .queue-time {
   flex: 0 0 auto;
-  margin-right: 8px;
+  margin-right: 4px;
   margin-left: auto;
-  color: var(--text-2);
+  color: var(--text-3);
   font-size: 12px;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
@@ -565,8 +563,8 @@ textarea {
 .queue-title {
   overflow: hidden;
   color: var(--text);
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 550;
   line-height: 1.45;
   overflow-wrap: anywhere;
   text-overflow: ellipsis;
@@ -861,8 +859,8 @@ textarea {
   min-width: 0;
   min-height: 0;
   overflow-y: scroll;
-  padding: 20px 20px 34px;
-  border-left: 1px solid var(--border-strong);
+  padding: 18px 18px 32px;
+  border-left: 1px solid var(--border);
   background: var(--surface);
   scrollbar-gutter: stable;
 }
@@ -889,32 +887,35 @@ textarea {
 .issue-header {
   display: grid;
   align-items: flex-start;
-  gap: 16px;
+  gap: 14px;
+  margin-bottom: 18px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
 }
+/* The state's next step leads; the rest is one wrapping row of small buttons. */
 .issue-actions {
-  display: grid;
+  display: flex;
   min-width: 0;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 .issue-secondary-actions {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-.issue-secondary-actions:empty {
-  display: none;
+  display: contents;
 }
 .issue-actions .ui-button {
-  width: 100%;
   min-width: 0;
-  min-height: 32px;
-  --ui-button-icon-gap: 6px;
+  height: 28px;
+  min-height: 28px;
+  --ui-button-icon-gap: 5px;
   --ui-button-padding-inline: 10px;
+  font-size: 12.5px;
   white-space: nowrap;
 }
-.issue-secondary-actions > .ui-button:last-child:nth-child(odd) {
-  grid-column: 1 / -1;
+.issue-actions .issue-status-action {
+  flex: 1 0 100%;
+  height: 32px;
+  min-height: 32px;
+  font-size: 13px;
 }
 .issue-heading {
   min-width: 0;
@@ -931,25 +932,42 @@ textarea {
 }
 .issue-heading-meta > span:first-child {
   margin-right: 2px;
-  color: var(--accent-text);
+  color: var(--text-2);
   font-family: var(--mono-font);
-  font-weight: 700;
+  font-weight: 500;
 }
 .issue-heading-meta .ui-tag {
   margin: 0;
 }
 .issue-heading h1 {
-  margin: 10px 0 7px;
+  margin: 8px 0 6px;
   color: var(--text);
-  font-size: 20px;
-  line-height: 1.38;
+  font-size: 17px;
+  line-height: 1.4;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
 .issue-description {
-  padding-left: 11px;
-  border-left: 2px solid var(--accent-line);
   color: var(--text-2);
+}
+.issue-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 5px 14px;
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  line-height: 18px;
+}
+.issue-facts dt {
+  color: var(--text-3);
+}
+.issue-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .issue-description-content {
   position: relative;
@@ -960,7 +978,7 @@ textarea {
 }
 .issue-description .markdown {
   max-width: none;
-  font-size: 14px;
+  font-size: 13px;
   line-height: 20px;
 }
 .issue-description-toggle {
@@ -996,14 +1014,14 @@ textarea {
 }
 .repository-band,
 .attachment-band {
-  margin-bottom: 22px;
+  margin-bottom: 18px;
 }
 .band-title {
   display: flex;
-  min-height: 24px;
+  min-height: 22px;
   align-items: center;
-  gap: 7px;
-  margin-bottom: 9px;
+  gap: 6px;
+  margin-bottom: 6px;
   color: var(--text-2);
 }
 .band-title > .ui-icon {
@@ -1011,21 +1029,15 @@ textarea {
 }
 .band-title h2 {
   margin: 0;
-  color: var(--text);
-  font-size: 14px;
+  color: var(--text-2);
+  font-size: 12.5px;
   line-height: 20px;
   font-weight: 600;
   letter-spacing: 0;
 }
 .band-title > span {
-  min-width: 20px;
-  margin-left: 1px;
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: var(--canvas);
-  color: var(--text-2);
-  text-align: center;
-  font-size: 11px;
+  color: var(--text-3);
+  font-size: 12px;
 }
 .working-files-heading {
   min-width: 0;
@@ -1059,13 +1071,11 @@ textarea {
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-gutter: stable;
-  border: 1px solid var(--border);
-  border-radius: 8px;
 }
 .issue-directory-list .issue-attachment-row {
-  min-height: 42px;
+  min-height: 32px;
   gap: 8px;
-  padding: 5px 8px 5px 12px;
+  padding: 2px 4px 2px 6px;
 }
 .issue-directory-list .attachment-preview-trigger {
   min-height: 30px;
@@ -1078,13 +1088,13 @@ textarea {
 .issue-branch-row {
   display: grid;
   min-width: 0;
-  min-height: 44px;
+  min-height: 36px;
   grid-template-columns: minmax(0, 1fr) 30px;
   align-items: center;
   gap: 8px;
-  padding: 5px 7px 5px 12px;
+  padding: 3px 4px 3px 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--sunken);
 }
 .issue-branch-row code {
@@ -1102,16 +1112,14 @@ textarea {
 }
 .muted,
 .empty-band {
-  padding: 16px;
-  color: var(--text-2);
-  font-size: 14px;
+  padding: 2px 0;
+  color: var(--text-3);
+  font-size: 12.5px;
   line-height: 20px;
 }
 .issue-attachment-list {
   max-height: 232px;
   overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: 7px;
   background: var(--surface);
   scrollbar-gutter: stable;
 }
@@ -1120,13 +1128,13 @@ textarea {
   grid-template-columns: 18px minmax(0, 1fr) 30px;
   align-items: center;
   gap: 9px;
-  min-height: 56px;
-  padding: 4px 8px 4px 12px;
-  border-bottom: 1px solid var(--border);
+  min-height: 36px;
+  padding: 2px 4px 2px 6px;
+  border-radius: 7px;
   transition: background-color var(--motion-ui);
 }
 .issue-attachment-row:hover {
-  background: var(--sunken);
+  background: var(--hover);
 }
 .issue-attachment-row:last-child {
   border-bottom: 0;
@@ -1145,20 +1153,17 @@ textarea {
 .related-issue-row {
   display: flex;
   min-width: 0;
-  min-height: 38px;
+  min-height: 32px;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
+  padding: 4px 6px;
   border-radius: 7px;
-  background: var(--surface);
   color: var(--text-2);
   text-decoration: none;
   white-space: nowrap;
 }
 .related-issue-row:hover {
-  border-color: var(--accent-line);
-  background: var(--sunken);
+  background: var(--hover);
 }
 .related-issue-row:focus-visible {
   outline: 2px solid var(--accent);
@@ -1519,7 +1524,7 @@ textarea {
   --agent-thinking-max: var(--cat-5);
   --agent-font: var(--conversation-font);
   --agent-code-font: var(--mono-font);
-  --agent-font-size: 14px;
+  --agent-font-size: 13.5px;
   position: relative;
   display: flex;
   min-width: 0;
@@ -1557,32 +1562,37 @@ textarea {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* Fills ordinary panes (query tables need the width); centred only on very wide screens. */
 .agent-conversation {
   box-sizing: border-box;
+  display: flex;
   width: 100%;
+  max-width: 1120px;
   min-width: 0;
   flex: 1 0 auto;
-  padding: 0 8px 12px 12px;
+  flex-direction: column;
+  margin: 0 auto;
+  padding: 4px 20px 16px;
 }
 .agent-message {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 .agent-message.user {
+  align-self: flex-end;
+  max-width: min(86%, 640px);
   margin: 18px 0 0;
-  padding: 14px;
+  padding: 10px 14px;
+  border-radius: 14px 14px 4px;
   background: var(--agent-user-message-bg);
   color: var(--agent-user-message-text);
-  border-radius: 8px;
 }
 .agent-message.assistant {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
-  margin-top: 18px;
-  padding: 0 14px;
+  gap: 12px;
+  margin-top: 14px;
   color: var(--text);
-  font-weight: 350;
 }
 .agent-panel .markdown-body pre {
   max-height: 320px;
@@ -1600,8 +1610,11 @@ textarea {
 }
 .agent-thinking {
   margin: 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
   color: var(--agent-thinking-text);
   font-family: var(--agent-font);
+  font-size: 12.5px;
   font-style: normal;
   font-weight: 400;
 }
@@ -1628,15 +1641,29 @@ textarea {
   object-fit: contain;
   object-position: left center;
 }
+/* Consecutive tool calls join into one list card, one line per call; details expand in place. */
 .agent-tool {
   --agent-muted: var(--text-3);
   --agent-dim: var(--agent-muted);
-  margin: 18px 0 0;
-  padding: 14px;
-  background: var(--agent-tool-pending-bg);
+  margin: 14px 0 0;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
 }
-.agent-tool.complete {
-  background: var(--agent-tool-success-bg);
+.agent-tool + .agent-tool {
+  margin-top: -1px;
+}
+.agent-tool:has(+ .agent-tool) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.agent-tool + .agent-tool {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.agent-tool.running {
+  background: var(--agent-tool-pending-bg);
 }
 .agent-tool.error {
   background: var(--agent-tool-error-bg);
@@ -1644,10 +1671,10 @@ textarea {
 .agent-tool-head {
   display: flex;
   min-width: 0;
-  min-height: 18px;
-  align-items: flex-start;
+  min-height: 20px;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 summary.agent-tool-head {
   cursor: pointer;
@@ -1662,7 +1689,7 @@ summary.agent-tool-head:focus-visible {
 }
 summary.agent-tool-head > svg {
   flex: none;
-  margin-top: 4px;
+  color: var(--text-3);
   transition: transform 0.15s;
 }
 .agent-tool[open] > summary.agent-tool-head > svg {
@@ -1671,7 +1698,10 @@ summary.agent-tool-head > svg {
 .agent-tool-state {
   flex: none;
   color: var(--agent-muted);
-  font: 12px / 1.8 var(--agent-code-font);
+  font: 11.5px / 1.6 var(--agent-font);
+}
+.agent-tool.running .agent-tool-state {
+  color: var(--run);
 }
 .agent-tool.error .agent-tool-state {
   color: var(--agent-error);
@@ -1691,18 +1721,18 @@ summary.agent-tool-head > svg {
   min-width: 0;
   flex: 1 1 auto;
   align-items: baseline;
-  gap: 7px;
-  font: var(--agent-font-size) / 1.5 var(--agent-code-font);
+  gap: 8px;
+  font: 12.5px / 1.5 var(--agent-code-font);
 }
 .agent-tool-head code b,
 .agent-bash-command {
   flex: none;
-  color: var(--agent-tool-title);
-  font-weight: 700;
+  color: var(--text-2);
+  font-weight: 500;
 }
 .agent-tool-head code span {
   min-width: 0;
-  color: var(--agent-accent);
+  color: var(--text);
   /* Break inside a target only when it cannot fit a line, so short names like test/browser stay whole beside tags. */
   overflow-wrap: break-word;
   white-space: pre-wrap;
@@ -2003,46 +2033,33 @@ summary.agent-tool-head > svg {
   color: var(--agent-muted);
   font-weight: 600;
 }
+/* The dock shares the conversation's centred column. */
 .agent-dock {
   min-width: 0;
   max-height: 60%;
   flex: none;
   overflow-y: auto;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
+  padding-top: 6px;
   background: var(--agent-bg);
+}
+.agent-dock > * {
+  max-width: 1120px;
+  margin-inline: auto;
 }
 .agent-composer-gutter {
   min-width: 0;
-  padding: 0 12px;
+  padding: 0 20px;
   background: var(--agent-bg);
 }
 .agent-composer {
   display: grid;
   min-height: 36px;
   grid-template-columns: minmax(0, 1fr);
-  padding: 7px 9px;
-  border: 2px solid var(--agent-border-muted);
-  border-radius: 12px;
+  padding: 10px 12px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
   background: var(--surface);
-}
-.agent-composer.thinking-minimal {
-  border-color: var(--agent-thinking-minimal);
-}
-.agent-composer.thinking-low {
-  border-color: var(--agent-thinking-low);
-}
-.agent-composer.thinking-medium {
-  border-color: var(--agent-thinking-medium);
-}
-.agent-composer.thinking-high {
-  border-color: var(--agent-thinking-high);
-}
-.agent-composer.thinking-xhigh {
-  border-color: var(--agent-thinking-xhigh);
-}
-.agent-composer.thinking-max {
-  border-color: var(--agent-thinking-max);
+  box-shadow: var(--shadow-sm);
 }
 .agent-composer-images {
   display: flex;
@@ -2095,8 +2112,8 @@ summary.agent-tool-head > svg {
   outline: 0;
   background: transparent;
   color: var(--agent-text);
-  font-family: var(--mono-font);
-  font-size: 14px;
+  font-family: var(--agent-font);
+  font-size: 13.5px;
   font-weight: 400;
   line-height: 20px;
   letter-spacing: 0;
@@ -2106,7 +2123,8 @@ summary.agent-tool-head > svg {
   color: var(--agent-dim);
 }
 .agent-composer:focus-within {
-  border-color: var(--agent-accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 14%, transparent);
 }
 .agent-composer-actions {
   display: flex;
@@ -2114,9 +2132,9 @@ summary.agent-tool-head > svg {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 4px;
+  margin-top: 6px;
   color: var(--agent-muted);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 .agent-composer-notice {
   margin: 0;
@@ -2133,18 +2151,25 @@ summary.agent-tool-head > svg {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+/* One faint line under the composer: working directory, usage and model. */
 .agent-meta {
-  min-height: 48px;
-  padding: 5px 12px 7px;
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 4px 16px;
+  padding: 6px 22px 10px;
   background: var(--agent-bg);
-  color: var(--text-2);
-  font: 12px / 1.5 var(--agent-code-font);
+  color: var(--text-3);
+  font: 11px / 1.5 var(--agent-code-font);
 }
 .agent-meta-primary,
 .agent-meta-secondary {
   display: flex;
   min-width: 0;
   align-items: baseline;
+}
+.agent-meta-primary {
+  flex: 1 1 0;
 }
 .agent-meta-primary > span {
   min-width: 0;
@@ -2153,18 +2178,15 @@ summary.agent-tool-head > svg {
   white-space: nowrap;
 }
 .agent-meta-secondary {
-  flex-wrap: wrap;
-  justify-content: space-between;
+  flex: 0 1 auto;
   gap: 4px 16px;
-  margin-top: 2px;
 }
 .agent-meta-usage {
   display: flex;
   min-width: 0;
-  flex: 1 1 340px;
   flex-wrap: wrap;
-  gap: 2px 10px;
-  color: var(--text-2);
+  gap: 2px 8px;
+  color: var(--text-3);
 }
 .agent-meta-metric {
   white-space: nowrap;
@@ -2185,7 +2207,7 @@ summary.agent-tool-head > svg {
 }
 .agent-meta-model b {
   overflow: hidden;
-  color: var(--agent-text);
+  color: var(--text-2);
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2207,8 +2229,9 @@ summary.agent-tool-head > svg {
     padding-inline: 6px;
   }
   .agent-meta {
-    gap: 8px;
-    padding-inline: 6px;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    padding-inline: 8px;
   }
 }
 .issue-loading {
@@ -3733,16 +3756,39 @@ summary.agent-tool-head > svg {
   .service-form-section-header {
     align-items: flex-end;
   }
+  /* One pane at a time below the switch: 列表, 对话 or 详情. */
+  .app-content[data-pane]:not(.source-expanded) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .app-content[data-pane]:not(.source-expanded) > * {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .app-content[data-pane]:not(.source-expanded) > .issue-pane-switch {
+    display: block;
+    flex: none;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .issue-pane-switch .ui-segmented {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .app-content[data-pane="queue"]:not(.source-expanded) > :is(.agent-workspace, .issue-workspace, .issue-loading, .issue-empty),
+  .app-content[data-pane="conversation"]:not(.source-expanded) > :is(.issue-queue, .issue-workspace),
+  .app-content[data-pane="details"]:not(.source-expanded) > :is(.issue-queue, .agent-workspace) {
+    display: none;
+  }
   .issue-queue {
-    height: clamp(270px, 42dvh, 380px);
     border-right: 0;
-    border-bottom: 1px solid var(--border-strong);
   }
   .agent-workspace {
     display: grid;
     width: 100%;
-    height: calc(58dvh - 52px);
-    min-height: 420px;
+    min-height: 0;
     grid-template-rows: minmax(0, 1fr);
   }
   .app-content.source-expanded .agent-workspace {
@@ -3755,10 +3801,8 @@ summary.agent-tool-head > svg {
     border-top: 1px solid var(--border);
   }
   .issue-workspace {
-    min-height: 68%;
-    overflow: visible;
-    padding: 18px 14px 32px;
-    border-top: 1px solid var(--border-strong);
+    overflow-y: auto;
+    padding: 16px 14px 32px;
     border-left: 0;
   }
   .issue-header {

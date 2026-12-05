@@ -26,6 +26,7 @@ import {
   fileSize,
   localDateTime,
   priorityColor,
+  relativeTime,
   servicesForWorkMode,
   typeLabel,
   workModeLabel,
@@ -208,6 +209,18 @@ export function IssueWorkspace(props: {
               </Show>
             </div>
           </Show>
+          <dl class="issue-facts">
+            <dt>范围</dt>
+            <dd>
+              {props.issue.service.name} · {environmentName(catalog().environments, props.issue.environmentKey)}
+            </dd>
+            <dt>处理人</dt>
+            <dd>{props.issue.assignee || "未分配"}</dd>
+            <dt>报告人</dt>
+            <dd title={localDateTime(props.issue.createdAt)}>
+              {props.issue.reporter?.name || props.issue.reporterSubject} · {relativeTime(props.issue.createdAt, Date.now())}
+            </dd>
+          </dl>
         </div>
         <div class="issue-actions">
           <Show when={props.issue.status === "pending"}>

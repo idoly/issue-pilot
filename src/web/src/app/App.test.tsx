@@ -1859,7 +1859,7 @@ describe("issue pilot workspace", () => {
     expect(screen.getByLabelText("工单队列").querySelector(".queue-item.selected")?.textContent).toContain("ISSUE-20260810-041");
   });
 
-  test("shows relative queue update time with a creation-time tooltip and omits detail facts", async () => {
+  test("shows relative queue update time with a creation-time tooltip and compact detail facts", async () => {
     const client = await import("../data/client");
     const rows = await client.listIssues();
     const detail = (await client.getIssue(rows[0]!.id))!;
@@ -1874,8 +1874,26 @@ describe("issue pilot workspace", () => {
     expect(time.textContent).not.toBe("2026/10/01");
     expect(time.getAttribute("title")).toBe("2026/10/01 09:02");
     expect(time.getAttribute("title")).not.toContain("创建时间");
-    expect(document.querySelector(".issue-facts")).toBeNull();
+    // One compact list of facts, not a card grid: scope, handler, reporter with the creation time as tooltip.
+    const facts = document.querySelector(".issue-facts")!;
+    expect([...facts.querySelectorAll("dt")].map((term) => term.textContent)).toEqual(["范围", "处理人", "报告人"]);
+    expect(facts.querySelector("dd[title]")?.getAttribute("title")).toBe("2026/10/01 09:02");
     expect(screen.getByRole("button", { name: "编辑工单" })).toBeTruthy();
+  });
+
+  test("switches the narrow-screen Issue pane and opens another Issue on its details", async () => {
+    render(() => <App initialView="issues" />);
+    await screen.findByRole("heading", { name: "结算页提交后订单状态未刷新" });
+    const content = document.getElementById("app-content")!;
+    expect(content.dataset.pane).toBe("details");
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "工单视图" })).getByRole("radio", { name: "对话" }));
+    await waitFor(() => expect(content.dataset.pane).toBe("conversation"));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "工单视图" })).getByRole("radio", { name: "列表" }));
+    await waitFor(() => expect(content.dataset.pane).toBe("queue"));
+    fireEvent.click(await within(screen.getByLabelText("工单队列")).findByText("ISSUE-20260810-041"));
+    await waitFor(() => expect(content.dataset.pane).toBe("details"));
+    fireEvent.click(screen.getByRole("radio", { name: "首页" }));
+    await waitFor(() => expect(content.dataset.pane).toBeUndefined());
   });
 
   test("combines environment and service Issue queue filters", async () => {

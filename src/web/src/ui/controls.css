@@ -7,18 +7,18 @@
   text-decoration: none;
   display: inline-flex;
   flex: 0 0 auto;
-  min-width: 40px;
-  min-height: 40px;
-  height: 40px;
+  min-width: 32px;
+  min-height: 32px;
+  height: 32px;
   align-items: center;
   justify-content: center;
-  gap: var(--ui-button-icon-gap, 8px);
-  padding: 8px var(--ui-button-padding-inline, 12px);
+  gap: var(--ui-button-icon-gap, 6px);
+  padding: 5px var(--ui-button-padding-inline, 12px);
   border: 1px solid var(--ui-button-default-border-color, var(--ui-border));
   border-radius: 8px;
   background: var(--ui-button-default-bg, var(--surface));
   color: var(--ui-button-default-color, var(--text-2));
-  font: 600 16px / 24px var(--ui-font);
+  font: 500 13px / 20px var(--ui-font);
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -67,14 +67,15 @@
   color: var(--on-accent);
 }
 .ui-button-small {
-  min-width: 32px;
-  min-height: 32px;
-  height: 32px;
-  padding: 4px 8px;
-  font: 600 14px / 20px var(--ui-font);
+  min-width: 28px;
+  min-height: 28px;
+  height: 28px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  font: 500 12.5px / 20px var(--ui-font);
 }
 .ui-button-circle {
-  width: 40px;
+  width: 32px;
   padding: 0;
   border-radius: 50%;
 }
@@ -112,11 +113,11 @@
   display: inline-flex;
   min-width: 0;
   width: 100%;
-  min-height: 40px;
-  height: 40px;
+  min-height: 32px;
+  height: 32px;
   align-items: center;
   gap: 8px;
-  padding-inline: 12px;
+  padding-inline: 10px;
   border: 1px solid var(--ui-border);
   border-radius: 8px;
   background: var(--surface);
@@ -142,12 +143,12 @@
   width: 100%;
   min-width: 0;
   height: 100%;
-  padding: 8px 0;
+  padding: 5px 0;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--text);
-  font: 14px / 20px var(--ui-font);
+  font: 13px / 20px var(--ui-font);
 }
 .ui-input:disabled {
   color: var(--ui-muted);
@@ -183,7 +184,7 @@
   resize: vertical;
   background: transparent;
   color: var(--text);
-  font: 14px / 20px var(--ui-font);
+  font: 13px / 20px var(--ui-font);
 }
 @supports (field-sizing: content) {
   .ui-textarea-autosize {
@@ -253,20 +254,20 @@
 .ui-segmented {
   display: inline-flex;
   min-width: 0;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 12px;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
   background: var(--hover);
 }
 .ui-segmented button {
-  min-height: 32px;
+  min-height: 26px;
   min-width: 0;
-  padding: 4px 12px;
+  padding: 3px 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: var(--text-2);
-  font: 600 14px / 20px var(--ui-font);
+  font: 500 13px / 20px var(--ui-font);
   cursor: pointer;
   white-space: nowrap;
   transition:
@@ -361,7 +362,7 @@
 .ui-modal-header h2 {
   min-width: 0;
   margin: 0;
-  font: 600 18px / 28px var(--ui-font);
+  font: 600 16px / 24px var(--ui-font);
   overflow-wrap: anywhere;
 }
 .ui-modal-body {
@@ -384,16 +385,16 @@
   min-width: 0;
   width: 100%;
   color: var(--text-2);
-  font: 14px / 20px var(--ui-font);
+  font: 13px / 20px var(--ui-font);
 }
 .ui-select-selector {
   display: flex;
   width: 100%;
   min-width: 0;
-  min-height: 40px;
+  min-height: 32px;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 5px 10px;
   border: 1px solid var(--ui-border);
   border-radius: 8px;
   background: var(--surface);
@@ -493,7 +494,7 @@
   background: var(--surface);
   color: var(--text-2);
   box-shadow: var(--shadow-md);
-  font: 14px / 20px var(--ui-font);
+  font: 13px / 20px var(--ui-font);
 }
 .ui-select-options {
   max-height: var(--select-list-height, 300px);
@@ -502,12 +503,12 @@
 }
 .ui-select-popup-list-item {
   display: flex;
-  min-height: 40px;
+  min-height: 32px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 12px;
-  border-radius: 8px;
+  padding: 6px 10px;
+  border-radius: 7px;
   cursor: pointer;
   overflow-wrap: anywhere;
 }
@@ -532,8 +533,8 @@
 }
 .ui-select-search {
   width: 100%;
-  height: 40px;
-  padding: 8px;
+  height: 32px;
+  padding: 6px 8px;
   margin-bottom: 4px;
   outline: 0;
   border: 1px solid var(--border);
