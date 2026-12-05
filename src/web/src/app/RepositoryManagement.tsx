@@ -34,6 +34,7 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
     );
   });
   const filtered = () => Boolean(group() || usage() !== "all" || query().trim());
+  const inUseCount = createMemo(() => rows().filter((row) => row.services.length > 0).length);
   // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.
   let list: HTMLDivElement | undefined;
   createEffect(
@@ -179,9 +180,21 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
   return (
     <section class="user-management-card repository-management" aria-label="仓库管理">
       <header class="user-management-header">
-        <strong>仓库</strong>
-        <div class="repository-toolbar">
-          <Input class="repository-search" aria-label="搜索仓库" placeholder="搜索名称或地址" allowClear prefix={<Search size={14} />} value={query()} onValueChange={setQuery} />
+        <div>
+          <strong>仓库</strong>
+          <span>
+            共 {rows().length} 个仓库，{inUseCount()} 个在用
+          </span>
+        </div>
+        <Show when={canEdit()}>
+          <Button size="small" type="primary" disabled={saving()} onClick={() => edit()}>
+            登记仓库
+          </Button>
+        </Show>
+      </header>
+      <div class="settings-list-toolbar repository-toolbar">
+        <Input class="repository-search" aria-label="搜索仓库" placeholder="搜索名称或地址" allowClear prefix={<Search size={14} />} value={query()} onValueChange={setQuery} />
+        <div class="repository-filters">
           <Segmented
             aria-label="使用状态"
             value={usage()}
@@ -192,14 +205,12 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
             ]}
             onChange={setUsage}
           />
-          <Select aria-label="仓库分组" value={group()} options={[{ value: "", label: "全部" }, ...groupOptions()]} onChange={setGroup} />
-          <Show when={canEdit()}>
-            <Button size="small" type="primary" disabled={saving()} onClick={() => edit()}>
-              登记仓库
-            </Button>
-          </Show>
+          <label class="repository-group-filter">
+            <span>分组</span>
+            <Select aria-label="仓库分组" value={group()} options={[{ value: "", label: "全部" }, ...groupOptions()]} onChange={setGroup} />
+          </label>
         </div>
-      </header>
+      </div>
       <Show when={error()}>
         <div class="user-management-error" role="alert">
           {error()}

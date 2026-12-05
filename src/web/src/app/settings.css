@@ -104,26 +104,17 @@
   min-height: 0;
   flex-direction: column;
 }
-.repository-management > .user-management-header {
-  flex-wrap: wrap;
-}
-.repository-management > .user-management-header > strong {
-  white-space: nowrap;
-}
 .repository-management > :not(.settings-table-scroll) {
   flex-shrink: 0;
 }
-.repository-management .repository-toolbar {
+.repository-toolbar .repository-filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
 }
-.repository-toolbar > .repository-search {
-  width: 200px;
-}
-.repository-toolbar > .ui-select {
+.repository-group-filter > .ui-select {
   width: 108px;
 }
 .repository-management .settings-table-scroll {
@@ -388,9 +379,6 @@
 @media (max-width: 700px) {
   .personal-credential-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .repository-toolbar > .repository-search {
-    flex: 1 1 100%;
   }
   .personal-credential-summary > div {
     padding: 12px;
