@@ -62,3 +62,27 @@ it("releases the connection while the page is hidden and reconnects on return", 
   expect(sources().at(-1)!.closed).toBe(true);
   hidden.mockRestore();
 });
+
+it("reports pushes live only between a connection's ready and its loss", () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const stream = createApplicationStream(undefined, 1_000, 45_000);
+  const liveChange = vi.fn<(live: boolean) => void>();
+  stream.subscribe({ liveChange });
+  expect(stream.live()).toBe(false);
+  sources().at(-1)!.emit("ready", {});
+  expect(stream.live()).toBe(true);
+  sources()
+    .at(-1)!
+    .emit("issues", { changed: [{ id: 1 }], removed: [] });
+  expect(stream.live()).toBe(false);
+  vi.advanceTimersByTime(1_000);
+  expect(stream.live()).toBe(false);
+  sources().at(-1)!.emit("ready", {});
+  hidden.mockReturnValue(true);
+  document.dispatchEvent(new Event("visibilitychange"));
+  expect(stream.live()).toBe(false);
+  expect(liveChange.mock.calls.map(([live]) => live)).toEqual([true, false, true, false]);
+  stream.dispose();
+  hidden.mockRestore();
+});

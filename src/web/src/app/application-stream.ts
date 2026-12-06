@@ -9,10 +9,14 @@ export interface ApplicationStreamListener {
   ready?(): void;
   issues?(change: IssueListChange): void;
   workspaceStats?(): void;
+  /** Pushes started (after `ready`) or stopped (connection lost, replaced or released while hidden). */
+  liveChange?(live: boolean): void;
 }
 
 export interface ApplicationStream {
   subscribe(listener: ApplicationStreamListener): () => void;
+  /** Whether changes are being pushed right now: between a connection's `ready` and its loss. */
+  live(): boolean;
   dispose(): void;
 }
 
@@ -43,6 +47,7 @@ export function createApplicationStream(
   let staleTimer: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
   let disposed = false;
+  let live = false;
   const notify = (deliver: (listener: ApplicationStreamListener) => void) => {
     // oxlint-disable-next-line unicorn/no-useless-spread -- Snapshot registrations before callbacks can add or remove listeners.
     for (const listener of [...listeners]) {
@@ -53,12 +58,18 @@ export function createApplicationStream(
       }
     }
   };
+  const setLive = (value: boolean) => {
+    if (live === value) return;
+    live = value;
+    notify((listener) => listener.liveChange?.(value));
+  };
   const close = () => {
     clearTimeout(reconnectTimer);
     clearTimeout(staleTimer);
     reconnectTimer = staleTimer = undefined;
     source?.close();
     source = undefined;
+    setLive(false);
   };
   const connect = () => {
     close();
@@ -85,6 +96,7 @@ export function createApplicationStream(
     on("heartbeat", () => undefined);
     on("ready", () => {
       failures = 0;
+      setLive(true);
       notify((listener) => listener.ready?.());
     });
     on("issues", (event) => {
@@ -111,6 +123,7 @@ export function createApplicationStream(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    live: () => live,
     dispose() {
       if (disposed) return;
       disposed = true;

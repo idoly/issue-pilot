@@ -221,6 +221,17 @@ it("opens the home list's first Issue while a sample is in flight, showing its s
   expect(screen.queryByRole("status", { name: "正在加载工单详情" })).toBeNull();
 });
 
+it("says pushes are live only while the application stream is connected", async () => {
+  await open();
+  applicationStream().emit("ready", {});
+  await settle();
+  fireEvent.click(screen.getByRole("radio", { name: "首页" }));
+  await screen.findByRole("heading", { name: "运营总览" });
+  expect(screen.getByText("实时更新").classList.contains("offline")).toBe(false);
+  applicationStream().emit("error", {});
+  expect((await screen.findByText("正在连接")).classList.contains("offline")).toBe(true);
+});
+
 it("keeps the verified workspace visible on return and withdraws it if the new detail read fails", async () => {
   current.description = "Last confirmed detail";
   await open();

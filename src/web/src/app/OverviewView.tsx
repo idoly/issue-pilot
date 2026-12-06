@@ -1,5 +1,5 @@
 import "./overview.css";
-import { createMemo, createSignal } from "solid-js";
+import { createMemo, createSignal, onSettled } from "solid-js";
 import { Segmented } from "../ui";
 import { Dashboard } from "./Dashboard";
 import { Statistics } from "./Statistics";
@@ -14,6 +14,17 @@ type OverviewScope = "all" | "mine";
 export function OverviewView(props: { issues: IssueListResource; stream?: ApplicationStream | undefined; onSelectIssue: (issueKey: string) => void }) {
   const { currentUser } = useApplicationResources();
   const [scope, setScope] = createSignal<OverviewScope>("all");
+  // The indicator follows the application stream instead of always claiming pushes arrive.
+  const [live, setLive] = createSignal(false);
+  onSettled(() => {
+    const stream = props.stream;
+    if (!stream) return;
+    setLive(stream.live());
+    const unsubscribe = stream.subscribe({ liveChange: setLive });
+    return () => {
+      unsubscribe();
+    };
+  });
   // "我的" covers Issues the person handles or reported; workspace storage stays application-wide.
   const scopedIssues = createMemo(() => {
     const subject = currentUser()?.subject;
@@ -34,8 +45,8 @@ export function OverviewView(props: { issues: IssueListResource; stream?: Applic
             ]}
             onChange={setScope}
           />
-          <span class="overview-live" title="工单和存储变化会自动推送到这里">
-            实时更新
+          <span class={["overview-live", { offline: !live() }]} title={live() ? "工单和存储变化会自动推送到这里" : "推送连接未就绪，连上后会自动重新读取"}>
+            {live() ? "实时更新" : "正在连接"}
           </span>
         </header>
         <Dashboard issues={scopedIssues()} loading={props.issues.loading()} loadError={props.issues.error()} onSelectIssue={props.onSelectIssue} />
