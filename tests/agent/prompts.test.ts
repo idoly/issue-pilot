@@ -139,7 +139,7 @@ test("selects the work-mode playbook and states the verification ladder", () => 
 });
 
 test("states a version's facts in both the first and the continuing prompt", () => {
-  const repositories = [{ branch: "release/v1", baseBranch: "main", path: "/work/orders", readOnly: false }];
+  const repositories = [{ branch: "release/v1", baseBranch: "main", baseCommit: "abc123", path: "/work/orders", readOnly: false }];
   const version = "Version: this is the main Issue of version v1.";
   const first = initialPrompt({
     issueKey: "ISSUE-20261206-001",
