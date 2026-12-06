@@ -3,7 +3,7 @@ import { Button } from "../ui";
 import { ChevronRight, Download, File, Folder, Repo, RefreshCw } from "../ui/icons";
 import { attachmentUrl, fetchAttachment, fetchIssueWorkFile, issueWorkFileUrl, listIssueWorkFiles, type IssueDetail, type IssueWorkFile } from "../data/client";
 import { sharedConfig } from "../../../../issue-pilot.config.ts";
-import { AttachmentPreview } from "./AttachmentPreview";
+import { AttachmentPreview, type PreviewAttachment } from "./AttachmentPreview";
 import { errorText } from "./error-text";
 import { attachmentPreviewKind, workingFileMediaType } from "./file-preview";
 import { useApplicationResources } from "./ApplicationResources";
@@ -13,9 +13,14 @@ export function IssueFiles(props: { issue: IssueDetail; hidden?: boolean }) {
   const originalAttachment = (file: IssueWorkFile) => props.issue.attachments.find((attachment) => attachment.storedFileName === file.path);
   const fileName = (file: IssueWorkFile) => originalAttachment(file)?.fileName ?? file.name;
   const [preview, setPreview] = createSignal<IssueWorkFile | null>(null);
-  const previewAttachment = createMemo(() => {
+  // An original attachment previews through its own endpoint; any other working file by its path.
+  const previewAttachment = createMemo((): (PreviewAttachment & { workPath: string | null }) | null => {
     const file = preview();
-    return file ? (originalAttachment(file) ?? { id: file.path, fileName: file.name, mediaType: workingFileMediaType(file.name) ?? "application/octet-stream", size: file.size, sha256: "" }) : null;
+    if (!file) return null;
+    const original = originalAttachment(file);
+    return original
+      ? { ...original, workPath: null }
+      : { id: file.path, fileName: file.name, mediaType: workingFileMediaType(file.name) ?? "application/octet-stream", size: file.size, workPath: file.path };
   });
   const canPreview = (file: IssueWorkFile) => {
     if (file.kind !== "file" || file.size > sharedConfig.web.filePreviewBytes) return false;
@@ -156,13 +161,10 @@ export function IssueFiles(props: { issue: IssueDetail; hidden?: boolean }) {
       <AttachmentPreview
         issueKey={props.issue.id}
         attachment={previewAttachment()}
-        loadFile={async (signal) => {
-          const file = preview();
-          if (!file) throw new Error("issue_file_not_found");
-          const original = originalAttachment(file);
-          if (original) return fetchAttachment(props.issue.id, original.id, signal);
-          const blob = await fetchIssueWorkFile(props.issue.id, file.path, signal);
-          return new Blob([blob], { type: workingFileMediaType(file.name) ?? "application/octet-stream" });
+        loadFile={async (attachment, issueKey, signal) => {
+          if (attachment.workPath === null) return fetchAttachment(issueKey, attachment.id, signal);
+          const blob = await fetchIssueWorkFile(issueKey, attachment.workPath, signal);
+          return new Blob([blob], { type: attachment.mediaType });
         }}
         onClose={() => setPreview(null)}
       />

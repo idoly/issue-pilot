@@ -20,7 +20,13 @@ export interface PreviewAttachment {
   size: number;
 }
 
-export function AttachmentPreview(props: { issueKey: string; attachment: PreviewAttachment | null; loadFile?: (signal: AbortSignal) => Promise<Blob>; onClose: () => void }) {
+/** `loadFile` receives the identity the preview snapshotted, so it reads no reactive state of its own while the load starts. */
+export function AttachmentPreview<T extends PreviewAttachment>(props: {
+  issueKey: string;
+  attachment: T | null;
+  loadFile?: (attachment: T, issueKey: string, signal: AbortSignal) => Promise<Blob>;
+  onClose: () => void;
+}) {
   const [attempt, setAttempt] = createSignal(0);
   const [loading, setLoading] = createSignal(false);
   const [text, setText] = createSignal("");
@@ -60,7 +66,7 @@ export function AttachmentPreview(props: { issueKey: string; attachment: Preview
     if (!attachment || attachment.size > sharedConfig.web.filePreviewBytes || attachmentPreviewKind(attachment) === "unsupported") return;
     const task = latest.begin();
     setLoading(true);
-    const file = props.loadFile ? props.loadFile(task.signal) : fetchAttachment(issueKey, attachment.id, task.signal);
+    const file = props.loadFile ? props.loadFile(attachment, issueKey, task.signal) : fetchAttachment(issueKey, attachment.id, task.signal);
     void file
       .then(async (blob) => {
         if (!task.isCurrent()) return;

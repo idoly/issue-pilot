@@ -1,6 +1,16 @@
-import { beforeEach, vi } from "vitest";
+import { OBSERVE, type DiagnosticEvent } from "solid-js";
+import { afterEach, beforeEach, vi } from "vitest";
 import { resetMonacoTestState } from "./test-monaco";
 vi.mock("./app/monaco", async () => (await import("./test-monaco")).monacoMock);
+// Solid's dev diagnostics are defects to repair, not noise: a test that raises a warn or error code fails.
+const diagnostics: DiagnosticEvent[] = [];
+OBSERVE?.diagnostics.subscribe((event) => {
+  if (event.severity !== "info") diagnostics.push(event);
+});
+afterEach(() => {
+  const found = diagnostics.splice(0);
+  if (found.length) throw new Error(`Solid diagnostics:\n${found.map((event) => `${event.message}${event.ownerPath ? ` in ${event.ownerPath.join(" › ")}` : ""}`).join("\n")}`);
+});
 beforeEach(() => {
   resetMonacoTestState();
   // jsdom resolves relative URLs against http://localhost:3000, where a real service may be listening.
