@@ -581,7 +581,7 @@ function lateSteerFixture(engine: AgentEngine, issueKey: string, sessionManager:
     if (outcome === "fail") await internal.waitForIdle();
     else await round;
   };
-  return { state, scheduled, finish, release: () => finishPrompt() };
+  return { state, scheduled, finish, release: () => finishPrompt(), managed };
 }
 
 test("steers Pi has not consumed when the round ends are taken back in order and queued for the next round", async () => {
@@ -805,117 +805,55 @@ test("queues a waiting steering message when the preceding turn becomes idle", {
   }
 });
 
-test("retains the uncertain admission without replaying it after failed-round cleanup replaces its session", { timeout: 5_000 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "issue-pilot-steer-replaced-"));
-  await claimIssueRoot(root, fixtureIssueKey);
-  const transaction = { update: () => ({ set: () => ({ where: () => updateDouble() }) }) };
+test("a steer still in Pi's input handlers when its round fails finishes before cleanup and is queued for the next round", { timeout: 5_000 }, async () => {
   const database = {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: fixtureIssueKey, status: "in_progress" }] }) }) }),
-    transaction: runTransaction(transaction),
+    select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: "ISSUE-20261103-007", status: "in_progress", serviceId: "service", environmentId: "environment" }] }) }) }),
+    transaction: () => undefined,
   };
-  const replacementSessionFile = await fixtureSessionFile(root);
-  const previousSessionFile = await fixtureSessionFile(root);
-  const engine = new AgentEngine(database as never, root);
-  const internal = engine as unknown as {
-    schedule(issueId: string, operation: () => Promise<void>): void;
-    run(issueId: string, message?: string): Promise<void>;
-    promptExisting(issueId: string, managed: unknown, message?: string): Promise<void>;
+  const root = issueRoot(unusedStateRoot, "ISSUE-20261103-007");
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const manager = await createPrivateSessionManager(root, root);
+  const engine = new AgentEngine(database as never, unusedStateRoot, undefined, () => undefined);
+  const { state, scheduled, release, managed } = lateSteerFixture(engine, "ISSUE-20261103-007", manager, [], "fail");
+  let stopped = false;
+  managed.stop = async () => {
+    stopped = true;
   };
-  let fail!: () => void;
-  let releaseSteer!: () => void;
-  let started!: () => void;
-  let replaced!: () => void;
-  const failure = new Promise<void>((resolve) => {
-    fail = resolve;
+  let entered!: () => void, open!: () => void;
+  const steering = new Promise<void>((resolve) => {
+    entered = resolve;
   });
   const gate = new Promise<void>((resolve) => {
-    releaseSteer = resolve;
+    open = resolve;
   });
-  const steering = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-  const replacementReady = new Promise<void>((resolve) => {
-    replaced = resolve;
-  });
-  const records: string[] = [];
-  let oldStops = 0;
-  let newStops = 0;
-  const dispatched: Array<string | undefined> = [];
-  const newRecords: string[] = [];
-  const replacement = {
-    streaming: false,
-    session: {
-      sessionManager: {
-        getSessionFile: () => replacementSessionFile,
-        getBranch: () => [],
-        appendCustomEntry(_type: string, data: { message: string }) {
-          newRecords.push(data.message);
-        },
-      },
-    },
-    async stop() {
-      newStops += 1;
-    },
+  const steer = managed.session.steer;
+  managed.session.steer = async (message: string) => {
+    entered();
+    await gate;
+    await steer(message);
   };
-  internal.run = async (_issueId, message) => {
-    dispatched.push(message);
-  };
-  internal.promptExisting = async (_issueId, _managed, message) => {
-    dispatched.push(message);
-  };
-  agentRecord(internal, "issue-1").session = {
-    streaming: true,
-    session: {
-      sessionManager: {
-        getSessionFile: () => previousSessionFile,
-        getBranch: () => [],
-        appendCustomEntry(_type: string, data: { message: string }) {
-          records.push(data.message);
-        },
-      },
-      getSteeringMessages: () => [],
-      async steer() {
-        started();
-        await gate;
-      },
-    },
-    async stop() {
-      oldStops += 1;
-    },
-  };
-  internal.schedule("issue-1", async () => {
-    await failure;
-    throw new Error("preceding_round_failed");
-  });
-  internal.schedule("issue-1", async () => {
-    agentRecord(internal, "issue-1").session = replacement;
-    replaced();
-  });
-  const sending = engine.send("issue-1", "uncertain");
-  const rejected = assert.rejects(sending, /agent_message_outcome_unknown/);
-  let next: Promise<void> | undefined;
+  const sending = engine.send("issue-1", "in-flight input");
   try {
     await steering;
-    next = engine.send("issue-1", "not dispatched yet");
-    fail();
-    await replacementReady;
-    releaseSteer();
-    await rejected;
-    await next;
-    await waitFor(() => !engine.isRunning("issue-1"));
-    assert.deepEqual(records, ["uncertain"]);
-    assert.equal(oldStops, 1);
-    assert.equal(newStops, 0);
-    assert.deepEqual(dispatched, ["not dispatched yet"]);
-    assert.deepEqual(newRecords, ["not dispatched yet"]);
-    assert.equal(peekAgent(internal, "issue-1")?.session, replacement);
+    release();
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 20);
+    });
+    assert.equal(stopped, false, "failure cleanup waits for the steer lane before stopping the session");
+    open();
+    await sending;
+    await (engine as unknown as { waitForIdle(): Promise<void> }).waitForIdle();
+    assert.equal(stopped, true);
+    assert.equal(state.cleared, 1);
+    assert.deepEqual(
+      pendingAgentMessages(manager).map((entry) => entry.message),
+      ["in-flight input"],
+    );
+    assert.equal(scheduled.length, 1);
   } finally {
-    fail();
-    releaseSteer();
-    await rejected.catch(() => undefined);
-    await next?.catch(() => undefined);
+    open();
+    await sending.catch(() => undefined);
     await engine.close();
-    await rm(root, { recursive: true, force: true });
   }
 });
 
