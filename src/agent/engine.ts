@@ -358,12 +358,17 @@ export class AgentEngine implements AgentController {
     const managed = agent?.session;
     // The steers clearQueue drops are the round's last admissions (the reconcileSteers counting rule).
     let clearedSteers: string[] = [];
-    try {
-      if (agent && managed) {
+    if (agent && managed) {
+      // Read before clearQueue empties it; a failed read is reported but never skips the abort itself.
+      try {
         const undelivered = managed.session.getSteeringMessages().length;
         if (undelivered && undelivered <= agent.steered.length) clearedSteers = agent.steered.slice(-undelivered).map((steer) => steer.entryId);
-        agent.steered = [];
+      } catch (error) {
+        failures.push(error);
       }
+      agent.steered = [];
+    }
+    try {
       managed?.session.clearQueue();
       await managed?.session.abort();
     } catch (error) {

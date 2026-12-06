@@ -169,6 +169,7 @@ for (const retireAfterRound of [false, true]) {
       const [issue] = await db.db.select().from(issues);
       const managed = {
         session: {
+          getSteeringMessages: () => [],
           clearQueue() {},
           async abort() {
             aborted++;
@@ -207,6 +208,53 @@ for (const retireAfterRound of [false, true]) {
     }
   });
 }
+
+test("a failed steer count is reported but still aborts the running round", async () => {
+  const f = await createApiFixture();
+  const db = openDatabase(f.databaseFile);
+  const engine = new AgentEngine(db.db, f.root, undefined, () => undefined);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let aborted = 0;
+  const internal = engine as unknown as { run(id: string): Promise<void>; roundSignal(id: string): AbortSignal };
+  let started = false;
+  internal.run = async (id) => {
+    started = true;
+    await gate;
+    internal.roundSignal(id);
+  };
+  try {
+    await createService(f.app, "Countfailure");
+    await createIssue(f.app, "countfailure", "test");
+    const [issue] = await db.db.select().from(issues);
+    agentRecord(internal, issue!.id).session = {
+      session: {
+        getSteeringMessages: () => {
+          throw new Error("steer_count_unavailable");
+        },
+        clearQueue() {},
+        async abort() {
+          aborted++;
+          release();
+        },
+      },
+      async stop() {},
+      retireAfterRound: false,
+    };
+    engine.enqueue(issue!.id);
+    await waitFor(() => started);
+    await assert.rejects(engine.abort(issue!.id), (error: AggregateError) => error.message === "agent_abort_failed" && /steer_count_unavailable/.test(String(error.errors[0])));
+    assert.equal(aborted, 1);
+    assert.equal(engine.getRunState(issue!.id), "idle");
+  } finally {
+    release();
+    await engine.close();
+    db.close();
+    await f.cleanup();
+  }
+});
 
 test("cancelling during preparation releases the personal SSH environment and checkout lease", async () => {
   const f = await createApiFixture();
