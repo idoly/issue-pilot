@@ -11,13 +11,22 @@ import { indexGitlinkChanges, runGit, trustedGitArgs, trustedGitEnvironment } fr
 import { createPrivateIssueBranch, publishIssueBranch, readIssueBranchCommit, readIssueMergeHead, readLinkedWorktreeHead, validateIssueGitStore, validateIssueWorktreeBinding } from "./issue-git.ts";
 import { assertIssueRoot, issueRoot, listSharedCheckouts, pathExists, repositoriesRoot, sharedCheckoutsRoot, workspacesRoot } from "./state.ts";
 
+/** hotfix and feature branches are named after the Issue key; a version's main Issue owns release/<version>. */
+export type WorktreeMode = "hotfix" | "feature" | "release";
+
+export function issueBranchPrefix(mode: WorktreeMode): string {
+  return mode === "release" ? "release/" : `${mode}-`;
+}
+
 export interface PrepareWorktreeInput {
   issueKey: string;
   workspaceName: string;
   url: string;
   baseBranch: string;
-  mode: "hotfix" | "feature";
+  mode: WorktreeMode;
   workingBranch?: string;
+  /** The branch this preparation creates when it is not derived from the Issue key (a version's release branch). */
+  newBranch?: string;
   existingWorkspacePath?: string;
   existingBaseCommit?: string;
   expectedWorkingCommit?: string;
@@ -50,7 +59,7 @@ export interface RestoreWorktreeInput {
   issueKey: string;
   workspaceName: string;
   url: string;
-  mode: "hotfix" | "feature";
+  mode: WorktreeMode;
   workingBranch: string;
   expectedCommit: string;
   workspacePath: string;
@@ -63,7 +72,7 @@ export interface PrepareWorktreeBatchInput<T> {
 
 export interface RemoveWorktreeBatchInput {
   issueKey: string;
-  mode: "hotfix" | "feature";
+  mode: WorktreeMode;
   /** Release: capture uncommitted, untracked and ignored files under uncommittedCaptureRef instead of refusing them. */
   preserveUncommitted?: boolean;
   worktrees: Array<Omit<RestoreWorktreeInput, "issueKey" | "mode" | "expectedCommit">>;
@@ -940,7 +949,7 @@ export class WorktreeManager {
     const workspacePath = this.resolveIssueWorkspacePath(root, input.workspaceName, input.workspacePath);
     if (await pathExists(workspacePath)) throw new Error("workspace_path_already_exists");
     await this.git(["check-ref-format", "--branch", input.workingBranch]);
-    if (!input.workingBranch.startsWith(`${input.mode}-`)) throw new Error("invalid_issue_branch_prefix");
+    if (!input.workingBranch.startsWith(issueBranchPrefix(input.mode))) throw new Error("invalid_issue_branch_prefix");
     const commit = await readIssueBranchCommit(cachePath, input.workingBranch);
     if (commit !== input.expectedCommit) throw new Error("working_branch_changed_during_release");
     await this.git(["-C", cachePath, "worktree", "prune", "--expire", "now"]);
@@ -952,9 +961,9 @@ export class WorktreeManager {
     const root = await assertIssueRoot(this.stateRoot, issueKey);
     await this.assertBranchReference(input.baseBranch);
     const workspacePath = this.resolveIssueWorkspacePath(root, input.workspaceName, input.existingWorkspacePath);
-    const workingBranch = input.workingBranch ?? `${input.mode}-${issueKey.toLowerCase()}`;
+    const workingBranch = input.workingBranch ?? input.newBranch ?? `${input.mode}-${issueKey.toLowerCase()}`;
     await this.git(["check-ref-format", "--branch", workingBranch]);
-    if (!workingBranch.startsWith(`${input.mode}-`)) throw new Error("invalid_issue_branch_prefix");
+    if (!workingBranch.startsWith(issueBranchPrefix(input.mode))) throw new Error("invalid_issue_branch_prefix");
 
     const workspaceExists = await this.worktreeEntryExists(workspacePath);
     if (workspaceExists && !input.existingWorkspacePath && (!input.workingBranch || input.expectedWorkingCommit)) throw new Error("workspace_path_already_exists");
@@ -978,7 +987,9 @@ export class WorktreeManager {
     } else {
       if (workspaceExists) throw new Error("workspace_git_store_missing");
       const sharedStore = await this.updateCache(input, repositoryKey);
-      if (await this.hasBranch(sharedStore, workingBranch)) throw new Error("workspace_git_store_missing");
+      // A key-derived branch already published means this Issue's private store went missing; a named
+      // (release) branch may instead belong to an earlier Issue that is gone. Neither is adopted.
+      if (await this.hasBranch(sharedStore, workingBranch)) throw new Error(input.newBranch ? "issue_branch_already_exists" : "workspace_git_store_missing");
       baseCommit = (await this.git(["-C", sharedStore, "rev-parse", baseRef])).trim();
       // The private branch borrows these objects. Keep the baseline even if origin is force-pushed.
       await this.retainSnapshotCommit(sharedStore, baseCommit);
@@ -1015,6 +1026,20 @@ export class WorktreeManager {
     if (dirname(desiredPath) !== issueRoot) throw new Error("workspace_path_outside_issue_root");
     if (existingWorkspacePath && resolve(existingWorkspacePath) !== desiredPath) throw new Error("workspace_path_does_not_match_repository");
     return desiredPath;
+  }
+
+  /** A version's release branch becomes a child's baseline only once it is on the remote. */
+  async assertRemoteBranch(url: string, branch: string): Promise<void> {
+    await this.assertBranchReference(branch);
+    if (url.startsWith("-")) throw new Error("invalid_repository_configuration");
+    try {
+      await this.git(["ls-remote", "--exit-code", url, `refs/heads/${branch}`]);
+    } catch (error) {
+      if (error instanceof Error && error.name === "AbortError") throw error;
+      if (error && typeof error === "object" && "code" in error && error.code === 2) throw new Error("version_branch_not_pushed", { cause: error });
+      if (this.gitEnvironment.getStore()) throw new Error("personal_git_fetch_failed", { cause: error });
+      throw error;
+    }
   }
 
   private async hasBranch(cachePath: string, branch: string): Promise<boolean> {

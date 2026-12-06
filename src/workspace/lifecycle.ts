@@ -692,7 +692,7 @@ export class WorkspaceLifecycleManager {
     let names: Map<string, string>;
     let commits: Map<string, string>;
     try {
-      developmentWorktreeMode(issue.type);
+      developmentWorktreeMode(issue);
       names = issueRepositoryWorkspaceNames(repositories);
       commits = await inspectReleasedRepositories(this.stateRoot, issue.key, repositories, names);
     } catch (error) {
@@ -824,7 +824,7 @@ export class WorkspaceLifecycleManager {
     const relatedIssueIds = await this.relatedIssueIds(issue.id);
     let mode: ReturnType<typeof developmentWorktreeMode>;
     try {
-      mode = developmentWorktreeMode(issue.type);
+      mode = developmentWorktreeMode(issue);
     } catch (error) {
       refuseWith(WorkspaceReleaseRefusal, error);
     }

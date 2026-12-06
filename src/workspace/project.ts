@@ -4,12 +4,12 @@ import path from "node:path";
 
 import type { Database } from "../db/client.ts";
 import { agentSessions, environments, issueRelations, issueRepositories, issues, issueWorkspaces, services } from "../db/schema.ts";
-import { canModifyIssueCode, type EnvironmentKind, type IssueType } from "../domain/contracts.ts";
+import { canModifyIssueCode, versionBranchName, type EnvironmentKind, type IssueType } from "../domain/contracts.ts";
 import { loadIssueCredentialOwner } from "../configuration/user-credentials.ts";
 import { createPersonalGitEnvironment } from "./git-credentials.ts";
 import { currentIssueScope, issueServiceIds, loadIssueDeployments, loadServiceRepositorySet, proposedServiceIds, setServiceIncluded, type ServiceScopeChange } from "./issue-services.ts";
 import type { loadDeploymentRepositories } from "./deployment.ts";
-import { issueRepositoryWorkspaceNames, repositoryStorePath, repositoryWorkspaceNames, WorktreeManager, WorktreeRollbackFailure, type PreparedWorktree } from "./git.ts";
+import { issueRepositoryWorkspaceNames, repositoryStorePath, repositoryWorkspaceNames, WorktreeManager, WorktreeRollbackFailure, type PreparedWorktree, type WorktreeMode } from "./git.ts";
 import { prepareIssueRuntime, resolveRecordedRepository, type IssueRuntimeRepository, type RelatedIssueRuntime } from "./runtime.ts";
 import { assertIssueRoot, assertManagedIssueWorkspaceLayout, classifyRepositoryState, issueRoot, pathExists } from "./state.ts";
 
@@ -29,7 +29,7 @@ export interface PreparedIssueProject {
   readRoots: string[];
   runtimeReady: boolean;
 }
-type ProjectIssue = { id: string; key: string; type: IssueType; serviceId: string; environmentId: string };
+type ProjectIssue = { id: string; key: string; type: IssueType; serviceId: string; environmentId: string; versionName?: string | null; parentIssueId?: string | null };
 type IssueRepository = typeof issueRepositories.$inferSelect;
 
 function allowRepositoryRead(readRoots: Set<string>, sharedStore: string, root: string, developmentStore?: string): void {
@@ -89,14 +89,19 @@ export function replaceIssueRepositoryRows(writer: IssueRepositoryWriter, issueI
     .run();
 }
 
-export function developmentWorktreeMode(issueType: IssueType): "hotfix" | "feature" {
-  if (issueType === "defect_fix") return "hotfix";
-  if (issueType === "feature_development") return "feature";
+/** A version's main Issue works on release/<version>; other development Issues on a branch named after their key. */
+export function developmentWorktreeMode(issue: { type: IssueType; versionName?: string | null }): WorktreeMode {
+  if (issue.versionName) {
+    if (issue.type !== "feature_development") throw new Error("unsupported_dev_issue_type");
+    return "release";
+  }
+  if (issue.type === "defect_fix") return "hotfix";
+  if (issue.type === "feature_development") return "feature";
   throw new Error("unsupported_dev_issue_type");
 }
 
-export function repositoryPreparationMode(environmentKind: EnvironmentKind, issueType: IssueType): "shared" | "hotfix" | "feature" {
-  return canModifyIssueCode(environmentKind) ? developmentWorktreeMode(issueType) : "shared";
+export function repositoryPreparationMode(environmentKind: EnvironmentKind, issue: { type: IssueType; versionName?: string | null }): "shared" | WorktreeMode {
+  return canModifyIssueCode(environmentKind) ? developmentWorktreeMode(issue) : "shared";
 }
 
 export class IssueProjectManager {
@@ -140,14 +145,14 @@ export class IssueProjectManager {
   }
 
   async restoreDevelopmentWorkspace<T>(
-    issue: Pick<ProjectIssue, "id" | "key" | "type">,
+    issue: Pick<ProjectIssue, "id" | "key" | "type" | "versionName">,
     repositories: Array<typeof issueRepositories.$inferSelect>,
     names: ReadonlyMap<string, string>,
     commits: ReadonlyMap<string, string>,
     finalize: (prepared: PreparedWorktree[]) => Promise<T>,
   ): Promise<T> {
     const workspaceRoot = issueRoot(this.stateRoot, issue.key);
-    const mode = developmentWorktreeMode(issue.type);
+    const mode = developmentWorktreeMode(issue);
     const relatedIssues = await this.prepareRelatedIssueRuntimes(issue.id);
     if (!(await pathExists(workspaceRoot))) throw new Error("workspace_missing");
     const worktrees = [];
@@ -360,7 +365,7 @@ export class IssueProjectManager {
     );
     // The runtime view carries related-Issue entries; migration replaces it just like conversion does.
     const relatedIssues = await this.prepareRelatedIssueRuntimes(issue.id);
-    const mode = developmentWorktreeMode(issue.type);
+    const mode = developmentWorktreeMode(issue);
     try {
       return await this.worktrees.prepareBatch({
         worktrees: repositories.map(({ repository, baseBranch }) => {
@@ -452,6 +457,12 @@ export class IssueProjectManager {
     return this.worktrees.withSignal(signal, () => (gitEnvironment ? this.worktrees.withGitEnvironment(gitEnvironment, prepare) : prepare()));
   }
 
+  private async parentReleaseBranch(parentIssueId: string): Promise<string> {
+    const [parent] = await this.database.select({ versionName: issues.versionName }).from(issues).where(eq(issues.id, parentIssueId)).limit(1);
+    if (!parent?.versionName) throw new Error("version_parent_unavailable");
+    return versionBranchName(parent.versionName);
+  }
+
   private async prepareLocked(issue: ProjectIssue, environmentKind: EnvironmentKind, signal: AbortSignal | undefined, readOnlyScope?: ServiceScopeChange): Promise<PreparedIssueProject> {
     signal?.throwIfAborted();
     if (readOnlyScope) {
@@ -460,7 +471,7 @@ export class IssueProjectManager {
       await this.database.update(issueWorkspaces).set({ runtimeReady: false, updatedAt: new Date() }).where(eq(issueWorkspaces.issueId, issue.id));
     }
     await assertIssueRoot(this.stateRoot, issue.key);
-    const mode = repositoryPreparationMode(environmentKind, issue.type);
+    const mode = repositoryPreparationMode(environmentKind, issue);
     const shared = mode === "shared";
     const targetIds = readOnlyScope ? proposedServiceIds(readOnlyScope) : undefined;
     const [{ repositories: repositoryRows }, existingRepositoryRows] = await Promise.all([
@@ -540,6 +551,16 @@ export class IssueProjectManager {
       }
       signal?.throwIfAborted();
     } else {
+      // A version's main Issue creates release/<version> from production; its children branch from that release
+      // branch once it is on the remote. Recorded repositories keep their own base either way.
+      const releaseBranch = issue.versionName ? versionBranchName(issue.versionName) : undefined;
+      const childBase = issue.parentIssueId ? await this.parentReleaseBranch(issue.parentIssueId) : undefined;
+      if (childBase)
+        for (const { repository } of repositoryRows) {
+          if (existingByUrl.has(repository.url)) continue;
+          signal?.throwIfAborted();
+          await this.worktrees.assertRemoteBranch(repository.url, childBase);
+        }
       prepared = await this.worktrees.prepareBatch({
         worktrees: repositoryRows.map(({ repository, baseBranch }) => {
           const existing = existingByUrl.get(repository.url);
@@ -547,9 +568,9 @@ export class IssueProjectManager {
             issueKey: issue.key,
             workspaceName: names.get(repository.url)!,
             url: repository.url,
-            baseBranch: existing?.baseBranch ?? baseBranch,
+            baseBranch: existing?.baseBranch ?? childBase ?? baseBranch,
             mode,
-            ...(existing?.workingBranch ? { workingBranch: existing.workingBranch } : {}),
+            ...(existing?.workingBranch ? { workingBranch: existing.workingBranch } : releaseBranch ? { newBranch: releaseBranch } : {}),
             ...(existing?.localPath ? { existingWorkspacePath: existing.localPath } : {}),
             ...(existing?.commitBefore ? { existingBaseCommit: existing.commitBefore } : {}),
           };

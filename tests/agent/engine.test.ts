@@ -142,10 +142,10 @@ test("applies concurrency changes to queued rounds without interrupting running 
 });
 
 test("selects repository preparation modes from environment and issue type", () => {
-  assert.equal(repositoryPreparationMode("prod", "smart_analysis"), "shared");
-  assert.equal(repositoryPreparationMode("test", "smart_analysis"), "shared");
-  assert.equal(repositoryPreparationMode("dev", "defect_fix"), "hotfix");
-  assert.equal(repositoryPreparationMode("dev", "feature_development"), "feature");
+  assert.equal(repositoryPreparationMode("prod", { type: "smart_analysis" }), "shared");
+  assert.equal(repositoryPreparationMode("test", { type: "smart_analysis" }), "shared");
+  assert.equal(repositoryPreparationMode("dev", { type: "defect_fix" }), "hotfix");
+  assert.equal(repositoryPreparationMode("dev", { type: "feature_development" }), "feature");
 });
 
 test("reserves issues against concurrent Agent activity and always releases reservations", async () => {

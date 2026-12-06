@@ -1,3 +1,4 @@
+import { versionScopeRefusal } from "../issues/version.ts";
 import { eq } from "drizzle-orm";
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { arr, compile, lit, obj, oneOf, str, union, unknown as unknownSchema, type Static } from "@earendil-works/pi-schema";
@@ -245,6 +246,8 @@ export async function createWorkspaceTool(database: Database, issue: Issue, envi
         const target = available.find((row) => row.service.key === input.service && row.environment.id === issue.environmentId);
         if (!target) throw new Error("service_not_available_in_environment");
         if (input.operation === "remove" && target.service.id === issue.serviceId) throw new Error("entry_service_cannot_be_removed");
+        const versionRefusal = versionScopeRefusal(database, current, target.service.id, input.operation);
+        if (versionRefusal) throw new Error(versionRefusal);
         const included = issueServiceIds(database, issue);
         const [workspace] = await database.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, issue.id)).limit(1);
         const include = input.operation === "include";

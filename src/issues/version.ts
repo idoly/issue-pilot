@@ -96,3 +96,28 @@ export function approveVersionChild(db: Database, issueId: string, approverSubje
   if (!current?.parentIssueId || current.resolvedAt) throw new DomainError("version_approval_not_allowed", "conflict");
   throw new DomainError("issue_content_changed", "conflict");
 }
+
+/**
+ * Agent workspace scope changes on version Issues: a child includes only services of its version, and the
+ * main Issue keeps every service an unresolved child still works in. Returns the refusal code or null.
+ */
+export function versionScopeRefusal(
+  db: DatabaseReader,
+  issue: { id: string; versionName: string | null; parentIssueId: string | null },
+  serviceId: string,
+  operation: "include" | "remove",
+): "version_service_not_in_parent" | "version_service_used_by_child" | null {
+  if (operation === "include" && issue.parentIssueId) {
+    const [parent] = db.select().from(issues).where(eq(issues.id, issue.parentIssueId)).limit(1).all();
+    if (!parent || !issueServiceIds(db, parent).includes(serviceId)) return "version_service_not_in_parent";
+  }
+  if (operation === "remove" && issue.versionName) {
+    const children = db
+      .select()
+      .from(issues)
+      .where(and(eq(issues.parentIssueId, issue.id), isNull(issues.resolvedAt)))
+      .all();
+    if (children.some((child) => issueServiceIds(db, child).includes(serviceId))) return "version_service_used_by_child";
+  }
+  return null;
+}
