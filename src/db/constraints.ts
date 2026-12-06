@@ -2,7 +2,14 @@ import { errorChain, sqliteConstraintCode } from "../diagnostics.ts";
 import { DomainError } from "../domain/errors.ts";
 
 /** Codes raised by schema triggers that describe a client-correctable conflict; other trigger codes stay internal. */
-const CONFLICT_TRIGGER_CODES: ReadonlySet<string> = new Set(["issue_deployment_required", "deployment_is_used_by_issues", "issue_resolution_state_invalid"]);
+const CONFLICT_TRIGGER_CODES: ReadonlySet<string> = new Set([
+  "issue_deployment_required",
+  "deployment_is_used_by_issues",
+  "issue_resolution_state_invalid",
+  "version_parent_unavailable",
+  "version_has_unresolved_children",
+  "version_parent_resolved",
+]);
 
 /**
  * The single translation of SQLite constraint failures into conflict DomainErrors. It reads the driver's

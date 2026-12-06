@@ -43,6 +43,7 @@ import {
   ISSUE_STATUSES,
   ISSUE_WORK_MODES,
   ENVIRONMENT_KINDS,
+  canApproveVersionChild,
   canChangeIssueScope,
   canModifyIssueCode,
   canResetIssueSession,
@@ -51,8 +52,10 @@ import {
   isWorkspaceBusy,
   issueScopeForWorkMode,
   issueWorkMode,
+  parseVersionName,
   relatedIssueEntryName,
   relatedIssueUpdateRefusal,
+  versionBranchName,
   type AgentConfiguration,
   type AgentModelSelection,
   type AgentCostSource,
@@ -80,6 +83,7 @@ export {
   ISSUE_STATUSES,
   ISSUE_WORK_MODES,
   ENVIRONMENT_KINDS,
+  canApproveVersionChild,
   canChangeIssueScope,
   canModifyIssueCode,
   canResetIssueSession,
@@ -88,8 +92,10 @@ export {
   isWorkspaceBusy,
   issueScopeForWorkMode,
   issueWorkMode,
+  parseVersionName,
   relatedIssueEntryName,
   relatedIssueUpdateRefusal,
+  versionBranchName,
 };
 export type { AgentConfiguration, AgentModelSelection, AgentRunState, CapabilityName, EnvironmentKind } from "../../../domain/contracts";
 export type { AgentCostSource, AgentFooterStats, AgentModelOption, IssuePriority, IssueStatus, IssueType, IssueWorkMode };

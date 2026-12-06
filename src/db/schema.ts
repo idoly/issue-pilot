@@ -5,7 +5,7 @@ import { SCOPE_TRANSITION_ACTIONS, type ScopeTransitionAction } from "../workspa
 import { randomUUID } from "node:crypto";
 
 import { sql } from "drizzle-orm";
-import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { check, index, integer, primaryKey, sqliteTable, text, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
 import {
   type AgentRuntimeConfiguration,
@@ -19,6 +19,7 @@ import {
   USER_ROLES,
   ENVIRONMENT_KINDS,
   ISSUE_PRIORITIES,
+  ISSUE_RELATION_KINDS,
   ISSUE_STATUSES,
   ISSUE_TYPES,
   ISSUE_WORK_MODES,
@@ -248,11 +249,26 @@ export const issues = sqliteTable(
     ...timestamps,
     /** Advances with committed details that are not already in the Issue summary. */
     detailRevision: integer("detail_revision").notNull().default(0),
+    /** Set on a version's main Issue; its bound branch is release/<versionName>. Immutable (trigger). */
+    versionName: text("version_name"),
+    /** A version's child Issue; the parent must be an unresolved main Issue at insert. Immutable (trigger). */
+    parentIssueId: text("parent_issue_id").references((): AnySQLiteColumn => issues.id),
+    /** Advances when the title, description or attachments change (triggers); approval is valid for one revision. */
+    contentRevision: integer("content_revision").notNull().default(0),
+    approvedBySubject: text("approved_by_subject").references(() => subjects.subject),
+    approvedAt: date("approved_at"),
+    approvedContentRevision: integer("approved_content_revision"),
   },
   (table) => [
     uniqueIndex("issues_key_unique").on(table.key),
     index("issues_queue_idx").on(table.status, table.priority, table.updatedAt),
     index("issues_assignee_idx").on(table.assigneeSubject, table.status),
+    uniqueIndex("issues_version_name_unique")
+      .on(table.versionName)
+      .where(sql`${table.versionName} IS NOT NULL`),
+    index("issues_parent_idx")
+      .on(table.parentIssueId)
+      .where(sql`${table.parentIssueId} IS NOT NULL`),
   ],
 );
 
@@ -318,6 +334,7 @@ export const issueRelations = sqliteTable(
     relatedIssueId: text("related_issue_id")
       .notNull()
       .references(() => issues.id),
+    kind: text("kind", { enum: ISSUE_RELATION_KINDS }).notNull().default("reference"),
     createdAt: date("created_at")
       .notNull()
       .$defaultFn(() => new Date()),

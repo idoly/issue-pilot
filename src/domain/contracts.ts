@@ -236,6 +236,31 @@ export function issueWorkMode(environmentKind: EnvironmentKind, issueType: Issue
   });
 }
 
+/** Relation kinds: a reference is read-only context; depends_on orders sibling Issues of one version and is also readable context. */
+export const ISSUE_RELATION_KINDS = ["reference", "depends_on"] as const;
+export type IssueRelationKind = (typeof ISSUE_RELATION_KINDS)[number];
+
+/**
+ * A version name becomes the branch release/<name>, so it is restricted to characters that always form a
+ * valid Git branch name: letters, digits, dot, underscore and hyphen, starting with a letter or digit.
+ * Returns the name or null.
+ */
+export function parseVersionName(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) || name.includes("..") || name.endsWith(".") || name.endsWith(".lock")) return null;
+  return name;
+}
+
+export function versionBranchName(versionName: string): string {
+  return `release/${versionName}`;
+}
+
+/** Approving a version's child Issue is a product or development decision. */
+export function canApproveVersionChild(role: UserRole | null | undefined): boolean {
+  return role === "product" || role === "developer";
+}
+
 export const ISSUE_STATUSES = ["open", "in_progress", "pending", "resolved"] as const;
 export type IssueStatus = (typeof ISSUE_STATUSES)[number];
 
@@ -329,8 +354,9 @@ export function scopeTransitionRefusal(
  * read-only scope (including resolved ones); code-changing transitions need a settled ready workspace.
  * Active work conflicts with the transition's reservation.
  */
-export function canChangeIssueScope(issue: Omit<IssueScopeState, "issueType"> & { agentRunning: boolean }): boolean {
-  if (isIssueActive(issue)) return false;
+export function canChangeIssueScope(issue: Omit<IssueScopeState, "issueType"> & { agentRunning: boolean; inVersion?: boolean }): boolean {
+  // A version's main and child Issues keep their scope: their branches are bound to the version.
+  if (issue.inVersion || isIssueActive(issue)) return false;
   return !canModifyIssueCode(issue.environmentKind) || (CODE_TRANSITION_STATUSES.includes(issue.status) && issue.workspaceStatus === "ready");
 }
 
