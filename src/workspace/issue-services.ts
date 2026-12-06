@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Database, DatabaseReader } from "../db/client.ts";
-import { issues, issueServiceScopes, environments, services, serviceDeployments } from "../db/schema.ts";
+import { issues, issueServiceScopes, environments, services, serviceDeployments, serviceRepositories } from "../db/schema.ts";
 import { ENVIRONMENT_KINDS, isDevelopmentEnvironment } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
 import { loadDeploymentRepositories } from "./deployment.ts";
@@ -42,6 +42,15 @@ export function listEnvironmentServices(database: Database, environmentId: strin
 export function issueServiceIds(database: DatabaseReader, issue: IssueScope) {
   const extra = database.select().from(issueServiceScopes).where(eq(issueServiceScopes.issueId, issue.id)).orderBy(asc(issueServiceScopes.createdAt), asc(issueServiceScopes.serviceId)).all();
   return [...new Set([issue.serviceId, ...extra.map((row) => row.serviceId)])];
+}
+/** Repository URLs the Issue's entry and included services bind now, without the deployment and branch checks preparation makes. */
+export function issueServiceRepositoryUrls(database: DatabaseReader, issue: IssueScope): Set<string> {
+  const rows = database
+    .select({ url: serviceRepositories.url })
+    .from(serviceRepositories)
+    .where(inArray(serviceRepositories.serviceId, issueServiceIds(database, issue)))
+    .all();
+  return new Set(rows.map((row) => row.url));
 }
 export function loadServiceRepositorySet(database: DatabaseReader, serviceIds: string[], environmentId: string) {
   const primary = loadDeploymentRepositories(database, { serviceId: serviceIds[0]!, environmentId });

@@ -21,6 +21,7 @@ import { transitionIssue } from "../issues/status.ts";
 import { issueRepositoryWorkspaceNames, WorktreeManager, WorktreeRollbackFailure } from "./git.ts";
 import { developmentWorktreeMode, IssueProjectManager, replaceIssueRepositoryRows, type ExpectedRepository } from "./project.ts";
 import { inspectReleasedRepositories } from "./runtime.ts";
+import { issueServiceRepositoryUrls } from "./issue-services.ts";
 import { assertIssueRoot, assertManagedIssueWorkspaceLayout, classifyRepositoryState, gitRoot, issueRoot, pathExists } from "./state.ts";
 
 export interface WorkspaceLifecyclePolicy {
@@ -655,6 +656,13 @@ export class WorkspaceLifecycleManager {
     }
 
     const repositories = await this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue.id));
+    // Reopening resumes the recorded branches. If configuration no longer binds one of their URLs (the repository
+    // moved or left the service), the next round would remove that worktree and start a fresh branch instead.
+    // Checked after the root checks, which name the more basic problem.
+    const assertRecordedBindings = () => {
+      const boundUrls = issueServiceRepositoryUrls(this.database, issue);
+      if (repositories.some((repository) => repository.workingBranch && !boundUrls.has(repository.url))) throw new WorkspaceRestoreRefusal("issue_repository_binding_changed");
+    };
     const repositoryState = classifyRepositoryState(repositories);
     const workspaceRoot = issueRoot(this.stateRoot, issue.key);
     const relatedIssueIds = await this.relatedIssueIds(issue.id);
@@ -673,6 +681,7 @@ export class WorkspaceLifecycleManager {
         workspaceRoot,
         repositories.map((repository) => repository.localPath!),
       );
+      assertRecordedBindings();
       await reservation.closeSession(issue.id);
       const reopened = await this.markReopened(issue);
       this.engine.markScopeChanged?.(relatedIssueIds);
@@ -689,6 +698,7 @@ export class WorkspaceLifecycleManager {
     } catch (error) {
       refuseWith(WorkspaceRestoreRefusal, error);
     }
+    assertRecordedBindings();
 
     await reservation.closeSession(issue.id);
     try {

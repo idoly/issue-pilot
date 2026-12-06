@@ -29,6 +29,7 @@ import {
   issueScopeTransitions,
   issues,
   issueWorkspaces,
+  repositories,
   serviceDeploymentRepositories,
   serviceDeployments,
   serviceRepositories,
@@ -1115,6 +1116,8 @@ test("releases clean workspaces while preserving attachments, sessions, and bran
     for (const [index, remote] of remotes.entries()) {
       const worktree = await worktrees.prepare({ issueKey: issue!.key, workspaceName: index === 0 ? "alpha" : "beta", url: remote, baseBranch: "main", mode: "hotfix" });
       prepared.push(worktree);
+      await database.db.insert(repositories).values({ name: index === 0 ? "alpha" : "beta", url: remote });
+      await database.db.insert(serviceRepositories).values({ serviceId: service!.id, alias: index === 0 ? "alpha" : "beta", url: remote });
       await database.db.insert(issueRepositories).values({
         issueId: issue!.id,
         url: remote,
@@ -1289,6 +1292,12 @@ test("releases clean workspaces while preserving attachments, sessions, and bran
 
     assert.ok((await browser.file(issue!, "alpha", "README.md")).content.length);
     await assert.rejects(lstat(prepared[0]!.workspacePath), { code: "ENOENT" });
+    // A recorded branch whose repository moved in the catalog is not resumed: the next round would rebind it.
+    const moved = `${remotes[1]!}.moved`;
+    await database.db.update(repositories).set({ url: moved }).where(eq(repositories.url, remotes[1]!));
+    await assert.rejects(lifecycle.reopenIssue(issue!.id), (error: unknown) => error instanceof WorkspaceRestoreRefusal && error.code === "issue_repository_binding_changed");
+    assert.equal((await database.db.select().from(issues).where(eq(issues.id, issue!.id)).limit(1))[0]!.status, "resolved");
+    await database.db.update(repositories).set({ url: remotes[1]! }).where(eq(repositories.url, moved));
     const reopenedIssue = await lifecycle.reopenIssue(issue!.id);
     assert.equal(reopenedIssue.status, "open");
     assert.equal(await readFile(uncommitted, "utf8"), "kept across release\n");
@@ -2074,6 +2083,9 @@ async function releasableDevelopmentIssue(root: string, database: Awaited<Return
   await database.update(issueWorkspaces).set({ status: "ready", runtimeReady: true }).where(eq(issueWorkspaces.issueId, issue.id));
   const remote = await createRemote(root, issue.key.toLowerCase());
   const prepared = await new WorktreeManager(root).prepare({ issueKey: issue.key, workspaceName: "repo", url: remote, baseBranch: "main", mode: "hotfix" });
+  // The service still binds the recorded repository, as reopening requires.
+  await database.insert(repositories).values({ name: issue.key, url: remote });
+  await database.insert(serviceRepositories).values({ serviceId: issue.serviceId, alias: issue.key.toLowerCase(), url: remote });
   await database.insert(issueRepositories).values({
     issueId: issue.id,
     url: remote,
@@ -2084,6 +2096,28 @@ async function releasableDevelopmentIssue(root: string, database: Awaited<Return
     commitBefore: prepared.baseCommit,
   });
 }
+
+test("a resolved development Issue whose repository left its service is not reopened onto a new branch", async (context) => {
+  const {
+    root,
+    database,
+    issues: [issue],
+  } = await seededLifecycle(context, ["ISSUE-20261206-301"]);
+  await releasableDevelopmentIssue(root, database, issue!, new Date(0));
+  const closed: string[] = [];
+  const manager = new WorkspaceLifecycleManager(database, root, { ...engine, closeSession: async (issueId: string) => void closed.push(issueId) } as never, {
+    retentionMs: 0,
+    highWaterBytes: 0,
+    targetBytes: 0,
+    maintenanceIntervalMs: 0,
+    taskConcurrency: 1,
+  });
+  await database.delete(serviceRepositories).where(eq(serviceRepositories.serviceId, issue!.serviceId));
+  await assert.rejects(manager.reopenIssue(issue!.id), (error: unknown) => error instanceof WorkspaceRestoreRefusal && error.code === "issue_repository_binding_changed");
+  assert.deepEqual(closed, []);
+  assert.equal((await database.select().from(issues).where(eq(issues.id, issue!.id)).limit(1))[0]!.status, "resolved");
+  assert.equal(classifyRepositoryState(await database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id))), "development_workspace");
+});
 
 test("automatic release reports a failed rollback separately from ordinary blocking and continues", async (context) => {
   const {

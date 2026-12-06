@@ -118,6 +118,7 @@ const messages: ErrorTexts = {
   issue_root_missing: "工单目录缺失，消息未接收。请保留草稿并联系管理员恢复原目录。",
   invalid_issue_root: "工单目录异常，消息未接收。请保留草稿并联系管理员检查目录。",
   issue_workspace_missing: "工单工作区记录缺失，请联系管理员检查。",
+  issue_repository_binding_changed: "工单记录的代码仓库已改地址或不再属于该服务，重新打开会换到新分支，因此未打开。请先恢复仓库配置，或联系管理员检查。",
   issue_not_running: "处理结束时工单已不在处理中，结果未能登记。已有对话和文件已保留，请刷新后核对结果。",
   issue_scope_changed: "工单已解决或处理范围已变更，操作已停止。请刷新后按最新范围重试。",
   resolved_issue_cannot_run_agent: "工单已解决，请先重开后再发送。",
