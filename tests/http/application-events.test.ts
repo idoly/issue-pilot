@@ -77,7 +77,7 @@ test("statistics activity is announced and shutdown ends open streams", { timeou
     const origin = await fixture.app.listen({ host: "127.0.0.1", port: 0 });
     const stream = await openEvents(origin);
     assert.equal((await stream.next()).event, "ready");
-    const response = await fixture.app.inject({ url: "/api/workspaces/stats?refresh=true", headers: { "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subject } });
+    const response = await fixture.app.inject({ method: "POST", url: "/api/workspaces/stats/refresh", headers: { "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subject } });
     assert.equal(response.statusCode, 200, response.body);
     assert.equal((await stream.next()).event, "workspace_stats");
     await fixture.stop();

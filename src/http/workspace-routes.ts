@@ -79,19 +79,20 @@ export function registerWorkspaceRoutes(context: ApiRouteContext): void {
     return reply.send(file.handle.createReadStream({ autoClose: true }));
   });
 
-  // An explicit refresh starts a full filesystem/Git scan; it needs a current user and a minimum interval.
-  let lastRefreshAt = Number.NEGATIVE_INFINITY;
-  app.get<{ Querystring: { refresh?: string } }>("/api/workspaces/stats", async (request, _reply) => {
-    const refresh = request.query.refresh === "true";
-    if (refresh) {
-      await requireCurrentUser(database, request);
-      const now = Date.now();
-      if (now - lastRefreshAt < issuePilotConfig.http.workspaceStatisticsRefreshIntervalMs) throw new DomainError("workspace_statistics_refresh_too_frequent", "rate_limited");
-      lastRefreshAt = now;
-    }
+  const workspaceStats = (refresh: boolean): WorkspaceStatsState => {
     const { snapshot, ...state } = workspaces.readStats(refresh);
-    const stats: WorkspaceStatsState = { ...state, snapshot: snapshot ? { ...snapshot, workspaces: snapshot.workspaces.map(serializeInspection) } : null };
-    return stats;
+    return { ...state, snapshot: snapshot ? { ...snapshot, workspaces: snapshot.workspaces.map(serializeInspection) } : null };
+  };
+  app.get("/api/workspaces/stats", async () => workspaceStats(false));
+  // An explicit refresh starts a full filesystem/Git scan; as a write it passes the cross-site check, and it
+  // needs a current user and a minimum interval.
+  let lastRefreshAt = Number.NEGATIVE_INFINITY;
+  app.post("/api/workspaces/stats/refresh", async (request) => {
+    await requireCurrentUser(database, request);
+    const now = Date.now();
+    if (now - lastRefreshAt < issuePilotConfig.http.workspaceStatisticsRefreshIntervalMs) throw new DomainError("workspace_statistics_refresh_too_frequent", "rate_limited");
+    lastRefreshAt = now;
+    return workspaceStats(true);
   });
 
   const transitionTarget = (body: unknown) => {

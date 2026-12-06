@@ -28,14 +28,17 @@ test("file, attachment, source and statistics-refresh reads reject unknown and i
       `${base}/files/download?path=notes.txt`,
       `${base}/attachments/00000000-0000-0000-0000-000000000000`,
       ...["repositories", "tree", "file", "search", "history"].map((resource) => `${base}/source/${resource}`),
-      "/api/workspaces/stats?refresh=true",
     ];
-    for (const subject of ["unknown@example.test", disabled])
+    for (const subject of ["unknown@example.test", disabled]) {
       for (const url of reads) {
         const response = await f.app.inject({ method: "GET", url, headers: { "x-issue-pilot-subject": subject } });
         assert.equal(response.statusCode, 400, `${url}: ${response.body}`);
         assert.equal(response.json().error, "invalid_current_subject", url);
       }
+      const refresh = await f.app.inject({ method: "POST", url: "/api/workspaces/stats/refresh", headers: { "x-issue-pilot-subject": subject } });
+      assert.equal(refresh.statusCode, 400, refresh.body);
+      assert.equal(refresh.json().error, "invalid_current_subject");
+    }
   } finally {
     database.close();
     await f.cleanup();
@@ -110,13 +113,13 @@ test("explicit workspace statistics refreshes are spaced by the configured inter
   const f = await createApiFixture();
   try {
     await workspaceStatistics(f.app, true);
-    const early = await f.app.inject({ url: "/api/workspaces/stats?refresh=true", headers: bootstrap });
+    const early = await f.app.inject({ method: "POST", url: "/api/workspaces/stats/refresh", headers: bootstrap });
     assert.equal(early.statusCode, 429, early.body);
     assert.equal(early.json().error, "workspace_statistics_refresh_too_frequent");
     // Ordinary reads stay available while refresh is throttled.
     assert.equal((await f.app.inject({ url: "/api/workspaces/stats" })).statusCode, 200);
     context.mock.timers.tick(issuePilotConfig.http.workspaceStatisticsRefreshIntervalMs);
-    assert.equal((await f.app.inject({ url: "/api/workspaces/stats?refresh=true", headers: bootstrap })).statusCode, 200);
+    assert.equal((await f.app.inject({ method: "POST", url: "/api/workspaces/stats/refresh", headers: bootstrap })).statusCode, 200);
   } finally {
     await f.cleanup();
   }

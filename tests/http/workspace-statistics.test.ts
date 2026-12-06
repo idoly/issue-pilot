@@ -43,7 +43,7 @@ test("an unreadable Issue subtree preserves the last complete workspace statisti
     const complete = await workspaceStatistics(fixture.app);
     assert.ok(complete.workspaces.some((row: { issueKey: string }) => row.issueKey === issue.id));
     await chmod(locked.path, 0);
-    let state = (await fixture.app.inject("/api/workspaces/stats?refresh=true")).json();
+    let state = (await fixture.app.inject({ method: "POST", url: "/api/workspaces/stats/refresh" })).json();
     for (let attempt = 0; state.sampling && attempt < 500; attempt++) {
       await new Promise((resolve) => {
         setTimeout(resolve, 10);

@@ -261,7 +261,7 @@ export async function createIssue(app: FastifyInstance, serviceKey: string, envi
 /** Wait only in tests: the public statistics read deliberately returns before sampling completes. */
 export async function workspaceStatistics(app: FastifyInstance, refresh = false) {
   for (let attempt = 0; attempt < 500; attempt++) {
-    const response = await app.inject({ url: `/api/workspaces/stats${refresh && attempt === 0 ? "?refresh=true" : ""}` });
+    const response = await app.inject(refresh && attempt === 0 ? { method: "POST", url: "/api/workspaces/stats/refresh" } : { url: "/api/workspaces/stats" });
     assert.equal(response.statusCode, 200, response.body);
     const state = response.json();
     assert.equal(state.error, null);

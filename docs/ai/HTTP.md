@@ -46,7 +46,8 @@ Native browser EventSource does not send the page-selected subject header. In "g
 | GET .../files?path=... | Directory entries; managed files list-only; active current user |
 | GET .../files/download?path=... | Authorized ordinary file download; active current user |
 | GET .../attachments/:attachmentId | Original verified for mode, size, hash and path; active current user |
-| GET /api/workspaces/stats | Last sampled statistics without waiting. refresh=true requires an active current user and starts a full scan at most once per root `http.workspaceStatisticsRefreshIntervalMs` (30 s); earlier refreshes return 429 workspace_statistics_refresh_too_frequent |
+| GET /api/workspaces/stats | Last sampled statistics without waiting |
+| POST /api/workspaces/stats/refresh | Requires an active current user and, like every write, passes the cross-site check; starts a full scan at most once per root `http.workspaceStatisticsRefreshIntervalMs` (30 s) and returns the same envelope. Earlier refreshes return 429 workspace_statistics_refresh_too_frequent |
 
 Issue comments are retired: there is no comment write route, detail has no comments field and inbound MCP exposes none. [Migration 0081](../../drizzle/20261118000000_0081_drop_issue_comments/migration.sql) dropped the issue_comments table and its rows.
 

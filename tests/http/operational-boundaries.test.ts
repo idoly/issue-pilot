@@ -91,6 +91,10 @@ test("refuses browser-marked cross-site writes while reads and header-less clien
       assert.equal(refused.statusCode, 403);
       assert.equal(refused.json().error, "cross_site_request_refused");
     }
+    // A statistics refresh starts a full scan, so it is a write as well.
+    const refreshFromElsewhere = await app.inject({ method: "POST", url: "/api/workspaces/stats/refresh", headers: { ...headers, "sec-fetch-site": "cross-site" } });
+    assert.equal(refreshFromElsewhere.statusCode, 403);
+    assert.equal(refreshFromElsewhere.json().error, "cross_site_request_refused");
     const sameOrigin = await app.inject({ method: "POST", url: "/api/issues", headers: { ...headers, "sec-fetch-site": "same-origin" }, payload: {} });
     assert.notEqual(sameOrigin.statusCode, 403);
     // Reads are not state-changing, and CLI/MCP clients send no Sec-Fetch-Site header.

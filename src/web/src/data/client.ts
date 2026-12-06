@@ -335,7 +335,8 @@ export const issueWorkFileUrl = (key: string, path: string) => issuePath(key, `/
 export async function fetchIssueWorkFile(key: string, path: string, signal?: AbortSignal): Promise<Blob> {
   return previewBlob(issueWorkFileUrl(key, path), signal);
 }
-export const loadWorkspaceStats = (signal?: AbortSignal, refresh = false) => request<WorkspaceStatsState>(`/api/workspaces/stats${refresh ? "?refresh=true" : ""}`, signal ? { signal } : undefined);
+export const loadWorkspaceStats = (signal?: AbortSignal, refresh = false) =>
+  request<WorkspaceStatsState>(refresh ? "/api/workspaces/stats/refresh" : "/api/workspaces/stats", { ...(refresh ? { method: "POST" } : {}), ...(signal ? { signal } : {}) });
 
 type SourceHeader = "Path" | "Query" | "Revision" | "Line" | "Sha256" | "Case-Sensitive" | "Word-Match" | "Staged" | "Recursive" | "Destination" | "Overwrite" | "Offset";
 
