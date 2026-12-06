@@ -10,9 +10,11 @@ import { IssueFiles } from "./IssueFiles";
 import { IssueMarkdown } from "./IssueMarkdown";
 import { useApplicationResources } from "./ApplicationResources";
 import { AttachmentPreview } from "./AttachmentPreview";
+import { CreateIssueDialog, type CreateIssuePreset } from "./CreateIssueDialog";
 import { FollowUpDialog } from "./FollowUpDialog";
 import { IssueEditDialog } from "./IssueEditDialog";
 import { ScopeTransitionDialog } from "./ScopeTransitionDialog";
+import { VersionSections } from "./VersionSections";
 
 import { attachmentPreviewKind } from "./file-preview";
 import { errorText } from "./error-text";
@@ -78,6 +80,7 @@ export function IssueWorkspace(props: {
   onOpenSource: () => void;
   onUpdated: () => Promise<void>;
   onOpenIssue?: (issueKey: string) => void;
+  /** Opens an Issue created from this one, a production follow-up or a version child, and refreshes the list. */
   onCreatedFollowUp: (issueKey: string) => void;
   onEditDirtyChange?: (dirty: boolean) => void;
 }) {
@@ -90,7 +93,7 @@ export function IssueWorkspace(props: {
   const [statusError, setStatusError] = createSignal("");
   const [scopeOpen, setScopeOpen] = createSignal(false);
   const [followUpOpen, setFollowUpOpen] = createSignal(false);
-  let openFollowUp: (() => void) | undefined, openScope: (() => void) | undefined, openEdit: ((issue: IssueDetail) => void) | undefined;
+  let openFollowUp: (() => void) | undefined, openScope: (() => void) | undefined, openEdit: ((issue: IssueDetail) => void) | undefined, openCreate: ((preset?: CreateIssuePreset) => void) | undefined;
   const [previewAttachment, setPreviewAttachment] = createSignal<IssueAttachment | null>(null);
   const [descriptionExpanded, setDescriptionExpanded] = createSignal(false);
   const descriptionNeedsCollapse = () => props.issue.description.length > 180 || props.issue.description.split("\n").length > 4;
@@ -183,7 +186,13 @@ export function IssueWorkspace(props: {
     // that cannot use it; do not offer an action that can only fail.
     const mode = issueWorkMode(kind, props.issue.type);
     if (mode !== undefined && !canUseIssueWorkMode(currentUser()?.role ?? "product", mode)) return false;
-    return canChangeIssueScope({ environmentKind: kind, status: props.issue.status, workspaceStatus: props.issue.workspace.status, agentRunning: props.issue.agentRunning });
+    return canChangeIssueScope({
+      environmentKind: kind,
+      status: props.issue.status,
+      workspaceStatus: props.issue.workspace.status,
+      agentRunning: props.issue.agentRunning,
+      inVersion: Boolean(props.issue.versionName || props.issue.parentId),
+    });
   };
   const branchName = () => props.issue.repositories[0]?.workingBranch ?? props.issue.repositories[0]?.baseBranch ?? "-";
   return (
@@ -353,6 +362,15 @@ export function IssueWorkspace(props: {
           </For>
         </div>
       </section>
+      <Show keyed when={dialogContext()}>
+        <VersionSections
+          issue={props.issue}
+          issueList={props.issueList}
+          onOpenIssue={props.onOpenIssue}
+          onUpdated={props.onUpdated}
+          onCreateChild={() => openCreate?.({ kind: "child", parent: props.issue, serviceKeys: [props.issue.service.key, ...props.issue.collaboratingServices.map((service) => service.key)] })}
+        />
+      </Show>
       <Show when={canEditRelatedIssues() || props.issue.relatedIssues.length}>
         <section class="repository-band" aria-labelledby="related-issues-title">
           <div class="band-title">
@@ -449,6 +467,15 @@ export function IssueWorkspace(props: {
       <Show keyed when={dialogContext()}>
         <FollowUpDialog issue={props.issue} open={followUpOpen()} register={(open) => (openFollowUp = open)} onClose={() => setFollowUpOpen(false)} onCreated={props.onCreatedFollowUp} />
         <ScopeTransitionDialog issue={props.issue} open={scopeOpen()} register={(open) => (openScope = open)} onClose={() => setScopeOpen(false)} onApplied={props.onUpdated} />
+        <CreateIssueDialog
+          userSubject={currentUser()?.subject ?? ""}
+          issueList={props.issueList}
+          register={(open) => (openCreate = open)}
+          onCreated={(created) => {
+            props.issueList.created(created);
+            props.onCreatedFollowUp(created.id);
+          }}
+        />
         <IssueEditDialog
           issue={props.issue}
           issueList={props.issueList}

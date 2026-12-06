@@ -1830,6 +1830,23 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(queueScope().textContent).toContain("全部"));
   });
 
+  test("switches the queue between the Issue list and the version tree from the 版本 navigation", async () => {
+    render(() => <App initialView="issues" />);
+    const queue = await screen.findByLabelText("工单队列");
+    await within(queue).findByRole("list", { name: "工单" });
+    fireEvent.click(screen.getByRole("radio", { name: "版本" }));
+    await waitFor(() => expect(screen.getByRole("radio", { name: "版本" }).getAttribute("aria-checked")).toBe("true"));
+    expect(screen.getByRole("radio", { name: "工单" }).getAttribute("aria-checked")).toBe("false");
+    // The fixtures have no versions; the tree replaces the flat list and offers a new version to the developer.
+    expect(await within(queue).findByText("没有匹配的版本")).toBeTruthy();
+    expect(within(queue).queryByRole("list", { name: "工单" })).toBeNull();
+    expect(within(queue).getByRole("button", { name: "新建版本" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "工单" }));
+    await within(queue).findByRole("list", { name: "工单" });
+    expect(within(queue).getByRole("button", { name: "新建工单" })).toBeTruthy();
+    expect(screen.getByLabelText("工单队列")).toBe(queue);
+  });
+
   test("waits for the current user before selecting an Issue", async () => {
     const client = await import("../data/client");
     const getIssue = vi.mocked(client.getIssue);

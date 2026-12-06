@@ -19,7 +19,7 @@ vi.mock("../data/client", async (original) => ({
 }));
 vi.mock("./ApplicationResources", () => ({
   useApplicationResources: () => ({
-    catalog: () => ({ services: [{ key: "orders", name: "Orders", deployments: [{ environmentKey: "prod" }] }], environments: [{ key: "prod", name: "正式" }] }),
+    catalog: () => ({ services: [{ key: "orders", name: "Orders", deployments: [{ environmentKey: "prod" }, { environmentKey: "dev" }] }], environments: [{ key: "prod", name: "正式" }] }),
     people: () => [],
     currentUser: () => ({ subject: "alice", role: "developer" }),
     catalogError: () => "",
@@ -464,4 +464,118 @@ it("reveals an external selection by widening to a scope that contains it", asyn
   await waitFor(() => expect(screen.getByText("unrelated task")).toBeTruthy());
   expect(screen.getByLabelText("按范围筛选").textContent).toContain("全部");
   expect(selected()).toBe("copied");
+});
+
+/** A version with three children (one depends on another) next to an ordinary Issue, newest first as the server lists them. */
+function versionRows(): IssueExecutionItem[] {
+  const base = rows()[0]!;
+  const approval = (state: "pending" | "approved" | "stale") => ({
+    state,
+    by: state === "pending" ? null : "李娜",
+    bySubject: state === "pending" ? null : "lina",
+    at: state === "pending" ? null : "2026-12-04T00:00:00Z",
+  });
+  const main: IssueExecutionItem = { ...base, id: "ISSUE-20261201-001", title: "v8.6.0 版本", versionName: "v8.6.0", environmentKey: "dev", type: "feature_development", revision: "main:1" };
+  const child = (id: string, title: string, createdAt: string, fields: Partial<IssueExecutionItem>): IssueExecutionItem => ({
+    ...base,
+    id,
+    title,
+    createdAt,
+    parentId: main.id,
+    environmentKey: "dev",
+    type: "feature_development",
+    revision: `${id}:1`,
+    ...fields,
+  });
+  const upstream = child("ISSUE-20261201-002", "入库审核时间刷数", "2026-12-01T00:00:00Z", { approval: approval("approved") });
+  const downstream = child("ISSUE-20261130-001", "入库单批量审核", "2026-11-30T00:00:00Z", { approval: approval("pending"), dependsOn: [upstream.id] });
+  const billing = child("ISSUE-20261202-001", "供应商对账单", "2026-12-02T00:00:00Z", { approval: approval("stale"), service: { key: "billing", name: "Billing" } });
+  return [billing, upstream, downstream, main, { ...base, id: "ordinary", title: "ordinary task" }];
+}
+const treeTitles = () =>
+  within(screen.getByRole("list", { name: "版本" }))
+    .getAllByRole("listitem")
+    .map((item) => item.querySelector(".version-folder-name strong, .queue-title")?.textContent);
+
+it("shows versions as folders of their children in dependency order and keeps selecting through the tree", async () => {
+  mocks.list.mockResolvedValue(versionRows());
+  const [selected, setSelected] = createSignal("");
+  const [reveal, setReveal] = createSignal<Parameters<typeof IssueQueue>[0]["reveal"]>(undefined);
+  render(() => <Queue tree selectedId={selected()} userSubject="alice" reveal={reveal()} onSelect={setSelected} />);
+  await waitFor(() => expect(treeTitles()).toEqual(["v8.6.0", "入库审核时间刷数", "入库单批量审核", "供应商对账单"]));
+  // The first visible row is the version's main Issue.
+  await waitFor(() => expect(selected()).toBe("ISSUE-20261201-001"));
+  const folder = screen.getByText("v8.6.0").closest<HTMLElement>("[role=listitem]")!;
+  expect(folder.getAttribute("aria-current")).toBe("true");
+  expect(folder.textContent).toContain("待批准 2");
+  expect(folder.textContent).toContain("3 个子工单");
+  expect(within(folder).getByText("Billing")).toBeTruthy();
+  const childRow = (title: string) => screen.getByText(title).closest<HTMLElement>("[role=listitem]")!;
+  expect(childRow("入库单批量审核").textContent).toContain("依赖 入库审核时间刷数 · 未合入");
+  expect(childRow("入库单批量审核").querySelector(".version-state")?.textContent).toBe("待批准");
+  expect(childRow("供应商对账单").querySelector(".version-state")?.textContent).toBe("需重新批准");
+  expect(childRow("入库审核时间刷数").querySelector(".version-state")?.textContent).toBe("待处理");
+  expect(screen.queryByText("ordinary task")).toBeNull();
+
+  fireEvent.click(childRow("入库单批量审核"));
+  await waitFor(() => expect(selected()).toBe("ISSUE-20261130-001"));
+  await waitFor(() => expect(childRow("入库单批量审核").getAttribute("aria-current")).toBe("true"));
+
+  // Collapsing hides the children without changing the selection; expanding restores them.
+  fireEvent.click(within(folder).getByRole("button", { name: "收起版本 v8.6.0" }));
+  await waitFor(() => expect(treeTitles()).toEqual(["v8.6.0"]));
+  expect(within(folder).getByRole("button", { name: "展开版本 v8.6.0" }).getAttribute("aria-expanded")).toBe("false");
+  await settle();
+  expect(selected()).toBe("ISSUE-20261130-001");
+  fireEvent.click(within(folder).getByRole("button", { name: "展开版本 v8.6.0" }));
+  await waitFor(() => expect(treeTitles()).toHaveLength(4));
+  // Opening a child from elsewhere opens its collapsed folder.
+  fireEvent.click(within(folder).getByRole("button", { name: "收起版本 v8.6.0" }));
+  await waitFor(() => expect(treeTitles()).toHaveLength(1));
+  setReveal({ key: "ISSUE-20261202-001", subject: "alice", issue: { assigneeSubject: "alice", reporterSubject: "reporter", ccSubjects: [] } });
+  await waitFor(() => expect(treeTitles()).toHaveLength(4));
+
+  // A matching child keeps its whole version; an explicit filter that hides everything clears the selection.
+  fireEvent.input(screen.getByLabelText("搜索工单"), { target: { value: "对账" } });
+  await settle();
+  expect(treeTitles()).toEqual(["v8.6.0", "入库审核时间刷数", "入库单批量审核", "供应商对账单"]);
+  fireEvent.input(screen.getByLabelText("搜索工单"), { target: { value: "no such issue" } });
+  await screen.findByText("没有匹配的版本");
+  await waitFor(() => expect(selected()).toBe(""));
+});
+
+it("creates a version from the tree with a validated version name that the title follows", async () => {
+  const created = { ...versionRows()[3]!, id: "ISSUE-20261206-009", versionName: "v8.7.0", title: "v8.7.0" };
+  mocks.create.mockResolvedValueOnce(created);
+  const [selected, setSelected] = createSignal("");
+  render(() => <Queue tree selectedId={selected()} userSubject="alice" onSelect={setSelected} />);
+  expect(screen.queryByRole("button", { name: "新建工单" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "新建版本" }));
+  const dialog = await screen.findByRole("dialog", { name: "新建版本" });
+  const save = within(dialog).getByRole("button", { name: "创建" });
+  fireEvent.input(within(dialog).getByLabelText("版本号"), { target: { value: "8.7 bad" } });
+  expect((await within(dialog).findByText(/版本号只能包含/)).textContent).toContain("最多 64 个字符");
+  expect(save).toHaveProperty("disabled", true);
+  fireEvent.input(within(dialog).getByLabelText("版本号"), { target: { value: "v8.7.0" } });
+  await waitFor(() => expect(within(dialog).getByLabelText("工单标题")).toHaveProperty("value", "v8.7.0"));
+  expect(within(dialog).queryByText(/版本号只能包含/)).toBeNull();
+  await waitFor(() => expect(within(dialog).getByLabelText("工单处理方式").textContent).toContain("开发功能开发"));
+  await waitFor(() => expect(save).toHaveProperty("disabled", false));
+  fireEvent.click(save);
+  await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
+  const [input] = mocks.create.mock.calls[0]!;
+  expect(input).toMatchObject({ versionName: "v8.7.0", title: "v8.7.0", workMode: "development_feature", serviceKey: "orders" });
+  expect(input).not.toHaveProperty("parentIssueKey");
+  await waitFor(() => expect(selected()).toBe(created.id));
+  expect(screen.queryByRole("dialog", { name: "新建版本" })).toBeNull();
+});
+
+it("keeps the flat queue and its create button outside the version tree", async () => {
+  mocks.list.mockResolvedValue(versionRows());
+  render(() => <Queue selectedId="" keepExternalSelection userSubject="alice" onSelect={() => {}} />);
+  await screen.findByText("ordinary task");
+  expect(screen.queryByRole("list", { name: "版本" })).toBeNull();
+  expect(screen.getAllByRole("listitem")).toHaveLength(5);
+  expect(screen.getByRole("button", { name: "新建工单" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "新建版本" })).toBeNull();
 });

@@ -91,6 +91,31 @@ const messages: ErrorTexts = {
   attachment_not_found: "附件不存在或已被删除，请刷新工单后重试。",
   issue_work_file_not_found: "工单文件不存在或已被删除，请刷新文件列表后重试。",
 
+  // Versions, approvals and dependencies
+  invalid_version_name: "版本号只能包含字母、数字、点、下划线和连字符，以字母或数字开头，最多 64 个字符。",
+  version_name_exists: "该版本号已被使用。",
+  version_requires_feature_development: "版本主工单必须是开发需求工单。",
+  version_child_requires_development: "子工单必须是开发修复或开发需求工单。",
+  invalid_version_input: "版本主工单不能属于其他版本。",
+  version_parent_unavailable: "版本不存在或已完成，不能添加子工单。",
+  version_service_not_in_parent: "子工单的服务必须属于版本的服务范围。",
+  version_branch_not_prepared: "版本主工单还没有准备版本分支，请先在主工单中让 Agent 准备并推送 release 分支。",
+  version_branch_not_pushed: "版本分支尚未推送到远端，请先在版本主工单中推送 release 分支后重试。",
+  version_has_unresolved_children: "版本还有未解决的子工单，请先解决或删除。",
+  version_parent_resolved: "所属版本已完成，请先重新打开版本主工单。",
+  version_has_children: "版本仍有子工单，请先删除子工单。",
+  version_issue_scope_fixed: "版本主工单和子工单不能变更处理范围。",
+  version_membership_immutable: "工单所属版本不能修改。",
+  version_service_used_by_child: "还有未解决的子工单在使用该服务，不能从版本中移除。",
+  issue_branch_already_exists: "共享仓库已存在同名分支，请联系管理员检查。",
+  version_approval_not_allowed: "只有未解决的子工单可以批准。",
+  version_approval_role_required: "只有产品或开发人员可以批准。",
+  issue_content_changed: "子工单内容已更新，请查看后再批准。",
+  invalid_content_revision: "批准请求无效，请刷新后重试。",
+  dependency_not_sibling: "依赖只能选择同一版本的其他子工单。",
+  dependency_cycle: "依赖关系不能形成循环。",
+  dependency_also_related: "同一工单不能同时是关联工单和依赖。",
+
   // Code browser
   source_file_changed: "文件已被其他操作修改；你的草稿已保留，请重新读取后合并。",
 

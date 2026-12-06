@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { issuePilotConfig } from "../../../../issue-pilot.config";
 import {
+  approveIssue,
   fetchAttachment,
   fetchIssueWorkFile,
   applyIssueScopeTransition,
@@ -160,6 +161,8 @@ describe("API client", () => {
         assigneeSubject: null,
         ccSubjects: [],
         relatedIssueKeys: ["ISSUE-20260809-099"],
+        parentIssueKey: "ISSUE-20260801-001",
+        dependencyIssueKeys: ["ISSUE-20260802-001"],
       },
       [file],
     );
@@ -168,11 +171,27 @@ describe("API client", () => {
     expect(init?.method).toBe("POST");
     expect(init?.body).toBeInstanceOf(FormData);
     expect((init!.body as FormData).get("issue")).toContain('"title":"Investigate"');
-    expect(JSON.parse(String((init!.body as FormData).get("issue"))).relatedIssueKeys).toEqual(["ISSUE-20260809-099"]);
+    expect(JSON.parse(String((init!.body as FormData).get("issue")))).toMatchObject({
+      relatedIssueKeys: ["ISSUE-20260809-099"],
+      parentIssueKey: "ISSUE-20260801-001",
+      dependencyIssueKeys: ["ISSUE-20260802-001"],
+    });
     const submittedFile = (init!.body as FormData).get("files") as File;
     expect(submittedFile.name).toBe("evidence.txt");
     expect(submittedFile.type).toBe("text/plain");
     expect(await submittedFile.text()).toBe("evidence");
+  });
+
+  it("approves a child Issue at the content revision the approver saw", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ id: "ISSUE-20260810-002" }));
+    vi.stubGlobal("fetch", fetch);
+    setCurrentUserSubject("alice");
+    await approveIssue("ISSUE-20260810-002", 4);
+    const [path, init] = fetch.mock.calls[0]!;
+    expect(path).toBe("/api/issues/ISSUE-20260810-002/approval");
+    expect(init?.method).toBe("POST");
+    expect(JSON.parse(String(init?.body))).toEqual({ contentRevision: 4 });
+    expect(new Headers(init?.headers).get("X-Issue-Pilot-Subject")).toBe("alice");
   });
 
   it("accepts only a known post-commit code and a valid Issue key as a creation receipt", async () => {

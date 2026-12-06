@@ -1,36 +1,33 @@
-import { Badge, Button, Input, Modal, Select, Skeleton, Tag } from "../ui";
+import { Badge, Button, Input, Select, Skeleton, Tag } from "../ui";
 import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup, Show, untrack } from "solid-js";
 
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/solid/menu";
 import { ChevronDown, ChevronRight, Download, Pin, Plus, Search } from "../ui/icons";
 import { DingtalkImport } from "./DingtalkImportDialog";
 import { canUseIssueWorkMode } from "../../../domain/contracts";
-import { createIssue, listIssuePins, setIssuePinned, type IssuePriority, type IssueWorkMode } from "../data/client";
-import { creationProblem, IssueCreationNotice, type CreationProblem } from "./IssueCreationNotice";
+import { listIssuePins, setIssuePinned, type IssueExecutionItem } from "../data/client";
+import { CreateIssueDialog, type CreateIssuePreset } from "./CreateIssueDialog";
 import { createLatestTask } from "../data/latest";
 import { errorText } from "./error-text";
 import { useApplicationResources } from "./ApplicationResources";
-import { AttachmentPicker, DescriptionField, RelatedIssueSelect, selectedChoice } from "./IssueForm";
-import {
-  availableWorkModes as workModesFor,
-  environmentName,
-  executionBadge,
-  executionState,
-  localDateTime,
-  personLabel,
-  priorityColor,
-  priorityOptions,
-  relativeTime,
-  servicesForWorkMode,
-  statusLabel,
-} from "./model";
-import { sharedConfig } from "../../../../issue-pilot.config.ts";
+import { selectedChoice } from "./IssueForm";
+import { dependencyHint, environmentName, executionBadge, executionState, localDateTime, priorityColor, relativeTime, statusLabel, versionChildState } from "./model";
 
-import { inQueueScope, QUEUE_SCOPES, queueScopeContaining, type IssueListResource, type QueueMembership, type QueueScope } from "./issue-list";
+import { inQueueScope, pendingApprovalCount, QUEUE_SCOPES, queueScopeContaining, versionTree, type IssueListResource, type QueueMembership, type QueueScope } from "./issue-list";
 
 type QueueStatusFilter = "active" | "pending" | "resolved" | "all";
 
 const queueScopeLabels: Record<QueueScope, string> = { assigned: "分配给我", reported: "我报告的", cc: "抄送我的", all: "全部" };
+
+/** A row the queue shows: an Issue in the flat list, or a version folder (depth 0) and its children (depth 1) in the tree. */
+interface QueueRow {
+  issue: IssueExecutionItem;
+  depth: 0 | 1;
+  /** Version folders: the version's children in dependency order. */
+  children?: IssueExecutionItem[];
+  /** Version children: the last child ends the tree guide line. */
+  last?: boolean;
+}
 
 export function IssueQueue(props: {
   selectedId: string;
@@ -40,13 +37,15 @@ export function IssueQueue(props: {
   scope: QueueScope;
   onScopeChange: (scope: QueueScope) => void;
   hidden?: boolean;
+  /** Shows versions as folders of their child Issues instead of the flat Issue list. */
+  tree?: boolean;
   keepExternalSelection?: boolean;
   reveal?: { key: string; subject: string; issue: QueueMembership };
   onSelect: (id: string) => void;
   /** Opens an Issue created elsewhere, such as by a DingTalk import; false when navigation was refused. */
   onOpenIssue: (key: string) => boolean;
 }) {
-  const { catalog, people, currentUser, catalogError, peopleError, refreshCatalog } = useApplicationResources();
+  const { catalog, currentUser, catalogError, peopleError, refreshCatalog } = useApplicationResources();
   // Rows keep the same summary objects between samples; a minute tick keeps "N 分钟前" truthful.
   const [minute, setMinute] = createSignal(Date.now());
   const minuteTimer = window.setInterval(() => setMinute(Date.now()), 60_000);
@@ -63,17 +62,19 @@ export function IssueQueue(props: {
   const [status, setStatus] = createSignal<QueueStatusFilter>("all");
   const [environmentFilter, setEnvironmentFilter] = createSignal("all");
   const [serviceFilter, setServiceFilter] = createSignal("all");
+  const [collapsedVersions, setCollapsedVersions] = createSignal<string[]>([]);
   // A reveal published before identity loaded (empty subject) applies once the identity is known.
   let appliedReveal: typeof props.reveal;
   createEffect(
     () => {
       const reveal = props.reveal,
         subject = props.userSubject;
-      return reveal && subject && (!reveal.subject || reveal.subject === subject) ? { reveal, subject } : undefined;
+      // A revealed version child also opens its folder in the tree.
+      return reveal && subject && (!reveal.subject || reveal.subject === subject) ? { reveal, subject, parentId: props.issueList.summary(reveal.key)?.parentId } : undefined;
     },
     (pending) => {
       if (!pending || pending.reveal === appliedReveal) return;
-      const { reveal, subject } = pending;
+      const { reveal, subject, parentId } = pending;
       appliedReveal = reveal;
       // Opening an Issue from elsewhere widens the queue scope instead of switching identity.
       props.onScopeChange(queueScopeContaining(reveal.issue, subject, untrack(scope)));
@@ -81,6 +82,7 @@ export function IssueQueue(props: {
       setStatus("all");
       setEnvironmentFilter("all");
       setServiceFilter("all");
+      if (parentId) setCollapsedVersions((ids) => ids.filter((id) => id !== parentId));
     },
   );
   const filtered = createMemo(() => {
@@ -102,6 +104,19 @@ export function IssueQueue(props: {
     for (const issue of matching) (pinned.has(issue.id) ? pinnedItems : ordinaryItems).push(issue);
     return pinnedItems.concat(ordinaryItems);
   });
+  // The tree filters whole versions: one shows when its main Issue or any child passes the filters, with all its children.
+  const visibleRows = createMemo((): QueueRow[] => {
+    if (!props.tree) return filtered().map((issue) => ({ issue, depth: 0 }));
+    const passing = new Set(filtered().map(({ id }) => id));
+    const collapsed = collapsedVersions();
+    return versionTree(issues())
+      .filter(({ main, children }) => passing.has(main.id) || children.some(({ id }) => passing.has(id)))
+      .flatMap(({ main, children }): QueueRow[] => [
+        { issue: main, depth: 0, children },
+        ...(collapsed.includes(main.id) ? [] : children.map((issue, index): QueueRow => ({ issue, depth: 1, last: index === children.length - 1 }))),
+      ]);
+  });
+  const toggleVersion = (mainId: string) => setCollapsedVersions((ids) => (ids.includes(mainId) ? ids.filter((id) => id !== mainId) : [...ids, mainId]));
   const togglePinned = async (issueKey: string) => {
     if (pinsLoading() || pinningIssueKeys().includes(issueKey)) return;
     // Pin writes for different Issues run in parallel; each belongs to the identity that started it.
@@ -159,7 +174,7 @@ export function IssueQueue(props: {
     () => {
       const reveal = props.reveal;
       if (!reveal || reveal === revealed || props.hidden || pinsLoading() || reveal.key !== props.selectedId || (reveal.subject && reveal.subject !== props.userSubject)) return;
-      if (filtered().some((issue) => issue.id === reveal.key)) return reveal;
+      if (visibleRows().some((row) => row.issue.id === reveal.key)) return reveal;
     },
     (reveal) => {
       if (!reveal) return;
@@ -178,9 +193,9 @@ export function IssueQueue(props: {
     () => ({
       loading: props.issueList.loading(),
       selectedId: props.selectedId,
-      visible: filtered(),
+      visible: visibleRows(),
       items: issues(),
-      filter: JSON.stringify([props.userSubject, scope(), query().trim().toLowerCase(), status(), environmentFilter(), serviceFilter()]),
+      filter: JSON.stringify([props.userSubject, Boolean(props.tree), scope(), query().trim().toLowerCase(), status(), environmentFilter(), serviceFilter()]),
       keepExternalSelection: props.keepExternalSelection,
       loadError: loadError(),
     }),
@@ -189,131 +204,39 @@ export function IssueQueue(props: {
       const filterChanged = filter !== appliedFilter;
       appliedFilter = filter;
       // Background changes update rows, not navigation. Explicit filters and actual removal may select another Issue.
-      if (!keepExternalSelection && !visible.some((issue) => issue.id === selectedId) && (filterChanged || !items.some((issue) => issue.id === selectedId))) {
-        const next = visible[0]?.id ?? "";
+      if (!keepExternalSelection && !visible.some((row) => row.issue.id === selectedId) && (filterChanged || !items.some((issue) => issue.id === selectedId))) {
+        const next = visible[0]?.issue.id ?? "";
         if (next !== selectedId) props.onSelect(next);
       }
     },
   );
-  const [createOpen, setCreateOpen] = createSignal(false);
-  const [title, setTitle] = createSignal("");
-  const [description, setDescription] = createSignal("");
-  const [service, setService] = createSignal("");
-  const [workMode, setWorkMode] = createSignal<IssueWorkMode>("production_analysis");
-  const [priority, setPriority] = createSignal<IssuePriority>("p2");
-  const [assigneeSubject, setAssigneeSubject] = createSignal<string | null>(null);
-  const [ccSubjects, setCcSubjects] = createSignal<string[]>([]);
-  const [relatedIssueKeys, setRelatedIssueKeys] = createSignal<string[]>([]);
-  // Related-Issue candidates come from the shared list, which the application stream keeps current.
-  const relatedCandidates = props.issueList.items;
-  createEffect(
-    () => ({ createOpen: createOpen(), subject: props.userSubject }),
-    ({ createOpen, subject }) => {
-      if (subject && !createOpen) setAssigneeSubject(subject);
-    },
-  );
-  const [attachments, setAttachments] = createSignal<File[]>([]);
-  const [saving, setSaving] = createSignal(false);
-  const [createError, setCreateError] = createSignal("");
-  const [receiptProblem, setReceiptProblem] = createSignal<CreationProblem>();
-  let contextGeneration = 0;
   onCleanup(() => {
     disposed = true;
-    contextGeneration++;
     pinsTask.cancel();
   });
-  const closeCreateIssue = () => {
-    setCreateOpen(false);
-    setReceiptProblem(undefined);
-  };
-  createEffect(
-    () => ({ subject: props.userSubject, role: currentUser()?.role }),
-    (context, previous) => {
-      if (!previous || (context.subject === previous.subject && context.role === previous.role)) return;
-      contextGeneration++;
-      closeCreateIssue();
-      setSaving(false);
-      setCreateError("");
-      setTitle("");
-      setDescription("");
-      setPriority("p2");
-      setAssigneeSubject(context.subject || null);
-      setCcSubjects([]);
-      setAttachments([]);
-      setRelatedIssueKeys([]);
-    },
-  );
-  const availableWorkModes = createMemo(() => workModesFor(currentUser()?.role, catalog().services));
-  const availableServices = createMemo(() => servicesForWorkMode(catalog().services, workMode()));
-  const openCreateIssue = () => {
-    if (!props.userSubject || saving()) return;
-    setCreateError("");
-    setCreateOpen(true);
-  };
-  createEffect(
-    () => ({ currentMode: workMode(), modes: availableWorkModes(), services: catalog().services, people: people() }),
-    ({ currentMode, modes, services, people }) => {
-      const selectedMode = modes.some(({ value }) => value === currentMode) ? currentMode : (modes[0]?.value ?? "production_analysis");
-      if (selectedMode !== currentMode) setWorkMode(selectedMode);
-      // The assignee list is filtered by work mode; drop a selection the new mode no longer allows.
-      const assignee = people.find((person) => person.subject === untrack(assigneeSubject));
-      if (assignee && !canUseIssueWorkMode(assignee.role, selectedMode)) setAssigneeSubject(null);
-      const compatibleServices = servicesForWorkMode(services, selectedMode);
-      setService((current) => (compatibleServices.some((candidate) => candidate.key === current) ? current : (compatibleServices[0]?.key ?? "")));
-    },
-  );
-  const clearCreatedDraft = () => {
-    setTitle("");
-    setDescription("");
-    setAttachments([]);
-    setRelatedIssueKeys([]);
-  };
-  const submitIssue = async () => {
-    if (!props.userSubject || receiptProblem() || saving() || !title().trim() || !service()) return;
-    const owner = contextGeneration;
-    setSaving(true);
-    setCreateError("");
-    try {
-      const issue = await createIssue(
-        {
-          title: title().trim(),
-          description: description().trim(),
-          priority: priority(),
-          workMode: workMode(),
-          assigneeSubject: assigneeSubject(),
-          ccSubjects: ccSubjects(),
-          serviceKey: service(),
-          relatedIssueKeys: relatedIssueKeys(),
-        },
-        attachments(),
-      );
-      if (owner !== contextGeneration) return;
-      props.issueList.created(issue);
-      props.onSelect(issue.id);
-      closeCreateIssue();
-      clearCreatedDraft();
-    } catch (error) {
-      if (owner !== contextGeneration) return;
-      const problem = creationProblem(error);
-      if (!problem) setCreateError(errorText(error));
-      else {
-        setReceiptProblem(problem);
-        if (problem !== "unknown") clearCreatedDraft();
-        void props.issueList.refresh();
-      }
-    } finally {
-      if (owner === contextGeneration) setSaving(false);
-    }
-  };
+  let openCreate: ((preset?: CreateIssuePreset) => void) | undefined;
+  const openCreateIssue = () => openCreate?.();
+  const openCreateVersion = () => openCreate?.({ kind: "version" });
+  // A version is a feature-development Issue, so only roles that may use that work mode create one.
+  const mayCreateVersion = () => canUseIssueWorkMode(currentUser()?.role ?? "product", "development_feature");
   const [dingtalkOpen, setDingtalkOpen] = createSignal(false);
   return (
     <aside class="issue-queue" aria-label="工单队列" hidden={props.hidden}>
       <div class="queue-toolbar">
         <Input aria-label="搜索工单" placeholder="搜索工单" allowClear prefix={<Search size={15} />} value={query()} onValueChange={setQuery} />
         <div class="queue-create" role="group" aria-label="新建">
-          <Button type="primary" icon={<Plus size={15} />} aria-label="新建工单" disabled={!props.userSubject} onClick={openCreateIssue}>
-            新建
-          </Button>
+          <Show
+            when={props.tree && mayCreateVersion()}
+            fallback={
+              <Button type="primary" icon={<Plus size={15} />} aria-label="新建工单" disabled={!props.userSubject} onClick={openCreateIssue}>
+                新建
+              </Button>
+            }
+          >
+            <Button type="primary" icon={<Plus size={15} />} disabled={!props.userSubject} onClick={openCreateVersion}>
+              新建版本
+            </Button>
+          </Show>
           <Menu>
             <MenuTrigger class="queue-create-more" aria-label="更多新建方式" disabled={!props.userSubject}>
               <ChevronDown size={14} />
@@ -415,189 +338,203 @@ export function IssueQueue(props: {
                 用户加载失败：{peopleError()}
               </div>
             </Show>
-            <Show when={filtered().length} fallback={<div class="queue-empty">没有匹配的工单</div>}>
-              <div role="list" aria-label="工单">
-                <For each={filtered()} keyed={(row) => row.id}>
-                  {(issue) => {
-                    const pinned = () => pinnedIssueKeys().includes(issue().id);
-                    const state = () => executionState(issue());
-                    return (
-                      <div
-                        role="listitem"
-                        tabindex={0}
-                        aria-describedby={openHintId}
-                        class={`queue-item${issue().id === props.selectedId ? " selected" : ""}${pinned() ? " pinned" : ""}`}
-                        aria-current={issue().id === props.selectedId ? "true" : undefined}
-                        onClick={() => props.onSelect(issue().id)}
-                        onKeyDown={(event) => {
-                          if (event.target === event.currentTarget && ["Enter", " "].includes(event.key)) {
-                            event.preventDefault();
-                            props.onSelect(issue().id);
-                          }
-                        }}
+            <Show when={!props.tree}>
+              <Show when={filtered().length} fallback={<div class="queue-empty">没有匹配的工单</div>}>
+                <div role="list" aria-label="工单">
+                  <For each={filtered()} keyed={(row) => row.id}>
+                    {(issue) => {
+                      const pinned = () => pinnedIssueKeys().includes(issue().id);
+                      const state = () => executionState(issue());
+                      return (
+                        <div
+                          role="listitem"
+                          tabindex={0}
+                          aria-describedby={openHintId}
+                          class={`queue-item${issue().id === props.selectedId ? " selected" : ""}${pinned() ? " pinned" : ""}`}
+                          aria-current={issue().id === props.selectedId ? "true" : undefined}
+                          onClick={() => props.onSelect(issue().id)}
+                          onKeyDown={(event) => {
+                            if (event.target === event.currentTarget && ["Enter", " "].includes(event.key)) {
+                              event.preventDefault();
+                              props.onSelect(issue().id);
+                            }
+                          }}
+                        >
+                          <span class="queue-item-topline">
+                            <span class="issue-key">{issue().id}</span>
+                            <Tag color={priorityColor[issue().priority]}>{issue().priority.toUpperCase()}</Tag>
+                            <span class="queue-time" title={localDateTime(issue().createdAt)}>
+                              {relativeTime(issue().updatedAt, minute())}
+                            </span>
+                          </span>
+                          <span class="queue-title" title={issue().title}>
+                            {issue().title}
+                          </span>
+                          <span class="queue-item-meta">
+                            <span class="queue-status">
+                              <Badge status={executionBadge[state().key]} text={state().label} />
+                            </span>
+                            <span class="queue-scope" title={`${issue().service.name} / ${environmentName(catalog().environments, issue().environmentKey)}`}>
+                              <strong>{issue().service.name}</strong>
+                              <span aria-hidden="true">/</span>
+                              <span>{environmentName(catalog().environments, issue().environmentKey)}</span>
+                            </span>
+                          </span>
+                          <Show when={issue().assigneeSubject === props.userSubject}>
+                            <button
+                              type="button"
+                              class={`queue-pin${pinned() ? " pinned" : ""}`}
+                              aria-label={`${pinned() ? "取消固定" : "固定"} ${issue().id}`}
+                              title={pinned() ? "取消固定" : "固定到顶部"}
+                              disabled={pinsLoading() || pinningIssueKeys().includes(issue().id)}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void togglePinned(issue().id);
+                              }}
+                            >
+                              <Pin size={14} aria-hidden="true" />
+                            </button>
+                          </Show>
+                          <ChevronRight class="queue-chevron" size={16} aria-hidden="true" />
+                        </div>
+                      );
+                    }}
+                  </For>
+                </div>
+              </Show>
+            </Show>
+            <Show when={props.tree}>
+              <Show when={visibleRows().length} fallback={<div class="queue-empty">没有匹配的版本</div>}>
+                <div role="list" aria-label="版本" class="version-tree">
+                  <For each={visibleRows()} keyed={(row) => row.issue.id}>
+                    {(row) => (
+                      <Show
+                        when={row().depth === 0}
+                        fallback={
+                          <VersionChildRow
+                            issue={row().issue}
+                            last={Boolean(row().last)}
+                            selected={row().issue.id === props.selectedId}
+                            describedBy={openHintId}
+                            lookup={props.issueList.summary}
+                            onSelect={() => props.onSelect(row().issue.id)}
+                          />
+                        }
                       >
-                        <span class="queue-item-topline">
-                          <span class="issue-key">{issue().id}</span>
-                          <Tag color={priorityColor[issue().priority]}>{issue().priority.toUpperCase()}</Tag>
-                          <span class="queue-time" title={localDateTime(issue().createdAt)}>
-                            {relativeTime(issue().updatedAt, minute())}
-                          </span>
-                        </span>
-                        <span class="queue-title" title={issue().title}>
-                          {issue().title}
-                        </span>
-                        <span class="queue-item-meta">
-                          <span class="queue-status">
-                            <Badge status={executionBadge[state().key]} text={state().label} />
-                          </span>
-                          <span class="queue-scope" title={`${issue().service.name} / ${environmentName(catalog().environments, issue().environmentKey)}`}>
-                            <strong>{issue().service.name}</strong>
-                            <span aria-hidden="true">/</span>
-                            <span>{environmentName(catalog().environments, issue().environmentKey)}</span>
-                          </span>
-                        </span>
-                        <Show when={issue().assigneeSubject === props.userSubject}>
-                          <button
-                            type="button"
-                            class={`queue-pin${pinned() ? " pinned" : ""}`}
-                            aria-label={`${pinned() ? "取消固定" : "固定"} ${issue().id}`}
-                            title={pinned() ? "取消固定" : "固定到顶部"}
-                            disabled={pinsLoading() || pinningIssueKeys().includes(issue().id)}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void togglePinned(issue().id);
-                            }}
-                          >
-                            <Pin size={14} aria-hidden="true" />
-                          </button>
-                        </Show>
-                        <ChevronRight class="queue-chevron" size={16} aria-hidden="true" />
-                      </div>
-                    );
-                  }}
-                </For>
-              </div>
+                        <VersionFolderRow
+                          issue={row().issue}
+                          children={row().children ?? []}
+                          selected={row().issue.id === props.selectedId}
+                          collapsed={collapsedVersions().includes(row().issue.id)}
+                          describedBy={openHintId}
+                          onSelect={() => props.onSelect(row().issue.id)}
+                          onToggle={() => toggleVersion(row().issue.id)}
+                        />
+                      </Show>
+                    )}
+                  </For>
+                </div>
+              </Show>
             </Show>
           </Show>
         </Show>
       </div>
-      <Modal
-        open={createOpen() && !receiptProblem()}
-        title="新建工单"
-        okText="创建"
-        cancelText="取消"
-        onOk={() => {
-          void submitIssue();
+      <CreateIssueDialog
+        userSubject={props.userSubject}
+        issueList={props.issueList}
+        register={(open) => (openCreate = open)}
+        onCreated={(issue) => {
+          props.issueList.created(issue);
+          props.onSelect(issue.id);
         }}
-        onCancel={closeCreateIssue}
-        confirmLoading={saving()}
-        okButtonProps={{ disabled: !title().trim() || !service() }}
-      >
-        <div class="create-issue-form compact-issue-form new-issue-form">
-          <label>
-            <span>处理方式</span>
-            <Select
-              aria-label="工单处理方式"
-              value={workMode()}
-              onChange={(value) => {
-                const selected = selectedChoice(
-                  value,
-                  availableWorkModes().map((option) => option.value),
-                );
-                if (selected) setWorkMode(selected);
-              }}
-              options={availableWorkModes()}
-            />
-          </label>
-          <label>
-            <span>入口服务</span>
-            <Select
-              aria-label="工单服务"
-              value={service()}
-              onChange={(value) => {
-                const selected = selectedChoice(
-                  value,
-                  availableServices().map((item) => item.key),
-                );
-                if (selected) setService(selected);
-              }}
-              options={availableServices().map((item) => ({ value: item.key, label: item.name }))}
-            />
-          </label>
-          <label>
-            <span>优先级</span>
-            <Select
-              aria-label="工单优先级"
-              value={priority()}
-              onChange={(value) => {
-                const selected = selectedChoice(
-                  value,
-                  priorityOptions.map((option) => option.value),
-                );
-                if (selected) setPriority(selected);
-              }}
-              options={priorityOptions}
-            />
-          </label>
-          <label>
-            <span>处理人</span>
-            <Select
-              aria-label="工单处理人"
-              value={assigneeSubject() ?? undefined}
-              allowClear
-              onClear={() => setAssigneeSubject(null)}
-              onChange={(value) => {
-                if (typeof value === "string" && value) setAssigneeSubject(value);
-              }}
-              options={people()
-                .filter((person) => canUseIssueWorkMode(person.role, workMode()))
-                .map((person) => ({ value: person.subject, label: personLabel(person) }))}
-            />
-          </label>
-          <label>
-            <span>抄送人</span>
-            <div class="multi-select-trigger">
-              <Select
-                mode="multiple"
-                aria-label="工单抄送人"
-                value={ccSubjects()}
-                onChange={setCcSubjects}
-                options={people()
-                  .filter((person) => person.subject !== assigneeSubject())
-                  .map((person) => ({ value: person.subject, label: personLabel(person) }))}
-              />
-            </div>
-          </label>
-          <label>
-            <span>关联工单（{relatedCandidates().length} 个）</span>
-            <RelatedIssueSelect
-              candidates={relatedCandidates()}
-              value={relatedIssueKeys()}
-              inputLabel="关联工单"
-              onChange={(keys) => {
-                if (keys.length > sharedConfig.limits.relatedIssues) {
-                  setCreateError(`关联工单最多 ${sharedConfig.limits.relatedIssues} 个。`);
-                  return;
-                }
-                setRelatedIssueKeys(keys);
-              }}
-            />
-          </label>
-          <label>
-            <span>标题</span>
-            <Input aria-label="工单标题" value={title()} onValueChange={setTitle} />
-          </label>
-          <DescriptionField value={description} inputLabel="工单描述" expandLabel="放大工单描述" onChange={(value) => setDescription(value)} />
-          <AttachmentPicker files={attachments} inputLabel="选择附件" onFilesChange={(files) => setAttachments(files)} onError={(message) => setCreateError(message)} />
-          <Show when={createError() || peopleError()}>
-            <div class="create-error" role="alert">
-              {createError() || peopleError()}
-            </div>
-          </Show>
-        </div>
-      </Modal>
-      <IssueCreationNotice problem={receiptProblem()} onClose={closeCreateIssue} />
+      />
       <DingtalkImport open={dingtalkOpen()} onClose={() => setDingtalkOpen(false)} onCreated={() => void props.issueList.refresh()} onOpenIssue={props.onOpenIssue} />
     </aside>
+  );
+}
+
+/** Enter or Space on the row itself opens the Issue; the row's own buttons keep their keys. */
+function openWithKeyboard(event: KeyboardEvent, open: () => void) {
+  if (event.target === event.currentTarget && ["Enter", " "].includes(event.key)) {
+    event.preventDefault();
+    open();
+  }
+}
+
+/** A version: its main Issue opens from the row, and the chevron collapses its children. */
+function VersionFolderRow(props: {
+  issue: IssueExecutionItem;
+  children: IssueExecutionItem[];
+  selected: boolean;
+  collapsed: boolean;
+  describedBy: string;
+  onSelect: () => void;
+  onToggle: () => void;
+}) {
+  // The summary carries only the entry service; the children's services are within the version's.
+  const services = createMemo(() => [...new Set([props.issue.service.name, ...props.children.map((child) => child.service.name)])]);
+  const pending = createMemo(() => pendingApprovalCount(props.children));
+  return (
+    <div
+      role="listitem"
+      tabindex={0}
+      aria-describedby={props.describedBy}
+      class={["queue-item", "version-folder", { selected: props.selected }]}
+      aria-current={props.selected ? "true" : undefined}
+      onClick={() => props.onSelect()}
+      onKeyDown={(event) => openWithKeyboard(event, props.onSelect)}
+    >
+      <button
+        type="button"
+        class="version-toggle"
+        aria-expanded={props.collapsed ? "false" : "true"}
+        aria-label={`${props.collapsed ? "展开" : "收起"}版本 ${props.issue.versionName ?? props.issue.id}`}
+        onClick={(event) => {
+          event.stopPropagation();
+          props.onToggle();
+        }}
+      >
+        <ChevronRight size={14} aria-hidden="true" />
+      </button>
+      <span class="version-folder-name">
+        <strong title={props.issue.title}>{props.issue.versionName}</strong>
+        <span class="version-folder-meta">
+          <For each={services()}>{(name) => <span class="version-chip">{name}</span>}</For>
+          <span>{props.children.length} 个子工单</span>
+        </span>
+      </span>
+      <Show when={pending()}>
+        <span class="version-pending">待批准 {pending()}</span>
+      </Show>
+    </div>
+  );
+}
+
+/** A version's child Issue with its dependency hint and approval or execution state. */
+function VersionChildRow(props: { issue: IssueExecutionItem; last: boolean; selected: boolean; describedBy: string; lookup: (key: string) => IssueExecutionItem | undefined; onSelect: () => void }) {
+  const state = () => versionChildState(props.issue);
+  const hint = createMemo(() => dependencyHint(props.issue, props.lookup));
+  return (
+    <div
+      role="listitem"
+      tabindex={0}
+      aria-describedby={props.describedBy}
+      class={["queue-item", "version-child", { selected: props.selected, last: props.last }]}
+      aria-current={props.selected ? "true" : undefined}
+      onClick={() => props.onSelect()}
+      onKeyDown={(event) => openWithKeyboard(event, props.onSelect)}
+    >
+      <Badge status={executionBadge[executionState(props.issue).key]} />
+      <span class="version-child-name">
+        <span class="queue-title" title={props.issue.title}>
+          {props.issue.title}
+        </span>
+        <span class="version-child-meta">
+          <span class="issue-key">{props.issue.id}</span>
+          <Show when={hint()}>{(value) => <span class={["version-dependency", { waiting: value().waiting }]}>· {value().text}</span>}</Show>
+        </span>
+      </span>
+      <span class={`version-state ${state().tone}`}>{state().label}</span>
+    </div>
   );
 }

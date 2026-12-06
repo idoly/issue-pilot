@@ -23,9 +23,12 @@ import { brand, colorScheme } from "../ui/preferences";
 const CodeBrowser = lazy(() => import("./CodeBrowser"));
 const SettingsView = lazy(() => import("./SettingsView"), { export: "SettingsView" });
 type AppView = "dashboard" | "issues" | "configuration";
-const viewOptions: Array<{ value: AppView; label: string }> = [
+/** 版本 is the Issue view with the queue showing versions as folders of their children. */
+type NavigationValue = AppView | "versions";
+const viewOptions: Array<{ value: NavigationValue; label: string }> = [
   { value: "dashboard", label: "首页" },
   { value: "issues", label: "工单" },
+  { value: "versions", label: "版本" },
   { value: "configuration", label: "配置" },
 ];
 
@@ -107,6 +110,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
   const linkedIssue = linkedIssueFromUrl();
   const [view, setView] = createSignal<AppView>(props.initialView ?? (linkedIssue ? "issues" : "dashboard"));
   const [selectedId, setSelectedId] = createSignal(linkedIssue);
+  const [issueMode, setIssueMode] = createSignal<"list" | "versions">("list");
   const listActive = createMemo(() => view() !== "configuration");
   const stream = createApplicationStream();
   onCleanup(() => stream.dispose());
@@ -323,13 +327,17 @@ function AppWorkspace(props: { initialView?: AppView }) {
           <div class="header-context">
             <Segmented
               aria-label="工作台视图"
-              value={view()}
+              value={view() === "issues" && issueMode() === "versions" ? "versions" : view()}
               options={viewOptions}
               onChange={(value) => {
-                if (value !== view() && mayNavigate()) {
+                const nextView: AppView = value === "versions" ? "issues" : value;
+                if (nextView !== view()) {
+                  if (!mayNavigate()) return;
                   setSourceDirty(false);
-                  setView(value as AppView);
+                  setView(nextView);
                 }
+                // Switching between 工单 and 版本 keeps the Issue view mounted; the queue changes its rows only.
+                if (nextView === "issues") setIssueMode(value === "versions" ? "versions" : "list");
               }}
             />
           </div>
@@ -376,6 +384,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
                 scope={queueScope()}
                 onScopeChange={setQueueScope}
                 hidden={sourceExpanded()}
+                tree={issueMode() === "versions"}
                 keepExternalSelection={keepExternalSelection()}
                 reveal={queueReveal()}
                 onSelect={(issueKey) => {

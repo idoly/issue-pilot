@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { IssueExecutionItem } from "../data/client";
 const api = vi.hoisted(() => ({ list: vi.fn<typeof import("../data/client").listIssues>() }));
 vi.mock("../data/client", async (original) => ({ ...(await original<typeof import("../data/client")>()), listIssues: api.list }));
-import { createIssueList, type IssueListResource } from "./issue-list";
+import { createIssueList, pendingApprovalCount, versionTree, type IssueListResource } from "./issue-list";
 import { settle } from "../test-settle";
 import { fakeStream } from "../test-stream";
 
@@ -216,4 +216,46 @@ it("keeps an Issue published by a newer detail read when an older list sample re
   await settle();
   expect(list.summary(fresh)).toBeDefined();
   expect(list.detail(fresh)).toBeDefined();
+});
+
+const versionRow = (id: string, fields: Partial<IssueExecutionItem>): IssueExecutionItem => ({ ...row(id), id, revision: `${id}:1`, ...fields });
+
+it("orders each version's children upstream first, ties by creation time, and keeps a cycle in creation order", () => {
+  const main = versionRow("ISSUE-20261201-001", { versionName: "v8.6.0" });
+  const other = versionRow("ISSUE-20261201-002", { versionName: "v8.7.0" });
+  const child = (id: string, createdAt: string, dependsOn: string[] = [], parentId = main.id) => versionRow(id, { parentId, createdAt, dependsOn });
+  // Server order is newest first; dependencies and creation time decide the tree order.
+  const items = [
+    child("ISSUE-20261205-001", "2026-12-05T00:00:00Z", ["ISSUE-20261203-001"]),
+    child("ISSUE-20261204-001", "2026-12-04T00:00:00Z"),
+    child("ISSUE-20261203-001", "2026-12-03T00:00:00Z", ["ISSUE-20261206-001"]),
+    child("ISSUE-20261206-001", "2026-12-06T00:00:00Z"),
+    child("ISSUE-20261202-001", "2026-12-02T00:00:00Z", ["ISSUE-20261209-001"]),
+    // A dependency on an Issue outside the version (or unknown) does not hold a child back.
+    child("ISSUE-20261207-001", "2026-12-07T00:00:00Z", ["ISSUE-20261208-002"], other.id),
+    child("ISSUE-20261207-002", "2026-12-07T01:00:00Z", ["ISSUE-20261207-003"], other.id),
+    child("ISSUE-20261207-003", "2026-12-07T02:00:00Z", ["ISSUE-20261207-002"], other.id),
+    other,
+    main,
+    row("ordinary"),
+  ];
+  const tree = versionTree(items);
+  expect(tree.map(({ main }) => main.versionName)).toEqual(["v8.7.0", "v8.6.0"]);
+  const keys = (index: number) => tree[index]!.children.map(({ id }) => id);
+  expect(keys(1)).toEqual(["ISSUE-20261202-001", "ISSUE-20261204-001", "ISSUE-20261206-001", "ISSUE-20261203-001", "ISSUE-20261205-001"]);
+  // The two children that depend on each other follow the acyclic one in creation order instead of disappearing.
+  expect(keys(0)).toEqual(["ISSUE-20261207-001", "ISSUE-20261207-002", "ISSUE-20261207-003"]);
+});
+
+it("counts unresolved children whose current content still needs approval", () => {
+  const approval = (state: "pending" | "approved" | "stale") => ({ state, by: null, bySubject: null, at: null });
+  expect(
+    pendingApprovalCount([
+      { status: "open", approval: approval("pending") },
+      { status: "in_progress", approval: approval("stale") },
+      { status: "open", approval: approval("approved") },
+      { status: "resolved", approval: approval("pending") },
+      { status: "open", approval: null },
+    ]),
+  ).toBe(2);
 });

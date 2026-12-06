@@ -48,6 +48,30 @@ export function executionState(issue: Pick<IssueExecutionItem, "status" | "works
   return { key: issue.status, label: statusLabel[issue.status] };
 }
 
+/** A version child's state: its approval decides until it is resolved, then execution state as elsewhere. */
+export function versionChildState(issue: Pick<IssueExecutionItem, "status" | "workspaceStatus" | "agentRunning" | "approval">): { label: string; tone: "done" | "wait" | "run" | "fail" } {
+  if (issue.status === "resolved") return { label: statusLabel.resolved, tone: "done" };
+  if (issue.approval?.state === "pending") return { label: "待批准", tone: "wait" };
+  if (issue.approval?.state === "stale") return { label: "需重新批准", tone: "wait" };
+  const state = executionState(issue);
+  return { label: state.label, tone: state.key === "failed" ? "fail" : "run" };
+}
+
+/**
+ * The dependency hint of a version child. Merging is not recorded yet, so a resolved upstream stands in for a
+ * merged one; an upstream missing from the list cannot be confirmed and counts as not merged.
+ */
+export function dependencyHint(
+  issue: Pick<IssueExecutionItem, "dependsOn">,
+  lookup: (key: string) => Pick<IssueExecutionItem, "title" | "status"> | undefined,
+): { text: string; waiting: boolean } | undefined {
+  if (!issue.dependsOn.length) return undefined;
+  const upstream = issue.dependsOn.map((key) => ({ key, issue: lookup(key) }));
+  const waiting = upstream.filter(({ issue }) => issue?.status !== "resolved");
+  const names = (rows: typeof upstream) => rows.map(({ key, issue }) => issue?.title ?? key).join("、");
+  return waiting.length ? { text: `依赖 ${names(waiting)} · 未合入`, waiting: true } : { text: `依赖 ${names(upstream)}`, waiting: false };
+}
+
 export const typeLabel: Record<IssueType, string> = {
   smart_analysis: "智能分析",
   defect_fix: "缺陷修复",

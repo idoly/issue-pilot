@@ -21,6 +21,45 @@ export function queueScopeContaining(issue: QueueMembership, subject: string, cu
   return QUEUE_SCOPES.find((scope) => inQueueScope(issue, scope, subject)) ?? "all";
 }
 
+type VersionMember = Pick<IssueExecutionItem, "id" | "createdAt" | "dependsOn">;
+
+/**
+ * A version's children, upstream first: a topological order of their dependencies on each other, ties by
+ * creation time. Edges to Issues outside the given children are ignored; a cycle (which the server refuses)
+ * keeps the remaining children in creation order instead of dropping them.
+ */
+export function orderVersionChildren<T extends VersionMember>(children: readonly T[]): T[] {
+  const byCreation = [...children].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+  const rank = new Map(byCreation.map((child, index) => [child.id, index]));
+  const waiting = new Map(byCreation.map((child) => [child.id, new Set(child.dependsOn.filter((id) => id !== child.id && rank.has(id)))]));
+  const ordered: T[] = [];
+  const placed = new Set<string>();
+  let ready = byCreation.filter((child) => !waiting.get(child.id)!.size);
+  while (ready.length) {
+    const next = ready.shift()!;
+    ordered.push(next);
+    placed.add(next.id);
+    for (const child of byCreation) {
+      const upstream = waiting.get(child.id)!;
+      if (placed.has(child.id) || !upstream.delete(next.id) || upstream.size) continue;
+      ready = [...ready, child].sort((left, right) => rank.get(left.id)! - rank.get(right.id)!);
+    }
+  }
+  return ordered.length === byCreation.length ? ordered : ordered.concat(byCreation.filter((child) => !placed.has(child.id)));
+}
+
+/** Versions in list order: each main Issue (it carries the version name) with its children in dependency order. */
+export function versionTree(items: readonly IssueExecutionItem[]): Array<{ main: IssueExecutionItem; children: IssueExecutionItem[] }> {
+  const childrenByParent = new Map<string, IssueExecutionItem[]>();
+  for (const item of items) if (item.parentId) childrenByParent.set(item.parentId, [...(childrenByParent.get(item.parentId) ?? []), item]);
+  return items.filter((item) => item.versionName).map((main) => ({ main, children: orderVersionChildren(childrenByParent.get(main.id) ?? []) }));
+}
+
+/** Unresolved children whose current content still needs an approval, never approved or changed since. */
+export function pendingApprovalCount(children: ReadonlyArray<Pick<IssueExecutionItem, "status" | "approval">>): number {
+  return children.filter((child) => child.status !== "resolved" && (child.approval?.state === "pending" || child.approval?.state === "stale")).length;
+}
+
 interface IssueEntity {
   summary: IssueExecutionItem;
   summaryRead: number;

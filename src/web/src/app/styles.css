@@ -633,6 +633,152 @@ textarea {
 .queue-error {
   color: var(--fail);
 }
+/* Version tree: a version folder row and its children, indented on a guide line. */
+.version-tree {
+  display: grid;
+  gap: 1px;
+}
+.queue-item.version-folder,
+.queue-item.version-child {
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+}
+.queue-item.version-child {
+  margin-left: 18px;
+  padding-left: 10px;
+}
+/* The guide line runs under the folder's chevron, just outside the child row. */
+.queue-item.version-child::before,
+.queue-item.version-child::after {
+  position: absolute;
+  left: -1px;
+  background: var(--border-strong);
+  content: "";
+}
+.queue-item.version-child::before {
+  top: -1px;
+  bottom: -1px;
+  width: 1px;
+}
+.queue-item.version-child::after {
+  top: 50%;
+  width: 8px;
+  height: 1px;
+}
+.queue-item.version-child.last::before {
+  bottom: 50%;
+}
+.version-toggle {
+  display: grid;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.version-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.version-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.version-toggle > .ui-icon {
+  transition: transform var(--motion-ui);
+}
+.version-toggle[aria-expanded="true"] > .ui-icon {
+  transform: rotate(90deg);
+}
+.version-folder-name,
+.version-child-name {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.version-folder-name strong {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 620;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.version-folder-meta,
+.version-child-meta,
+.version-issue-meta {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.version-chip {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: 11.5px;
+  line-height: 18px;
+}
+.version-pending {
+  flex: none;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--wait-soft);
+  color: var(--wait);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.version-child .ui-badge,
+.version-issue-row .ui-badge {
+  justify-self: center;
+}
+.version-child .ui-badge-status-text,
+.version-issue-row .ui-badge-status-text {
+  display: none;
+}
+.version-child .queue-title {
+  font-size: 13px;
+}
+.version-dependency {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.version-dependency.waiting {
+  color: var(--wait);
+}
+.version-state {
+  flex: none;
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.version-state.done {
+  color: var(--ok);
+}
+.version-state.wait {
+  color: var(--wait);
+}
+.version-state.run {
+  color: var(--run);
+}
+.version-state.fail {
+  color: var(--fail);
+}
 .create-issue-form {
   display: grid;
   gap: 14px;
@@ -1191,6 +1337,160 @@ textarea {
   gap: 4px;
 }
 .related-issue-row .ui-badge-status-text {
+  font-size: 12px;
+  line-height: 16px;
+}
+/* Version details: the main Issue's branches and children, a child's version, approval and dependencies. */
+.version-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 20px;
+}
+.version-facts dt {
+  color: var(--text-3);
+}
+.version-facts dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.version-facts strong {
+  color: var(--text);
+  font-weight: 620;
+}
+.version-branches {
+  display: grid;
+  gap: 2px;
+}
+.version-branch {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.version-branch code {
+  overflow: hidden;
+  color: var(--text-2);
+  font: 550 12px / 18px var(--mono-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.version-branch small {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--wait-soft);
+  color: var(--wait);
+  font-size: 11.5px;
+  line-height: 18px;
+}
+.band-title .version-band-action {
+  margin-left: auto;
+}
+.version-subtitle {
+  margin-top: 10px;
+}
+.version-issue-list {
+  display: grid;
+  gap: 2px;
+}
+.version-issue-row {
+  display: grid;
+  min-height: 34px;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 7px;
+}
+.version-issue-row:hover {
+  background: var(--hover);
+}
+.version-issue-name {
+  display: grid;
+  min-width: 0;
+  gap: 1px;
+}
+.version-issue-link {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 18px;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.version-issue-link:hover {
+  color: var(--accent-text);
+  text-decoration: underline;
+}
+.version-issue-link:focus-visible {
+  border-radius: 3px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.version-approval {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--sunken);
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+.version-approval.pending,
+.version-approval.stale {
+  border-color: color-mix(in oklab, var(--wait) 35%, var(--surface));
+  background: var(--wait-soft);
+  color: var(--wait);
+}
+.version-approval.approved {
+  border-color: color-mix(in oklab, var(--ok) 35%, var(--surface));
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.version-approval > span {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.version-band .workspace-error {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+}
+.version-parent-link .version-parent-name {
+  flex: none;
+  color: var(--accent-text);
+  font-weight: 620;
+}
+.create-issue-parent {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.create-issue-parent strong {
+  overflow: hidden;
+  color: var(--accent-text);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.create-field-error {
+  color: var(--fail);
   font-size: 12px;
   line-height: 16px;
 }
@@ -2834,6 +3134,9 @@ summary.agent-tool-head > svg {
   }
   .app-header {
     gap: 8px;
+    padding-inline: 8px;
+  }
+  .app-header .ui-segmented button {
     padding-inline: 8px;
   }
   .brand strong,

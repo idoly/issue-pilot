@@ -190,6 +190,12 @@ interface IssueCreateInput extends IssueMetadataInput {
   workMode: IssueWorkMode;
   serviceKey: string;
   relatedIssueKeys?: string[];
+  /** A version's main Issue; the work mode must be feature development. */
+  versionName?: string;
+  /** A version's child Issue names its main Issue. */
+  parentIssueKey?: string;
+  /** Sibling children of the same version this child depends on. */
+  dependencyIssueKeys?: string[];
 }
 
 const currentUserStorageKey = "issue-pilot.current-user";
@@ -514,7 +520,7 @@ export async function createIssue(input: IssueCreateInput, files: File[] = []): 
 }
 export async function updateIssue(
   key: string,
-  input: IssueMetadataInput & { expectedEditVersion: string; relatedIssueKeys: string[] },
+  input: IssueMetadataInput & { expectedEditVersion: string; relatedIssueKeys: string[]; dependencyIssueKeys?: string[] },
   removedAttachmentIds: string[] = [],
   files: File[] = [],
   expectedResetVersion?: string,
@@ -537,6 +543,8 @@ export async function updateIssue(
   return summary;
 }
 export const updateIssueStatus = (key: string, status: "open" | "resolved") => jsonRequest<IssueExecutionItem>(issuePath(key, "/status"), "PATCH", { status });
+/** Approves a version's child Issue at the content revision the approver saw. */
+export const approveIssue = (key: string, contentRevision: number) => jsonRequest<IssueExecutionItem>(issuePath(key, "/approval"), "POST", { contentRevision });
 export const planIssueScopeTransition = (key: string, target: { serviceKey: string; workMode: IssueWorkMode }, signal?: AbortSignal) =>
   jsonRequest<IssueScopeTransitionPlan>(issuePath(key, "/scope-transition/plan"), "POST", target, signal);
 export const applyIssueScopeTransition = (key: string, target: { serviceKey: string; workMode: IssueWorkMode }, plan: Pick<IssueScopeTransitionPlan, "expectedIssueUpdatedAt" | "planHash">) =>
