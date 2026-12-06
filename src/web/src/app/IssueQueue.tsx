@@ -376,11 +376,12 @@ export function IssueQueue(props: {
           />
         </div>
       </div>
-      {/* Rows keep the list role so the pin stays a separate control; the description announces activation. */}
+      {/* Rows keep the list role so the pin stays a separate control; the description announces activation.
+          Loading, error and empty states sit beside the list, never inside it. */}
       <span id={openHintId} class="visually-hidden">
         按 Enter 或空格打开工单
       </span>
-      <div class="queue-list" role="list" ref={list}>
+      <div class="queue-list" ref={list}>
         <Show
           when={!loading() || issues().length > 0}
           fallback={
@@ -414,65 +415,69 @@ export function IssueQueue(props: {
                 用户加载失败：{peopleError()}
               </div>
             </Show>
-            <For each={filtered()} keyed={(row) => row.id} fallback={<div class="queue-empty">没有匹配的工单</div>}>
-              {(issue) => {
-                const pinned = () => pinnedIssueKeys().includes(issue().id);
-                const state = () => executionState(issue());
-                return (
-                  <div
-                    role="listitem"
-                    tabindex={0}
-                    aria-describedby={openHintId}
-                    class={`queue-item${issue().id === props.selectedId ? " selected" : ""}${pinned() ? " pinned" : ""}`}
-                    aria-current={issue().id === props.selectedId ? "true" : undefined}
-                    onClick={() => props.onSelect(issue().id)}
-                    onKeyDown={(event) => {
-                      if (event.target === event.currentTarget && ["Enter", " "].includes(event.key)) {
-                        event.preventDefault();
-                        props.onSelect(issue().id);
-                      }
-                    }}
-                  >
-                    <span class="queue-item-topline">
-                      <span class="issue-key">{issue().id}</span>
-                      <Tag color={priorityColor[issue().priority]}>{issue().priority.toUpperCase()}</Tag>
-                      <span class="queue-time" title={localDateTime(issue().createdAt)}>
-                        {relativeTime(issue().updatedAt, minute())}
-                      </span>
-                    </span>
-                    <span class="queue-title" title={issue().title}>
-                      {issue().title}
-                    </span>
-                    <span class="queue-item-meta">
-                      <span class="queue-status">
-                        <Badge status={executionBadge[state().key]} text={state().label} />
-                      </span>
-                      <span class="queue-scope" title={`${issue().service.name} / ${environmentName(catalog().environments, issue().environmentKey)}`}>
-                        <strong>{issue().service.name}</strong>
-                        <span aria-hidden="true">/</span>
-                        <span>{environmentName(catalog().environments, issue().environmentKey)}</span>
-                      </span>
-                    </span>
-                    <Show when={issue().assigneeSubject === props.userSubject}>
-                      <button
-                        type="button"
-                        class={`queue-pin${pinned() ? " pinned" : ""}`}
-                        aria-label={`${pinned() ? "取消固定" : "固定"} ${issue().id}`}
-                        title={pinned() ? "取消固定" : "固定到顶部"}
-                        disabled={pinsLoading() || pinningIssueKeys().includes(issue().id)}
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          void togglePinned(issue().id);
+            <Show when={filtered().length} fallback={<div class="queue-empty">没有匹配的工单</div>}>
+              <div role="list" aria-label="工单">
+                <For each={filtered()} keyed={(row) => row.id}>
+                  {(issue) => {
+                    const pinned = () => pinnedIssueKeys().includes(issue().id);
+                    const state = () => executionState(issue());
+                    return (
+                      <div
+                        role="listitem"
+                        tabindex={0}
+                        aria-describedby={openHintId}
+                        class={`queue-item${issue().id === props.selectedId ? " selected" : ""}${pinned() ? " pinned" : ""}`}
+                        aria-current={issue().id === props.selectedId ? "true" : undefined}
+                        onClick={() => props.onSelect(issue().id)}
+                        onKeyDown={(event) => {
+                          if (event.target === event.currentTarget && ["Enter", " "].includes(event.key)) {
+                            event.preventDefault();
+                            props.onSelect(issue().id);
+                          }
                         }}
                       >
-                        <Pin size={14} aria-hidden="true" />
-                      </button>
-                    </Show>
-                    <ChevronRight class="queue-chevron" size={16} aria-hidden="true" />
-                  </div>
-                );
-              }}
-            </For>
+                        <span class="queue-item-topline">
+                          <span class="issue-key">{issue().id}</span>
+                          <Tag color={priorityColor[issue().priority]}>{issue().priority.toUpperCase()}</Tag>
+                          <span class="queue-time" title={localDateTime(issue().createdAt)}>
+                            {relativeTime(issue().updatedAt, minute())}
+                          </span>
+                        </span>
+                        <span class="queue-title" title={issue().title}>
+                          {issue().title}
+                        </span>
+                        <span class="queue-item-meta">
+                          <span class="queue-status">
+                            <Badge status={executionBadge[state().key]} text={state().label} />
+                          </span>
+                          <span class="queue-scope" title={`${issue().service.name} / ${environmentName(catalog().environments, issue().environmentKey)}`}>
+                            <strong>{issue().service.name}</strong>
+                            <span aria-hidden="true">/</span>
+                            <span>{environmentName(catalog().environments, issue().environmentKey)}</span>
+                          </span>
+                        </span>
+                        <Show when={issue().assigneeSubject === props.userSubject}>
+                          <button
+                            type="button"
+                            class={`queue-pin${pinned() ? " pinned" : ""}`}
+                            aria-label={`${pinned() ? "取消固定" : "固定"} ${issue().id}`}
+                            title={pinned() ? "取消固定" : "固定到顶部"}
+                            disabled={pinsLoading() || pinningIssueKeys().includes(issue().id)}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void togglePinned(issue().id);
+                            }}
+                          >
+                            <Pin size={14} aria-hidden="true" />
+                          </button>
+                        </Show>
+                        <ChevronRight class="queue-chevron" size={16} aria-hidden="true" />
+                      </div>
+                    );
+                  }}
+                </For>
+              </div>
+            </Show>
           </Show>
         </Show>
       </div>

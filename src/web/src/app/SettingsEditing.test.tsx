@@ -346,6 +346,43 @@ test("repository saving infers a name, preserves stale drafts and refreshes shar
   expect(state.refreshConfiguration).toHaveBeenCalled();
 });
 
+test("a repository save keeps the loaded list mounted and returns focus to the edited row", async () => {
+  render(() => <RepositoryManagement />);
+  await showUnusedRepositories();
+  const list = await screen.findByRole("region", { name: "仓库列表" });
+  let reload!: (rows: Awaited<ReturnType<typeof import("../data/client").loadRepositories>>) => void;
+  state.repositories.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        reload = resolve;
+      }),
+  );
+  const opener = within(list).getByRole("button", { name: "编辑" });
+  opener.focus();
+  fireEvent.click(opener);
+  const dialog = await screen.findByRole("dialog", { name: "编辑仓库" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(list.getAttribute("aria-busy")).toBe("true"));
+  expect(screen.getByRole("region", { name: "仓库列表" })).toBe(list);
+  reload([{ id: "repo", createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-02T00:00:00Z", name: "Renamed", url: "git@example.test:team/repo.git", group: "other", services: [], revision: 3 }]);
+  await within(list).findByText("Renamed");
+  await waitFor(() => expect(document.activeElement).toBe(within(list).getByRole("button", { name: "编辑" })));
+  expect(list.getAttribute("aria-busy")).toBe("false");
+});
+
+test("a deactivated person leaves the list and focus returns to the list instead of the page", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  render(() => <UserManagement />);
+  const list = await screen.findByRole("region", { name: "人员列表" });
+  await within(list).findByText("Alice");
+  state.users.mockResolvedValue(structuredClone(users).map((user) => (user.subject === "alice" ? { ...user, active: false } : user)));
+  const deactivate = within(screen.getByText("Alice").closest("tr")!).getByRole("button", { name: "停用" });
+  deactivate.focus();
+  fireEvent.click(deactivate);
+  await waitFor(() => expect(within(list).queryByText("Alice")).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(list));
+});
+
 test("repository usage navigates to its service and linked repositories cannot be deleted", async () => {
   state.repositories.mockResolvedValue([
     {

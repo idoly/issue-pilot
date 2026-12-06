@@ -6,12 +6,15 @@ import { createUser, loadManagedUsers, updateUser, type ManagedUser, type UserRo
 import { createLatestTask } from "../data/latest";
 import { useApplicationResources } from "./ApplicationResources";
 import { errorText } from "./error-text";
+import { returnFocusToList } from "./list-focus";
 
 const roleNames: Record<UserRole, string> = { product: "产品", test: "测试", developer: "开发" };
 export function UserManagement() {
   const { currentUser, refreshPeople } = useApplicationResources();
   const [rows, setRows] = createSignal<ManagedUser[]>([]);
   const [loading, setLoading] = createSignal(false);
+  // After the first load a reload keeps the table mounted, so row actions and focus survive a save.
+  const [loaded, setLoaded] = createSignal(false);
   const [error, setError] = createSignal("");
   const [query, setQuery] = createSignal("");
   const [status, setStatus] = createSignal<"active" | "inactive">("active");
@@ -26,6 +29,8 @@ export function UserManagement() {
   const [conflict, setConflict] = createSignal(false);
   let generation = 0;
   const loadTask = createLatestTask();
+  // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.
+  let list: HTMLDivElement | undefined;
   const canEdit = (user?: ManagedUser) => canEditManagedUser(currentUser(), user);
   const visible = createMemo(() =>
     rows().filter((user) => user.active === (status() === "active") && `${user.name} ${user.email} ${user.subject}`.toLowerCase().includes(query().trim().toLowerCase())),
@@ -45,7 +50,10 @@ export function UserManagement() {
     setError("");
     try {
       const value = await loadManagedUsers(request.signal);
-      if (request.isCurrent()) setRows(value);
+      if (request.isCurrent()) {
+        setRows(value);
+        setLoaded(true);
+      }
     } catch (cause) {
       if (request.isCurrent()) setError(errorText(cause));
     } finally {
@@ -70,6 +78,7 @@ export function UserManagement() {
       close();
       setSaving(false);
       setRows([]);
+      setLoaded(false);
       setQuery("");
       setStatus("active");
       if (identity.split(":")[0] && allowsManagement) void load();
@@ -107,12 +116,13 @@ export function UserManagement() {
     }
     const owner = generation,
       target = editing();
+    const subject = target?.subject ?? email().trim().toLowerCase();
     const input = { name: name().trim(), email: email().trim(), role: role(), ...(hasAdministratorAccess(currentUser()) ? { isAdmin: admin() } : {}) };
     setSaving(true);
     setSaveError("");
     try {
       if (target) await updateUser(target.subject, { ...input, expectedRevision: target.revision });
-      else await createUser({ subject: email().trim().toLowerCase(), ...input });
+      else await createUser({ subject, ...input });
       if (owner === generation) close();
       await refresh(owner);
     } catch (cause) {
@@ -123,7 +133,10 @@ export function UserManagement() {
         } else setError(errorText(cause));
       }
     } finally {
-      if (owner === generation) setSaving(false);
+      if (owner === generation) {
+        setSaving(false);
+        returnFocusToList(list, subject);
+      }
     }
   };
   const toggle = async (user: ManagedUser) => {
@@ -139,7 +152,10 @@ export function UserManagement() {
     } catch (cause) {
       if (owner === generation) setError(errorText(cause));
     } finally {
-      if (owner === generation) setSaving(false);
+      if (owner === generation) {
+        setSaving(false);
+        returnFocusToList(list, user.subject);
+      }
     }
   };
   return (
@@ -179,7 +195,7 @@ export function UserManagement() {
           </div>
         </Show>
         <Show
-          when={!loading()}
+          when={loaded() || !loading()}
           fallback={
             <div class="settings-card settings-loading">
               <Skeleton active paragraph={{ rows: 4 }} />
@@ -187,7 +203,7 @@ export function UserManagement() {
           }
         >
           <div class="settings-card settings-list-card">
-            <div class="settings-table-scroll ip-scrollbar" role="region" aria-label="人员列表" tabindex={0}>
+            <div ref={list} class="settings-table-scroll ip-scrollbar" role="region" aria-label="人员列表" aria-busy={loading() ? "true" : "false"} tabindex={0}>
               <table class="settings-table users-management-table">
                 <thead>
                   <tr>
@@ -210,7 +226,7 @@ export function UserManagement() {
                     }
                   >
                     {(user) => (
-                      <tr class={user.active ? "" : "settings-inactive"}>
+                      <tr class={user.active ? "" : "settings-inactive"} data-row-key={user.subject}>
                         <td>
                           <strong>{user.name}</strong>
                         </td>

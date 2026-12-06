@@ -6,6 +6,7 @@ import { deleteRepository, loadRepositories, registerRepository, updateRepositor
 import { createLatestTask } from "../data/latest";
 import { useApplicationResources } from "./ApplicationResources";
 import { errorText } from "./error-text";
+import { returnFocusToList } from "./list-focus";
 
 const addressPrefix = (url: string) => url.slice(0, Math.max(url.lastIndexOf("/"), url.includes("://") ? -1 : url.indexOf(":")) + 1);
 const repositoryName = (url: string) =>
@@ -45,6 +46,8 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
     },
   );
   const [loading, setLoading] = createSignal(true);
+  // After the first load a reload keeps the table mounted, so row actions and focus survive a save.
+  const [loaded, setLoaded] = createSignal(false);
   // A load failure hides the table; an action or shared-refresh failure keeps the loaded rows visible.
   const [loadError, setLoadError] = createSignal("");
   const [actionError, setActionError] = createSignal("");
@@ -82,6 +85,7 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
       const value = await loadRepositories(request.signal);
       if (request.isCurrent()) {
         setRows(value);
+        setLoaded(true);
         if (group() && !value.some((row) => row.group === group())) setGroup("");
       }
     } catch (cause) {
@@ -102,6 +106,7 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
       setSaving(false);
       setActionError("");
       setRows([]);
+      setLoaded(false);
       setGroup("");
       setUsage("used");
       setQuery("");
@@ -146,9 +151,10 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
     const input = { name: name().trim() || repositoryName(url()), url: url().trim(), group: selectedGroup };
     setSaving(true);
     setSaveError("");
+    let rowKey = target?.id;
     try {
       if (target) await updateRepository(target.id, { ...input, expectedRevision: target.revision });
-      else await registerRepository(input);
+      else rowKey = (await registerRepository(input)).id;
       if (owner === generation) close();
       await refresh(owner);
     } catch (cause) {
@@ -159,7 +165,10 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
         } else setActionError(errorText(cause));
       }
     } finally {
-      if (owner === generation) setSaving(false);
+      if (owner === generation) {
+        setSaving(false);
+        returnFocusToList(list, rowKey);
+      }
     }
   };
   const confirmRemove = async () => {
@@ -175,7 +184,10 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
     } catch (cause) {
       if (owner === generation) setActionError(errorText(cause));
     } finally {
-      if (owner === generation) setSaving(false);
+      if (owner === generation) {
+        setSaving(false);
+        returnFocusToList(list);
+      }
     }
   };
   return (
@@ -219,7 +231,7 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
         </div>
       </Show>
       <Show
-        when={!loading()}
+        when={loaded() || !loading()}
         fallback={
           <div class="settings-card settings-loading">
             <Skeleton active paragraph={{ rows: 6 }} />
@@ -228,7 +240,7 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
       >
         <Show when={!loadError()}>
           <div class="settings-card settings-list-card">
-            <div ref={list} class="settings-table-scroll ip-scrollbar" role="region" aria-label="仓库列表" tabindex={0}>
+            <div ref={list} class="settings-table-scroll ip-scrollbar" role="region" aria-label="仓库列表" aria-busy={loading() ? "true" : "false"} tabindex={0}>
               <table class="settings-table">
                 <colgroup>
                   <col class="repository-name-column" />
@@ -264,7 +276,7 @@ export function RepositoryManagement(props: { onSelectService?: (key: string) =>
                     }
                   >
                     {(row) => (
-                      <tr>
+                      <tr data-row-key={row.id}>
                         <td>
                           <strong title={row.name}>{row.name}</strong>
                         </td>
