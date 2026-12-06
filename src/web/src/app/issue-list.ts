@@ -50,6 +50,11 @@ function summaryFromDetail(detail: IssueDetail): IssueExecutionItem {
     workspaceStatus: detail.workspace.status,
     agentRunning: detail.agentRunning,
     resolvedAt: detail.resolvedAt,
+    versionName: detail.versionName,
+    parentId: detail.parentId,
+    dependsOn: detail.dependsOn,
+    contentRevision: detail.contentRevision,
+    approval: detail.approval,
   };
 }
 

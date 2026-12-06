@@ -25,12 +25,26 @@ export async function parseIssueMetadataInput(db: DatabaseReader, input: Record<
   return { title: text(input.title, "title", 300), description: optionalText(input.description) ?? "", priority: choice(input.priority, "priority", ISSUE_PRIORITIES), assigneeSubject, ccSubjects };
 }
 
-export function parseRelatedIssueKeys(input: Record<string, unknown>) {
-  const raw = strings(input.relatedIssueKeys ?? [], "related_issue_keys");
+function parseIssueKeys(input: Record<string, unknown>, field: "relatedIssueKeys" | "dependencyIssueKeys") {
+  const raw = strings(input[field] ?? [], field === "relatedIssueKeys" ? "related_issue_keys" : "dependency_issue_keys");
   if (raw.length > issuePilotConfig.limits.relatedIssues) throw new DomainError("related_issue_limit_exceeded", "bad_request");
   const keys = [...new Set(raw.map((key) => parseIssueKey(key.trim())).filter((key): key is string => Boolean(key)))];
   if (keys.length !== raw.length) throw new DomainError("invalid_related_issues", "bad_request");
   return keys;
+}
+
+export function parseRelatedIssueKeys(input: Record<string, unknown>) {
+  return parseIssueKeys(input, "relatedIssueKeys");
+}
+
+export function parseDependencyIssueKeys(input: Record<string, unknown>) {
+  return parseIssueKeys(input, "dependencyIssueKeys");
+}
+
+/** References and dependencies share the related-Issue limit, and one Issue cannot be both. */
+export function assertRelationSets(relatedKeys: readonly string[], dependencyKeys: readonly string[]) {
+  if (relatedKeys.length + dependencyKeys.length > issuePilotConfig.limits.relatedIssues) throw new DomainError("related_issue_limit_exceeded", "bad_request");
+  if (dependencyKeys.some((key) => relatedKeys.includes(key))) throw new DomainError("dependency_also_related", "bad_request");
 }
 
 export async function validateRelatedIssues(db: DatabaseReader, keys: string[]) {

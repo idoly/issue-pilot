@@ -535,6 +535,11 @@ describe("SLS result view", () => {
         : { type: "tool_execution_end", toolCallId: entry.toolCallId, toolName: entry.name, result: entry.result!, isError: false };
       projection.apply({ id: "completion", issueId: "fixture", createdAt: entry.startedAt, event });
       const issue: IssueDetail = {
+        versionName: null,
+        parentId: null,
+        dependsOn: [],
+        contentRevision: 0,
+        approval: null,
         id: "ISSUE-20261114-001",
         title: "Query result",
         description: "",

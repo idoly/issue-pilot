@@ -739,6 +739,8 @@ export class WorkspaceLifecycleManager {
         const { issue } = await this.issueRow(issueId);
         const [reference] = await this.database.select({ id: issueRelations.issueId }).from(issueRelations).where(eq(issueRelations.relatedIssueId, issueId)).limit(1);
         if (reference) throw new IssueDeletionRefusal("issue_is_related_context");
+        const [child] = await this.database.select({ id: issues.id }).from(issues).where(eq(issues.parentIssueId, issueId)).limit(1);
+        if (child) throw new IssueDeletionRefusal("version_has_children");
         const root = issueRoot(this.stateRoot, issue.key);
         const repositories = await this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issueId));
         const state = classifyRepositoryState(repositories);

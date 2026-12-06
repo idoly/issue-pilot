@@ -7,6 +7,11 @@ import { AgentPanel } from "./AgentPanel";
 import { AgentDraftStore } from "./agent-drafts";
 
 const issue: IssueDetail = {
+  versionName: null,
+  parentId: null,
+  dependsOn: [],
+  contentRevision: 0,
+  approval: null,
   id: "ISSUE-20260810-001",
   title: "Fixture",
   description: "",

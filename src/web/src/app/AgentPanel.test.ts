@@ -15,6 +15,11 @@ import { settle } from "../test-settle";
 function issueFixture(fields: Omit<Partial<IssueDetail>, "workspace"> & { workspace?: Partial<IssueDetail["workspace"]> } = {}): IssueDetail {
   const { workspace, ...rest } = fields;
   return {
+    versionName: null,
+    parentId: null,
+    dependsOn: [],
+    contentRevision: 0,
+    approval: null,
     id: "ISSUE-20260810-001",
     title: "Fixture",
     description: "",

@@ -36,7 +36,8 @@ test("drops retired Issue comments with their trigger and index while other deta
     client.exec("UPDATE issues SET description = 'Edited' WHERE id = 'main'");
     client.exec("INSERT INTO issue_relations (issue_id, related_issue_id, created_at) VALUES ('main', 'other', 1)");
     assert.equal(await revision(), 3);
-    assert.equal(client.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'trigger' AND name LIKE '%revision'").get()!.count, 13);
+    // 0084 adds content-revision triggers; the 0078 detail-revision set stays complete.
+    assert.equal(client.prepare("SELECT count(*) AS count FROM sqlite_master WHERE type = 'trigger' AND name LIKE '%revision' AND name NOT LIKE '%content_revision'").get()!.count, 13);
     assert.equal(client.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
     assert.equal(client.prepare("PRAGMA foreign_key_check").all().length, 0);
   } finally {

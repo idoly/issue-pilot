@@ -8,7 +8,8 @@ import { DomainError } from "../domain/errors.ts";
 import { choice, text } from "../domain/input.ts";
 import { IssueCreatedError } from "./creation-receipt.ts";
 import { createIssueRecord, type DingtalkImportClaim } from "./create.ts";
-import { parseIssueMetadataInput, parseRelatedIssueKeys, requireDevelopmentOwner, validateRelatedIssues } from "./form-input.ts";
+import { assertRelationSets, parseDependencyIssueKeys, parseIssueMetadataInput, parseRelatedIssueKeys, requireDevelopmentOwner, validateRelatedIssues } from "./form-input.ts";
+import { parseVersionInput, validateDependencies } from "./version.ts";
 import { removePendingAttachments, type PendingAttachment } from "../workspace/attachments.ts";
 
 export async function resolveCreationScope(db: DatabaseReader, workMode: IssueWorkMode, serviceKey: string) {
@@ -60,9 +61,15 @@ export async function createIssue(
       const metadata = await parseIssueMetadataInput(db, input);
       const { environment, type, serviceId } = await resolveCreationScope(db, mode, text(input.serviceKey, "service_key", 100));
       if (requiresDeveloperOwner(environment.kind)) await requireDevelopmentOwner(db, credentialOwnerSubject({ assigneeSubject: metadata.assigneeSubject, reporterSubject }));
-      const relatedIssueIds = (await validateRelatedIssues(db, parseRelatedIssueKeys(input))).map(({ id }) => id);
+      const version = parseVersionInput(db, input, mode, serviceId);
+      const relatedKeys = parseRelatedIssueKeys(input);
+      const dependencyKeys = parseDependencyIssueKeys(input);
+      assertRelationSets(relatedKeys, dependencyKeys);
+      const relatedIssueIds = (await validateRelatedIssues(db, relatedKeys)).map(({ id }) => id);
+      const dependencyIssueIds = (await validateRelatedIssues(db, dependencyKeys)).map(({ id }) => id);
       const issueId = randomUUID();
-      return context.engine.runExclusive([issueId, ...relatedIssueIds], async (reservation) => {
+      validateDependencies(db, { id: issueId, parentIssueId: version.parentIssueId }, dependencyIssueIds);
+      return context.engine.runExclusive([issueId, ...relatedIssueIds, ...dependencyIssueIds], async (reservation) => {
         options.signal?.throwIfAborted();
         const issue = await createIssueRecord({
           database: db,
@@ -70,8 +77,9 @@ export async function createIssue(
           issueId,
           reporterSubject,
           relatedIssueIds,
+          dependencyIssueIds,
           attachments: options.attachments,
-          values: { ...metadata, environmentId: environment.id, type, serviceId },
+          values: { ...metadata, environmentId: environment.id, type, serviceId, ...version },
           now: options.now?.() ?? new Date(),
           ...(source ? { dingtalk: source } : {}),
         });

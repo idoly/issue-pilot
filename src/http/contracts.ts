@@ -53,6 +53,24 @@ export interface IssueListItem {
   revision: string;
   createdAt: string;
   updatedAt: string;
+  /** Set on a version's main Issue; its branch is release/<versionName>. */
+  versionName: string | null;
+  /** The main Issue's key, on a version's child Issue. */
+  parentId: string | null;
+  /** Sorted keys of the sibling children this child depends on. */
+  dependsOn: string[];
+  /** Advances with title, description and attachment changes; approving names the revision the approver saw. */
+  contentRevision: number;
+  /** Null unless this is a version's child Issue. */
+  approval: IssueApproval | null;
+}
+
+export interface IssueApproval {
+  /** stale: approved, then the content changed. */
+  state: "pending" | "approved" | "stale";
+  by: string | null;
+  bySubject: string | null;
+  at: string | null;
 }
 
 export interface IssueExecutionItem extends IssueListItem {

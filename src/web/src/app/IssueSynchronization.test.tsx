@@ -74,6 +74,11 @@ const summary = (): IssueExecutionItem => {
 };
 beforeEach(() => {
   current = {
+    versionName: null,
+    parentId: null,
+    dependsOn: [],
+    contentRevision: 0,
+    approval: null,
     workingDirectory: "/fixture/workspaces/issue",
     id: "ISSUE-20261109-001",
     title: "Sync fixture",

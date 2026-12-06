@@ -9,6 +9,11 @@ import { settle } from "../test-settle";
 import { fakeStream } from "../test-stream";
 
 const row = (title: string): IssueExecutionItem => ({
+  versionName: null,
+  parentId: null,
+  dependsOn: [],
+  contentRevision: 0,
+  approval: null,
   id: "ISSUE-20261109-001",
   title,
   priority: "p2",

@@ -8,6 +8,11 @@ vi.mock("./ApplicationResources", () => ({ useApplicationResources: () => ({ cat
 
 function issue(id: string, overrides: Partial<IssueExecutionItem> = {}): IssueExecutionItem {
   return {
+    versionName: null,
+    parentId: null,
+    dependsOn: [],
+    contentRevision: 0,
+    approval: null,
     id,
     title: `Issue ${id}`,
     priority: "p1",

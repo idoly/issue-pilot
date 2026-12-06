@@ -25,6 +25,11 @@ function Workspace(props: Omit<Parameters<typeof IssueWorkspace>[0], "issueList"
   return <IssueWorkspace {...props} issueList={issueList} />;
 }
 const issue: IssueDetail = {
+  versionName: null,
+  parentId: null,
+  dependsOn: [],
+  contentRevision: 0,
+  approval: null,
   workspaceStatus: "ready",
   agentRunning: false,
   resolvedAt: null,

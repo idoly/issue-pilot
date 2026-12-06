@@ -79,6 +79,7 @@ test("preserves issue, CC, and session data when removing unused metadata", asyn
     "0081_drop_issue_comments",
     "0082_retire_private_secrets",
     "0083_redundant_trigger_cleanup",
+    "0084_issue_versions",
   ]);
   const database = openDatabase(file);
   const { db, client, close } = database;
@@ -544,6 +545,12 @@ test("creates a private SQLite database with JSON, dates, transactions, and fore
         "created_at",
         "updated_at",
         "detail_revision",
+        "version_name",
+        "parent_issue_id",
+        "content_revision",
+        "approved_by_subject",
+        "approved_at",
+        "approved_content_revision",
       ],
     );
     const subjectColumns = client.prepare("pragma table_info('subjects')").all();
@@ -575,7 +582,7 @@ test("creates a private SQLite database with JSON, dates, transactions, and fore
     const relationColumns = client.prepare("pragma table_info('issue_relations')").all();
     assert.deepEqual(
       relationColumns.map((column) => column.name),
-      ["issue_id", "related_issue_id", "created_at"],
+      ["issue_id", "related_issue_id", "created_at", "kind"],
     );
     const pinColumns = client.prepare("pragma table_info('issue_pins')").all();
     assert.deepEqual(

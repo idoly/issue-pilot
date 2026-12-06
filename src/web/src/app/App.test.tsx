@@ -7,6 +7,11 @@ vi.mock("../data/client", async (importOriginal) => {
   const now = new Date().toISOString();
   const service = { key: "srm", name: "SRM" };
   const issue = (id: string, title: string, status: import("../data/client").IssueStatus, retryable = false): import("../data/client").IssueDetail => ({
+    versionName: null,
+    parentId: null,
+    dependsOn: [],
+    contentRevision: 0,
+    approval: null,
     id,
     revision: `${id}:1`,
     editVersion: "a".repeat(64),

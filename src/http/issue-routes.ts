@@ -3,7 +3,10 @@ import { OperationError } from "../operation-error.ts";
 import { createIssue } from "../issues/create-command.ts";
 import { IssueCreatedError } from "../issues/creation-receipt.ts";
 import { applyIssueEdit, issueEditVersion, parseIssueEdit, relationEdit, sessionBindingVersion } from "../issues/edit-command.ts";
+import { currentRelations, relationToken } from "../issues/relations.ts";
 import { transitionIssue } from "../issues/status.ts";
+import { approveVersionChild } from "../issues/version.ts";
+import { canApproveVersionChild } from "../domain/contracts.ts";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
 
@@ -145,7 +148,7 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
       return await runScopeExclusive(() => {
         // Relation changes are serialized by the scope queue, so this read decides the reservation.
         const relations = relationEdit(database.db, issue, edit);
-        const reserved = relations.changed ? [issue.id, ...relations.current.map(({ id }) => id), ...requestedRelationIds(relations.requested)] : [issue.id];
+        const reserved = relations.changed ? [issue.id, ...relations.current.map(({ id }) => id), ...requestedRelationIds(relations.requested.map(({ key }) => key))] : [issue.id];
         return runIssueExclusive(engine, reserved, async (reservation) => {
           const editor = edit.expectedResetVersion ? await requireDeveloperUser(database, request) : await requireCurrentUser(database, request);
           const currentIssue = requireIssue(database, issue.key);
@@ -194,8 +197,19 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
     });
   });
 
+  // Approval names the content revision the approver saw; it changes no session state and enqueues nothing.
+  app.post<{ Params: { key: string } }>("/api/issues/:key/approval", async (request) => {
+    const user = await requireCurrentUser(database, request);
+    if (!canApproveVersionChild(user.role)) throw new DomainError("version_approval_role_required", "forbidden");
+    const contentRevision = record(request.body).contentRevision;
+    if (typeof contentRevision !== "number" || !Number.isSafeInteger(contentRevision) || contentRevision < 0) throw new DomainError("invalid_content_revision", "bad_request");
+    const issue = requireIssue(database, request.params.key);
+    approveVersionChild(database.db, issue.id, user.subject, contentRevision);
+    return readIssueSummary(issue.id);
+  });
+
   app.get<{ Params: { key: string } }>("/api/issues/:key", async (request, _reply) => {
-    const { issue, summary, repositoryRows, attachmentRows, workspaceRows, ccRows, sessionRows, reporterRows, relatedIssueRows, scopeHistory, collaboratingServices } = readSnapshot(
+    const { issue, summary, repositoryRows, attachmentRows, workspaceRows, ccRows, sessionRows, reporterRows, relatedIssueRows, relationTokens, scopeHistory, collaboratingServices } = readSnapshot(
       database.db,
       (reader) => {
         const issue = requireIssue({ db: reader }, request.params.key);
@@ -211,14 +225,16 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
           .all();
         const sessionRows = reader.select().from(agentSessions).where(eq(agentSessions.issueId, issue.id)).all();
         const reporterRows = reader.select().from(subjects).where(eq(subjects.subject, issue.reporterSubject)).all();
+        // Dependencies reach the Web through the summaries; the detail lists references only.
         const relatedIssueRows = issueSummaryQuery(reader)
           .innerJoin(issueRelations, eq(issueRelations.relatedIssueId, issues.id))
-          .where(eq(issueRelations.issueId, issue.id))
+          .where(and(eq(issueRelations.issueId, issue.id), eq(issueRelations.kind, "reference")))
           .orderBy(asc(issueRelations.createdAt), asc(issueRelations.relatedIssueId))
           .all();
+        const relationTokens = currentRelations(reader, issue.id).map(relationToken);
         const scopeHistory = scopeTransitions.history(issue.id, reader);
         const collaboratingServices = participatingServices(reader, issue);
-        return { issue, summary, repositoryRows, attachmentRows, workspaceRows, ccRows, sessionRows, reporterRows, relatedIssueRows, scopeHistory, collaboratingServices };
+        return { issue, summary, repositoryRows, attachmentRows, workspaceRows, ccRows, sessionRows, reporterRows, relatedIssueRows, relationTokens, scopeHistory, collaboratingServices };
       },
     );
     const workspace = workspaceRows[0];
@@ -240,7 +256,7 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
         issue,
         attachmentRows,
         ccRows.map(({ person }) => person.subject),
-        relatedIssueRows.map(({ issue: related }) => related.id),
+        relationTokens,
       ),
       description: issue.description,
       repositories: repositoryRows.map((repository) => ({

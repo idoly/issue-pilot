@@ -65,6 +65,8 @@ export class IssueScopeTransitionManager {
       .where(eq(issues.id, issueId))
       .limit(1);
     if (!current) throw new ScopeTransitionRefusal("issue_scope_not_found");
+    // A version's branches are bound to its scope; its main and child Issues never move.
+    if (current.issue.versionName || current.issue.parentIssueId) throw new ScopeTransitionRefusal("version_issue_scope_fixed");
     const currentWorkMode = issueWorkMode(current.environment.kind, current.issue.type);
     if (!currentWorkMode) throw new ScopeTransitionRefusal("issue_scope_invalid");
 

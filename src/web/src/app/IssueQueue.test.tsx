@@ -41,6 +41,11 @@ function Queue(props: Omit<Parameters<typeof IssueQueue>[0], "issueList" | "scop
 
 const rows = (): IssueExecutionItem[] =>
   ["alice", "bob"].map((subject) => ({
+    versionName: null,
+    parentId: null,
+    dependsOn: [],
+    contentRevision: 0,
+    approval: null,
     id: subject,
     title: `${subject} task`,
     assignee: subject,

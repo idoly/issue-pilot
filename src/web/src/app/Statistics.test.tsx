@@ -9,6 +9,11 @@ afterEach(cleanup);
 
 function issue(overrides: Partial<IssueListItem>): IssueListItem {
   return {
+    versionName: null,
+    parentId: null,
+    dependsOn: [],
+    contentRevision: 0,
+    approval: null,
     id: "fixture",
     title: "Fixture",
     priority: "p1",

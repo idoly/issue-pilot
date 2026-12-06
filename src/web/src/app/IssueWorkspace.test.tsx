@@ -48,6 +48,11 @@ function Workspace(props: Omit<Parameters<typeof IssueWorkspace>[0], "issueList"
 }
 
 const issue: IssueDetail = {
+  versionName: null,
+  parentId: null,
+  dependsOn: [],
+  contentRevision: 0,
+  approval: null,
   editVersion: "a".repeat(64),
   id: "ISSUE-20261018-001",
   title: "Synthetic scope",

@@ -19,6 +19,10 @@ export interface NewIssueValues {
   environmentId: string;
   assigneeSubject: string | null;
   ccSubjects: string[];
+  /** A version's main Issue. */
+  versionName?: string | null;
+  /** A version's child Issue. */
+  parentIssueId?: string | null;
 }
 
 export interface CreateIssueRecordInput {
@@ -29,6 +33,8 @@ export interface CreateIssueRecordInput {
   values: NewIssueValues;
   reporterSubject: string;
   relatedIssueIds: string[];
+  /** Sibling children of the same version this child depends on. */
+  dependencyIssueIds?: string[];
   attachments: PendingAttachment[];
   dingtalk?: DingtalkImportClaim;
   now?: Date;
@@ -78,6 +84,8 @@ export async function createIssueRecord(input: CreateIssueRecordInput): Promise<
           environmentId: values.environmentId,
           reporterSubject: input.reporterSubject,
           assigneeSubject: values.assigneeSubject,
+          versionName: values.versionName ?? null,
+          parentIssueId: values.parentIssueId ?? null,
         })
         .returning()
         .all();
@@ -86,11 +94,11 @@ export async function createIssueRecord(input: CreateIssueRecordInput): Promise<
           .insert(issueCcRecipients)
           .values(values.ccSubjects.map((recipient) => ({ issueId: insertedIssue!.id, subject: recipient })))
           .run();
-      if (input.relatedIssueIds.length)
-        transaction
-          .insert(issueRelations)
-          .values(input.relatedIssueIds.map((relatedIssueId) => ({ issueId: insertedIssue!.id, relatedIssueId })))
-          .run();
+      const relations = [
+        ...input.relatedIssueIds.map((relatedIssueId) => ({ issueId: insertedIssue!.id, relatedIssueId, kind: "reference" as const })),
+        ...(input.dependencyIssueIds ?? []).map((relatedIssueId) => ({ issueId: insertedIssue!.id, relatedIssueId, kind: "depends_on" as const })),
+      ];
+      if (relations.length) transaction.insert(issueRelations).values(relations).run();
       transaction.insert(issueWorkspaces).values({ issueId: insertedIssue!.id }).run();
       if (input.dingtalk)
         transaction
