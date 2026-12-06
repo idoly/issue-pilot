@@ -369,8 +369,9 @@ textarea {
 }
 
 .app-content {
-  --queue-panel-width: clamp(320px, 25vw, 380px);
-  --detail-panel-width: clamp(380px, 28vw, 420px);
+  /* Very wide or zoomed-out screens let the side panels keep growing with the viewport. */
+  --queue-panel-width: max(clamp(320px, 25vw, 380px), min(17vw, 520px));
+  --detail-panel-width: max(clamp(380px, 28vw, 420px), min(19vw, 560px));
   position: relative;
   display: grid;
   grid-template-columns: var(--queue-panel-width) minmax(0, 1fr) var(--detail-panel-width);
@@ -1482,6 +1483,8 @@ textarea {
   background: var(--canvas);
 }
 .agent-panel {
+  /* The conversation and the composer share one column; it widens a little on very wide screens. */
+  --agent-column-width: clamp(1120px, 51vw, 1280px);
   --agent-bg: var(--canvas);
   --agent-text: var(--text);
   --agent-accent: var(--accent-text);
@@ -1493,24 +1496,14 @@ textarea {
   --agent-dim: var(--text-3);
   --agent-user-message-bg: var(--accent-soft);
   --agent-user-message-text: var(--text);
-  --agent-custom-message-bg: var(--hover);
-  --agent-custom-message-text: var(--text);
-  --agent-custom-message-label: var(--accent-text);
   --agent-tool-pending-bg: var(--run-soft);
   --agent-tool-success-bg: var(--surface);
   --agent-tool-error-bg: var(--fail-soft);
-  --agent-tool-title: var(--text);
   --agent-tool-output: var(--agent-text);
   --agent-tool-diff-added: var(--ok);
   --agent-tool-diff-removed: var(--agent-error);
   --agent-tool-diff-context: var(--agent-text);
   --agent-thinking-text: var(--text-3);
-  --agent-thinking-minimal: var(--text-3);
-  --agent-thinking-low: var(--cat-1);
-  --agent-thinking-medium: var(--cat-2);
-  --agent-thinking-high: var(--cat-3);
-  --agent-thinking-xhigh: var(--cat-4);
-  --agent-thinking-max: var(--cat-5);
   --agent-font: var(--conversation-font);
   --agent-code-font: var(--mono-font);
   --agent-font-size: 13.5px;
@@ -1556,7 +1549,7 @@ textarea {
   box-sizing: border-box;
   display: flex;
   width: 100%;
-  max-width: 1120px;
+  max-width: var(--agent-column-width);
   min-width: 0;
   flex: 1 0 auto;
   flex-direction: column;
@@ -1583,14 +1576,107 @@ textarea {
   margin-top: 14px;
   color: var(--text);
 }
-.agent-panel .markdown-body pre {
-  max-height: 320px;
-  white-space: pre-wrap;
+/* Conversation Markdown uses one prose scale and the same code styling as tool output. */
+.agent-panel .markdown-body {
+  max-width: none;
+  color: inherit;
+  font-size: var(--agent-font-size);
+  line-height: 1.7;
+}
+.agent-panel .markdown-body :is(h1, h2, h3, h4, h5, h6) {
+  margin: 18px 0 6px;
+  padding: 0;
+  border: 0;
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.45;
+}
+.agent-panel .markdown-body h1 {
+  font-size: 17px;
+}
+.agent-panel .markdown-body h2 {
+  font-size: 15.5px;
+}
+.agent-panel .markdown-body :is(h3, h4, h5, h6) {
+  font-size: 14px;
+}
+.agent-panel .markdown-body :is(p, ul, ol, blockquote, table, pre, details) {
+  margin: 0 0 10px;
+}
+.agent-panel .markdown-body :is(ul, ol) {
+  padding-left: 1.5em;
+}
+.agent-panel .markdown-body li + li {
+  margin-top: 2px;
+}
+.agent-panel .markdown-body :not(pre) > code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--hover);
+  color: var(--text);
+  font: 12.5px / 1.5 var(--agent-code-font);
   overflow-wrap: anywhere;
 }
+.agent-panel .markdown-body pre {
+  max-height: 320px;
+  overflow: auto;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--sunken);
+  color: var(--text);
+  font: 12.5px / 1.55 var(--agent-code-font);
+  white-space: pre;
+}
 .agent-panel .markdown-body pre code {
+  padding: 0;
+  background: none;
+  font: inherit;
   white-space: inherit;
-  overflow-wrap: inherit;
+}
+.agent-panel .markdown-body table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-collapse: separate;
+  border-radius: 8px;
+  border-spacing: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.agent-panel .markdown-body tr {
+  border: 0;
+  background: transparent;
+}
+.agent-panel .markdown-body :is(th, td) {
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+}
+.agent-panel .markdown-body th {
+  background: var(--sunken);
+  color: var(--text-2);
+  font-weight: 500;
+  text-align: left;
+}
+.agent-panel .markdown-body tbody tr:last-child td {
+  border-bottom: 0;
+}
+.agent-panel .markdown-body blockquote {
+  padding: 2px 12px;
+  border-left: 3px solid var(--accent-line);
+  color: var(--text-2);
+}
+.agent-panel .markdown-body hr {
+  height: 1px;
+  margin: 14px 0;
+  border: 0;
+  background: var(--border);
+}
+.agent-panel .markdown-body a {
+  color: var(--accent-text);
 }
 .agent-streaming-block {
   min-width: 0;
@@ -1606,6 +1692,10 @@ textarea {
   font-size: 12.5px;
   font-style: normal;
   font-weight: 400;
+}
+.agent-thinking .markdown-body {
+  font-size: 12.5px;
+  line-height: 1.65;
 }
 .agent-thinking .markdown-body {
   color: inherit;
@@ -1654,8 +1744,13 @@ textarea {
 .agent-tool.running {
   background: var(--agent-tool-pending-bg);
 }
+/* A failure marks its row without turning the whole expanded output red. */
 .agent-tool.error {
-  background: var(--agent-tool-error-bg);
+  background: color-mix(in oklab, var(--agent-tool-error-bg) 45%, var(--surface));
+  box-shadow: inset 3px 0 var(--fail);
+}
+.agent-tool.error .agent-tool-output {
+  border-color: var(--fail-line);
 }
 .agent-tool-head {
   display: flex;
@@ -1761,6 +1856,8 @@ summary.agent-tool-head > svg {
 }
 .agent-bash-command {
   display: block;
+  color: var(--text);
+  font: 500 12.5px / 1.5 var(--agent-code-font);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -1925,35 +2022,62 @@ summary.agent-tool-head > svg {
   margin-top: 5px;
   font: var(--agent-font-size) / 1.5 var(--agent-code-font);
 }
-.agent-summary,
-.agent-custom-message {
-  margin: 18px 0 0;
-  padding: 14px;
-  background: var(--agent-custom-message-bg);
-  color: var(--agent-custom-message-text);
+.agent-summary {
+  margin: 16px 0 0;
+  color: var(--text-3);
 }
 .agent-summary > button {
-  display: grid;
+  display: flex;
   width: 100%;
-  grid-template-columns: auto minmax(0, 1fr) 16px;
   align-items: center;
   gap: 8px;
-  padding: 0;
+  padding: 2px 0;
   border: 0;
+  border-radius: 6px;
   background: transparent;
   color: inherit;
-  text-align: left;
+  font: 12px / 18px var(--agent-font);
   cursor: pointer;
 }
-.agent-summary > button strong,
-.agent-custom-message > strong {
-  color: var(--agent-custom-message-label);
-  font-family: var(--agent-code-font);
+.agent-summary > button::before,
+.agent-summary > button::after {
+  height: 1px;
+  flex: 1 1 24px;
+  background: var(--border);
+  content: "";
+}
+.agent-summary > button:hover {
+  color: var(--text-2);
+}
+.agent-summary > button:focus-visible {
+  outline: 2px solid var(--agent-accent);
+  outline-offset: 2px;
+}
+.agent-summary > button strong {
+  color: var(--text-2);
+  font-weight: 500;
 }
 .agent-summary > button span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.agent-custom-message {
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+}
+.agent-custom-label {
+  display: inline-block;
+  margin-bottom: 4px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font: 500 11.5px / 18px var(--agent-code-font);
 }
 .agent-summary > button .ui-icon {
   color: var(--agent-dim);
@@ -1963,10 +2087,12 @@ summary.agent-tool-head > svg {
   transform: rotate(90deg);
 }
 .agent-summary-content {
-  margin-top: 14px;
-}
-.agent-custom-message > .markdown {
-  margin-top: 14px;
+  margin-top: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--sunken);
+  color: var(--text-2);
 }
 .agent-empty {
   display: grid;
@@ -2068,7 +2194,7 @@ summary.agent-tool-head > svg {
   background: var(--agent-bg);
 }
 .agent-dock > * {
-  max-width: 1120px;
+  max-width: var(--agent-column-width);
   margin-inline: auto;
 }
 .agent-composer-gutter {

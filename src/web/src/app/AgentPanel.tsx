@@ -134,13 +134,15 @@ function ToolEntry(props: { issue: IssueDetail; entry: Extract<ConversationEntry
 }
 
 function SessionSummaryEntry(props: { issue: IssueDetail; entry: Extract<ConversationEntry, { kind: "summary" }> }) {
-  const label = () => (props.entry.summaryType === "compaction" ? "压缩" : "分支");
-  const description = () => (props.entry.summaryType === "compaction" ? `已压缩 ${(props.entry.tokensBefore ?? 0).toLocaleString()} tokens` : "分支摘要");
+  const label = () => (props.entry.summaryType === "compaction" ? "上下文已压缩" : "分支摘要");
+  const description = () => (props.entry.summaryType === "compaction" ? `压缩前 ${(props.entry.tokensBefore ?? 0).toLocaleString()} tokens` : "");
   return (
     <Collapsible class="agent-summary" render={(attrs) => <section {...attrs} />}>
       <CollapsibleTrigger>
-        <strong>[{label()}]</strong>
-        <span>{description()}</span>
+        <strong>{label()}</strong>
+        <Show when={description()}>
+          <span>{description()}</span>
+        </Show>
         <ChevronRight size={14} />
       </CollapsibleTrigger>
       <CollapsiblePanel class="agent-summary-content">
@@ -153,7 +155,7 @@ function SessionSummaryEntry(props: { issue: IssueDetail; entry: Extract<Convers
 function CustomMessageEntry(props: { issue: IssueDetail; entry: Extract<ConversationEntry, { kind: "custom" }> }) {
   return (
     <section class="agent-custom-message">
-      <strong>[{props.entry.label}]</strong>
+      <span class="agent-custom-label">{props.entry.label}</span>
       <For each={props.entry.blocks}>
         {(block) =>
           block.type === "text" ? (

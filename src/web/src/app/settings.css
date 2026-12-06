@@ -7,6 +7,7 @@
   min-height: 0;
   grid-template: minmax(0, 1fr) / 168px minmax(0, 1fr);
   background: var(--canvas);
+  --settings-content-width: clamp(1080px, 45vw, 1280px);
 }
 .settings-tabs {
   display: flex;
@@ -62,7 +63,8 @@
 }
 .settings-panel-list,
 .settings-panel-page {
-  padding: 22px clamp(16px, 3vw, 32px) 24px;
+  /* Wider than the content width (large or zoomed-out screens), the content centres in the panel. */
+  padding: 22px max(clamp(16px, 3vw, 32px), calc((100% - var(--settings-content-width)) / 2)) 24px;
   overflow: auto;
 }
 /* Long lists scroll inside their card so the title, filters and save action stay in place. */
@@ -70,10 +72,6 @@
   display: flex;
   flex-direction: column;
   gap: 24px;
-}
-.settings-panel-list > *,
-.settings-panel-page > * {
-  max-width: 1080px;
 }
 /* Only the list itself gives up height; titles, filters and actions keep theirs. */
 .settings-panel-list > :not(.settings-members, .repository-management, .parameters-page),
@@ -454,7 +452,8 @@
   overflow: auto;
 }
 .service-detail-pane > * {
-  max-width: 1000px;
+  max-width: clamp(1000px, 42vw, 1200px);
+  margin-inline: auto;
 }
 .service-title > h2 {
   min-width: 0;
