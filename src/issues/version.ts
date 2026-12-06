@@ -2,7 +2,7 @@ import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 
 import type { Database, DatabaseReader } from "../db/client.ts";
 import { issueRelations, issueRepositories, issues } from "../db/schema.ts";
-import { canModifyIssueCode, issueScopeForWorkMode, parseIssueKey, parseVersionName, type IssueWorkMode } from "../domain/contracts.ts";
+import { canModifyIssueCode, issueScopeForWorkMode, parseIssueKey, parseVersionName, versionBranchName, type IssueWorkMode } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
 import { text } from "../domain/input.ts";
 import { issueServiceIds } from "../workspace/issue-services.ts";
@@ -120,4 +120,29 @@ export function versionScopeRefusal(
     if (children.some((child) => issueServiceIds(db, child).includes(serviceId))) return "version_service_used_by_child";
   }
   return null;
+}
+
+/** The version facts an Agent round needs; undefined for Issues outside a version. */
+export function versionPromptContext(
+  reader: DatabaseReader,
+  issue: { versionName: string | null; parentIssueId: string | null; contentRevision: number; approvedContentRevision: number | null },
+): string | undefined {
+  if (issue.versionName) {
+    const branch = versionBranchName(issue.versionName);
+    return [
+      `Version: this is the main Issue of version ${issue.versionName}. Its bound branch in every repository is ${branch}, created from production.`,
+      `Child Issues branch from origin/${branch}: push ${branch} with workspace push once it is prepared (the first push creates the remote branch), and push again after changes children need.`,
+      "Use workspace include for every service the version changes. Help the user plan the version's requirements and their order; the user creates the child Issues.",
+    ].join("\n");
+  }
+  if (!issue.parentIssueId) return undefined;
+  const [parent] = reader.select({ key: issues.key, versionName: issues.versionName }).from(issues).where(eq(issues.id, issue.parentIssueId)).limit(1).all();
+  if (!parent?.versionName) return undefined;
+  const approved = issue.approvedContentRevision !== null && issue.approvedContentRevision === issue.contentRevision;
+  return [
+    `Version: this Issue is a child of version ${parent.versionName} (main Issue ${parent.key}). Its baseline is origin/${versionBranchName(parent.versionName)}, not production; include only services that belong to the version.`,
+    approved
+      ? "Approval: the current content is approved. Implement it."
+      : "Approval: the current content is not approved yet. Analyze and propose the change only; do not edit code until it is approved.",
+  ].join("\n");
 }

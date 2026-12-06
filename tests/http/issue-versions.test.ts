@@ -5,6 +5,9 @@ import type { FastifyInstance } from "fastify";
 
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { openDatabase } from "../../src/db/client.ts";
+import { issues } from "../../src/db/schema.ts";
+import { versionPromptContext } from "../../src/issues/version.ts";
+import { eq } from "drizzle-orm";
 import { createApiFixture, createService, editIssue, issueMetadataPayload } from "./fixture.ts";
 
 const developer = { "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subject };
@@ -178,6 +181,29 @@ test("dependencies order siblings of one version without cycles", async () => {
     f.engine.running.clear();
     assert.deepEqual((await summary(f.app, c.id)).dependsOn, []);
   } finally {
+    await f.cleanup();
+  }
+});
+
+test("the Agent learns the version, its branch and whether the child's content is approved", async () => {
+  const f = await createApiFixture();
+  const database = openDatabase(f.databaseFile);
+  try {
+    await createService(f.app, "Orders", ["dev"]);
+    const main = await created(f.app, { title: "v1", versionName: "v1" });
+    prepareRelease(f.databaseFile, main.id, "v1");
+    const child = await created(f.app, { title: "Requirement", parentIssueKey: main.id });
+    const row = async (key: string) => (await database.db.select().from(issues).where(eq(issues.key, key)))[0]!;
+    const mainContext = versionPromptContext(database.db, await row(main.id))!;
+    assert.match(mainContext, /main Issue of version v1/);
+    assert.match(mainContext, /push release\/v1 with workspace push/);
+    assert.match(versionPromptContext(database.db, await row(child.id))!, /origin\/release\/v1[\s\S]*not approved yet/);
+    const approved = await f.app.inject({ method: "POST", url: `/api/issues/${child.id}/approval`, headers: developer, payload: { contentRevision: child.contentRevision } });
+    assert.equal(approved.statusCode, 200, approved.body);
+    assert.match(versionPromptContext(database.db, await row(child.id))!, /current content is approved/);
+    assert.equal(versionPromptContext(database.db, await row((await created(f.app, { title: "Plain" })).id)), undefined);
+  } finally {
+    database.close();
     await f.cleanup();
   }
 });

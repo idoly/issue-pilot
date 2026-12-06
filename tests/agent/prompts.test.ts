@@ -137,3 +137,22 @@ test("selects the work-mode playbook and states the verification ladder", () => 
     assert.match(value, /Report exactly which checks you ran/);
   }
 });
+
+test("states a version's facts in both the first and the continuing prompt", () => {
+  const repositories = [{ branch: "release/v1", baseBranch: "main", path: "/work/orders", readOnly: false }];
+  const version = "Version: this is the main Issue of version v1.";
+  const first = initialPrompt({
+    issueKey: "ISSUE-20261206-001",
+    title: "v1",
+    description: "",
+    issueType: "feature_development",
+    repositories,
+    service: { key: "orders", name: "Orders" },
+    attachmentPath: "/work",
+    version,
+  });
+  assert.ok(first.includes(version));
+  assert.ok(first.indexOf(version) < first.indexOf("Repositories:"));
+  assert.ok(continuationPrompt("ISSUE-20261206-001", repositories, "/work", undefined, undefined, [], "related-issues", version).includes(version));
+  assert.ok(!continuationPrompt("ISSUE-20261206-001", repositories, "/work").includes("Version:"));
+});

@@ -200,11 +200,13 @@ export function continuationPrompt(
   now = new Date(),
   relatedIssueKeys: string[] = [],
   relatedRoot = "related-issues",
+  version?: string,
 ): string {
   return [
     `Continue ${issueKey}.`,
     runtimeTimeContext(now),
     ...(latestUpdate ? ["Latest update:", latestUpdate] : []),
+    ...(version ? [version] : []),
     "Repositories:",
     ...repositories.map(repositoryLine),
     workspaceContext(repositories, attachmentPath, relatedIssueKeys, relatedRoot),
@@ -224,6 +226,8 @@ export function initialPrompt(
     latestUpdate?: string;
     relatedIssueKeys?: string[];
     relatedRoot?: string;
+    /** Version facts for a version's main or child Issue. */
+    version?: string;
   },
   now = new Date(),
 ): string {
@@ -234,6 +238,7 @@ export function initialPrompt(
     `Description:\n${input.description || "No description provided."}`,
     `Service: ${input.service.key} (${input.service.name})\n${input.service.description?.trim() || ""}`.trim(),
     ...(input.latestUpdate ? [`Latest update:\n${input.latestUpdate}`] : []),
+    ...(input.version ? [input.version] : []),
     `Repositories:\n${input.repositories.map(repositoryLine).join("\n")}`,
     workspaceContext(input.repositories, input.attachmentPath, input.relatedIssueKeys, input.relatedRoot),
     input.repositories.every((repository) => repository.readOnly)

@@ -1,3 +1,4 @@
+import { versionPromptContext } from "../issues/version.ts";
 import { readIssueMessageReceipt } from "./session-reset.ts";
 import { randomUUID } from "node:crypto";
 import { chmod, unlink } from "node:fs/promises";
@@ -761,8 +762,9 @@ export class AgentEngine implements AgentController {
       path: repository.workspacePath,
       readOnly: repository.access === "read",
     }));
+    const version = versionPromptContext(this.database, issue);
     const prompt = hadMessages
-      ? continuationPrompt(issue.key, repositoryContexts, prepared.attachmentPath, currentMessage, undefined, prepared.project.relatedIssueKeys, prepared.project.runtimeRoot)
+      ? continuationPrompt(issue.key, repositoryContexts, prepared.attachmentPath, currentMessage, undefined, prepared.project.relatedIssueKeys, prepared.project.runtimeRoot, version)
       : initialPrompt({
           issueKey: issue.key,
           title: issue.title,
@@ -774,6 +776,7 @@ export class AgentEngine implements AgentController {
           relatedIssueKeys: prepared.project.relatedIssueKeys,
           relatedRoot: prepared.project.runtimeRoot,
           ...(currentMessage !== undefined ? { latestUpdate: currentMessage } : {}),
+          ...(version ? { version } : {}),
         });
     await this.promptRound(issue.id, managed, prompt, images, currentMessage?.startsWith("/") ? currentMessage : undefined);
   }
