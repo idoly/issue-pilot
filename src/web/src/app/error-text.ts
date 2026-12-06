@@ -25,6 +25,7 @@ const messages: ErrorTexts = {
   invalid_repository_url: "请填写有效的 HTTPS 或 SSH 仓库地址。",
   invalid_repository_group: "请填写 1 至 64 个字符的分组名称，不能包含控制字符。",
   repository_is_used_by_services: "仓库仍被服务使用，请先解除关联。",
+  repository_has_development_bindings: "仍有未解决的开发工单在这个仓库上保留代码分支，修改地址或移除仓库会让它们换到新分支。请先解决这些工单后再保存。",
   repository_required: "请至少选择一个关联仓库。",
   invalid_service_deployment: "环境部署配置包含无法识别的字段，请刷新页面后重新提交。",
   deployment_save_failed: "环境部署保存失败，请重新加载确认当前配置后重试；如持续出现请联系管理员。",

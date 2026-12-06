@@ -23,7 +23,7 @@ import { errorDiagnostic, isClassifiedOwnerFailure } from "../diagnostics.ts";
 import { checkRevision, closedRecord, optionalText, record, text } from "../domain/input.ts";
 import { loadIssueSearchSettings, projectIssueSearchSettings, updateIssueSearchSettings } from "../search/settings.ts";
 import { requireAdmin, requireDeveloper, runIssueExclusive, type ApiRouteContext } from "./route-context.ts";
-import { applyServiceConfiguration, prepareServiceConfiguration } from "../configuration/service-deployments.ts";
+import { applyServiceConfiguration, assertNoOpenDevelopmentBindings, prepareServiceConfiguration } from "../configuration/service-deployments.ts";
 
 function uniqueServiceKey(name: string, existingKeys: Set<string>): string {
   const slug = name
@@ -231,6 +231,7 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
         affected.map((row) => row.id),
         async (reservation) => {
           for (const row of affected) await reservation.closeSession(row.id);
+          await assertNoOpenDevelopmentBindings(database.db, prepared.droppedUrls, service.id);
           await database.db.transaction((transaction) => applyServiceConfiguration({ executor: transaction, serviceId: service.id, prepared }));
           return { ok: true };
         },

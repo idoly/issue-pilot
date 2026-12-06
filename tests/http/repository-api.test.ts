@@ -234,3 +234,47 @@ test("development services require SSH while analysis-only services retain HTTPS
     await fixture.cleanup();
   }
 });
+
+test("an unresolved development Issue's branch blocks moving its repository or dropping it from the service", async () => {
+  const fixture = await createApiFixture();
+  try {
+    const bound = "git@git.example.test:team/bound.git";
+    const kept = "git@git.example.test:team/kept.git";
+    await createService(fixture.app, "Bound", ["dev"], [bound, kept]);
+    const issue = await createIssue(fixture.app, "bound", "dev");
+    const issueId = fixture.engine.enqueued.at(-1)!;
+    fixture.engine.running.clear();
+    const database = openDatabase(fixture.databaseFile);
+    try {
+      database.client
+        .prepare("INSERT INTO issue_repositories(id,issue_id,url,base_branch,working_branch,local_path,workspace_name,created_at,updated_at) VALUES(?,?,?,?,?,?,?,1,1)")
+        .run("bound", issueId, bound, "main", `hotfix-${issue.id}`, "/unused/bound", "bound");
+    } finally {
+      database.close();
+    }
+    const repository = (await fixture.app.inject({ url: "/api/repositories" })).json().find((row: { url: string }) => row.url === bound);
+    const move = { name: repository.name, group: repository.group, url: "git@git.example.test:team/moved.git", expectedRevision: repository.revision };
+    const moved = await fixture.app.inject({ method: "PATCH", url: `/api/repositories/${repository.id}`, headers, payload: move });
+    assert.equal(moved.statusCode, 409, moved.body);
+    assert.equal(moved.json().error, "repository_has_development_bindings");
+    const revision = () => fixture.app.inject({ url: "/api/config" }).then((response) => response.json().services.find((service: { key: string }) => service.key === "bound").revision);
+    const drop = { ...servicePayload("Bound", ["dev"], [kept]), expectedRevision: await revision() };
+    const dropped = await fixture.app.inject({ method: "PATCH", url: "/api/services/bound", headers, payload: drop });
+    assert.equal(dropped.statusCode, 409, dropped.body);
+    assert.equal(dropped.json().error, "repository_has_development_bindings");
+    assert.deepEqual(fixture.engine.closedSessions, []);
+
+    // Resolved Issues keep the row as history and no longer block.
+    const reopened = openDatabase(fixture.databaseFile);
+    try {
+      reopened.client.prepare("UPDATE issues SET status='resolved', resolved_at=1 WHERE id=?").run(issueId);
+    } finally {
+      reopened.close();
+    }
+    const applied = await fixture.app.inject({ method: "PATCH", url: "/api/services/bound", headers, payload: { ...drop, expectedRevision: await revision() } });
+    assert.equal(applied.statusCode, 200, applied.body);
+    assert.equal((await fixture.app.inject({ method: "PATCH", url: `/api/repositories/${repository.id}`, headers, payload: move })).statusCode, 200);
+  } finally {
+    await fixture.cleanup();
+  }
+});

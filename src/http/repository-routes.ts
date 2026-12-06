@@ -1,7 +1,7 @@
 import { DomainError } from "../domain/errors.ts";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { issuesAffectedByRepositoryChange } from "../configuration/impact.ts";
-import { assertDevelopmentRepositoryUrls } from "../configuration/service-deployments.ts";
+import { assertDevelopmentRepositoryUrls, assertNoOpenDevelopmentBindings } from "../configuration/service-deployments.ts";
 import { repositories, serviceRepositories, services, serviceDeployments, environments } from "../db/schema.ts";
 import { checkRevision, record, text } from "../domain/input.ts";
 import { requireDeveloper, runIssueExclusive, type ApiRouteContext } from "./route-context.ts";
@@ -82,12 +82,14 @@ export function registerRepositoryRoutes(context: ApiRouteContext) {
           .limit(1);
         if (development.length) assertDevelopmentRepositoryUrls([input.url]);
       }
+      await assertNoOpenDevelopmentBindings(database.db, [existing.url]);
       const affected = await issuesAffectedByRepositoryChange(database.db, existing.url);
       return runIssueExclusive(
         engine,
         affected.map(({ id }) => id),
         async (reservation) => {
           for (const { id } of affected) await reservation.closeSession(id);
+          await assertNoOpenDevelopmentBindings(database.db, [existing.url]);
           database.db.transaction((tx) => {
             const now = new Date();
             tx.update(repositories)
