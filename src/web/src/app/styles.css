@@ -646,6 +646,8 @@ textarea {
   padding: 7px 8px;
 }
 .queue-item.version-child {
+  /* The tree grid stretches the indented row to the remaining width; 100% would overflow by the indent. */
+  width: auto;
   margin-left: 18px;
   padding-left: 10px;
 }
