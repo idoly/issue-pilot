@@ -1,7 +1,7 @@
 import { Badge, Button } from "../ui";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid/collapsible";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/solid/popover";
-import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch, untrack } from "solid-js";
 
 import { sharedConfig } from "../../../../issue-pilot.config.ts";
 import {
@@ -35,16 +35,13 @@ import {
 } from "./conversation";
 import { AgentStreamController } from "./agent-stream";
 import { errorText, type ErrorTexts } from "./error-text";
-import { executionBadge, executionState, thinkingLevelLabel, versionStatus } from "./model";
+import { coarsePointer, executionBadge, executionState, thinkingLevelLabel, versionStatus } from "./model";
 import { PasteEditorModel, type PasteEditResult } from "./paste-editor";
 import type { AgentDraftImage, SubmittedAgentMessage, AgentDraftStore } from "./agent-drafts";
 import { ToolCall } from "./ToolCall";
 import "./agent.css";
 
 const sendErrors: ErrorTexts = { issue_already_running: "工单正在被其他操作处理，请稍后重试。" };
-
-/** Touch-first devices: no hardware Enter to send with, and no keyboard shortcuts worth hinting. */
-const coarsePointer = () => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
 
 // One formatter for every row: toLocaleTimeString with options builds a new one per call, which dominated long sessions.
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -360,7 +357,9 @@ export function AgentPanel(props: {
 
   const codeWriteAllowed = () => props.codeWriteAllowed !== false;
   const canSend = () => issueStatus() !== "resolved" && codeWriteAllowed();
-  const sendBlockedReason = () => (issueStatus() === "resolved" ? "工单已解决，重开后可发送" : "开发工单仅开发角色可发送消息");
+  // A role-restricted composer explains itself once, in the notice below it; a resolved Issue's placeholder says why.
+  const roleRestricted = () => !codeWriteAllowed() && issueStatus() !== "resolved";
+  const restrictionId = createUniqueId();
   const canSubmit = () => canSend() && !sending() && !submitted() && (images().length > 0 || /\S/.test(draft()));
   const usage = createMemo(() => footerUsage(footer()));
   // The same state the details header shows; a version's main Issue reads as in progress until completed.
@@ -852,7 +851,8 @@ export function AgentPanel(props: {
               ref={editor}
               rows={2}
               aria-label="发送给 Agent"
-              placeholder={canSend() ? "补充消息或粘贴图片…" : sendBlockedReason()}
+              placeholder={canSend() ? "补充消息或粘贴图片…" : issueStatus() === "resolved" ? "工单已解决，重开后可发送" : undefined}
+              aria-describedby={roleRestricted() ? restrictionId : undefined}
               value={draft()}
               disabled={!canSend()}
               onInput={handleEditorInput}
@@ -860,16 +860,19 @@ export function AgentPanel(props: {
               onSelect={protectPasteSelection}
               onKeyDown={handleEditorKeyDown}
             />
-            <Show when={!codeWriteAllowed() && issueStatus() !== "resolved"}>
-              <p class="agent-composer-notice" role="status">
+            <Show when={roleRestricted()}>
+              <p id={restrictionId} class="agent-composer-notice" role="status">
                 开发工单只有开发角色可以发送消息；该工单的 Agent 会以开发人员的 Git 身份修改和推送代码。
               </p>
             </Show>
             <div class="agent-composer-actions">
+              {/* Key hints only where the keys work: a disabled composer has none, and touch devices hide them. */}
               <span class="agent-composer-hints">
-                Enter 发送 · Shift+Enter 换行
-                <Show when={processing()}>
-                  <span title="停止当前处理并取消后续排队，保留未发送草稿"> · Esc 停止</span>
+                <Show when={canSend()}>
+                  Enter 发送 · Shift+Enter 换行
+                  <Show when={processing()}>
+                    <span title="停止当前处理并取消后续排队，保留未发送草稿"> · Esc 停止</span>
+                  </Show>
                 </Show>
               </span>
               <Show when={processing()}>

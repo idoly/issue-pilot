@@ -18,6 +18,9 @@ import {
 
 /** Thinking levels in the status line and the model settings. */
 const thinkingLevelLabels: Record<AgentModelSelection["thinkingLevel"], string> = { off: "关闭", minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高" };
+/** Touch-first devices: no hardware Enter to send with, and no keyboard shortcuts worth hinting. */
+export const coarsePointer = () => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+
 /** The Agent stream sends the level as text; a level this page does not know shows as sent. */
 export function thinkingLevelLabel(level: string): string {
   return Object.hasOwn(thinkingLevelLabels, level) ? thinkingLevelLabels[level as AgentModelSelection["thinkingLevel"]] : level;

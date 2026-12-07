@@ -1943,8 +1943,11 @@ describe("Agent conversation loading", () => {
     const denied = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), codeWriteAllowed: false }));
     const composer = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
     expect(composer.disabled).toBe(true);
-    expect(composer.placeholder).toBe("开发工单仅开发角色可发送消息");
-    expect(screen.getByText(/开发工单只有开发角色可以发送消息/)).toBeTruthy();
+    // One explanation, linked to the composer; no placeholder repeats it and no key hints offer keys that do nothing.
+    expect(composer.hasAttribute("placeholder")).toBe(false);
+    expect(document.getElementById(composer.getAttribute("aria-describedby")!)?.textContent).toContain("开发工单只有开发角色可以发送消息");
+    expect(screen.getAllByText(/只有开发角色|仅开发角色/)).toHaveLength(1);
+    expect(screen.queryByText(/Enter 发送/)).toBeNull();
     expect((screen.getByRole("button", { name: "发送消息" }) as HTMLButtonElement).disabled).toBe(true);
     denied.unmount();
 
@@ -1952,7 +1955,9 @@ describe("Agent conversation loading", () => {
     const allowed = render(() => AgentPanel({ issue: analysis, drafts: new AgentDraftStore(), codeWriteAllowed: true }));
     const analysisComposer = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
     expect(analysisComposer.disabled).toBe(false);
+    expect(analysisComposer.hasAttribute("aria-describedby")).toBe(false);
     expect(screen.queryByText(/开发工单只有开发角色可以发送消息/)).toBeNull();
+    expect(screen.getByText(/Enter 发送/)).toBeTruthy();
     allowed.unmount();
   });
 });

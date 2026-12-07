@@ -18,7 +18,7 @@ import {
 import { createLatestTask } from "../data/latest";
 import { basename, directoryName, EditorFileIcon } from "./EditorIcons";
 import { errorText } from "./error-text";
-import { relativeTime } from "./model";
+import { coarsePointer, relativeTime } from "./model";
 
 /** A comparison the parent loads into the editor area: uncommitted changes, the Issue's cumulative change or one commit's change. */
 export type CompareTarget = { kind: "working" | "issue"; repository: string; path: string } | { kind: "commit"; repository: string; path: string; revision: string };
@@ -307,7 +307,7 @@ export function SourceControlView(props: {
           <form class="source-commit-form" onSubmit={(event) => void commit(event)}>
             <Input
               aria-label="提交说明"
-              placeholder="提交说明（Ctrl+Enter 提交）"
+              placeholder={coarsePointer() ? "提交说明" : "提交说明（Ctrl+Enter 提交）"}
               value={message()}
               onValueChange={setMessage}
               onKeyDown={(event) => {

@@ -361,12 +361,20 @@ describe("native code browser", () => {
     expect(screen.getByRole("region", { name: "代码差异" }).querySelector('[data-side="original"]')?.textContent).toBe("before");
     expect(screen.getByText("a.txt · 未提交改动")).toBeTruthy();
     expect(api.loadSourceDiffFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "a.txt", expect.any(AbortSignal));
+    expect(screen.getByLabelText("提交说明").getAttribute("placeholder")).toBe("提交说明（Ctrl+Enter 提交）");
     await fireEvent.input(screen.getByLabelText("提交说明"), { target: { value: "update text" } });
     api.loadSourceDiff.mockResolvedValue({ files: [], truncated: false });
     await clickReady("提交全部");
     await waitFor(() => expect(api.commitSourceChanges).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "update text"));
     await waitFor(() => expect(screen.getByText("没有未提交改动")).toBeTruthy());
     expect((screen.getByLabelText("提交说明") as HTMLInputElement).value).toBe("");
+  });
+
+  it("leaves the Ctrl+Enter hint out of the commit box on touch devices", async () => {
+    const matchMedia = window.matchMedia;
+    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => Object.assign(matchMedia(query), { matches: query === "(pointer: coarse)" }));
+    mount({ environment: "dev" });
+    expect((await screen.findByLabelText("提交说明")).getAttribute("placeholder")).toBe("提交说明");
   });
 
   it("discards one file after confirmation and refuses Git writes while the Agent runs", async () => {
