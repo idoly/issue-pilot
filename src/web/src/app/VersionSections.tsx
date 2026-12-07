@@ -88,6 +88,7 @@ export function VersionSections(props: {
   const mayCreateChild = () => props.issue.status !== "resolved" && isDeveloper();
   const ownMerge = () => props.issue.version?.merge;
   const hasCommits = () => (ownMerge()?.repositories ?? []).some(({ state }) => state !== "unchanged");
+  const merged = () => merges()?.[props.issue.id] === "merged";
   const approved = () => props.issue.approval?.state === "approved";
   return (
     <>
@@ -235,17 +236,18 @@ export function VersionSections(props: {
                 </For>
               </dd>
             </dl>
-            <Show when={isDeveloper() && branch()}>
+            {/* With nothing committed the 合入 facts above already say so; no disabled button repeats it. */}
+            <Show when={isDeveloper() && branch() && (merged() || hasCommits())}>
               <div class="version-actions">
                 <Show
-                  when={merges()?.[props.issue.id] === "merged"}
+                  when={merged()}
                   fallback={
                     <>
-                      <Button type="primary" disabled={!approved() || !hasCommits()} onClick={() => openPush(props.issue, "merge")}>
+                      <Button type="primary" disabled={!approved()} onClick={() => openPush(props.issue, "merge")}>
                         合入 {branch()}
                       </Button>
-                      <Show when={!approved() || !hasCommits()}>
-                        <small class="muted">{!approved() ? "批准当前内容后才能合入" : "没有已提交的改动"}</small>
+                      <Show when={!approved()}>
+                        <small class="muted">批准当前内容后才能合入</small>
                       </Show>
                     </>
                   }

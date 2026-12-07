@@ -674,6 +674,25 @@ for (const { approval, text, action } of [
     expect(open).toHaveBeenCalledWith(main.id);
   });
 
+it("offers no merge for a child with nothing to merge", async () => {
+  const { upstream, merge } = versionFixture();
+  const cases: Array<[NonNullable<IssueVersion["merge"]>, string]> = [
+    [{ ...merge, repositories: [] }, "代码准备后显示"],
+    [{ ...merge, repositories: merge.repositories.map((repository) => ({ ...repository, commits: 0, state: "unchanged" as const })) }, "无改动"],
+  ];
+  for (const [ownMerge, fact] of cases) {
+    const view = render(() => (
+      <VersionWorkspace issue={{ ...upstream, version: { ...upstream.version!, merge: ownMerge } }} onOpenSource={() => {}} onUpdated={async () => {}} onCreatedFollowUp={() => {}} />
+    ));
+    const block = screen.getByRole("region", { name: "版本" });
+    expect(block.querySelector(".version-merge-list")?.textContent).toContain(fact);
+    // The facts already say there is nothing to merge; no disabled button repeats it.
+    expect(within(block).queryByRole("button", { name: "合入 dev-v8.6.0" })).toBeNull();
+    expect(block.textContent).not.toContain("没有已提交的改动");
+    view.unmount();
+  }
+});
+
 it("approves a child at the content revision its detail shows after confirming", async () => {
   const { upstream } = versionFixture();
   state.approve.mockResolvedValue(upstream);
