@@ -1,13 +1,13 @@
 import { eq } from "drizzle-orm";
 import { defineTool } from "@earendil-works/pi-coding-agent";
-import { arr, compile, lit, obj, oneOf, str, union, unknown as unknownSchema, type Static } from "@earendil-works/pi-schema";
+import { arr, compile, lit, obj, oneOf, opt, str, union, unknown as unknownSchema, type Static } from "@earendil-works/pi-schema";
 import type { Database } from "../db/client.ts";
 import { loadMcpConnections, serviceMcpConnections } from "../configuration/service-mcp.ts";
 import { publicMcpUrl } from "../configuration/mcp.ts";
 import { deploymentContext } from "../configuration/service-context.ts";
-import { type issues, issueRepositories, issueWorkspaces, repositories as repositoryCatalog } from "../db/schema.ts";
+import { issues, issueRepositories, issueWorkspaces, repositories as repositoryCatalog } from "../db/schema.ts";
 import { capabilityTextResult, structuredJsonResult } from "../capabilities/contracts.ts";
-import { canModifyIssueCode, configuredCapabilities, isDevelopmentEnvironment, isSshRepositoryUrl, type EnvironmentKind } from "../domain/contracts.ts";
+import { canModifyIssueCode, configuredCapabilities, isDevelopmentEnvironment, isSshRepositoryUrl, versionBranchName, type EnvironmentKind } from "../domain/contracts.ts";
 import { issueCommandEnvironment, issueLocalCommands } from "./native-tools.ts";
 import { objectToolParameters } from "./tool-schema.ts";
 import { currentIssueScope, issueServiceIds, listEnvironmentServices, loadServiceRepositorySet, proposedServiceIds, setServiceIncluded, type ServiceScopeChange } from "../workspace/issue-services.ts";
@@ -34,8 +34,9 @@ const inputShapes = {
   index: obj({ operation: oneOf(["stage", "unstage"]), repository: str(), paths: arr(str(), { minItems: 1, maxItems: issuePilotConfig.limits.sourceBrowser.changeFiles }) }),
   commit: obj({ operation: lit("commit"), repository: str(), message: str({ minLength: 1, maxLength: 4000 }) }),
   push: obj({ operation: lit("push"), repository: str() }),
-  sync: obj({ operation: lit("sync"), repository: str() }),
-  merge: obj({ operation: lit("merge"), repository: str(), localTip: str({ pattern: "^[a-f0-9]{40}$" }), remoteTip: str({ pattern: "^[a-f0-9]{40}$" }) }),
+  // A version child may update from its version branch instead of the branch's own name on origin.
+  sync: obj({ operation: lit("sync"), repository: str(), source: opt(lit("version")) }),
+  merge: obj({ operation: lit("merge"), repository: str(), localTip: str({ pattern: "^[a-f0-9]{40}$" }), remoteTip: str({ pattern: "^[a-f0-9]{40}$" }), source: opt(lit("version")) }),
 };
 type WorkspaceInput = Static<(typeof inputShapes)[keyof typeof inputShapes]>;
 type GitInput = Extract<WorkspaceInput, { repository: string }>;
@@ -59,6 +60,7 @@ async function updateBoundBranch(database: Database, issue: Issue, input: GitInp
   if (!store || !repository.workingBranch) throw new Error("workspace_git_read_only");
   const branch = repository.workingBranch;
   const synchronizing = input.operation === "sync" || input.operation === "merge";
+  const remoteBranch = "source" in input && input.source === "version" ? await versionBranchOf(database, issue) : branch;
   if (synchronizing) {
     const deadline = AbortSignal.timeout(issuePilotConfig.limits.process.gitOperationMs);
     signal = signal ? AbortSignal.any([signal, deadline]) : deadline;
@@ -114,9 +116,9 @@ async function updateBoundBranch(database: Database, issue: Issue, input: GitInp
   if (synchronizing || input.operation === "push") {
     if ((await git(["remote", "get-url", "--all", "origin"])).stdout !== `${repository.url}\n`) throw new Error("workspace_git_configuration_invalid");
   }
-  const details = { operation: input.operation, repository: input.repository, branch };
+  const details = { operation: input.operation, repository: input.repository, branch, ...(remoteBranch !== branch ? { remoteBranch } : {}) };
   if (input.operation === "sync" || input.operation === "merge") {
-    const result = await syncBoundBranch(input, { stateRoot: options.stateRoot, root, store, branch, url: repository.url }, git, signal!);
+    const result = await syncBoundBranch(input, { stateRoot: options.stateRoot, root, store, branch, remoteBranch, url: repository.url }, git, signal!);
     return structuredJsonResult(capabilityTextResult(JSON.stringify({ ...details, ...result }), { operation: input.operation }));
   }
   await readIssueBranchCommit(store, branch);
@@ -137,6 +139,13 @@ async function updateBoundBranch(database: Database, issue: Issue, input: GitInp
   }
   await git(args, input.operation === "push");
   return structuredJsonResult(capabilityTextResult(JSON.stringify(details), { operation: input.operation }));
+}
+
+/** The version branch a child updates from; membership is immutable, so this read cannot go stale within the call. */
+async function versionBranchOf(database: Database, issue: Issue): Promise<string> {
+  const [parent] = issue.parentIssueId ? await database.select({ versionName: issues.versionName }).from(issues).where(eq(issues.id, issue.parentIssueId)).limit(1) : [];
+  if (!parent?.versionName) throw new Error("workspace_git_not_version_child");
+  return versionBranchName(parent.versionName);
 }
 
 // Development preparation creates/removes real worktrees using the persisted membership.
@@ -187,7 +196,7 @@ export async function createWorkspaceTool(database: Database, issue: Issue, envi
     name: "workspace",
     label: "Cross-service workspace",
     description:
-      "List code services and investigation sources; describe an explicit source environment before service_query. include/remove manage repositories in this Issue's code environment. In development, stage/unstage take repository-relative paths, commit saves staged changes, and push sends only the bound branch to origin under the same name. On a sync request, sync fetches only that same-name branch, fast-forwards a clean worktree or reports both tips and unique commits. On explicit merge authorization, merge takes those localTip/remoteTip hashes and prepares a two-parent merge without committing. Resolve reported conflicts, stage named files and review before an authorized commit/push. Select the repository by its workspace directory name. Do not use bash to change Git metadata. No branch creation, switching, or target-branch publication.",
+      "List code services and investigation sources; describe an explicit source environment before service_query. include/remove manage repositories in this Issue's code environment. In development, stage/unstage take repository-relative paths, commit saves staged changes, and push sends only the bound branch to origin under the same name. On a sync request, sync fetches only that same-name branch (or, with source version, a version child's version branch dev-<version>), fast-forwards a clean worktree or reports both tips and unique commits. On explicit merge authorization, merge takes those localTip/remoteTip hashes (and the same source) and prepares a two-parent merge without committing. Resolve reported conflicts, stage named files and review before an authorized commit/push. Select the repository by its workspace directory name. Do not use bash to change Git metadata. No branch creation, switching, or target-branch publication.",
     parameters: schema,
     outputSchema: unknownSchema(),
     execute: async (_id, raw, signal) => {

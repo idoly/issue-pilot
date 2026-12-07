@@ -119,6 +119,7 @@ export function versionPromptContext(
   const approved = issue.approvedContentRevision !== null && issue.approvedContentRevision === issue.contentRevision;
   return [
     `Version: this Issue is a child of version ${parent.versionName} (main Issue ${parent.key}). Each repository's baseline is origin/${versionBranchName(parent.versionName)} where origin has it and production elsewhere (see the recorded baselines).`,
+    `To update from the version branch (other children's merged work, or before merging again after a conflict), use workspace sync with source "version" and, when it reports diverged tips and the user authorizes it, merge with those tips and the same source.`,
     approved
       ? "Approval: the current content is approved. Implement it."
       : "Approval: the current content is not approved yet. Analyze and propose the change only; do not edit code until it is approved.",

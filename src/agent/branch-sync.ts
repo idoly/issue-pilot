@@ -4,14 +4,17 @@ import type { CommandExecutionResult } from "../process.ts";
 import { readIssueBranchCommit, readIssueMergeHead } from "../workspace/issue-git.ts";
 import { WorktreeManager } from "../workspace/git.ts";
 
-/** Fixed commands only. The caller holds the Issue command queue throughout; only fetch receives SSH. */
+/**
+ * Fixed commands only. The caller holds the Issue command queue throughout; only fetch receives SSH. `remoteBranch`
+ * is the bound branch's own name, or a version child's version branch when it updates from the version.
+ */
 export async function syncBoundBranch(
   input: { operation: "sync" } | { operation: "merge"; localTip: string; remoteTip: string },
-  repository: { stateRoot: string; root: string; store: string; branch: string; url: string },
+  repository: { stateRoot: string; root: string; store: string; branch: string; remoteBranch: string; url: string },
   git: (args: string[], network?: boolean, allowExitOne?: boolean) => Promise<CommandExecutionResult>,
   signal: AbortSignal,
 ) {
-  const { root, store, branch, url } = repository;
+  const { root, store, branch, remoteBranch, url } = repository;
   const localTip = await readIssueBranchCommit(store, branch);
   const pendingResult = async (mergeHead: string) => {
     const unmerged = (await git(["ls-files", "--unmerged", "-z"])).stdout;
@@ -36,8 +39,8 @@ export async function syncBoundBranch(
   // Reopening the Issue or repeating the request must not restart a merge or replace its second parent.
   if (pending) return pendingResult(pending);
 
-  const ref = `refs/heads/${branch}`,
-    tracking = `refs/remotes/origin/${branch}`;
+  const ref = `refs/heads/${remoteBranch}`,
+    tracking = `refs/remotes/origin/${remoteBranch}`;
   // Override the configured wildcard refmap. Only this private tracking ref may move, including when
   // the server rewound it. A failed fetch never authorizes using its previous value.
   await git(

@@ -6,9 +6,14 @@ import { eq } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
+import { syncBoundBranch } from "../../src/agent/branch-sync.ts";
+import { createWorkspaceTool } from "../../src/agent/workspace-tool.ts";
 import { openDatabase, type DatabaseConnection } from "../../src/db/client.ts";
 import { issueRepositories, issues, repositories } from "../../src/db/schema.ts";
 import type { IssueDetail, VersionPushOutcome } from "../../src/http/contracts.ts";
+import { executeLocalCommand } from "../../src/process.ts";
+import { issueRepositoryStorePath } from "../../src/workspace/git.ts";
+import { trustedGitArgs, trustedGitEnvironment } from "../../src/workspace/git-command.ts";
 import { IssueProjectManager } from "../../src/workspace/project.ts";
 import { createApiFixture, createService, editIssue, issueMetadataPayload, type ApiFixture } from "./fixture.ts";
 import { createBareRemote, git } from "../helpers/git.ts";
@@ -293,6 +298,70 @@ test("a merge uses only the credential owner's SSH key and never recreates a van
     f.engine.running.clear();
     assert.equal((await push(f.app, b, "merge", developer, stale)).json().error, "issue_content_changed");
     assert.equal((await push(f.app, b, "merge")).json().error, "version_merge_requires_approval");
+  } finally {
+    await close(fixture);
+  }
+});
+
+/** The fixed Git steps the workspace tool runs in SRT with the commit identity, run directly: the remotes here are local, not SSH. */
+function worktreeGit(root: string) {
+  const identity = { GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.test", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.test" };
+  return async (args: string[], _network = false, allowExitOne = false) => {
+    const result = await executeLocalCommand("git", trustedGitArgs(["-C", root, ...args]), {
+      cwd: root,
+      timeout: 60_000,
+      maxOutputBytes: null,
+      environment: trustedGitEnvironment({ ...process.env, ...identity }),
+    });
+    if (result.code !== 0 && !(allowExitOne && result.code === 1)) throw new Error(result.stderr);
+    return result;
+  };
+}
+
+test("a child updates from the version branch through the same sync and merge steps as its own branch", async () => {
+  const fixture = await versionFixture();
+  const { f, db, remotes, main, create } = fixture;
+  try {
+    const a = await create({ title: "Merged first", parentIssueKey: main });
+    const b = await create({ title: "Updates later", parentIssueKey: main });
+    const [worktreeA] = await prepare(fixture, a);
+    const [worktreeB] = await prepare(fixture, b);
+    await commit(worktreeA!, "a.txt", "a1\n");
+    await approve(f.app, a);
+    await pushed(f.app, a);
+    const repository = { stateRoot: f.root, root: worktreeB!, store: issueRepositoryStorePath(f.root, b, remotes[0]!), branch: `feature-${b.toLowerCase()}`, remoteBranch: "dev-v1", url: remotes[0]! };
+    const sync = (input: Parameters<typeof syncBoundBranch>[0]) => syncBoundBranch(input, repository, worktreeGit(worktreeB!), new AbortController().signal);
+
+    // Behind and clean: the child fast-forwards to the version branch.
+    const forwarded = await sync({ operation: "sync" });
+    assert.equal(forwarded.status, "fast_forwarded");
+    assert.equal(forwarded.localTip, await branchTip(remotes[0]!));
+    assert.equal(await git(["-C", worktreeB!, "show", "HEAD:a.txt"]), "a1");
+
+    // Diverged: the reported tips authorize a two-parent merge, which the child commits and merges like any work.
+    await commit(worktreeB!, "b.txt", "b\n");
+    await commit(worktreeA!, "a.txt", "a2\n");
+    await pushed(f.app, a);
+    const diverged = await sync({ operation: "sync" });
+    assert.ok("remoteTip" in diverged && "ahead" in diverged);
+    assert.deepEqual([diverged.status, diverged.ahead, diverged.behind], ["diverged", 1, 1]);
+    const merged = await sync({ operation: "merge", localTip: diverged.localTip, remoteTip: diverged.remoteTip });
+    assert.equal(merged.status, "ready_to_commit");
+    await git(["-C", worktreeB!, "commit", "--no-edit"]);
+    await approve(f.app, b);
+    assert.deepEqual(await pushed(f.app, b), [{ repository: "orders-1", result: "merged" }]);
+    assert.equal(await show(remotes[0]!, "a.txt"), "a2");
+    assert.equal(await show(remotes[0]!, "b.txt"), "b");
+
+    // Only a version child has a version branch to update from.
+    const plain = await create({ title: "Not in a version" });
+    const [row] = await db.db.select().from(issues).where(eq(issues.key, plain));
+    const project = await fixture.projects.prepare(row!, "dev");
+    const tool = await createWorkspaceTool(db.db, row!, "dev", fixture.projects, { stateRoot: f.root, runtimeRoot: project.runtimeRoot, commitEnvironment: {}, networkDomains: [] });
+    await assert.rejects(
+      tool.execute("sync", { operation: "sync", repository: project.repositories[0]!.name, source: "version" }, undefined, undefined, {} as never),
+      /workspace_git_not_version_child/,
+    );
   } finally {
     await close(fixture);
   }
