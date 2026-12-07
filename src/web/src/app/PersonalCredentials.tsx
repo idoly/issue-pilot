@@ -19,6 +19,7 @@ import {
 import { useApplicationResources } from "./ApplicationResources";
 import { ModelCredentialDialog } from "./ModelCredentialDialog";
 import { errorText } from "./error-text";
+import { thinkingLevelLabel } from "./model";
 
 type Group = "model" | "git" | "dms" | "sls";
 const groups: Array<{ key: Group; label: string; row: string }> = [
@@ -133,7 +134,7 @@ export function PersonalCredentials() {
   );
   const sharedModelSummary = () => {
     const agent = configuration().agent;
-    return `${agent.model} · ${agent.thinkingLevel} · Codemode ${agent.codemode === "on" ? "开" : "关"}`;
+    return `${agent.model} · 思考：${thinkingLevelLabel(agent.thinkingLevel)} · Codemode ${agent.codemode === "on" ? "开" : "关"}`;
   };
   const personalCell = (group: (typeof groups)[number]) => (
     <Show when={canEditPersonal(group.key)} fallback={<span class="credential-note">仅开发者需要</span>}>

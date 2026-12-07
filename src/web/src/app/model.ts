@@ -5,6 +5,7 @@ import {
   ISSUE_PRIORITIES,
   ISSUE_WORK_MODES,
   issueScopeForWorkMode,
+  type AgentModelSelection,
   type EnvironmentKind,
   type IssueExecutionItem,
   type IssuePriority,
@@ -14,6 +15,13 @@ import {
   type UserRole,
   type VersionMergeState,
 } from "../data/client";
+
+/** Thinking levels in the status line and the model settings. */
+const thinkingLevelLabels: Record<AgentModelSelection["thinkingLevel"], string> = { off: "关闭", minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最高" };
+/** The Agent stream sends the level as text; a level this page does not know shows as sent. */
+export function thinkingLevelLabel(level: string): string {
+  return Object.hasOwn(thinkingLevelLabels, level) ? thinkingLevelLabels[level as AgentModelSelection["thinkingLevel"]] : level;
+}
 
 export const priorityColor: Record<IssuePriority, string> = { p0: "red", p1: "volcano", p2: "blue", p3: "default" };
 const priorityLabel: Record<IssuePriority, string> = { p0: "P0 · 紧急", p1: "P1 · 高", p2: "P2 · 中", p3: "P3 · 低" };

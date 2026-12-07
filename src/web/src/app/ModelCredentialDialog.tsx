@@ -3,6 +3,7 @@ import { Button, Modal, PasswordInput, Select } from "../ui";
 import { AGENT_CODEMODE_MODES, type AgentModelOption, type AgentModelSelection } from "../data/client";
 import { createLatestTask } from "../data/latest";
 import { errorText } from "./error-text";
+import { thinkingLevelLabel } from "./model";
 
 const codemodeLabels = { off: "关闭", on: "开启", only: "仅 Codemode" } as const;
 
@@ -144,7 +145,7 @@ export function ModelCredentialDialog(props: {
             <Select
               aria-label="思考级别"
               value={thinkingLevel()}
-              options={thinkingLevelsOf(provider(), model()).map((value) => ({ value, label: value }))}
+              options={thinkingLevelsOf(provider(), model()).map((value) => ({ value, label: `${value} · ${thinkingLevelLabel(value)}` }))}
               onChange={(value) => setThinkingLevel(value as AgentModelSelection["thinkingLevel"])}
             />
           </label>

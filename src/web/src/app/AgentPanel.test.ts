@@ -334,6 +334,36 @@ describe("Agent conversation state", () => {
     });
   });
 
+  it("shows a thinking block only once it has text", async () => {
+    const [entry, setEntry] = createSignal<Extract<ConversationEntry, { kind: "assistant" }>>({
+      id: "message-1",
+      kind: "assistant",
+      blocks: [
+        { contentIndex: 0, type: "thinking", value: "" },
+        { contentIndex: 1, type: "thinking", value: "  " },
+        { contentIndex: 2, type: "text", value: "Answer" },
+      ],
+      streaming: true,
+    });
+    const view = render(() =>
+      ConversationItem({
+        issue: issueFixture(),
+        get entry() {
+          return entry();
+        },
+      }),
+    );
+    try {
+      await screen.findByText("Answer");
+      expect(view.container.querySelector(".agent-thinking")).toBeNull();
+      setEntry((current) => ({ ...current, blocks: [{ ...current.blocks[0]!, value: "Reasoning" }, ...current.blocks.slice(1)] }));
+      await waitFor(() => expect(view.container.querySelectorAll(".agent-thinking")).toHaveLength(1));
+      expect(view.container.querySelector(".agent-thinking summary")?.textContent).toBe("思考 · 9 字");
+    } finally {
+      view.unmount();
+    }
+  });
+
   it("describes Pi compaction and retry activity", () => {
     expect(activityForEvent(event({ type: "compaction_start", reason: "threshold" }).event)).toEqual({ text: "正在压缩上下文…", tone: "info" });
     expect(activityForEvent(event({ type: "auto_retry_start", attempt: 2, maxAttempts: 3, delayMs: 2_000, errorMessage: "overloaded" }).event)).toEqual({
@@ -834,6 +864,7 @@ describe("Agent conversation state", () => {
     );
     const usageGroup = () => screen.getByRole("group", { name: "会话用量" });
     await waitFor(() => expect(usageGroup().textContent?.trim()).toBe("上下文 10% · ↑100 ↓10 · $0.10"));
+    expect(view.container.querySelector(".agent-status-run")?.textContent).toContain("model· 思考：中");
     expect(usageGroup().title).toContain("缓存读取 Token（会话累计）：900");
     const editor = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
     fireEvent.input(editor, { target: { value: "draft survives usage updates" } });

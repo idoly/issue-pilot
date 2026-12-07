@@ -33,6 +33,7 @@ import {
 } from "./conversation";
 import { AgentStreamController } from "./agent-stream";
 import { errorText, type ErrorTexts } from "./error-text";
+import { thinkingLevelLabel } from "./model";
 import { PasteEditorModel, type PasteEditResult } from "./paste-editor";
 import type { AgentDraftImage, SubmittedAgentMessage, AgentDraftStore } from "./agent-drafts";
 import { ToolCall } from "./ToolCall";
@@ -111,7 +112,10 @@ function AssistantMessage(props: { issue: IssueDetail; entry: AssistantEntry }) 
       <For each={props.entry.blocks} keyed={(block) => block.contentIndex}>
         {(block, index) => (
           <Show when={block().type === "thinking"} fallback={<AssistantText issue={props.issue} value={block().value} streaming={streaming()} />}>
-            <ThinkingBlock issue={props.issue} value={block().value} live={streaming() && index() === lastBlock()} />
+            {/* Some models send thinking without its text; there is nothing to show until text arrives. */}
+            <Show when={block().value.trim()}>
+              <ThinkingBlock issue={props.issue} value={block().value} live={streaming() && index() === lastBlock()} />
+            </Show>
           </Show>
         )}
       </For>
@@ -856,7 +860,7 @@ export function AgentPanel(props: {
           <div class="agent-status-run" role="status" aria-live="polite">
             <b title={`模型：${agent().model || "无模型"}`}>{agent().model || "无模型"}</b>
             <Show when={agent().thinkingLevel}>
-              <span title="思考级别">· {agent().thinkingLevel}</span>
+              <span title="思考级别">· 思考：{thinkingLevelLabel(agent().thinkingLevel)}</span>
             </Show>
             <Show when={processing() || activity()}>
               <span class={["agent-activity", activity()?.tone ?? "info"]}>{activity()?.text ?? "处理中…"}</span>
