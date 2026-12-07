@@ -120,6 +120,27 @@ function serializeServiceDeployment(deployment: ServiceDeploymentDraft, reposito
   };
 }
 
+/**
+ * What saving a service draft would change, compared to tell edits from an untouched draft. It reads only the saved
+ * parts, so rows filling defaults or inherited branches while they mount never count as edits.
+ */
+function serviceDraftKey(draft: { name: string; description: string; repositories: readonly ServiceRepositoryDraft[]; deployments: readonly ServiceDeploymentDraft[] }): string {
+  return JSON.stringify([
+    draft.name.trim(),
+    draft.description.trim(),
+    draft.repositories.map((repository) => repository.url.trim()),
+    draft.deployments
+      .filter((deployment) => deployment.included)
+      .map((deployment) => [
+        deployment.environmentKey,
+        [...deployment.capabilities].sort(),
+        deployment.environmentKey === "dev" ? [] : deployment.repositoryBranches.map((branch) => [branch.repositoryKey, branch.baseBranch.trim()]),
+        deployment.dbhub ?? [],
+        serializeCapabilityDraft(deployment),
+      ]),
+  ]);
+}
+
 function deploymentValidationError(deployment: ServiceDeploymentDraft): string {
   if (deployment.environmentKey === "dev") return "";
   if (deployment.repositoryBranches.some((branch) => !branch.baseBranch.trim())) return "请填写所有仓库分支";
@@ -500,7 +521,14 @@ function ServiceDeploymentEditorRow(props: {
   );
 }
 
-export function ConfigurationView(props: { selectedServiceKey?: string; onSelectService?: (key: string) => void } = {}) {
+export function ConfigurationView(
+  props: {
+    selectedServiceKey?: string;
+    onSelectService?: (key: string) => void;
+    /** Whether the service editor holds unsaved edits, for the application's navigation guard. */
+    onDirtyChange?: (dirty: boolean) => void;
+  } = {},
+) {
   const { currentUser, configuration, configurationLoaded, refreshCatalog, refreshConfiguration, configurationError: resourceError } = useApplicationResources();
   const canConfigure = () => canManageDevelopmentConfiguration(currentUser());
   let editorGeneration = 0,
@@ -511,6 +539,8 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
   const [description, setDescription] = createSignal("");
   const [serviceRepositories, setServiceRepositories] = createSignal<ServiceRepositoryDraft[]>([]);
   const [serviceDeployments, setServiceDeployments] = createStore<ServiceDeploymentDraft[]>([]);
+  // The opened draft's key; the editor is dirty while the current draft's key differs.
+  const [serviceBaseline, setServiceBaseline] = createSignal("");
   const [editingServiceKey, setEditingServiceKey] = createSignal<string | null>(null);
   const [selectedServiceKey, setSelectedServiceKey] = createSignal("");
   const [deleteTarget, setDeleteTarget] = createSignal<{ kind: "service"; key: string; name: string } | null>(null);
@@ -602,7 +632,9 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
     setServiceName("");
     setDescription("");
     setServiceRepositories([]);
-    setServiceDeployments(() => environmentDrafts());
+    const deployments = environmentDrafts();
+    setServiceDeployments(() => deployments);
+    setServiceBaseline(serviceDraftKey({ name: "", description: "", repositories: [], deployments }));
     setEditingServiceKey(null);
   };
   const closeServiceEditor = () => {
@@ -612,6 +644,24 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
     setSaving(false);
     setConfigurationError("");
   };
+  const serviceDirty = createMemo(
+    () => serviceOpen() && serviceDraftKey({ name: serviceName(), description: description(), repositories: serviceRepositories(), deployments: serviceDeployments }) !== serviceBaseline(),
+  );
+  // Esc, × and 取消 discard the draft, so unsaved edits need explicit consent, as in the Issue editor.
+  const dismissServiceEditor = () => {
+    if (serviceDirty() && !window.confirm("编辑内容尚未保存，是否放弃这些修改？")) return;
+    closeServiceEditor();
+  };
+  // Notify only real changes, so mounting stays read-only for the host.
+  let reportedDirty = false;
+  createEffect(serviceDirty, (dirty) => {
+    if (dirty === reportedDirty) return;
+    reportedDirty = dirty;
+    props.onDirtyChange?.(dirty);
+  });
+  onCleanup(() => {
+    if (reportedDirty) props.onDirtyChange?.(false);
+  });
   createEffect(
     () => `${currentUser()?.subject ?? ""}:${currentUser()?.role ?? ""}`,
     (identity, previous) => {
@@ -663,9 +713,11 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
     setEditingServiceKey(service.key);
     setServiceName(service.name);
     setDescription(service.description);
-    setServiceRepositories(service.repositories.map((repository) => ({ id: repository.id, key: repository.id, alias: repository.alias, url: repository.url })));
+    const repositories = service.repositories.map((repository) => ({ id: repository.id, key: repository.id, alias: repository.alias, url: repository.url }));
+    setServiceRepositories(repositories);
     const deployments = environmentDrafts(service);
     setServiceDeployments(() => deployments);
+    setServiceBaseline(serviceDraftKey({ name: service.name, description: service.description, repositories, deployments }));
     setConfigurationError("");
     setServiceOpen(true);
   };
@@ -862,7 +914,7 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
         onOk={() => {
           void saveService();
         }}
-        onCancel={closeServiceEditor}
+        onCancel={dismissServiceEditor}
       >
         <div class="service-form">
           <Show when={configurationError()}>

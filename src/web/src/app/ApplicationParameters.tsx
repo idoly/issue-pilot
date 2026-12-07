@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { Textarea } from "@ui-sdk/solid/textarea";
 import { Button, Checkbox, Input, PasswordInput, Segmented, Skeleton } from "../ui";
 import { hasAdministratorAccess } from "../../../domain/contracts";
@@ -68,8 +68,18 @@ function parse(text: string, divisor: number, bounds: { minimum: number; maximum
   return Number.isSafeInteger(value) && value >= bounds.minimum && value <= bounds.maximum ? value : null;
 }
 
+/** The form's text for stored values; the form is dirty while any field differs from it. */
+function editorDraft(value: ApplicationParameterEditorState) {
+  return {
+    numbers: Object.fromEntries(numberFields.map((field) => [field.key, String(value.values[field.key] / units[field.unit].divisor)])) as Partial<Record<NumberKey, string>>,
+    lists: Object.fromEntries(listKeys.map((key) => [key, value.values[key].join("\n")])) as Partial<Record<ListKey, string>>,
+    networkMode: value.values.networkMode,
+    search: { ...emptySearchDraft, enabled: value.issueSearch.enabled, accountId: value.issueSearch.accountId },
+  };
+}
+
 /** Admin view of the parameters that apply without restart. Values save together so cross-field rules stay consistent. */
-export function ApplicationParametersView() {
+export function ApplicationParametersView(props: { onDirtyChange?: (dirty: boolean) => void } = {}) {
   const { currentUser, refreshCatalog } = useApplicationResources();
   const [state, setState] = createSignal<ApplicationParameterEditorState | null>(null);
   const [numbers, setNumbers] = createSignal<Partial<Record<NumberKey, string>>>({});
@@ -85,12 +95,35 @@ export function ApplicationParametersView() {
   const isAdmin = () => hasAdministratorAccess(currentUser());
   const busy = () => loading() || saving();
   const apply = (value: ApplicationParameterEditorState) => {
+    const draft = editorDraft(value);
     setState(value);
-    setNumbers(Object.fromEntries(numberFields.map((field) => [field.key, String(value.values[field.key] / units[field.unit].divisor)])) as Partial<Record<NumberKey, string>>);
-    setLists(Object.fromEntries(listKeys.map((key) => [key, value.values[key].join("\n")])) as Partial<Record<ListKey, string>>);
-    setNetworkMode(value.values.networkMode);
-    setSearchDraft({ ...emptySearchDraft, enabled: value.issueSearch.enabled, accountId: value.issueSearch.accountId });
+    setNumbers(draft.numbers);
+    setLists(draft.lists);
+    setNetworkMode(draft.networkMode);
+    setSearchDraft(draft.search);
   };
+  const dirty = createMemo(() => {
+    const current = state();
+    if (!current || !isAdmin()) return false;
+    const stored = editorDraft(current);
+    const search = searchDraft();
+    return (
+      numberFields.some((field) => (numbers()[field.key] ?? "") !== stored.numbers[field.key]) ||
+      listKeys.some((key) => (lists()[key] ?? "") !== stored.lists[key]) ||
+      networkMode() !== stored.networkMode ||
+      search.enabled !== stored.search.enabled ||
+      search.accountId !== stored.search.accountId ||
+      Boolean(search.token) ||
+      search.clearToken
+    );
+  });
+  // Leaving 配置 discards these drafts; the host's navigation guard asks first. Notify only real changes.
+  let reportedDirty = false;
+  createEffect(dirty, (value) => {
+    if (value === reportedDirty) return;
+    reportedDirty = value;
+    props.onDirtyChange?.(value);
+  });
   const load = async () => {
     const request = latest.begin();
     setLoading(true);
@@ -194,6 +227,7 @@ export function ApplicationParametersView() {
   );
   onCleanup(() => {
     latest.cancel();
+    if (reportedDirty) props.onDirtyChange?.(false);
   });
   const numberGroup = (group: (typeof numberGroups)[keyof typeof numberGroups]) => (
     <section class="settings-card parameter-group" aria-label={group.title}>

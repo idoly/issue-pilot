@@ -157,11 +157,13 @@ function AppWorkspace(props: { initialView?: AppView }) {
   const [sourceDetailsOpen, setSourceDetailsOpen] = createSignal(true);
   const [sourceDirty, setSourceDirty] = createSignal(false);
   const [issueEditDirty, setIssueEditDirty] = createSignal(false);
+  // Unsaved 参数 or service edits in 配置; they live only in that view.
+  const [configurationDirty, setConfigurationDirty] = createSignal(false);
   const [sourceSizes, setSourceSizes] = createSignal<Partial<Record<SourcePanel, number>>>({});
   // A fresh object per request, so opening the same repository again reveals it again.
   const [sourceTarget, setSourceTarget] = createSignal<{ repository: string } | undefined>(undefined);
   const mayNavigate = () => {
-    const dirty = (sourceExpanded() && sourceDirty()) || issueEditDirty();
+    const dirty = (sourceExpanded() && sourceDirty()) || issueEditDirty() || (view() === "configuration" && configurationDirty());
     return !dirty || window.confirm("有未保存的修改，是否放弃这些修改？");
   };
   const maySwitchUser = (subject: string) => subject === currentUser()?.subject || !agentDrafts.hasPending() || window.confirm("切换用户会清除当前用户的 Agent 草稿和未确认的发送记录。是否切换？");
@@ -197,9 +199,9 @@ function AppWorkspace(props: { initialView?: AppView }) {
   };
   window.addEventListener("popstate", onHistoryNavigation);
   onCleanup(() => window.removeEventListener("popstate", onHistoryNavigation));
-  // An Issue edit draft lives only in the dialog; warn before a reload or tab close discards it.
+  // Issue and configuration drafts live only in the page; warn before a reload or tab close discards them.
   const beforeUnload = (event: BeforeUnloadEvent) => {
-    if (!issueEditDirty()) return;
+    if (!issueEditDirty() && !configurationDirty()) return;
     event.preventDefault();
     event.returnValue = "";
   };
@@ -528,7 +530,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
                     </main>
                   }
                 >
-                  <SettingsView />
+                  <SettingsView onDirtyChange={setConfigurationDirty} />
                 </Loading>
               </AsyncBoundary>
             </Match>

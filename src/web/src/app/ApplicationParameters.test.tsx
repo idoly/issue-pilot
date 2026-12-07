@@ -104,6 +104,26 @@ test("shows defaults in their display units and saves only values that differ fr
   await waitFor(() => expect((screen.getByLabelText("同时运行的工单") as HTMLInputElement).value).toBe("4"));
 });
 
+test("reports unsaved edits until they are saved or typed back", async () => {
+  state.user = () => admin;
+  state.load.mockResolvedValue(parameterState({}, 1));
+  state.save.mockImplementation(async (input) => parameterState(input.overrides, input.expectedRevision + 1));
+  const dirty = vi.fn<(dirty: boolean) => void>();
+  render(() => <ApplicationParametersView onDirtyChange={dirty} />);
+  const field = await screen.findByLabelText("同时运行的工单");
+  await settle();
+  expect(dirty).not.toHaveBeenCalled();
+  await fireEvent.input(field, { target: { value: "4" } });
+  await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(true));
+  await fireEvent.input(field, { target: { value: "10" } });
+  await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(false));
+  fireEvent.click(screen.getByRole("radio", { name: "域名白名单" }));
+  await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(true));
+  fireEvent.click(screen.getByRole("button", { name: "保存参数" }));
+  await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
+  await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(false));
+});
+
 test("edits the compaction deadline in seconds independently of response idle time and can restore the default", async () => {
   state.user = () => admin;
   const existing = { modelResponseIdleMs: 120_000 };

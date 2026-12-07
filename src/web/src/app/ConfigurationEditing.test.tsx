@@ -170,6 +170,35 @@ test("keeps the vertical service list separate from actions with many long label
   expect(screen.queryByRole("combobox", { name: "选择服务" })).toBeNull();
 });
 
+test("asks before cancel discards an edited service draft and reports unsaved edits to the host", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const dirty = vi.fn<(dirty: boolean) => void>();
+  render(() => <ConfigurationView onDirtyChange={dirty} />);
+  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+  let dialog = await screen.findByRole("dialog");
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: "保存" })).toHaveProperty("disabled", false));
+  // Opening and expanding rows is not an edit.
+  fireEvent.click(within(dialog).getByRole("button", { name: "展开部署1" }));
+  await settle();
+  fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(confirm).not.toHaveBeenCalled();
+  expect(dirty).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+  dialog = await screen.findByRole("dialog");
+  await fireEvent.input(within(dialog).getByLabelText("服务名称"), { target: { value: "Renamed" } });
+  await waitFor(() => expect(dirty).toHaveBeenLastCalledWith(true));
+  fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+  expect(confirm).toHaveBeenCalledOnce();
+  await settle();
+  expect(within(screen.getByRole("dialog")).getByLabelText("服务名称")).toHaveProperty("value", "Renamed");
+  confirm.mockReturnValue(true);
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭弹窗" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(dirty).toHaveBeenLastCalledWith(false);
+});
+
 test("a stale save retains its draft and shows reload inside the edit dialog", async () => {
   state.save.mockRejectedValueOnce(new Error("configuration_changed"));
   render(() => <ConfigurationView />);

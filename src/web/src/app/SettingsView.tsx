@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/solid/tabs";
 import { GitBranch, HardDrives, Plug, Puzzle, SlidersHorizontal, Users } from "../ui/icons";
 import { ApplicationParametersView } from "./ApplicationParameters";
@@ -19,8 +19,21 @@ const settingsPanels: Array<{ key: SettingsPanel; label: string; icon: typeof Us
   { key: "endpoints", label: "端点", icon: Plug },
   { key: "parameters", label: "参数", icon: SlidersHorizontal },
 ];
-export function SettingsView() {
+/** onDirtyChange reports unsaved parameter or service edits, which leaving 配置 would discard. */
+export function SettingsView(props: { onDirtyChange?: (dirty: boolean) => void } = {}) {
   const { configuration, configurationLoaded, refreshConfiguration } = useApplicationResources();
+  const [parametersDirty, setParametersDirty] = createSignal(false);
+  const [serviceDirty, setServiceDirty] = createSignal(false);
+  const dirty = createMemo(() => parametersDirty() || serviceDirty());
+  let reportedDirty = false;
+  createEffect(dirty, (value) => {
+    if (value === reportedDirty) return;
+    reportedDirty = value;
+    props.onDirtyChange?.(value);
+  });
+  onCleanup(() => {
+    if (reportedDirty) props.onDirtyChange?.(false);
+  });
   const [serviceKey, setServiceKey] = createSignal("");
   const [selectedPanel, setSelectedPanel] = createSignal<SettingsPanel>("users");
   const [visitedPanels, setVisitedPanels] = createSignal<SettingsPanel[]>(["users"]);
@@ -87,12 +100,12 @@ export function SettingsView() {
       </Show>
       <Show when={visitedPanels().includes("parameters")}>
         <TabsPanel class="settings-panel settings-panel-list ip-scrollbar" value="parameters" keepMounted>
-          <ApplicationParametersView />
+          <ApplicationParametersView onDirtyChange={setParametersDirty} />
         </TabsPanel>
       </Show>
       <Show when={visitedPanels().includes("services")}>
         <TabsPanel class="settings-panel settings-panel-split" value="services" keepMounted>
-          <ConfigurationView selectedServiceKey={serviceKey()} onSelectService={(key) => setServiceKey(key)} />
+          <ConfigurationView selectedServiceKey={serviceKey()} onSelectService={(key) => setServiceKey(key)} onDirtyChange={setServiceDirty} />
         </TabsPanel>
       </Show>
     </Tabs>

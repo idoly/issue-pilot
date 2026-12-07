@@ -1360,8 +1360,11 @@ describe("issue pilot workspace", () => {
     await fireEvent.click(await within(dialog).findByRole("checkbox", { name: "DMS" }));
     const target = await within(dialog).findByLabelText("dms database 2-1");
     fireEvent.input(target, { target: { value: "old_identity_schema" } });
+    // The edited draft is unsaved, so switching asks first.
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     await chooseIdentity("刘宜展");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "编辑服务" })).toBeNull());
+    expect(confirm).toHaveBeenCalledOnce();
     expect(target.isConnected).toBe(false);
     fireEvent.click(within(panel).getByRole("button", { name: "编辑" }));
     const currentDialog = await screen.findByRole("dialog", { name: "编辑服务" });
@@ -1782,6 +1785,31 @@ describe("issue pilot workspace", () => {
     expect(within(credentials).queryByText("钉钉")).toBeNull();
     expect(screen.getByRole("region", { name: "人员管理" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "添加用户" })).toBeNull();
+  });
+
+  test("asks before leaving 配置 with unsaved parameters", async () => {
+    const client = await import("../data/client");
+    vi.mocked(client.loadCurrentUser).mockResolvedValueOnce({ ...(await client.loadCurrentUser()), isAdmin: true });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(() => <App initialView="configuration" />);
+    fireEvent.click(await screen.findByRole("tab", { name: "参数" }));
+    const field = await screen.findByLabelText("同时运行的工单");
+    const stored = await client.loadApplicationParameters();
+    await waitFor(() => expect(field).toHaveProperty("value", String(stored.values.maxConcurrentIssues)));
+    await fireEvent.input(field, { target: { value: "3" } });
+    await settle();
+    fireEvent.click(screen.getByRole("radio", { name: "首页" }));
+    expect(confirm).toHaveBeenCalledOnce();
+    await settle();
+    expect(screen.getByRole("radio", { name: "配置" }).getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByLabelText("同时运行的工单")).toHaveProperty("value", "3");
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("radio", { name: "首页" }));
+    await waitFor(() => expect(screen.queryByLabelText("同时运行的工单")).toBeNull());
+    // The discarded draft no longer guards navigation.
+    fireEvent.click(screen.getByRole("radio", { name: "工单" }));
+    await waitFor(() => expect(screen.getByLabelText("工单队列")).toBeTruthy());
+    expect(confirm).toHaveBeenCalledTimes(2);
   });
 
   test("retries the initial configuration request in place", async () => {
