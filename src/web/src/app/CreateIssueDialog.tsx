@@ -276,7 +276,7 @@ export function CreateIssueDialog(props: {
   );
   const relatedField = () => (
     <label>
-      <span>关联工单（{relatedCandidates().length} 个）</span>
+      <span>关联工单（最多 {sharedConfig.limits.relatedIssues} 个）</span>
       <RelatedIssueSelect
         candidates={relatedCandidates()}
         value={relatedIssueKeys()}
@@ -329,7 +329,7 @@ export function CreateIssueDialog(props: {
         confirmLoading={saving()}
         okButtonProps={{ disabled: !title().trim() || !service() || (versionPreset() && !versionName()) || missingAssignee() }}
       >
-        <div class={["create-issue-form", "compact-issue-form", "new-issue-form", { "preset-issue-form": Boolean(preset()) }]}>
+        <div class={["create-issue-form", "compact-issue-form", "new-issue-form"]}>
           <Show when={preset()?.kind === "version"}>
             <div class="create-pair">
               {versionField()}
@@ -397,28 +397,34 @@ export function CreateIssueDialog(props: {
             )}
           </Show>
           <Show when={!preset()}>
-            <label>
-              <span>处理方式</span>
-              <Select
-                aria-label="工单处理方式"
-                value={workMode()}
-                onChange={(value) => {
-                  const selected = selectedChoice(
-                    value,
-                    availableWorkModes().map((option) => option.value),
-                  );
-                  if (selected) setWorkMode(selected);
-                }}
-                options={availableWorkModes()}
-              />
-            </label>
-            {serviceField("入口服务")}
-            {priorityField()}
-            {assigneeField("处理人")}
-            {ccField()}
-            {relatedField()}
-            {titleField("标题")}
+            {titleField("标题", true)}
             {descriptionField("描述", "工单描述")}
+            <div class="create-pair">
+              <label>
+                <span>处理方式</span>
+                <Select
+                  aria-label="工单处理方式"
+                  value={workMode()}
+                  onChange={(value) => {
+                    const selected = selectedChoice(
+                      value,
+                      availableWorkModes().map((option) => option.value),
+                    );
+                    if (selected) setWorkMode(selected);
+                  }}
+                  options={availableWorkModes()}
+                />
+              </label>
+              {serviceField("入口服务", true)}
+            </div>
+            <div class="create-pair">
+              {priorityField()}
+              {assigneeField("处理人")}
+            </div>
+            <div class="create-pair">
+              {ccField()}
+              {relatedField()}
+            </div>
             {attachmentField()}
           </Show>
           <Show when={createError() || peopleError()}>

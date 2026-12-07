@@ -520,6 +520,19 @@ it("offers the other Issues and a new one when the chosen scope is empty", async
   expect(screen.queryByRole("button", { name: /查看全部/ })).toBeNull();
 });
 
+it("asks for the title and description of a new Issue first and marks what it requires", async () => {
+  render(() => <Queue selectedId="" userSubject="alice" onSelect={() => {}} />);
+  await screen.findByText("alice task");
+  fireEvent.click(screen.getByRole("button", { name: "新建工单" }));
+  const dialog = await screen.findByRole("dialog", { name: "新建工单" });
+  const order = ["工单标题", "工单描述", "工单处理方式", "工单服务", "工单优先级", "工单处理人"].map((label) => within(dialog).getByLabelText(label));
+  for (const [index, field] of order.slice(1).entries()) expect(order[index]!.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const required = [...dialog.querySelectorAll(".create-required")].map((mark) => mark.parentElement?.textContent);
+  expect(required).toEqual(["标题*", "入口服务*"]);
+  // The related-Issue label states the limit, not how many candidates exist.
+  expect(within(dialog).getByText("关联工单（最多 20 个）")).toBeTruthy();
+});
+
 /** A version with three children (one depends on another) next to an ordinary Issue, newest first as the server lists them. */
 function versionRows(): IssueExecutionItem[] {
   const base = rows()[0]!;
