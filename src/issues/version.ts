@@ -1,15 +1,23 @@
-import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 
-import type { Database, DatabaseReader } from "../db/client.ts";
-import { issueRelations, issues } from "../db/schema.ts";
-import { canModifyIssueCode, issueScopeForWorkMode, parseIssueKey, parseVersionName, versionBranchName, type IssueWorkMode } from "../domain/contracts.ts";
+import { issueCredentialOwner } from "../configuration/user-credentials.ts";
+import { readSnapshot, type Database, type DatabaseReader } from "../db/client.ts";
+import { issueRelations, issueRepositories, issues, repositories, services, subjects } from "../db/schema.ts";
+import { canModifyIssueCode, credentialOwnerSubject, issueScopeForWorkMode, parseIssueKey, parseVersionName, personGitIdentity, versionBranchName, type IssueWorkMode } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
 import { text } from "../domain/input.ts";
+import type { IssueVersion, VersionMergeState, VersionPushOutcome, VersionPushResult } from "../http/contracts.ts";
+import { developmentRepositoryStorePath, versionTrailers, WorktreeManager, type VersionBranchCommit } from "../workspace/git.ts";
+import { createPersonalGitEnvironment } from "../workspace/git-credentials.ts";
+import { commitIssueTree, countIssueCommits, isIssueAncestor, issueMergeBase, mergeIssueTrees, readIssueBranchCommit, readIssueMergeHead } from "../workspace/issue-git.ts";
+import { issueServiceIds } from "../workspace/issue-services.ts";
+import { classifyRepositoryState } from "../workspace/state.ts";
 
 /**
  * Version owner: a main Issue carries the version name, its children point at it, and dependencies order
  * the children of one version. Membership is immutable (database triggers); this owner validates the
- * cross-row rules the triggers cannot express.
+ * cross-row rules the triggers cannot express. A child is merged into the version branch dev-<version> as one
+ * squash commit per repository; which children are merged is read back from that branch's trailers, never stored.
  */
 
 /**
@@ -115,4 +123,309 @@ export function versionPromptContext(
       ? "Approval: the current content is approved. Implement it."
       : "Approval: the current content is not approved yet. Analyze and propose the change only; do not edit code until it is approved.",
   ].join("\n");
+}
+
+type IssueRow = typeof issues.$inferSelect;
+type RepositoryRow = typeof issueRepositories.$inferSelect;
+type RepositoryMergeState = VersionMergeState | "unchanged";
+
+/** The rows a version's merge state derives from, read in one snapshot. */
+export interface VersionRows {
+  branch: string;
+  children: Array<{ key: string; repositories: RepositoryRow[] }>;
+  /** Repository catalog names by URL. */
+  names: ReadonlyMap<string, string>;
+}
+
+export function loadVersionRows(reader: DatabaseReader, mainIssueId: string): VersionRows | undefined {
+  const [main] = reader.select({ versionName: issues.versionName }).from(issues).where(eq(issues.id, mainIssueId)).limit(1).all();
+  if (!main?.versionName) return undefined;
+  const children = reader.select({ id: issues.id, key: issues.key }).from(issues).where(eq(issues.parentIssueId, mainIssueId)).orderBy(issues.createdAt, issues.key).all();
+  const rows = children.length
+    ? reader
+        .select()
+        .from(issueRepositories)
+        .where(
+          inArray(
+            issueRepositories.issueId,
+            children.map(({ id }) => id),
+          ),
+        )
+        .all()
+    : [];
+  return {
+    branch: versionBranchName(main.versionName),
+    children: children.map(({ id, key }) => ({ key, repositories: rows.filter((row) => row.issueId === id && row.workingBranch) })),
+    names: new Map(
+      reader
+        .select({ url: repositories.url, name: repositories.name })
+        .from(repositories)
+        .all()
+        .map(({ url, name }) => [url, name]),
+    ),
+  };
+}
+
+/** Squash commits of one child that no later revert names, newest first. */
+function unrevertedMerges(history: readonly VersionBranchCommit[], childKey: string): VersionBranchCommit[] {
+  const reverted = new Set(history.flatMap(({ reverts }) => reverts));
+  return history.filter((commit) => commit.issue.includes(childKey) && commit.source.length > 0 && !commit.reverts.length && !reverted.has(commit.commit));
+}
+
+/**
+ * Children of a production-based baseline branched before the version branch existed in that repository, so their
+ * baselines bound the walk to the version's own commits without hiding any merge.
+ */
+function historyBounds(rows: VersionRows, url: string): string[] {
+  return rows.children.flatMap(({ repositories: rowsOfChild }) => rowsOfChild.filter((row) => row.url === url && row.baseBranch !== rows.branch && row.commitBefore).map((row) => row.commitBefore!));
+}
+
+function repositoryMergeState(history: readonly VersionBranchCommit[] | null, childKey: string, row: RepositoryRow, tip: string | null): RepositoryMergeState {
+  const merges = history ? unrevertedMerges(history, childKey) : [];
+  if (tip !== null && merges.some(({ source }) => source.includes(tip))) return "merged";
+  if (tip !== null && tip === row.commitBefore) return "unchanged";
+  // An unreadable branch tip cannot be compared; the merges alone still say whether the child is in the version.
+  if (tip === null) return merges.length ? "merged" : "unmerged";
+  return merges.length ? "outdated" : "unmerged";
+}
+
+/** Merged only when every repository with commits holds its current tip; outdated when some of its work is merged. */
+function childMergeState(states: readonly RepositoryMergeState[]): VersionMergeState {
+  const changed = states.filter((state) => state !== "unchanged");
+  if (!changed.length || changed.every((state) => state === "unmerged")) return "unmerged";
+  return changed.every((state) => state === "merged") ? "merged" : "outdated";
+}
+
+/** A child's branch tip for display; a store that fails validation leaves the tip unknown rather than failing the page. */
+async function readDisplayTip(stateRoot: string, childKey: string, row: RepositoryRow): Promise<{ store: string; tip: string } | null> {
+  try {
+    const store = await developmentRepositoryStorePath(stateRoot, childKey, row.url);
+    return { store, tip: await readIssueBranchCommit(store, row.workingBranch!) };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The version facts an Issue detail shows, from local Git only: the mirror's copy of the version branch and the
+ * children's private branch tips. `subject` is a child of the version whose own merge facts are included.
+ */
+export async function readVersionMerges(stateRoot: string, rows: VersionRows, subject?: { key: string; commitSubject: string; pushAs: string }): Promise<IssueVersion> {
+  const worktrees = new WorktreeManager(stateRoot);
+  const urls = [...new Set(rows.children.flatMap(({ repositories: rowsOfChild }) => rowsOfChild.map(({ url }) => url)))];
+  const histories = new Map<string, VersionBranchCommit[] | null>();
+  for (const url of urls) histories.set(url, await worktrees.versionBranchHistory(url, rows.branch, historyBounds(rows, url)));
+  const children: Record<string, VersionMergeState> = {};
+  let merge: IssueVersion["merge"];
+  for (const child of rows.children) {
+    const states: RepositoryMergeState[] = [];
+    const details: NonNullable<IssueVersion["merge"]>["repositories"] = [];
+    for (const row of child.repositories) {
+      const read = await readDisplayTip(stateRoot, child.key, row);
+      const state = repositoryMergeState(histories.get(row.url) ?? null, child.key, row, read?.tip ?? null);
+      states.push(state);
+      if (child.key === subject?.key)
+        details.push({
+          repository: rows.names.get(row.url) ?? row.url,
+          baseBranch: row.baseBranch,
+          baseCommit: row.commitBefore,
+          commits: read && row.commitBefore ? await countIssueCommits(read.store, row.commitBefore, read.tip) : null,
+          state,
+          createsBranch: histories.get(row.url) === null,
+        });
+    }
+    children[child.key] = childMergeState(states);
+    if (child.key === subject?.key) merge = { subject: subject.commitSubject, pushAs: subject.pushAs, repositories: details };
+  }
+  const childKeys = rows.children.map(({ key }) => key);
+  return {
+    branch: rows.branch,
+    children,
+    branches: urls.map((url) => {
+      const history = histories.get(url) ?? null;
+      return { repository: rows.names.get(url) ?? url, created: history !== null, merges: history ? childKeys.reduce((count, key) => count + unrevertedMerges(history, key).length, 0) : 0 };
+    }),
+    ...(merge ? { merge } : {}),
+  };
+}
+
+/** The squash commit subject: feat or fix by the child's type, its services, title and key. */
+function versionCommitSubject(reader: DatabaseReader, child: IssueRow, kind: "merge" | "revert"): string {
+  const keys = issueServiceIds(reader, child).map((id) => reader.select({ key: services.key }).from(services).where(eq(services.id, id)).limit(1).all()[0]?.key ?? id);
+  // oxlint-disable-next-line no-control-regex -- A title becomes one subject line.
+  const title = child.title.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  return `${kind === "revert" ? "revert" : child.type === "defect_fix" ? "fix" : "feat"}(${keys.join(",")}): ${title} [${child.key}]`;
+}
+
+/** What a child detail adds to the version facts: the next merge's subject and whose SSH key pushes it. */
+export function versionChildSubject(reader: DatabaseReader, child: IssueRow): { key: string; commitSubject: string; pushAs: string } {
+  const [owner] = reader
+    .select({ subject: subjects.subject, displayName: subjects.displayName })
+    .from(subjects)
+    .where(eq(subjects.subject, credentialOwnerSubject(child)))
+    .limit(1)
+    .all();
+  return { key: child.key, commitSubject: versionCommitSubject(reader, child, "merge"), pushAs: owner?.displayName ?? credentialOwnerSubject(child) };
+}
+
+/** Each unresolved version's children by key, for the version tree. */
+export async function readOpenVersionMerges(database: Database, stateRoot: string): Promise<Record<string, VersionMergeState>> {
+  const versions = readSnapshot(database, (reader) =>
+    reader
+      .select({ id: issues.id })
+      .from(issues)
+      .where(and(isNotNull(issues.versionName), isNull(issues.resolvedAt)))
+      .all()
+      .map(({ id }) => loadVersionRows(reader, id))
+      .filter((rows) => rows !== undefined),
+  );
+  const states: Record<string, VersionMergeState> = {};
+  for (const rows of versions) Object.assign(states, (await readVersionMerges(stateRoot, rows)).children);
+  return states;
+}
+
+/**
+ * The base for merging a child again: the tip its newest merge took, so only the commits after it apply and lines it
+ * changed twice do not conflict with its own squash. Once the child has updated from the version branch past that
+ * merge, Git's own merge base is the newer one.
+ */
+async function remergeBase(store: string, version: string, tip: string, previous: VersionBranchCommit | undefined): Promise<string | undefined> {
+  const source = previous?.source[0];
+  if (!previous || !source || !(await isIssueAncestor(store, source, tip))) return undefined;
+  const base = await issueMergeBase(store, version, tip);
+  return base && (await isIssueAncestor(store, previous.commit, base)) ? undefined : source;
+}
+
+const ownerRefusals = new Set(["user_git_ssh_credentials_required", "personal_git_ssh_url_required", "issue_credential_owner_inactive", "issue_developer_owner_required"]);
+
+/** Credential and remote failures are the user's to fix, not server faults. */
+function publicFailure(error: unknown): unknown {
+  if (!(error instanceof Error) || error instanceof DomainError) return error;
+  if (ownerRefusals.has(error.message)) return new DomainError(error.message, "conflict", { cause: error });
+  if (error.message === "personal_git_fetch_failed") return new DomainError(error.message, "upstream", { cause: error });
+  return error;
+}
+
+const pushFailures = new Set(["version_branch_moved", "version_push_failed", "version_mirror_update_failed"]);
+
+/**
+ * Merge a child into its version branch, or revert its merges, in every repository it changed. One squash commit per
+ * repository is built in the child's private store from the fetched version branch; any conflict refuses the whole
+ * request before anything is pushed. Each repository is then pushed without force under the child's credential
+ * owner's own SSH key and Git identity. Trailers name the child and the tip it merged (or the commits it reverts), so
+ * repeating a request after a partial failure skips what already landed. The caller holds the child's reservation
+ * and has reauthorized a developer.
+ */
+export async function pushVersionChild(
+  database: Database,
+  stateRoot: string,
+  issueId: string,
+  operation: "merge" | "revert",
+  onFailure: (error: unknown) => void,
+): Promise<{ conflicts: string[] } | VersionPushOutcome> {
+  const facts = readSnapshot(database, (reader) => {
+    const [child] = reader.select().from(issues).where(eq(issues.id, issueId)).limit(1).all();
+    if (!child?.parentIssueId) throw new DomainError("version_merge_not_allowed", "conflict");
+    const rows = loadVersionRows(reader, child.parentIssueId);
+    if (!rows) throw new DomainError("version_merge_not_allowed", "conflict");
+    const repositoryRows = reader.select().from(issueRepositories).where(eq(issueRepositories.issueId, child.id)).all();
+    const owner = (() => {
+      try {
+        return issueCredentialOwner(reader, child);
+      } catch (error) {
+        throw publicFailure(error);
+      }
+    })();
+    return { child, rows, repositoryRows, owner, subject: versionCommitSubject(reader, child, operation) };
+  });
+  const { child, rows, repositoryRows, owner } = facts;
+  if (owner.user.role !== "developer") throw new DomainError("issue_developer_owner_required", "conflict");
+  const state = repositoryRows.length ? classifyRepositoryState(repositoryRows) : "development_workspace";
+  if (state !== "development_workspace" && state !== "development_snapshot") throw new DomainError("version_merge_not_allowed", "conflict");
+  const identity = personGitIdentity(owner.user);
+  const worktrees = new WorktreeManager(stateRoot);
+  let git;
+  try {
+    git = await createPersonalGitEnvironment(
+      owner.credentials,
+      repositoryRows.map(({ url }) => url),
+    );
+  } catch (error) {
+    throw publicFailure(error);
+  }
+  try {
+    return await worktrees.withGitEnvironment(git.env, async () => {
+      // Results keep the repository order whether a repository was skipped while planning or pushed afterwards.
+      const results = new Map<number, VersionPushOutcome["repositories"][number]>();
+      const conflicts: string[] = [];
+      const plans: Array<{ index: number; repository: string; row: RepositoryRow; store: string; tree: string; parent: string; tracking: string | null; trailers: string[] }> = [];
+      for (const [index, row] of repositoryRows.entries()) {
+        const repository = rows.names.get(row.url) ?? row.url;
+        const store = await developmentRepositoryStorePath(stateRoot, child.key, row.url);
+        if (operation === "merge" && row.localPath && (await readIssueMergeHead(store, row.localPath))) throw new DomainError("workspace_git_merge_in_progress", "conflict");
+        const tip = await readIssueBranchCommit(store, row.workingBranch!);
+        const skip = (result: VersionPushResult) => results.set(index, { repository, result });
+        if (operation === "merge" && tip === row.commitBefore) {
+          skip("unchanged");
+          continue;
+        }
+        const remote = await worktrees.fetchVersionBranch(row.url, rows.branch);
+        // A baseline recorded on the version branch needs that branch; it is never recreated from production.
+        if (!remote.tip && row.baseBranch === rows.branch) throw new DomainError("version_branch_missing", "conflict");
+        const merges = remote.tip ? unrevertedMerges((await worktrees.versionBranchHistory(row.url, rows.branch, historyBounds(rows, row.url))) ?? [], child.key) : [];
+        let tree: string | null;
+        let trailers: string[];
+        if (operation === "merge") {
+          if (merges.some(({ source }) => source.includes(tip))) {
+            skip("already_merged");
+            continue;
+          }
+          if (!remote.tip && !row.commitBefore) throw new DomainError("version_merge_not_allowed", "conflict");
+          // Without the branch on origin, the first merge creates it on the child's own production baseline.
+          tree = remote.tip ? await mergeIssueTrees(store, remote.tip, tip, await remergeBase(store, remote.tip, tip, merges[0])) : `${tip}^{tree}`;
+          trailers = [`${versionTrailers.source}: ${tip}`];
+        } else {
+          if (!merges.length) {
+            skip("unchanged");
+            continue;
+          }
+          // Apply each merge's inverse, newest first, onto the current version branch.
+          tree = remote.tip;
+          for (const merge of merges) if (tree) tree = await mergeIssueTrees(store, tree, `${merge.commit}^`, merge.commit);
+          trailers = merges.map(({ commit }) => `${versionTrailers.reverts}: ${commit}`);
+        }
+        if (!tree) conflicts.push(repository);
+        else plans.push({ index, repository, row, store, tree, parent: remote.tip ?? row.commitBefore!, tracking: remote.tracking, trailers });
+      }
+      if (conflicts.length) return { conflicts };
+      let changed = false;
+      for (const { index, repository, ...plan } of plans) {
+        try {
+          const commit = await commitIssueTree(plan.store, plan.tree, plan.parent, [facts.subject, [`${versionTrailers.issue}: ${child.key}`, ...plan.trailers].join("\n")], identity);
+          await worktrees.publishVersionBranch(plan.row.url, plan.store, commit, rows.branch, plan.tracking);
+          changed = true;
+          results.set(index, { repository, result: operation === "merge" ? "merged" : "reverted" });
+        } catch (error) {
+          if (error instanceof Error && error.message === "version_mirror_update_failed") changed = true;
+          onFailure(error);
+          results.set(index, { repository, result: "failed", error: error instanceof Error && pushFailures.has(error.message) ? error.message : "version_push_failed" });
+        }
+      }
+      // Merge state is not in the summaries: advance every version member's detail so open pages re-read it.
+      if (changed)
+        database.transaction((transaction) => {
+          transaction
+            .update(issues)
+            .set({ detailRevision: sql`${issues.detailRevision} + 1` })
+            .where(or(eq(issues.id, child.parentIssueId!), eq(issues.parentIssueId, child.parentIssueId!)))
+            .run();
+          transaction.update(issues).set({ updatedAt: new Date() }).where(eq(issues.id, child.id)).run();
+        });
+      return { repositories: [...results.entries()].sort(([left], [right]) => left - right).map(([, result]) => result) };
+    });
+  } catch (error) {
+    throw publicFailure(error);
+  } finally {
+    await git.close();
+  }
 }

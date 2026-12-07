@@ -225,6 +225,16 @@ export async function withSharedCheckout<T>(operation: () => Promise<T>): Promis
   }
 }
 
+/** Trailers that record a version merge (Issue and source tip) or revert (Issue and reverted commits) in a squash commit. */
+export const versionTrailers = { issue: "Issue-Pilot-Issue", source: "Issue-Pilot-Source", reverts: "Issue-Pilot-Reverts" } as const;
+
+export interface VersionBranchCommit {
+  commit: string;
+  issue: string[];
+  source: string[];
+  reverts: string[];
+}
+
 export const retainedSnapshotRef = (commit: string) => `refs/issue-pilot/snapshots/${commit}`;
 /** Working-tree state captured at release: first parent HEAD, second parent the staged tree, own tree every file. */
 export const uncommittedCaptureRef = (branch: string) => `refs/issue-pilot/uncommitted/${branch}`;
@@ -1036,6 +1046,88 @@ export class WorktreeManager {
       if (error instanceof Error && error.name === "AbortError") throw error;
       if (error && typeof error === "object" && "code" in error && error.code === 2) return false;
       if (this.gitEnvironment.getStore()) throw new Error("personal_git_fetch_failed", { cause: error });
+      throw error;
+    }
+  }
+
+  /**
+   * Fetch a version branch from origin into the shared mirror under the repository queue. `tip` is null when origin
+   * has no such branch; `tracking` is the mirror's tracking ref afterwards, which a later publication swaps from.
+   */
+  async fetchVersionBranch(url: string, branch: string): Promise<{ tip: string | null; tracking: string | null }> {
+    if (url.startsWith("-")) throw new Error("invalid_repository_configuration");
+    const repositoryKey = repositoryHash(url, 20);
+    return this.serialized(repositoryKey, async () => {
+      if (!(await this.hasRemoteBranch(url, branch))) {
+        const store = resolve(this.repositoriesRoot, repositoryKey);
+        return { tip: null, tracking: (await managedGitDirectoryExists(store)) ? await this.trackingCommit(store, branch) : null };
+      }
+      const tip = await this.trackingCommit(await this.updateCache({ url, baseBranch: branch }, repositoryKey), branch);
+      if (!tip) throw new Error("repository_cache_fetch_incomplete");
+      return { tip, tracking: tip };
+    });
+  }
+
+  /**
+   * Push a commit built in an Issue's private store to a version branch without force, so a branch that moved since
+   * it was fetched refuses it, then record it in the mirror: import the commit and compare-and-swap the tracking ref
+   * from the value the caller fetched. A failure after the push is `version_mirror_update_failed`: origin has it.
+   */
+  async publishVersionBranch(url: string, privateStore: string, commit: string, branch: string, expectedTracking: string | null): Promise<void> {
+    if (url.startsWith("-") || !/^[a-f0-9]{40}$/.test(commit)) throw new Error("invalid_repository_configuration");
+    await this.assertBranchReference(branch);
+    const repositoryKey = repositoryHash(url, 20);
+    return this.serialized(repositoryKey, async () => {
+      try {
+        await this.git(["-C", privateStore, "push", "--no-follow-tags", "--recurse-submodules=no", "--", "origin", `${commit}:refs/heads/${branch}`]);
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        const stderr = String((error as { stderr?: unknown } | null)?.stderr ?? "");
+        throw new Error(/\[rejected\]|non-fast-forward|fetch first/.test(stderr) ? "version_branch_moved" : "version_push_failed", { cause: error });
+      }
+      try {
+        const store = resolve(this.repositoriesRoot, repositoryKey);
+        await this.git(["-C", store, "fetch", "--no-tags", "--no-write-fetch-head", privateStore, commit]);
+        await this.git(["-C", store, "update-ref", `refs/remotes/origin/${branch}`, commit, expectedTracking ?? "0".repeat(40)]);
+      } catch (error) {
+        throw new Error("version_mirror_update_failed", { cause: error });
+      }
+    });
+  }
+
+  /**
+   * The mirror's copy of a version branch, newest first, keeping only commits that carry an Issue trailer and leaving
+   * out those reachable from `exclude`. Null when the mirror has no such branch. Local only: nothing is fetched.
+   */
+  async versionBranchHistory(url: string, branch: string, exclude: readonly string[]): Promise<VersionBranchCommit[] | null> {
+    await this.assertBranchReference(branch);
+    const store = repositoryStorePath(this.stateRoot, url);
+    if (!(await managedGitDirectoryExists(store))) return null;
+    const tip = await this.trackingCommit(store, branch);
+    if (!tip) return null;
+    const trailer = (key: string) => `%(trailers:key=${key},valueonly,separator=%x2C)`;
+    const format = `--format=%H%x1f${trailer(versionTrailers.issue)}%x1f${trailer(versionTrailers.source)}%x1f${trailer(versionTrailers.reverts)}%x1e`;
+    const output = await this.gitOutput(
+      ["--no-lazy-fetch", "--no-replace-objects", "-C", store, "log", "--no-show-signature", "--ignore-missing", `--grep=^${versionTrailers.issue}: `, format, tip, "--not", ...exclude, "--"],
+      { maxOutputBytes: null },
+    );
+    const values = (field: string | undefined) => (field ? field.split(",").map((value) => value.trim()) : []).filter(Boolean);
+    return output
+      .split("\x1e")
+      .map((record) => record.trim())
+      .filter(Boolean)
+      .map((record) => {
+        const [commit, issue, source, reverts] = record.split("\x1f");
+        if (!commit || !/^[a-f0-9]{40}$/.test(commit)) throw new Error("version_branch_history_invalid");
+        return { commit, issue: values(issue), source: values(source), reverts: values(reverts) };
+      });
+  }
+
+  private async trackingCommit(store: string, branch: string): Promise<string | null> {
+    try {
+      return (await this.git(["-C", store, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}^{commit}`])).trim();
+    } catch (error) {
+      if (error && typeof error === "object" && "code" in error && error.code === 1) return null;
       throw error;
     }
   }

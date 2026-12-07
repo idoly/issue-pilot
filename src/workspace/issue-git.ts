@@ -207,3 +207,47 @@ async function privateStoreStagingPath(privateStore: string): Promise<string> {
   if ((await realpath(path.dirname(privateStore))) !== path.dirname(privateStore)) throw new Error("workspace_git_store_invalid");
   return `${privateStore}.preparing-${randomUUID()}`;
 }
+
+/**
+ * Merge in an Issue's private store without touching a ref, index or worktree; null when the sides conflict. With
+ * an explicit base the sides may be trees, which lets a revert apply several inverse changes in turn.
+ */
+export async function mergeIssueTrees(store: string, ours: string, theirs: string, base?: string): Promise<string | null> {
+  try {
+    return (await git(["-C", store, "merge-tree", "--write-tree", "--no-messages", ...(base ? [`--merge-base=${base}`] : []), ours, theirs])).split("\n")[0]!;
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === 1) return null;
+    throw error;
+  }
+}
+
+/** Write a commit object in an Issue's private store; no ref moves, so publishing it is a separate step. */
+export async function commitIssueTree(store: string, tree: string, parent: string, paragraphs: readonly string[], identity: { name: string; email: string }): Promise<string> {
+  const environment = { GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email };
+  return (await runGit(["-C", store, "commit-tree", "--no-gpg-sign", tree, "-p", parent, ...paragraphs.flatMap((paragraph) => ["-m", paragraph])], { environment })).trim();
+}
+
+/** Commits on the Issue branch since its recorded baseline. */
+export async function countIssueCommits(store: string, base: string, tip: string): Promise<number> {
+  return Number(await git(["-C", store, "rev-list", "--count", `${base}..${tip}`, "--"]));
+}
+
+export async function isIssueAncestor(store: string, ancestor: string, descendant: string): Promise<boolean> {
+  try {
+    await git(["-C", store, "merge-base", "--is-ancestor", ancestor, descendant]);
+    return true;
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === 1) return false;
+    throw error;
+  }
+}
+
+/** Git's best common ancestor, or null for unrelated histories. */
+export async function issueMergeBase(store: string, left: string, right: string): Promise<string | null> {
+  try {
+    return await git(["-C", store, "merge-base", left, right]);
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === 1) return null;
+    throw error;
+  }
+}

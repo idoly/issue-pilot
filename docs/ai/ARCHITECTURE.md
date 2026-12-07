@@ -40,7 +40,7 @@ SQLite, JSONL, Git, attachments and work files jointly retain facts. There is no
 | Issue creation: reauthorization and reservations, key/root claim, transaction and rollback, post-commit scheduling | [create-command.ts](../../src/issues/create-command.ts), [create.ts](../../src/issues/create.ts) |
 | Issue status writes: one guarded transition; callers own their stable refusal codes | [issues/status.ts](../../src/issues/status.ts) |
 | Issue edit preconditions and post-commit actions; metadata/attachment persistence and related-Issue sets | [edit-command.ts](../../src/issues/edit-command.ts), [edit.ts](../../src/issues/edit.ts), [relations.ts](../../src/issues/relations.ts) |
-| Versions: main/child creation input, sibling and acyclic dependencies, content-revision approval and prompt facts | [issues/version.ts](../../src/issues/version.ts) |
+| Versions: main/child creation input, sibling and acyclic dependencies, content-revision approval, merge/revert into dev-<version>, merged state read from its trailers, and prompt facts | [issues/version.ts](../../src/issues/version.ts) |
 | Pi sessions, model isolation and resources | [pi-session.ts](../../src/agent/pi-session.ts), [model-runtime.ts](../../src/agent/model-runtime.ts), [pi-runtime.ts](../../src/configuration/pi-runtime.ts) |
 | Opening a bound session file (path rule, completeness, Pi resolution) | [session-file.ts](../../src/agent/session-file.ts) |
 | Agent method per work mode (investigation, defect fix, feature development) | [playbooks.ts](../../src/agent/playbooks.ts) |
@@ -89,10 +89,13 @@ configuration / service write: scope queue → SQLite transaction (no Issue rese
 Issue scope write: scope queue → Issue reservation
 scope-transition apply / Issue delete: scope queue → lifecycle queue → Issue reservation → repository queue
 release / reopen: lifecycle queue → Issue reservation
+version merge / revert: Issue reservation (the child) → repository queue, one repository at a time
 capacity background jobs: background queue → lifecycle queue per batch / release → Issue reservation for removal
 ```
 
 Configuration writes do not reserve Issues or wait for rounds: sessions validate their [round-input key](CONFIGURATION.md#session-freshness) before reuse, and a development working-branch binding is checked in both the configuration write transaction and the preparation transaction that records it.
+
+A version merge releases each repository queue between building and pushing; the non-forced push, not a held queue, refuses a version branch that moved in between, and concurrent merges of sibling children do not reserve each other or the main Issue.
 
 Background capacity passes occupy the lifecycle queue one batch at a time instead of holding it for the whole pass. Scope conversion/migration may fetch remotes, and permanent deletion removes the staged directory after commit; those operations still have to finish under the acquired order, so reversing the queue order would not remove the waits.
 

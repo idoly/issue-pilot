@@ -93,6 +93,47 @@ export interface IssueDetail extends IssueExecutionItem {
   scopeTransitions: ScopeTransitionHistoryItem[];
   ccRecipients: Person[];
   reporter?: Person | undefined;
+  /** A version's main or child Issue: merge state read from the local copy of the version branch. */
+  version?: IssueVersion;
+}
+
+/**
+ * A child's merge into dev-<version>: merged when every repository it changed holds its current tip, outdated when
+ * some of its work is merged but newer commits or repositories are not, unmerged otherwise (including no commits).
+ */
+export type VersionMergeState = "unmerged" | "merged" | "outdated";
+
+export interface IssueVersion {
+  /** dev-<versionName>. */
+  branch: string;
+  /** Every child of the version by key. */
+  children: Record<string, VersionMergeState>;
+  /** The version branch in each repository the children work in: whether it exists yet and how many merges it holds. */
+  branches: Array<{ repository: string; created: boolean; merges: number }>;
+  /** Only on a child: what merging it pushes. */
+  merge?: {
+    /** Subject of the next squash commit. */
+    subject: string;
+    /** The credential owner whose personal SSH key and Git identity push it. */
+    pushAs: string;
+    repositories: Array<{
+      repository: string;
+      baseBranch: string;
+      baseCommit: string | null;
+      /** Commits since the baseline; null when the private branch could not be read. */
+      commits: number | null;
+      state: VersionMergeState | "unchanged";
+      /** The first merge into this repository creates the version branch. */
+      createsBranch: boolean;
+    }>;
+  };
+}
+
+export type VersionPushResult = "merged" | "already_merged" | "reverted" | "unchanged" | "failed";
+
+/** POST .../version-merge and .../version-revert: one result per repository of the child. */
+export interface VersionPushOutcome {
+  repositories: Array<{ repository: string; result: VersionPushResult; error?: string }>;
 }
 
 export interface IssueScopeTransitionPlan extends ScopeTransitionPlan {}
