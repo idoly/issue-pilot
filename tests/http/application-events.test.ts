@@ -33,7 +33,7 @@ async function openEvents(origin: string) {
   return { next, reader };
 }
 
-test("open pages receive only changed Issue summaries, from requests and from Agent rounds", { timeout: 15_000 }, async () => {
+test("open pages start from a snapshot like GET /api/issues, then receive only changed summaries from requests and Agent rounds", { timeout: 15_000 }, async () => {
   const events = new AgentEventBus();
   const fixture = await createApiFixture({ events });
   try {
@@ -44,10 +44,15 @@ test("open pages receive only changed Issue summaries, from requests and from Ag
     fixture.engine.running.clear();
     const origin = await fixture.app.listen({ host: "127.0.0.1", port: 0 });
     const stream = await openEvents(origin);
-    assert.deepEqual(await stream.next(), { event: "ready", data: {} });
+    const snapshot = await stream.next();
+    assert.equal(snapshot.event, "snapshot");
+    assert.deepEqual(snapshot.data, { issues: (await fixture.app.inject({ url: "/api/issues" })).json() });
+    assert.deepEqual(
+      (snapshot.data.issues as Array<{ id: string }>).map((summary) => summary.id),
+      [first.id],
+    );
 
     // A request that changes data: only the new Issue is sent.
-    await fixture.app.inject({ url: "/api/issues" });
     const second = await createIssue(fixture.app, "feed", "test", "Second feed Issue");
     const created = await stream.next();
     assert.equal(created.event, "issues");
@@ -82,7 +87,62 @@ test("open pages receive only changed Issue summaries, from requests and from Ag
       started.map((summary) => [summary.id, summary.status, summary.workspaceStatus]),
       [[first.id, "in_progress", "running"]],
     );
+
+    // The workspace tool can change the Issue during a round; its end is compared too, other tools are not.
+    const reopened = openDatabase(fixture.databaseFile);
+    try {
+      reopened.client.prepare("UPDATE issues SET title = 'Renamed by the workspace tool' WHERE id = ?").run(firstId);
+    } finally {
+      reopened.close();
+    }
+    const toolEnd = (toolName: string) => ({ type: "tool_execution_end" as const, toolCallId: toolName, toolName, result: { content: [] }, isError: false });
+    events.publish({ id: "bash", issueId: firstId, createdAt: new Date().toISOString(), event: toolEnd("bash") });
+    events.publish({ id: "workspace", issueId: firstId, createdAt: new Date().toISOString(), event: toolEnd("workspace") });
+    const renamed = (await stream.next()).data.changed as Array<{ id: string; title: string }>;
+    assert.deepEqual(
+      renamed.map((summary) => [summary.id, summary.title]),
+      [[first.id, "Renamed by the workspace tool"]],
+    );
     await stream.reader.cancel();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a connecting page's snapshot is the baseline of later changes, so no change around it is lost", { timeout: 15_000 }, async () => {
+  const fixture = await createApiFixture();
+  try {
+    await createService(fixture.app, "Feed");
+    const issue = await createIssue(fixture.app, "feed", "test", "Baseline Issue");
+    const issueId = fixture.engine.enqueued.at(-1)!;
+    fixture.engine.running.clear();
+    const origin = await fixture.app.listen({ host: "127.0.0.1", port: 0 });
+    const first = await openEvents(origin);
+    assert.equal((await first.next()).event, "snapshot");
+    const running = (frame: Frame) =>
+      (frame.data[frame.event === "snapshot" ? "issues" : "changed"] as Array<{ id: string; agentRunning: boolean }>).map((summary) => [summary.id, summary.agentRunning]);
+
+    // A change no comparison has seen yet: the next page's connection sends it to the open page first and
+    // includes it in its own snapshot.
+    fixture.engine.running.add(issueId);
+    const second = await openEvents(origin);
+    const secondSnapshot = await second.next();
+    assert.equal(secondSnapshot.event, "snapshot");
+    assert.deepEqual(running(secondSnapshot), [[issue.id, true]]);
+    const firstChange = await first.next();
+    assert.equal(firstChange.event, "issues");
+    assert.deepEqual(running(firstChange), [[issue.id, true]]);
+
+    // Reverting to the state before both snapshots still reaches both pages.
+    fixture.engine.running.clear();
+    fixture.app.issueSummariesChanged();
+    for (const page of [first, second]) {
+      const reverted = await page.next();
+      assert.equal(reverted.event, "issues");
+      assert.deepEqual(running(reverted), [[issue.id, false]]);
+    }
+    await first.reader.cancel();
+    await second.reader.cancel();
   } finally {
     await fixture.cleanup();
   }
@@ -93,7 +153,7 @@ test("statistics activity is announced and shutdown ends open streams", { timeou
   try {
     const origin = await fixture.app.listen({ host: "127.0.0.1", port: 0 });
     const stream = await openEvents(origin);
-    assert.equal((await stream.next()).event, "ready");
+    assert.equal((await stream.next()).event, "snapshot");
     const response = await fixture.app.inject({ method: "POST", url: "/api/workspaces/stats/refresh", headers: { "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subject } });
     assert.equal(response.statusCode, 200, response.body);
     assert.equal((await stream.next()).event, "workspace_stats");

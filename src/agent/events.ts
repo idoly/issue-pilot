@@ -152,10 +152,6 @@ export class AgentEventBus {
         envelope.issueId,
         current.filter(({ event }) => !("toolCallId" in event) || event.toolCallId !== toolCallId),
       );
-      return;
-    }
-    if (event.type === "queue_update") {
-      this.replay.set(envelope.issueId, [...current.filter(({ event }) => event.type !== "queue_update"), envelope]);
     }
   }
 }

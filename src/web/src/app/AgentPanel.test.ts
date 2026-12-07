@@ -64,7 +64,7 @@ const emptyFooter: AgentFooterStats = {
   autoCompact: true,
 };
 
-/** A complete snapshot_ready payload; the default revision matches issueFixture so no refresh is implied. */
+/** A complete snapshot_ready payload. */
 function snapshot(fields: {
   agent?: { provider: string; model: string; thinkingLevel: string };
   footer?: AgentFooterStats;
@@ -176,7 +176,6 @@ describe("Agent conversation state", () => {
         get hidden() {
           return hidden();
         },
-        onRefresh: async () => issue,
       }),
     );
     try {
@@ -622,7 +621,7 @@ describe("Agent conversation state", () => {
       workspace: { status: "ready", sourceAvailable: false },
     });
     const fetchRequest = vi.spyOn(globalThis, "fetch");
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
     const editor = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
     fireEvent.paste(editor, { clipboardData: { files: [], getData: () => "a".repeat(issuePilotConfig.limits.agentMessageChars + 1) } });
     await waitFor(() => expect(editor.value).toContain("[paste #1"));
@@ -656,7 +655,7 @@ describe("Agent conversation state", () => {
     const createObjectUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:clipboard-image");
     const revokeObjectUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
     const fetchRequest = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 202 }));
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
     const editor = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
     const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "clipboard.png", { type: "image/png" });
     fireEvent.paste(editor, { clipboardData: { files: [image], getData: () => "" } });
@@ -710,7 +709,7 @@ describe("Agent conversation state", () => {
       });
       vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:uncertain-image");
       const fetchRequest = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ error: code }), { status }));
-      const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+      const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
       try {
         const editor = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
         const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "uncertain.png", { type: "image/png" });
@@ -738,7 +737,7 @@ describe("Agent conversation state", () => {
       .spyOn(globalThis, "fetch")
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
-    const panel = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+    const panel = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
     try {
       const editor = screen.getByLabelText("发送给 Agent");
       fireEvent.input(editor, { target: { value: "retained input" } });
@@ -774,7 +773,7 @@ describe("Agent conversation state", () => {
       workspace: { status: "ready", sourceAvailable: false },
     });
     const onWorkspaceActivity = vi.fn<() => void>();
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue, onWorkspaceActivity }));
+    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onWorkspaceActivity }));
     try {
       const source = EventSourceMock.instances[0]!;
       source.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: "pending" }));
@@ -808,7 +807,7 @@ describe("Agent conversation state", () => {
       workingDirectory: "/fixture/workspaces/issue",
       workspace: { status: "ready", sourceAvailable: false },
     });
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
     const source = EventSourceMock.instances[0]!;
     source.emit(
       "snapshot_ready",
@@ -873,7 +872,7 @@ describe("Agent conversation state", () => {
         workingDirectory: "/fixture/workspaces/issue",
         workspace: { status: "ready", sourceAvailable: false },
       });
-      const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+      const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
       try {
         const source = EventSourceMock.instances[0]!;
         source.emit(
@@ -956,7 +955,7 @@ describe("Agent conversation state", () => {
         workingDirectory: "/fixture/workspaces/issue",
         workspace: { status: "ready", sourceAvailable: false },
       });
-      const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+      const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
       try {
         const source = EventSourceMock.instances[0]!;
         const footer = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0.1, costSource, latestCacheHitRate: null, contextPercent: null, contextWindow: 0, autoCompact: true };
@@ -1019,7 +1018,7 @@ describe("Agent conversation state", () => {
       workingDirectory: "/fixture/workspaces/issue",
       workspace: { status: "ready", sourceAvailable: false },
     });
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
     try {
       const source = EventSourceMock.instances[0]!;
       expect(screen.queryByText(/Esc 中断/)).toBeNull();
@@ -1069,8 +1068,7 @@ describe("Agent conversation state", () => {
       workingDirectory: "/fixture/workspaces/issue",
       workspace: { status: "running", sourceAvailable: false },
     });
-    const onRefresh = vi.fn<NonNullable<Parameters<typeof import("./AgentPanel").AgentPanel>[0]["onRefresh"]>>(async () => issue);
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh }));
+    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
     const source = EventSourceMock.instances[0]!;
     expect(source.url).toBe("/api/issues/ISSUE-20260810-001/agent-stream");
     source.emit("open");
@@ -1079,7 +1077,6 @@ describe("Agent conversation state", () => {
     await settle();
     expect((screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement).disabled).toBe(false);
     expect(screen.getByText("无模型")).toBeTruthy();
-    expect(onRefresh).not.toHaveBeenCalled();
     expect(EventSourceMock.instances).toHaveLength(1);
     source.emit(
       "snapshot_ready",
@@ -1102,10 +1099,8 @@ describe("Agent conversation state", () => {
       }),
     );
     await waitFor(() => expect(screen.getByText("Rendered from Pi")).toBeTruthy());
-    expect(onRefresh).not.toHaveBeenCalled();
     expect(EventSourceMock.instances).toHaveLength(1);
     source.emit("message", event({ type: "issue_status", status: "complete" }, "status-live"));
-    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(1));
     const panel = screen.getByRole("region", { name: "ISSUE-20260810-001 Agent 会话" });
     const transcript = panel.querySelector(".agent-scroll") as HTMLDivElement;
     let viewportHeight = 300;
@@ -1144,9 +1139,41 @@ describe("Agent conversation state", () => {
     view.unmount();
     expect(source.closed).toBe(true);
 
-    const resolvedView = render(() => AgentPanel({ issue: { ...issue, status: "resolved" }, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+    const resolvedView = render(() => AgentPanel({ issue: { ...issue, status: "resolved" }, drafts: new AgentDraftStore() }));
     expect((screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement).disabled).toBe(true);
     resolvedView.unmount();
+  });
+
+  it("ignores Pi queue updates, since the application never uses Pi's steering or follow-up queues", async () => {
+    EventSourceMock.instances.length = 0;
+    const issue = issueFixture({
+      id: "ISSUE-20260810-001",
+      title: "Test",
+      description: "",
+      editVersion: "a".repeat(64),
+      priority: "p1",
+      type: "defect_fix",
+      status: "in_progress",
+      assignee: null,
+      assigneeSubject: null,
+      service: { key: "service", name: "Service" },
+      updatedAt: new Date().toISOString(),
+      repositories: [],
+      attachments: [],
+      environmentKey: "prod",
+      workingDirectory: "/fixture/workspaces/issue",
+      workspace: { status: "running", sourceAvailable: false },
+    });
+    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
+    const source = EventSourceMock.instances[0]!;
+    source.emit("open");
+    source.emit("message", event({ type: "queue_update", steering: ["replayed steering"], followUp: [] }, "queue-replay"));
+    source.emit("snapshot_ready", snapshot({ runState: "running", issueStatus: "in_progress" }));
+    source.emit("message", event({ type: "queue_update", steering: [], followUp: ["live follow-up"] }, "queue-live"));
+    await settle();
+    expect(screen.queryByText(/replayed steering|live follow-up|插话|后续：/)).toBeNull();
+    expect(source.closed).toBe(false);
+    view.unmount();
   });
 
   it("reconnects the conversation when a resolved Issue is reopened", async () => {
@@ -1176,7 +1203,6 @@ describe("Agent conversation state", () => {
         get issue() {
           return issue();
         },
-        onRefresh: async () => issue(),
       }),
     );
     const first = EventSourceMock.instances[0]!;
@@ -1200,89 +1226,6 @@ describe("Agent conversation state", () => {
     expect(second.closed).toBe(true);
   });
 
-  it("refreshes development repository details when Agent preparation starts live", async () => {
-    EventSourceMock.instances.length = 0;
-    const initial = issueFixture({
-      id: "ISSUE-20260810-001",
-      title: "Test",
-      description: "",
-      editVersion: "a".repeat(64),
-      priority: "p1",
-      type: "defect_fix",
-      status: "open",
-      assignee: null,
-      assigneeSubject: null,
-      service: { key: "service", name: "Service" },
-      updatedAt: new Date().toISOString(),
-      repositories: [],
-      attachments: [],
-      environmentKey: "dev",
-      workingDirectory: "/fixture/workspaces/issue",
-      workspace: { status: "preparing", sourceAvailable: false },
-    });
-    const prepared = {
-      ...initial,
-      status: "in_progress" as const,
-      repositories: [{ name: "service", url: "git@example.test:team/service.git", baseBranch: "main", workingBranch: "feature-issue-20260810-001" }],
-      workingDirectory: "/fixture/workspaces/issue",
-      workspace: { ...initial.workspace, status: "running" as const, sourceAvailable: true },
-    };
-    const [issue, setIssue] = createSignal<IssueDetail>(initial);
-    const onRefresh = vi.fn<NonNullable<Parameters<typeof import("./AgentPanel").AgentPanel>[0]["onRefresh"]>>(async () => {
-      setIssue(prepared);
-      return prepared;
-    });
-    const view = render(() =>
-      AgentPanel({
-        drafts: new AgentDraftStore(),
-        get issue() {
-          return issue();
-        },
-        onRefresh,
-      }),
-    );
-    const source = EventSourceMock.instances[0]!;
-    source.emit("open");
-    source.emit("snapshot_ready", snapshot({ runState: "running", issueStatus: "open" }));
-    source.emit("message", event({ type: "agent_start" }, "agent-start-live"));
-
-    await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(initial.id));
-    expect(issue().repositories[0]?.workingBranch).toBe("feature-issue-20260810-001");
-    view.unmount();
-  });
-
-  it("refreshes development repository details when Agent start is replayed", async () => {
-    EventSourceMock.instances.length = 0;
-    const issue = issueFixture({
-      id: "ISSUE-20260810-001",
-      title: "Test",
-      description: "",
-      editVersion: "a".repeat(64),
-      priority: "p1",
-      type: "defect_fix",
-      status: "in_progress",
-      assignee: null,
-      assigneeSubject: null,
-      service: { key: "service", name: "Service" },
-      updatedAt: new Date().toISOString(),
-      repositories: [],
-      attachments: [],
-      environmentKey: "dev",
-      workingDirectory: "/fixture/workspaces/issue",
-      workspace: { status: "running", sourceAvailable: false },
-    });
-    const onRefresh = vi.fn<NonNullable<Parameters<typeof import("./AgentPanel").AgentPanel>[0]["onRefresh"]>>(async () => issue);
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh }));
-    const source = EventSourceMock.instances[0]!;
-    source.emit("open");
-    source.emit("message", event({ type: "agent_start" }, "agent-start-replay"));
-    expect(onRefresh).not.toHaveBeenCalled();
-    source.emit("snapshot_ready", snapshot({ runState: "running", issueStatus: "in_progress" }));
-
-    await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(issue.id));
-    view.unmount();
-  });
-
   it("focuses the conversation without hijacking native tool-card keyboard focus", async () => {
     EventSourceMock.instances.length = 0;
     const issue = issueFixture({
@@ -1303,7 +1246,7 @@ describe("Agent conversation state", () => {
       workingDirectory: "/fixture/workspaces/issue",
       workspace: { status: "ready", sourceAvailable: false },
     });
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
     const panel = screen.getByRole("region", { name: "ISSUE-20260810-001 Agent 会话" });
     const conversation = panel.querySelector(".agent-conversation") as HTMLDivElement;
     const scroller = panel.querySelector(".agent-scroll") as HTMLDivElement;
@@ -1356,7 +1299,7 @@ describe("Agent conversation state", () => {
       workingDirectory: "/fixture/workspaces/issue",
       workspace: { status: "running", sourceAvailable: false },
     });
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
     onTestFinished(() => {
       window.getSelection()?.removeAllRanges();
       view.unmount();
@@ -1411,7 +1354,7 @@ describe("Agent conversation state", () => {
       workingDirectory: "/fixture/workspaces/issue",
       workspace: { status: "running", sourceAvailable: false },
     });
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
     onTestFinished(() => {
       view.unmount();
       requestFrame.mockRestore();
@@ -1532,7 +1475,7 @@ describe("Agent conversation state", () => {
       workingDirectory: "/fixture/workspaces/issue",
       workspace: { status: "running", sourceAvailable: false },
     });
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
     onTestFinished(() => {
       view.unmount();
       requestFrame.mockRestore();
@@ -1577,13 +1520,13 @@ describe("Agent conversation state", () => {
       workspace: { status: "ready", sourceAvailable: false },
     });
     const drafts = new AgentDraftStore();
-    const first = render(() => AgentPanel({ issue, drafts, onRefresh: async () => issue }));
+    const first = render(() => AgentPanel({ issue, drafts }));
     const firstEditor = first.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
     fireEvent.input(firstEditor, { target: { value: "unsent question" } });
     expect(firstEditor.value).toBe("unsent question");
     first.unmount();
     EventSourceMock.instances.length = 0;
-    const second = render(() => AgentPanel({ issue, drafts, onRefresh: async () => issue }));
+    const second = render(() => AgentPanel({ issue, drafts }));
     onTestFinished(() => second.unmount());
     const secondEditor = second.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
     expect(secondEditor.value).toBe("unsent question");
@@ -1620,7 +1563,7 @@ describe("Agent conversation state", () => {
     );
     onTestFinished(() => fetchRequest.mockRestore());
     const drafts = new AgentDraftStore();
-    const first = render(() => AgentPanel({ issue, drafts, onRefresh: async () => issue }));
+    const first = render(() => AgentPanel({ issue, drafts }));
     const firstEditor = first.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
     fireEvent.input(firstEditor, { target: { value: "slow question" } });
     await waitFor(() => expect(firstEditor.value).toBe("slow question"));
@@ -1629,7 +1572,7 @@ describe("Agent conversation state", () => {
     // Navigate away while the message is still in flight, then come back.
     first.unmount();
     EventSourceMock.instances.length = 0;
-    const second = render(() => AgentPanel({ issue, drafts, onRefresh: async () => issue }));
+    const second = render(() => AgentPanel({ issue, drafts }));
     onTestFinished(() => second.unmount());
     const secondEditor = second.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
     expect(secondEditor.disabled).toBe(false);
@@ -1686,7 +1629,7 @@ describe("Agent conversation state", () => {
       );
       const createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:old-identity");
       const revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
-      const view = render(() => AgentPanel({ issue, drafts, onRefresh: async () => issue }));
+      const view = render(() => AgentPanel({ issue, drafts }));
       onTestFinished(() => {
         view.unmount();
         fetchRequest.mockRestore();
@@ -1735,7 +1678,7 @@ describe("Agent conversation state", () => {
         workingDirectory: "/fixture/workspaces/issue",
         workspace: { status: "ready", sourceAvailable: false },
       });
-      const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+      const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
       const first = EventSourceMock.instances[0]!;
       first.emit("open");
       first.emit("message", event({ type: "message_end", message: assistant([{ type: "text", text: "Stable before disconnect" }], "stop") }, "message-before"));
@@ -1770,79 +1713,6 @@ describe("Agent conversation state", () => {
       vi.useRealTimers();
     }
   });
-
-  it("ignores a stale Issue refresh failure after a newer refresh succeeds", async () => {
-    EventSourceMock.instances.length = 0;
-    const issue = issueFixture({
-      id: "ISSUE-20260810-002",
-      title: "Test",
-      description: "",
-      editVersion: "a".repeat(64),
-      priority: "p1",
-      type: "defect_fix",
-      status: "pending",
-      assignee: null,
-      assigneeSubject: null,
-      service: { key: "service", name: "Service" },
-      updatedAt: new Date().toISOString(),
-      repositories: [],
-      attachments: [],
-      environmentKey: "prod",
-      workingDirectory: "/fixture/workspaces/issue",
-      workspace: { status: "ready", sourceAvailable: false },
-    });
-    let rejectFirst!: (error: unknown) => void;
-    const firstRefresh = new Promise<IssueDetail>((_resolve, reject) => {
-      rejectFirst = reject;
-    });
-    const onRefresh = vi.fn<() => Promise<IssueDetail>>().mockReturnValueOnce(firstRefresh).mockResolvedValue(issue);
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh }));
-    const source = EventSourceMock.instances[0]!;
-    source.emit("open");
-    source.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: "pending" }));
-    source.emit("message", event({ type: "issue_status", status: "complete" }, "status-old"));
-    source.emit("message", event({ type: "issue_status", status: "complete" }, "status-new"));
-    await waitFor(() => expect(onRefresh).toHaveBeenCalledTimes(2));
-    rejectFirst(new Error("stale_network_failure"));
-    await settle();
-    expect(screen.queryByRole("alert")).toBeNull();
-    view.unmount();
-  });
-
-  it("contains Issue refresh failures and retries on the next Issue status event", async () => {
-    EventSourceMock.instances.length = 0;
-    const issue = issueFixture({
-      id: "ISSUE-20260810-002",
-      title: "Test",
-      description: "",
-      editVersion: "a".repeat(64),
-      priority: "p1",
-      type: "defect_fix",
-      status: "pending",
-      assignee: null,
-      assigneeSubject: null,
-      service: { key: "service", name: "Service" },
-      updatedAt: new Date().toISOString(),
-      repositories: [],
-      attachments: [],
-      environmentKey: "prod",
-      workingDirectory: "/fixture/workspaces/issue",
-      workspace: { status: "ready", sourceAvailable: false },
-    });
-    const onRefresh = vi.fn<() => Promise<IssueDetail>>().mockRejectedValueOnce(new Error("network_failed")).mockResolvedValue(issue);
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh }));
-    const source = EventSourceMock.instances[0]!;
-    source.emit("open");
-    source.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: "pending" }));
-    source.emit("message", event({ type: "issue_status", status: "complete" }, "status-failed"));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("工单状态刷新失败"));
-    expect(onRefresh).toHaveBeenLastCalledWith(issue.id);
-    source.emit("message", event({ type: "issue_status", status: "complete" }, "status-retry"));
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
-    expect(onRefresh).toHaveBeenCalledTimes(2);
-    expect(onRefresh).toHaveBeenLastCalledWith(issue.id);
-    view.unmount();
-  });
 });
 
 describe("Agent conversation loading", () => {
@@ -1869,7 +1739,7 @@ describe("Agent conversation loading", () => {
     it(`waits for snapshot_ready before displaying ${hasHistory ? "replayed history" : "an empty conversation"}`, async () => {
       vi.useFakeTimers();
       EventSourceMock.instances.length = 0;
-      const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+      const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
       try {
         const source = EventSourceMock.instances[0]!;
         expect(screen.queryByText("还没有对话")).toBeNull();
@@ -1897,7 +1767,7 @@ describe("Agent conversation loading", () => {
     it(`preserves a ${failure} failure until a reconnect supplies a valid snapshot`, async () => {
       vi.useFakeTimers();
       EventSourceMock.instances.length = 0;
-      const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+      const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
       try {
         const first = EventSourceMock.instances[0]!;
         first.emit("open");
@@ -1936,7 +1806,6 @@ describe("Agent conversation loading", () => {
         get issue() {
           return current();
         },
-        onRefresh: async () => current(),
       }),
     );
     try {
@@ -1971,7 +1840,7 @@ describe("Agent conversation loading", () => {
 
   it("disables the composer for a non-developer on a code-writable Issue without touching analysis Issues", async () => {
     const issue = issueFixture();
-    const denied = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue, codeWriteAllowed: false }));
+    const denied = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), codeWriteAllowed: false }));
     const composer = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
     expect(composer.disabled).toBe(true);
     expect(composer.placeholder).toBe("开发工单仅开发角色可发送消息");
@@ -1980,7 +1849,7 @@ describe("Agent conversation loading", () => {
     denied.unmount();
 
     const analysis = issueFixture({ environmentKey: "prod" });
-    const allowed = render(() => AgentPanel({ issue: analysis, drafts: new AgentDraftStore(), onRefresh: async () => analysis, codeWriteAllowed: true }));
+    const allowed = render(() => AgentPanel({ issue: analysis, drafts: new AgentDraftStore(), codeWriteAllowed: true }));
     const analysisComposer = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
     expect(analysisComposer.disabled).toBe(false);
     expect(screen.queryByText(/开发工单只有开发角色可以发送消息/)).toBeNull();

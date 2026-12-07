@@ -308,7 +308,8 @@ test("keeps SDK completions and merged deltas produced during snapshot preparati
         publish({ type: "agent_start" });
         publish({ type: "message_start", message: fauxAssistantMessage("") });
         for (const delta of ["alpha", "beta"]) publish({ type: "message_update", usage: repeated.usage, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta } }, `partial-${delta}`);
-        publish({ type: "queue_update", steering: [], followUp: [] }, "snapshot-barrier");
+        // A running tool stays in the current replay, so the snapshot includes this barrier.
+        publish({ type: "tool_execution_start", toolCallId: "snapshot-barrier", toolName: "bash", args: { command: "true" } }, "snapshot-barrier");
       };
       return unsubscribe;
     };

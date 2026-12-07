@@ -47,7 +47,7 @@ afterEach(() => {
 });
 
 const paste = (files: File[]) => {
-  render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), onRefresh: async () => issue }));
+  render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
   fireEvent.paste(screen.getByLabelText("发送给 Agent"), { clipboardData: { files, getData: () => "" } });
 };
 

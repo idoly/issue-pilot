@@ -324,12 +324,10 @@ test("retains only the current non-durable Agent state for reconnecting clients"
   for (let index = 0; index < 1_000; index += 1) {
     bus.publish(event(`message-update-${index + 3}`, { type: "message_update", usage, assistantMessageEvent: { type: "text_delta", contentIndex: 1, delta: "." } }));
   }
-  bus.publish(event("queue-old", { type: "queue_update", steering: ["old"], followUp: [] }));
-  bus.publish(event("queue-new", { type: "queue_update", steering: ["new"], followUp: [] }));
   const currentReplay = bus.replayCurrent("issue-1");
   assert.deepEqual(
     currentReplay.map(({ id }) => id),
-    ["start", "message-start", "message-update-1", "message-update-1002", "queue-new"],
+    ["start", "message-start", "message-update-1", "message-update-1002"],
   );
   const textUpdate = currentReplay[3]!.event;
   assert.equal(textUpdate.type === "message_update" && "delta" in textUpdate.assistantMessageEvent ? textUpdate.assistantMessageEvent.delta : "", `Current answer${".".repeat(1_000)}`);
@@ -344,17 +342,17 @@ test("retains only the current non-durable Agent state for reconnecting clients"
   );
   assert.deepEqual(
     bus.replayCurrent("issue-1").map(({ id }) => id),
-    ["start", "queue-new", "tool-start", "tool-update-new"],
+    ["start", "tool-start", "tool-update-new"],
   );
 
   bus.publish(event("tool-end", { type: "tool_execution_end", toolCallId: "call-1", toolName: "bash", result: { content: [{ type: "text", text: "done" }] }, isError: false }));
   assert.deepEqual(
     bus.replayCurrent("issue-1").map(({ id }) => id),
-    ["start", "queue-new"],
+    ["start"],
   );
   const snapshot = bus.replayCurrent("issue-1");
   snapshot.length = 0;
-  assert.equal(bus.replayCurrent("issue-1").length, 2);
+  assert.equal(bus.replayCurrent("issue-1").length, 1);
 
   bus.publish(event("complete", { type: "issue_status", status: "complete" }));
   assert.deepEqual(bus.replayCurrent("issue-1"), []);
@@ -378,7 +376,7 @@ test("drops replayed activity when the round leaves running even without a statu
   bus.publish(event("idle", { type: "issue_run_state", state: "idle" }));
   assert.deepEqual(bus.replayCurrent("issue-1"), []);
   // Late SDK events after the round cannot recreate a replay entry without a new agent_start.
-  bus.publish(event("late", { type: "queue_update", steering: [], followUp: [] }));
+  bus.publish(event("late", { type: "tool_execution_start", toolCallId: "late", toolName: "bash", args: { command: "true" } }));
   assert.deepEqual(bus.replayCurrent("issue-1"), []);
   assert.equal((bus as unknown as { replay: Map<string, unknown> }).replay.size, 0);
 });

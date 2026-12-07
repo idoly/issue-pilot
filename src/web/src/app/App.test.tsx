@@ -1,6 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+/** The summaries the server sends as each application stream connection's snapshot; the client mock fills it. */
+const issueFeed = vi.hoisted(() => ({ summaries: vi.fn<() => Promise<import("../data/client").IssueExecutionItem[]>>() }));
 vi.mock("../data/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../data/client")>();
   const { applicationParameterBounds, applicationParameterDefaults } = await import("../../../configuration/parameters");
@@ -50,6 +52,7 @@ vi.mock("../data/client", async (importOriginal) => {
   issues[1]!.environmentKey = "prod";
   issues[1]!.service = { key: "orders", name: "Orders" };
   issues[1]!.repositories[0]!.workingBranch = null;
+  issueFeed.summaries.mockImplementation(async () => structuredClone(issues));
   const managedUsers: Omit<import("../data/client").ManagedUser, "revision">[] = [
     { subject: "fixture-user", name: "严欣", email: "owner@example.test", role: "developer", active: true, createdAt: now, updatedAt: now },
     { subject: "second-user", name: "刘宜展", email: "lyz@example.test", role: "developer", active: true, createdAt: now, updatedAt: now },
@@ -164,7 +167,6 @@ vi.mock("../data/client", async (importOriginal) => {
       context: configuration.services.find((service) => service.key === key)?.context ?? configuration.services.find((service) => service.key === key)?.description ?? "",
     })),
     loadConfig: vi.fn<typeof import("../data/client").loadConfig>(async () => structuredClone(configuration)),
-    listIssues: vi.fn<typeof import("../data/client").listIssues>(async (_signal?: AbortSignal) => structuredClone(issues)),
     createIssue: vi.fn<typeof import("../data/client").createIssue>(
       async (input: {
         title: string;
@@ -335,6 +337,11 @@ import { setCurrentUserSubject, type IssueSearchHit } from "../data/client";
 import { App } from "./App";
 import { settle } from "../test-settle";
 import { accountTrigger, chooseIdentity } from "../test-account";
+import { applicationEvents, serveIssueSnapshots } from "../test-stream";
+
+beforeEach(() => serveIssueSnapshots(() => issueFeed.summaries()));
+/** Changed summaries pushed by the server after a write, as on the application stream. */
+const pushIssues = (changed: import("../data/client").IssueExecutionItem[], removed: string[] = []) => applicationEvents().emit("issues", { changed: structuredClone(changed), removed });
 
 /** A complete snapshot_ready payload for the selected fixture Issue; its revision matches the fixture's. */
 const snapshot = (runState: "idle" | "queued" | "running", issueStatus: "open" | "in_progress" | "pending" | "resolved", issueRevision = "ISSUE-20260810-042:1") => ({
@@ -573,14 +580,15 @@ describe("issue pilot workspace", () => {
     const base = (await client.getIssue("ISSUE-20260810-038"))!;
     // The importer reports the new Issue; it is assigned to another developer, so the assigned scope cannot show it.
     const imported = { ...base, id: "ISSUE-20261022-001", revision: "ISSUE-20261022-001:1", title: "钉钉导入的审批超时", reporterSubject: "fixture-user", ccSubjects: [] };
-    const existing = await client.listIssues();
-    const listIssues = vi.mocked(client.listIssues).getMockImplementation()!,
+    const existing = await issueFeed.summaries();
+    const summaries = issueFeed.summaries.getMockImplementation()!,
       getIssue = vi.mocked(client.getIssue).getMockImplementation()!;
     let created = false;
-    vi.mocked(client.listIssues).mockImplementation(async () => structuredClone(created ? [...existing, imported] : existing));
+    issueFeed.summaries.mockImplementation(async () => structuredClone(created ? [...existing, imported] : existing));
     vi.mocked(client.getIssue).mockImplementation(async (id: string) => (id === imported.id ? structuredClone(imported) : getIssue(id)));
     vi.mocked(client.importDingtalkRecords).mockImplementationOnce(async () => {
       created = true;
+      queueMicrotask(() => pushIssues([imported]));
       return { user: { subject: "fixture-user", name: "严欣", email: "owner@example.test", role: "developer" }, status: "created", issueKey: imported.id };
     });
     try {
@@ -604,7 +612,7 @@ describe("issue pilot workspace", () => {
       expect(row?.getAttribute("aria-current")).toBe("true");
       expect(new URLSearchParams(window.location.search).get("issue")).toBe(imported.id);
     } finally {
-      vi.mocked(client.listIssues).mockImplementation(listIssues);
+      issueFeed.summaries.mockImplementation(summaries);
       vi.mocked(client.getIssue).mockImplementation(getIssue);
     }
   });
@@ -649,14 +657,15 @@ describe("issue pilot workspace", () => {
       reporterSubject: "fixture-user",
       ccSubjects: [],
     };
-    const existing = (await client.listIssues()).map((item) => (item.id === source.id ? source : item));
-    const listIssues = vi.mocked(client.listIssues).getMockImplementation()!,
+    const existing = (await issueFeed.summaries()).map((item) => (item.id === source.id ? source : item));
+    const summaries = issueFeed.summaries.getMockImplementation()!,
       getIssue = vi.mocked(client.getIssue).getMockImplementation()!;
     let created = false;
-    vi.mocked(client.listIssues).mockImplementation(async () => structuredClone(created ? [...existing, followUp] : existing));
+    issueFeed.summaries.mockImplementation(async () => structuredClone(created ? [...existing, followUp] : existing));
     vi.mocked(client.getIssue).mockImplementation(async (id: string) => structuredClone(id === source.id ? source : id === followUp.id ? followUp : await getIssue(id)));
     vi.mocked(client.createIssue).mockImplementationOnce(async () => {
       created = true;
+      queueMicrotask(() => pushIssues([followUp]));
       return structuredClone(followUp);
     });
     window.history.replaceState(null, "", `/?issue=${source.id}`);
@@ -677,7 +686,7 @@ describe("issue pilot workspace", () => {
       await screen.findByRole("heading", { name: source.title });
       expect(new URLSearchParams(window.location.search).get("issue")).toBe(source.id);
     } finally {
-      vi.mocked(client.listIssues).mockImplementation(listIssues);
+      issueFeed.summaries.mockImplementation(summaries);
       vi.mocked(client.getIssue).mockImplementation(getIssue);
     }
   });
@@ -711,7 +720,7 @@ describe("issue pilot workspace", () => {
 
   test("shows operational attention and workload on the home dashboard and opens an Issue", async () => {
     const client = await import("../data/client");
-    vi.mocked(client.listIssues).mockClear();
+    issueFeed.summaries.mockClear();
     render(() => <App />);
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "运营总览" })).toBeTruthy());
@@ -824,8 +833,7 @@ describe("issue pilot workspace", () => {
   });
 
   test("keeps every active Issue in the scrollable team activity list", async () => {
-    const client = await import("../data/client");
-    const [base] = await client.listIssues();
+    const [base] = await issueFeed.summaries();
     const manyIssues = Array.from({ length: 12 }, (_, index) => ({
       ...structuredClone(base!),
       id: `ISSUE-20260811-${String(index + 1).padStart(3, "0")}`,
@@ -834,7 +842,7 @@ describe("issue pilot workspace", () => {
       workspaceStatus: "ready" as const,
       agentRunning: false,
     }));
-    vi.mocked(client.listIssues).mockResolvedValueOnce(manyIssues);
+    issueFeed.summaries.mockResolvedValueOnce(manyIssues);
     render(() => <App />);
 
     const attention = await waitFor(() => screen.getByRole("region", { name: "需要关注" }));
@@ -891,7 +899,7 @@ describe("issue pilot workspace", () => {
   test("shows related Issue candidates in every work mode and preserves selection across mode changes", async () => {
     const client = await import("../data/client");
     const catalog = await client.loadCatalog();
-    const loadedIssues = await client.listIssues();
+    const loadedIssues = await issueFeed.summaries();
     const developmentIssue = loadedIssues.find((issue) => issue.id === "ISSUE-20260810-038")!;
     developmentIssue.environmentKey = "dev";
     developmentIssue.workspaceStatus = "ready";
@@ -900,7 +908,7 @@ describe("issue pilot workspace", () => {
       environments: [...catalog.environments, { key: "dev", name: "开发" }],
       services: catalog.services.map((service) => (service.key === "orders" ? { ...service, deployments: [...service.deployments, { environmentKey: "dev" }] } : service)),
     });
-    vi.mocked(client.listIssues).mockResolvedValueOnce(loadedIssues).mockResolvedValueOnce(loadedIssues);
+    issueFeed.summaries.mockResolvedValueOnce(loadedIssues);
     render(() => <App initialView="issues" />);
 
     const queue = screen.getByLabelText("工单队列");
@@ -933,12 +941,12 @@ describe("issue pilot workspace", () => {
 
   test("updates related Issues from a production investigation", async () => {
     const client = await import("../data/client");
-    const loadedIssues = await client.listIssues();
+    const loadedIssues = await issueFeed.summaries();
     const developmentIssue = loadedIssues.find((issue) => issue.id === "ISSUE-20260810-038")!;
     developmentIssue.environmentKey = "dev";
     developmentIssue.workspaceStatus = "ready";
     developmentIssue.agentRunning = false;
-    vi.mocked(client.listIssues).mockResolvedValueOnce(loadedIssues).mockResolvedValueOnce(loadedIssues);
+    issueFeed.summaries.mockResolvedValueOnce(loadedIssues);
     render(() => <App initialView="issues" />);
 
     const queue = await waitFor(() => screen.getByLabelText("工单队列"));
@@ -960,12 +968,12 @@ describe("issue pilot workspace", () => {
 
   test("explains a related Issue save rejected because a selected Issue is running", async () => {
     const client = await import("../data/client");
-    const loadedIssues = await client.listIssues();
+    const loadedIssues = await issueFeed.summaries();
     const developmentIssue = loadedIssues.find((issue) => issue.id === "ISSUE-20260810-038")!;
     developmentIssue.environmentKey = "dev";
     developmentIssue.workspaceStatus = "ready";
     developmentIssue.agentRunning = false;
-    vi.mocked(client.listIssues).mockResolvedValueOnce(loadedIssues).mockResolvedValueOnce(loadedIssues);
+    issueFeed.summaries.mockResolvedValueOnce(loadedIssues);
     vi.mocked(client.updateIssue).mockRejectedValueOnce(new Error("issue_already_running"));
     render(() => <App initialView="issues" />);
     const queue = await waitFor(() => screen.getByLabelText("工单队列"));
@@ -1853,10 +1861,10 @@ describe("issue pilot workspace", () => {
     const main = { ...ordinary, id: "ISSUE-20261201-001", title: "v8.6.0", versionName: "v8.6.0", type: "feature_development" as const, environmentKey: "dev", revision: "main:1" };
     const child = { ...ordinary, id: "ISSUE-20261201-002", title: "入库单批量审核", parentId: main.id, type: "feature_development" as const, environmentKey: "dev", revision: "child:1" };
     child.relatedIssues = [{ ...ordinary, workspaceStatus: ordinary.workspace.status, agentRunning: false, resolvedAt: null }];
-    const existing = [...(await client.listIssues()), main, child];
-    const listIssues = vi.mocked(client.listIssues).getMockImplementation()!,
+    const existing = [...(await issueFeed.summaries()), main, child];
+    const summaries = issueFeed.summaries.getMockImplementation()!,
       getIssue = vi.mocked(client.getIssue).getMockImplementation()!;
-    vi.mocked(client.listIssues).mockImplementation(async () => structuredClone(existing));
+    issueFeed.summaries.mockImplementation(async () => structuredClone(existing));
     vi.mocked(client.getIssue).mockImplementation(async (id: string) => structuredClone(id === main.id ? main : id === child.id ? child : await getIssue(id)));
     window.history.replaceState(null, "", `/?issue=${child.id}`);
     try {
@@ -1872,7 +1880,7 @@ describe("issue pilot workspace", () => {
       expect(within(list).queryByText(child.title)).toBeNull();
       expect(within(list).queryByText(main.title)).toBeNull();
     } finally {
-      vi.mocked(client.listIssues).mockImplementation(listIssues);
+      issueFeed.summaries.mockImplementation(summaries);
       vi.mocked(client.getIssue).mockImplementation(getIssue);
     }
   });
@@ -1924,11 +1932,11 @@ describe("issue pilot workspace", () => {
 
   test("shows relative queue update time with a creation-time tooltip and compact detail facts", async () => {
     const client = await import("../data/client");
-    const rows = await client.listIssues();
+    const rows = await issueFeed.summaries();
     const detail = (await client.getIssue(rows[0]!.id))!;
     rows[0]!.createdAt = "2026-10-01T01:02:00.000Z";
     rows[0]!.updatedAt = "2026-10-22T08:00:00.000Z";
-    vi.mocked(client.listIssues).mockResolvedValueOnce(rows);
+    issueFeed.summaries.mockResolvedValueOnce(rows);
     vi.mocked(client.getIssue).mockResolvedValueOnce({ ...detail, createdAt: rows[0]!.createdAt, updatedAt: rows[0]!.updatedAt });
     render(() => <App initialView="issues" />);
     await screen.findByRole("heading", { name: "结算页提交后订单状态未刷新" });
@@ -1961,12 +1969,12 @@ describe("issue pilot workspace", () => {
 
   test("combines environment and service Issue queue filters", async () => {
     const client = await import("../data/client");
-    const stableIssues = await client.listIssues();
+    const stableIssues = await issueFeed.summaries();
     const productionIssue = stableIssues.find((item) => item.id === "ISSUE-20260810-041")!;
     const service = { key: "orders", name: "Orders" };
     productionIssue.environmentKey = "prod";
     productionIssue.service = service;
-    vi.mocked(client.listIssues).mockResolvedValueOnce(stableIssues);
+    issueFeed.summaries.mockResolvedValueOnce(stableIssues);
     const getIssue = vi.mocked(client.getIssue);
     const original = getIssue.getMockImplementation()!;
     getIssue.mockImplementation(async (key) => {
@@ -2016,11 +2024,10 @@ describe("issue pilot workspace", () => {
     getIssue.mockImplementation(original);
   });
 
-  test("refreshes the Issue queue when an SSE event changes the selected Issue status", async () => {
+  test("updates the queue and selected detail from the pushed summary, not from conversation events", async () => {
     EventSourceMock.instances.length = 0;
     const client = await import("../data/client");
     const getIssue = vi.mocked(client.getIssue);
-    const listIssues = vi.mocked(client.listIssues);
     render(() => <App initialView="issues" />);
     await waitFor(() => expect(screen.getByRole("heading", { name: "结算页提交后订单状态未刷新" })).toBeTruthy());
     const current = await getIssue.mock.results[0]!.value;
@@ -2034,27 +2041,36 @@ describe("issue pilot workspace", () => {
       workspace: { ...current.workspace, status: "ready" as const },
     };
     getIssue.mockClear();
-    listIssues.mockClear();
     getIssue.mockResolvedValueOnce(pending);
-    listIssues.mockResolvedValueOnce([pending]);
 
     const source = EventSourceMock.instances.at(-1)!;
-    source.emit("snapshot_ready", snapshot("running", "in_progress"));
+    expect(source.url).toContain("/agent-stream");
+    // Run events and a snapshot whose revision differs no longer read the list or the detail themselves.
+    source.emit("snapshot_ready", snapshot("running", "in_progress", "changed-revision"));
+    source.emit("message", { id: "start", issueId: current.id, createdAt: new Date().toISOString(), event: { type: "agent_start" } });
+    source.emit("message", {
+      id: "workspace",
+      issueId: current.id,
+      createdAt: new Date().toISOString(),
+      event: { type: "tool_execution_end", toolCallId: "workspace", toolName: "workspace", result: { content: [] }, isError: false },
+    });
     source.emit("message", { id: "status-complete", issueId: current.id, createdAt: new Date().toISOString(), event: { type: "issue_status", status: "complete" } });
+    source.emit("message", { id: "idle", issueId: current.id, createdAt: new Date().toISOString(), event: { type: "issue_run_state", state: "idle" } });
+    await settle();
+    expect(getIssue).not.toHaveBeenCalled();
 
-    await waitFor(() => expect(listIssues).toHaveBeenCalledTimes(1));
+    pushIssues([pending]);
     await waitFor(() => expect(screen.getByRole("button", { name: "确认解决" })).toBeTruthy());
+    expect(getIssue).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "变更处理范围" })).toBeTruthy();
-    const queueItem = await waitFor(() => screen.getByRole("listitem"));
-    expect(queueItem.textContent).toContain("ISSUE-20260810-042");
-    expect(queueItem.textContent).toContain("待确认");
+    const queueItem = screen.getAllByRole("listitem").find((item) => item.textContent?.includes("ISSUE-20260810-042"));
+    expect(queueItem?.textContent).toContain("待确认");
   });
 
-  test.each([false, true])("refreshes the Issue queue immediately on reopen (already reopened: %s)", async (alreadyReopened) => {
+  test.each([false, true])("shows a reopened Issue from its detail read and its pushed summary (already reopened: %s)", async (alreadyReopened) => {
     const client = await import("../data/client");
     const updateIssueStatus = vi.mocked(client.updateIssueStatus);
     const getIssue = vi.mocked(client.getIssue);
-    const listIssues = vi.mocked(client.listIssues);
     await updateIssueStatus("ISSUE-20260810-038", "resolved");
     render(() => <App initialView="issues" />);
     await waitFor(() => expect(screen.getByRole("heading", { name: "结算页提交后订单状态未刷新" })).toBeTruthy());
@@ -2073,14 +2089,14 @@ describe("issue pilot workspace", () => {
       updateIssueStatus.mockRejectedValueOnce(new client.RequestError("invalid_issue_status_transition"));
     }
     getIssue.mockClear();
-    listIssues.mockClear();
     updateIssueStatus.mockClear();
     getIssue.mockImplementationOnce(async () => detailRefresh);
 
     fireEvent.click(screen.getByRole("button", { name: "重新打开" }));
 
     await waitFor(() => expect(updateIssueStatus).toHaveBeenCalledWith("ISSUE-20260810-038", "open"));
-    await waitFor(() => expect(listIssues).toHaveBeenCalledTimes(1));
+    // The server pushes the reopened summary after its write.
+    pushIssues((await issueFeed.summaries()).filter((item) => item.id === "ISSUE-20260810-038"));
     resolveDetail({ ...resolvedIssue, status: "open", resolvedAt: null, revision: `${resolvedIssue.id}:open` });
     await waitFor(() => expect(screen.getByRole("button", { name: "编辑工单" })).toBeTruthy());
     await waitFor(() => expect((screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement).disabled).toBe(false));
@@ -2093,13 +2109,14 @@ describe("issue pilot workspace", () => {
     expect(queueItem?.textContent).not.toContain("已解决");
   });
 
-  test("keeps the newest Issue detail when SSE refreshes finish out of order", async () => {
+  test("keeps the newest Issue detail when a list push arrives during a slower detail read", async () => {
     EventSourceMock.instances.length = 0;
     const client = await import("../data/client");
     const getIssue = vi.mocked(client.getIssue);
     render(() => <App initialView="issues" />);
     await waitFor(() => expect(screen.getByRole("heading", { name: "结算页提交后订单状态未刷新" })).toBeTruthy());
     const current = await getIssue("ISSUE-20260810-042");
+    const summary = (await issueFeed.summaries()).find((item) => item.id === current.id)!;
     let resolveOld!: (issue: typeof current) => void;
     let resolveNew!: (issue: typeof current) => void;
     const oldRefresh = new Promise<typeof current>((resolve) => {
@@ -2109,24 +2126,27 @@ describe("issue pilot workspace", () => {
       resolveNew = resolve;
     });
     getIssue.mockImplementationOnce(async () => oldRefresh).mockImplementationOnce(async () => newRefresh);
-    const source = EventSourceMock.instances.at(-1)!;
+    const requests = getIssue.mock.calls.length;
 
-    source.emit("snapshot_ready", snapshot("running", "in_progress"));
-    source.emit("message", { id: "status-old", issueId: "ISSUE-20260810-042", createdAt: new Date().toISOString(), event: { type: "issue_status", status: "complete" } });
-    source.emit("message", { id: "status-new", issueId: "ISSUE-20260810-042", createdAt: new Date().toISOString(), event: { type: "issue_status", status: "complete" } });
-    resolveNew({ ...current, agentRunning: false, status: "resolved", workspace: { ...current.workspace, status: "ready" } });
+    pushIssues([{ ...summary, revision: `${current.id}:old` }]);
+    await waitFor(() => expect(getIssue).toHaveBeenCalledTimes(requests + 1));
+    // A newer push during that read is compared with its result instead of starting a second read.
+    pushIssues([{ ...summary, status: "resolved", agentRunning: false, workspaceStatus: "ready", revision: `${current.id}:new` }]);
+    await settle();
+    expect(getIssue).toHaveBeenCalledTimes(requests + 1);
+    resolveOld({ ...current, status: "in_progress", revision: `${current.id}:old`, workspace: { ...current.workspace, status: "running" } });
+    await waitFor(() => expect(getIssue).toHaveBeenCalledTimes(requests + 2));
+    resolveNew({ ...current, agentRunning: false, status: "resolved", revision: `${current.id}:new`, workspace: { ...current.workspace, status: "ready" } });
     await waitFor(() => expect(screen.getByRole("button", { name: "重新打开" })).toBeTruthy());
     expect(screen.queryByRole("button", { name: "编辑工单" })).toBeNull();
-    const currentSource = EventSourceMock.instances.at(-1)!;
+
+    // The conversation's snapshot neither reconnects nor reads the detail again.
+    const conversation = EventSourceMock.instances.at(-1)!;
     const connectionCount = EventSourceMock.instances.length;
-    const requestCount = getIssue.mock.calls.length;
-    currentSource.emit("snapshot_ready", snapshot("idle", "resolved"));
+    conversation.emit("snapshot_ready", snapshot("idle", "resolved"));
     await settle();
     expect(EventSourceMock.instances).toHaveLength(connectionCount);
-    expect(getIssue).toHaveBeenCalledTimes(requestCount);
-    resolveOld({ ...current, status: "in_progress", workspace: { ...current.workspace, status: "running" } });
-    await settle();
-
+    expect(getIssue).toHaveBeenCalledTimes(requests + 2);
     expect(screen.getByRole("button", { name: "重新打开" })).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
   });

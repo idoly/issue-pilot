@@ -4,7 +4,6 @@ import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { isIssueActive, type IssueExecutionItem } from "../data/client";
 import { ChevronRight } from "../ui/icons";
 import { useApplicationResources } from "./ApplicationResources";
-import { errorText } from "./error-text";
 import { environmentName, executionState, localDateTime, relativeTime } from "./model";
 
 function attentionRank(issue: IssueExecutionItem): number {
@@ -13,9 +12,9 @@ function attentionRank(issue: IssueExecutionItem): number {
 }
 
 /** The home page's live part: current counts and the unresolved Issues that need someone, failures first. */
-export function Dashboard(props: { issues: IssueExecutionItem[]; loading: boolean; loadError: string; onSelectIssue: (issueKey: string) => void }) {
+export function Dashboard(props: { issues: IssueExecutionItem[]; loading: boolean; onSelectIssue: (issueKey: string) => void }) {
   const { catalog } = useApplicationResources();
-  // Rows keep the same summary objects between samples; a minute tick keeps "N 分钟前" truthful.
+  // Unchanged rows keep their summary objects across list changes; a minute tick keeps "N 分钟前" truthful.
   const [minute, setMinute] = createSignal(Date.now());
   const minuteTimer = window.setInterval(() => setMinute(Date.now()), 60_000);
   onCleanup(() => window.clearInterval(minuteTimer));
@@ -30,7 +29,7 @@ export function Dashboard(props: { issues: IssueExecutionItem[]; loading: boolea
   const preparing = createMemo(() => activeIssues().filter((issue) => executionState(issue).key === "preparing").length);
   const failed = createMemo(() => activeIssues().filter((issue) => issue.workspaceStatus === "failed").length);
   const unassigned = createMemo(() => activeIssues().filter((issue) => !issue.assigneeSubject).length);
-  const ready = () => !props.loading && (!props.loadError || props.issues.length > 0);
+  const ready = () => !props.loading;
 
   return (
     <>
@@ -68,45 +67,38 @@ export function Dashboard(props: { issues: IssueExecutionItem[]; loading: boolea
             </div>
           }
         >
-          <Show when={props.loadError}>
-            <div class="dashboard-error" role="alert">
-              {errorText(props.loadError)}
+          <Show when={focusIssues().length} fallback={<div class="dashboard-empty">当前没有未解决工单</div>}>
+            <div class="dashboard-attention-list ip-scrollbar" role="list" aria-label="待处理工单" tabindex={0}>
+              <For each={focusIssues()} keyed={(row) => row.id}>
+                {(issue) => {
+                  const state = () => executionState(issue());
+                  return (
+                    <div role="listitem">
+                      <button type="button" class="dashboard-attention-item" onClick={() => props.onSelectIssue(issue().id)}>
+                        <span class={`execution-state ${state().key}`}>
+                          <i />
+                          {state().label}
+                        </span>
+                        <div class="dashboard-attention-title">
+                          <strong title={issue().title}>{issue().title}</strong>
+                          <span>
+                            <code>{issue().id}</code> · {issue().service.name} · {environmentName(catalog().environments, issue().environmentKey)}
+                          </span>
+                        </div>
+                        <span class="dashboard-assignee" title={issue().assignee ?? "未分配"}>
+                          <i aria-hidden="true">{(issue().assignee ?? "未").slice(0, 1)}</i>
+                          {issue().assignee ?? "未分配"}
+                        </span>
+                        <time datetime={issue().updatedAt} title={localDateTime(issue().updatedAt)}>
+                          {relativeTime(issue().updatedAt, minute())}
+                        </time>
+                        <ChevronRight size={15} aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                }}
+              </For>
             </div>
-          </Show>
-          <Show when={!props.loadError || props.issues.length > 0}>
-            <Show when={focusIssues().length} fallback={<div class="dashboard-empty">当前没有未解决工单</div>}>
-              <div class="dashboard-attention-list ip-scrollbar" role="list" aria-label="待处理工单" tabindex={0}>
-                <For each={focusIssues()} keyed={(row) => row.id}>
-                  {(issue) => {
-                    const state = () => executionState(issue());
-                    return (
-                      <div role="listitem">
-                        <button type="button" class="dashboard-attention-item" onClick={() => props.onSelectIssue(issue().id)}>
-                          <span class={`execution-state ${state().key}`}>
-                            <i />
-                            {state().label}
-                          </span>
-                          <div class="dashboard-attention-title">
-                            <strong title={issue().title}>{issue().title}</strong>
-                            <span>
-                              <code>{issue().id}</code> · {issue().service.name} · {environmentName(catalog().environments, issue().environmentKey)}
-                            </span>
-                          </div>
-                          <span class="dashboard-assignee" title={issue().assignee ?? "未分配"}>
-                            <i aria-hidden="true">{(issue().assignee ?? "未").slice(0, 1)}</i>
-                            {issue().assignee ?? "未分配"}
-                          </span>
-                          <time datetime={issue().updatedAt} title={localDateTime(issue().updatedAt)}>
-                            {relativeTime(issue().updatedAt, minute())}
-                          </time>
-                          <ChevronRight size={15} aria-hidden="true" />
-                        </button>
-                      </div>
-                    );
-                  }}
-                </For>
-              </div>
-            </Show>
           </Show>
         </Show>
       </section>

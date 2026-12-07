@@ -41,7 +41,7 @@ const message = (error: unknown) => (error instanceof Error ? errorText(error, e
  * The DingTalk import dialog for the "新建" menu. The caller owns `open`; an identity change closes it so
  * no import is started or reported under the previous identity.
  */
-export function DingtalkImport(props: { open: boolean; onClose: () => void; onCreated: () => void; onOpenIssue: (key: string) => boolean }) {
+export function DingtalkImport(props: { open: boolean; onClose: () => void; onOpenIssue: (key: string) => boolean }) {
   const { currentUser } = useApplicationResources();
   createEffect(
     () => currentUser()?.subject,
@@ -49,10 +49,10 @@ export function DingtalkImport(props: { open: boolean; onClose: () => void; onCr
       if (previous !== undefined && subject !== previous) props.onClose();
     },
   );
-  return <Show when={props.open && currentUser()}>{(user) => <DingtalkImportDialog user={user()} onClose={props.onClose} onCreated={props.onCreated} onOpenIssue={props.onOpenIssue} />}</Show>;
+  return <Show when={props.open && currentUser()}>{(user) => <DingtalkImportDialog user={user()} onClose={props.onClose} onOpenIssue={props.onOpenIssue} />}</Show>;
 }
 
-export function DingtalkImportDialog(props: { user: Person; onClose: () => void; onCreated: () => void; onOpenIssue: (key: string) => boolean }) {
+export function DingtalkImportDialog(props: { user: Person; onClose: () => void; onOpenIssue: (key: string) => boolean }) {
   const { catalog } = useApplicationResources(),
     subject = untrack(() => props.user.subject);
   const [source, setSource] = createSignal<DingtalkSourceResponse | null>(null);
@@ -111,17 +111,13 @@ export function DingtalkImportDialog(props: { user: Person; onClose: () => void;
       setResults((values) => [...values.filter((row) => row.issueKey !== response.issueKey), response]);
       setUrl("");
       if (response.connectionCleanup === "failed") setError("工单结果已确认，但钉钉连接关闭失败；请联系管理员检查连接。");
-      if (response.status === "created") {
-        props.onCreated();
-        if (response.connectionCleanup !== "failed" && props.onOpenIssue(response.issueKey)) props.onClose();
-      }
+      if (response.status === "created" && response.connectionCleanup !== "failed" && props.onOpenIssue(response.issueKey)) props.onClose();
     } catch (error) {
       if (!current(task)) return;
       if (error instanceof IssueCreatedError) {
         setResults((rows) => [...rows.filter((row) => row.issueKey !== error.issueKey), { user: props.user, status: "created", issueKey: error.issueKey }]);
         setUrl("");
         setError(creationNoticeText(error));
-        props.onCreated();
       } else setError(message(error));
     } finally {
       if (current(task)) setBusy("");

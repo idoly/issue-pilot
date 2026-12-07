@@ -201,8 +201,9 @@ test("resource statistics follow pushed sampling activity and reconnects, and ke
   await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("network_failed"));
   expect(screen.getByText("8.0 KB")).toBeTruthy();
   expect(loadWorkspaceStats).toHaveBeenCalledTimes(5);
-  // A reconnect (after the page was hidden, for example) re-reads.
-  feed.ready();
+  // A reconnect (after the page was hidden, for example) re-reads once its snapshot makes pushes live again.
+  feed.setLive(false);
+  feed.snapshot([]);
   await screen.findByText("16 KB");
   expect(screen.queryByRole("alert")).toBeNull();
   // An unmounted view stops listening.

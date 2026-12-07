@@ -18,10 +18,11 @@ vi.mock("./ApplicationResources", () => ({
 import { IssueWorkspace } from "./IssueWorkspace";
 import { settle } from "../test-settle";
 import { createIssueList } from "./issue-list";
+import { fakeStream } from "../test-stream";
 
 /** The related-Issue picker reads the shared list; it stays idle until the editor refreshes it. */
 function Workspace(props: Omit<Parameters<typeof IssueWorkspace>[0], "issueList">) {
-  const issueList = createIssueList(() => false);
+  const issueList = createIssueList(fakeStream().stream);
   return <IssueWorkspace {...props} issueList={issueList} />;
 }
 const issue: IssueDetail = {

@@ -49,7 +49,7 @@ export function OverviewView(props: { issues: IssueListResource; stream?: Applic
             {live() ? "实时更新" : "正在连接"}
           </span>
         </header>
-        <Dashboard issues={scopedIssues()} loading={props.issues.loading()} loadError={props.issues.error()} onSelectIssue={props.onSelectIssue} />
+        <Dashboard issues={scopedIssues()} loading={props.issues.loading()} onSelectIssue={props.onSelectIssue} />
         <Statistics issues={scopedIssues()} />
         <WorkspaceStorage issues={props.issues.items()} stream={props.stream} />
       </div>

@@ -190,7 +190,6 @@ export function CreateIssueDialog(props: {
       else {
         setReceiptProblem(problem);
         if (problem !== "unknown") clearCreatedDraft();
-        void props.issueList.refresh();
       }
     } finally {
       if (owner === contextGeneration) setSaving(false);

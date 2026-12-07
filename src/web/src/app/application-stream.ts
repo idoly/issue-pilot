@@ -5,19 +5,28 @@ import { reconnectDelay } from "./agent-stream";
 export type IssueListChange = { changed: IssueExecutionItem[]; removed: string[] };
 
 export interface ApplicationStreamListener {
-  /** The subscription is live: read the current state now, since changes before it were not sent. */
-  ready?(): void;
+  /** Every Issue summary, the first frame of each connection: it replaces whatever an earlier connection sent. */
+  snapshot?(issues: IssueExecutionItem[]): void;
   issues?(change: IssueListChange): void;
   workspaceStats?(): void;
-  /** Pushes started (after `ready`) or stopped (connection lost, replaced or released while hidden). */
+  /** Pushes started (after a connection's snapshot) or stopped (connection lost, replaced or released while hidden). */
   liveChange?(live: boolean): void;
 }
 
 export interface ApplicationStream {
   subscribe(listener: ApplicationStreamListener): () => void;
-  /** Whether changes are being pushed right now: between a connection's `ready` and its loss. */
+  /** Whether changes are being pushed right now: between a connection's snapshot and its loss. */
   live(): boolean;
   dispose(): void;
+}
+
+const isSummary = (summary: unknown): summary is IssueExecutionItem =>
+  Boolean(summary) && typeof (summary as IssueExecutionItem).id === "string" && typeof (summary as IssueExecutionItem).revision === "string";
+
+function parseSnapshot(data: string): IssueExecutionItem[] {
+  const issues = (JSON.parse(data) as { issues?: unknown } | null)?.issues;
+  if (!Array.isArray(issues) || !issues.every(isSummary)) throw new Error("application_event_protocol_error");
+  return issues;
 }
 
 function parseIssueListChange(data: string): IssueListChange {
@@ -25,7 +34,7 @@ function parseIssueListChange(data: string): IssueListChange {
   const changed = value.changed;
   const removed = value.removed;
   if (!Array.isArray(changed) || !Array.isArray(removed)) throw new Error("application_event_protocol_error");
-  if (!changed.every((summary) => typeof summary?.id === "string" && typeof summary.revision === "string")) throw new Error("application_event_protocol_error");
+  if (!changed.every(isSummary)) throw new Error("application_event_protocol_error");
   if (!removed.every((id) => typeof id === "string")) throw new Error("application_event_protocol_error");
   return { changed, removed };
 }
@@ -33,8 +42,8 @@ function parseIssueListChange(data: string): IssueListChange {
 /**
  * The page's one connection to /api/events. Like the conversation stream, a hidden page releases it
  * (HTTP/1 connection slots are shared by the origin) and reconnects with backoff; every connection
- * starts with `ready`, after which listeners re-read what they show. An unreadable frame is never
- * skipped: the stream reconnects so the next `ready` resynchronizes.
+ * starts with a snapshot of all Issue summaries, followed by changes in order. An unreadable frame, or a
+ * change before the snapshot, is never skipped: the stream reconnects so the next snapshot resynchronizes.
  */
 export function createApplicationStream(
   createEventSource: (url: string) => EventSource = (url) => new EventSource(url),
@@ -94,14 +103,22 @@ export function createApplicationStream(
     touch();
     on("open", () => undefined);
     on("heartbeat", () => undefined);
-    on("ready", () => {
+    on("snapshot", (event) => {
+      let issues: IssueExecutionItem[];
+      try {
+        issues = parseSnapshot(event.data);
+      } catch {
+        recover();
+        return;
+      }
+      notify((listener) => listener.snapshot?.(issues));
       failures = 0;
       setLive(true);
-      notify((listener) => listener.ready?.());
     });
     on("issues", (event) => {
       let change: IssueListChange;
       try {
+        if (!live) throw new Error("application_event_protocol_error");
         change = parseIssueListChange(event.data);
       } catch {
         recover();

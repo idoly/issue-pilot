@@ -46,12 +46,11 @@ export function IssueQueue(props: {
   onOpenIssue: (key: string) => boolean;
 }) {
   const { catalog, currentUser, catalogError, peopleError, refreshCatalog } = useApplicationResources();
-  // Rows keep the same summary objects between samples; a minute tick keeps "N 分钟前" truthful.
+  // Unchanged rows keep their summary objects across list changes; a minute tick keeps "N 分钟前" truthful.
   const [minute, setMinute] = createSignal(Date.now());
   const minuteTimer = window.setInterval(() => setMinute(Date.now()), 60_000);
   onCleanup(() => window.clearInterval(minuteTimer));
-  const { items: issues, error: loadError, refresh: loadIssues } = props.issueList;
-  const loading = () => props.issueList.loading() || props.issueList.refreshing();
+  const { items: issues, loading } = props.issueList;
   const openHintId = createUniqueId();
   const [pinError, setPinError] = createSignal("");
   const [pinsLoading, setPinsLoading] = createSignal(false);
@@ -193,16 +192,15 @@ export function IssueQueue(props: {
   let appliedFilter: string | undefined;
   createEffect(
     () => ({
-      loading: props.issueList.loading(),
+      loading: loading(),
       selectedId: props.selectedId,
       visible: visibleRows(),
       items: issues(),
       filter: JSON.stringify([props.userSubject, Boolean(props.tree), scope(), query().trim().toLowerCase(), status(), environmentFilter(), serviceFilter()]),
       keepExternalSelection: props.keepExternalSelection,
-      loadError: loadError(),
     }),
-    ({ loading, selectedId, visible, items, filter, keepExternalSelection, loadError }) => {
-      if (loading || (loadError && !items.length)) return;
+    ({ loading, selectedId, visible, items, filter, keepExternalSelection }) => {
+      if (loading) return;
       const filterChanged = filter !== appliedFilter;
       appliedFilter = filter;
       // Background changes update rows, not navigation. Explicit filters and actual removal may select another Issue.
@@ -315,21 +313,15 @@ export function IssueQueue(props: {
             </div>
           }
         >
-          <Show when={loadError() || catalogError()}>
+          <Show when={catalogError()}>
             <div class="queue-error" role="alert">
-              {loadError() || catalogError()}
-              <Button
-                size="small"
-                onClick={() => {
-                  void loadIssues();
-                  void refreshCatalog().catch(() => undefined);
-                }}
-              >
+              {catalogError()}
+              <Button size="small" onClick={() => void refreshCatalog().catch(() => undefined)}>
                 重试
               </Button>
             </div>
           </Show>
-          <Show when={issues().length > 0 || (!loadError() && !catalogError())}>
+          <Show when={issues().length > 0 || !catalogError()}>
             <Show when={pinError()}>
               <div class="queue-action-error" role="alert">
                 {pinError()}
@@ -450,7 +442,7 @@ export function IssueQueue(props: {
           props.onSelect(issue.id);
         }}
       />
-      <DingtalkImport open={dingtalkOpen()} onClose={() => setDingtalkOpen(false)} onCreated={() => void props.issueList.refresh()} onOpenIssue={props.onOpenIssue} />
+      <DingtalkImport open={dingtalkOpen()} onClose={() => setDingtalkOpen(false)} onOpenIssue={props.onOpenIssue} />
     </aside>
   );
 }

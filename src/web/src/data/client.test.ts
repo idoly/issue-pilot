@@ -10,7 +10,6 @@ import {
   currentUserSubject,
   deleteService,
   listIssuePins,
-  listIssues,
   loadCatalog,
   loadConfig,
   loadCurrentUser,
@@ -288,8 +287,8 @@ describe("API client", () => {
     vi.stubGlobal("fetch", fetch);
     const controller = new AbortController();
 
-    for (const read of [listIssues, listIssuePins, loadCatalog, loadConfig, loadUsers, loadCurrentUser]) await read(controller.signal);
-    for (const path of ["/api/issues", "/api/issue-pins", "/api/catalog", "/api/config", "/api/users", "/api/me"]) {
+    for (const read of [listIssuePins, loadCatalog, loadConfig, loadUsers, loadCurrentUser]) await read(controller.signal);
+    for (const path of ["/api/issue-pins", "/api/catalog", "/api/config", "/api/users", "/api/me"]) {
       expect(fetch).toHaveBeenCalledWith(path, expect.objectContaining({ signal: controller.signal }));
     }
   });

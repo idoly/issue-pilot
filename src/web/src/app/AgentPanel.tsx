@@ -320,7 +320,6 @@ function footerMetrics(footer: AgentFooterStats) {
 export function AgentPanel(props: {
   issue: IssueDetail;
   hidden?: boolean;
-  onRefresh: (issueKey: string) => Promise<unknown>;
   /** Called when a tool finishes, the run state changes or the stream reconnects: workspace files may have changed. */
   onWorkspaceActivity?: () => void;
   drafts: AgentDraftStore;
@@ -334,7 +333,7 @@ export function AgentPanel(props: {
   const processing = () => (runState() === undefined ? props.issue.agentRunning : runState() !== "idle");
   const [issueStatus, setIssueStatus] = createSignal<IssueStatus>(untrack(() => props.issue.status));
   const [error, setError] = createSignal("");
-  /** Connection and refresh failures are not draft failures; a draft reload must not erase them. */
+  /** Connection failures are not draft failures; a draft reload must not erase them. */
   const [streamError, setStreamError] = createSignal("");
   const draftStore = props.drafts;
   let draftRecord = untrack(() => draftStore.get(props.issue.id));
@@ -363,7 +362,6 @@ export function AgentPanel(props: {
   const [unread, setUnread] = createSignal(0);
   const [atLatest, setAtLatest] = createSignal(true);
   const [activity, setActivity] = createSignal<AgentActivity | null>(null);
-  const [queue, setQueue] = createSignal<{ steering: string[]; followUp: string[] }>({ steering: [], followUp: [] });
   const [agent, setAgent] = createSignal({ provider: "", model: "", thinkingLevel: "" });
   const [footer, setFooter] = createSignal<AgentFooterStats>(emptyFooter());
   // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.
@@ -377,7 +375,6 @@ export function AgentPanel(props: {
   let followLatest = true;
   let followedTop = 0;
   let issueGeneration = 0;
-  let issueRefreshId = 0;
   const unreadEntryIds = new Set<string>();
   let messageUpdateFrame: number | undefined;
   let pendingMessageUpdates: Array<{ envelope: RunEvent; deltas: string[] | null }> = [];
@@ -392,7 +389,6 @@ export function AgentPanel(props: {
   const canInterrupt = processing;
   const canSubmit = () => canSend() && !sending() && !submitted() && (images().length > 0 || /\S/.test(draft()));
   const usageMetrics = () => footerMetrics(footer());
-  const developmentRepositoriesPending = () => props.issue.environmentKey === "dev" && (!props.issue.repositories.length || props.issue.repositories.some((repository) => !repository.workingBranch));
   const clearUnread = () => {
     unreadEntryIds.clear();
     setUnread(0);
@@ -443,9 +439,6 @@ export function AgentPanel(props: {
       const generation = issueGeneration;
       const record = draftRecord;
       void abortAgent(key)
-        .then(async () => {
-          if (generation === issueGeneration && draftStore.isCurrent(key, record)) await props.onRefresh(key);
-        })
         .catch((failure: unknown) => {
           if (generation === issueGeneration && draftStore.isCurrent(key, record)) {
             record.error = failure instanceof Error ? failure.message : "agent_abort_failed";
@@ -546,19 +539,7 @@ export function AgentPanel(props: {
     if (event.event.type === "issue_run_state") setRunState(event.event.state);
     const nextActivity = activityForEvent(event.event);
     if (nextActivity !== undefined) setActivity(nextActivity);
-    if (type === "queue_update") setQueue({ steering: [...event.event.steering], followUp: [...event.event.followUp] });
     if (type === "issue_status") setIssueStatus(event.event.status === "complete" ? "pending" : "open");
-  };
-  const refreshIssue = (issueKey: string, connectionGeneration: number) => {
-    const currentRefresh = ++issueRefreshId;
-    void Promise.resolve()
-      .then(() => (streamController.isCurrent(connectionGeneration) ? props.onRefresh(issueKey) : undefined))
-      .then(() => {
-        if (streamController.isCurrent(connectionGeneration) && currentRefresh === issueRefreshId && streamError() === "issue_refresh_failed") setStreamError("");
-      })
-      .catch(() => {
-        if (streamController.isCurrent(connectionGeneration) && currentRefresh === issueRefreshId) setStreamError("issue_refresh_failed");
-      });
   };
   const streamController = new AgentStreamController(agentStreamUrl, sharedConfig.web.agentStreamReconnectMs, sharedConfig.web.agentStreamStaleMs, {
     onConnection: setSnapshotReady,
@@ -566,7 +547,7 @@ export function AgentPanel(props: {
       if (!reported && ["agent_event_connection_failed", "agent_event_protocol_error"].includes(streamError())) setStreamError("");
       else if (reported) setStreamError(reported);
     },
-    onSnapshot: (payload, replay, generation) => {
+    onSnapshot: (payload, replay) => {
       // The snapshot is authoritative; deltas queued by the previous connection must not replay over it.
       discardMessageUpdates();
       projection = new ConversationProjection(replay.entries);
@@ -575,27 +556,15 @@ export function AgentPanel(props: {
       // A reconnect must not yank a reader who scrolled back through history.
       if (followLatest) clearUnread();
       setActivity(payload.runState === "queued" || payload.runState === "idle" ? (activityForEvent({ type: "issue_run_state", state: payload.runState }) ?? null) : replay.activity);
-      setQueue(replay.queue);
       setAgent(payload.agent);
-      const statusChanged = payload.issueStatus !== props.issue.status;
       setIssueStatus(payload.issueStatus);
       setRunState(payload.runState);
-      const executionChanged = (payload.runState !== "idle") !== props.issue.agentRunning;
-      const revisionChanged = payload.issueRevision !== props.issue.revision;
-      if (statusChanged || executionChanged || revisionChanged || (replay.agentStarted && developmentRepositoriesPending())) refreshIssue(props.issue.id, generation);
       props.onWorkspaceActivity?.();
       queueMicrotask(keepLatest);
     },
-    onEvent: (envelope, generation) => {
+    onEvent: (envelope) => {
       append(envelope);
       if (envelope.event.type === "tool_execution_end" || envelope.event.type === "issue_run_state") props.onWorkspaceActivity?.();
-      if (
-        envelope.event.type === "issue_status" ||
-        envelope.event.type === "issue_run_state" ||
-        envelope.event.type === "agent_start" ||
-        (envelope.event.type === "tool_execution_end" && envelope.event.toolName === "workspace")
-      )
-        refreshIssue(props.issue.id, generation);
     },
   });
   const syncStreamVisibility = () => streamController.setVisible(!document.hidden);
@@ -616,7 +585,6 @@ export function AgentPanel(props: {
       setSnapshotReady(false);
       setRunState(undefined);
       setActivity(null);
-      setQueue({ steering: [], followUp: [] });
       setAgent({ provider: "", model: "", thinkingLevel: "" });
       loadDraft(issueId);
     }
@@ -889,24 +857,6 @@ export function AgentPanel(props: {
         </Show>
       </div>
       <div class="agent-dock ip-scrollbar">
-        <Show when={queue().steering.length || queue().followUp.length}>
-          <div class="agent-queue">
-            <For each={queue().steering}>
-              {(message) => (
-                <span>
-                  <strong>插话：</strong> {message}
-                </span>
-              )}
-            </For>
-            <For each={queue().followUp}>
-              {(message) => (
-                <span>
-                  <strong>后续：</strong> {message}
-                </span>
-              )}
-            </For>
-          </div>
-        </Show>
         <Show when={processing() || activity()}>
           <div class={`agent-working ${activity()?.tone ?? "info"}`} role="status">
             <i />

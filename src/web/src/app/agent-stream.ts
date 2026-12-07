@@ -34,8 +34,6 @@ function parseSnapshot(data: string): AgentStreamSnapshot {
 interface AgentStreamReplay {
   entries: ConversationEntry[];
   activity: AgentActivity | null;
-  queue: { steering: string[]; followUp: string[] };
-  agentStarted: boolean;
 }
 
 interface AgentStreamCallbacks {
@@ -98,8 +96,6 @@ export class AgentStreamController {
     let replayComplete = false;
     const replay = new ConversationProjection();
     let replayActivity: AgentActivity | null = null;
-    let replayQueue = { steering: [] as string[], followUp: [] as string[] };
-    let replayAgentStarted = false;
     const source = this.createEventSource(this.streamUrl(issueId));
     this.stream = source;
     const recover = (reason: "agent_event_connection_failed" | "agent_event_protocol_error" = "agent_event_connection_failed") => {
@@ -134,7 +130,7 @@ export class AgentStreamController {
       touch();
       try {
         const snapshot = parseSnapshot(event.data);
-        this.callbacks.onSnapshot(snapshot, { entries: replay.snapshot(), activity: replayActivity, queue: replayQueue, agentStarted: replayAgentStarted }, generation);
+        this.callbacks.onSnapshot(snapshot, { entries: replay.snapshot(), activity: replayActivity }, generation);
         replayComplete = true;
         this.failures = 0;
         this.callbacks.onConnection(true);
@@ -162,8 +158,6 @@ export class AgentStreamController {
           replay.apply(envelope);
           const nextActivity = activityForEvent(envelope.event);
           if (nextActivity !== undefined) replayActivity = nextActivity;
-          if (envelope.event.type === "queue_update") replayQueue = { steering: [...envelope.event.steering], followUp: [...envelope.event.followUp] };
-          if (envelope.event.type === "agent_start") replayAgentStarted = true;
           return;
         }
         this.callbacks.onEvent(envelope, generation);

@@ -8,11 +8,11 @@ const mocks = vi.hoisted(() => ({
   pins: vi.fn<typeof import("../data/client").listIssuePins>(),
   pin: vi.fn<typeof import("../data/client").setIssuePinned>(),
   create: vi.fn<typeof import("../data/client").createIssue>(),
-  list: vi.fn<typeof import("../data/client").listIssues>(),
+  /** The summaries the server sends as each connection's snapshot. */
+  list: vi.fn<() => Promise<IssueExecutionItem[]>>(),
 }));
 vi.mock("../data/client", async (original) => ({
   ...(await original<typeof import("../data/client")>()),
-  listIssues: mocks.list,
   listIssuePins: mocks.pins,
   setIssuePinned: mocks.pin,
   createIssue: mocks.create,
@@ -34,7 +34,8 @@ import { fakeStream } from "../test-stream";
 let feed = fakeStream();
 function Queue(props: Omit<Parameters<typeof IssueQueue>[0], "issueList" | "scope" | "onScopeChange" | "onOpenIssue">) {
   feed = fakeStream();
-  const issueList = createIssueList(() => true, feed.stream);
+  const issueList = createIssueList(feed.stream);
+  void mocks.list().then(feed.snapshot);
   const [scope, setScope] = createSignal<QueueScope>("assigned");
   return <IssueQueue {...props} issueList={issueList} scope={scope()} onScopeChange={setScope} onOpenIssue={() => true} />;
 }
@@ -247,34 +248,24 @@ it("waits for an identity before opening the creation dialog", async () => {
   await screen.findByRole("dialog", { name: "新建工单" });
 });
 
-it("keeps a newly created Issue when an older initial list finishes later", async () => {
-  let finishOld!: () => void;
+it("lists and keeps selected an Issue created here before and after its push arrives", async () => {
   const created = { ...rows()[0]!, id: "created", title: "newly created issue" };
-  mocks.list.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishOld = () => resolve(rows());
-      }),
-  );
-  mocks.list.mockResolvedValueOnce([...rows(), created]);
   mocks.create.mockResolvedValueOnce(created);
   const [selected, setSelected] = createSignal("");
   render(() => <Queue selectedId={selected()} userSubject="alice" onSelect={setSelected} />);
-  try {
-    fireEvent.click(screen.getByRole("button", { name: "新建工单" }));
-    const dialog = await screen.findByRole("dialog", { name: "新建工单" });
-    fireEvent.input(within(dialog).getByLabelText("工单标题"), { target: { value: created.title } });
-    const save = within(dialog).getByRole("button", { name: "创建" });
-    await waitFor(() => expect(save).toHaveProperty("disabled", false));
-    fireEvent.click(save);
-    await screen.findByText(created.title);
-    finishOld();
-    await settle();
-    expect(screen.getByText(created.title)).toBeTruthy();
-    expect(selected()).toBe(created.id);
-  } finally {
-    finishOld();
-  }
+  await screen.findByText("alice task");
+  fireEvent.click(screen.getByRole("button", { name: "新建工单" }));
+  const dialog = await screen.findByRole("dialog", { name: "新建工单" });
+  fireEvent.input(within(dialog).getByLabelText("工单标题"), { target: { value: created.title } });
+  const save = within(dialog).getByRole("button", { name: "创建" });
+  await waitFor(() => expect(save).toHaveProperty("disabled", false));
+  fireEvent.click(save);
+  await screen.findByText(created.title);
+  expect(selected()).toBe(created.id);
+  feed.push({ changed: [{ ...created, revision: "created:2" }], removed: [] });
+  await settle();
+  expect(screen.getByText(created.title)).toBeTruthy();
+  expect(selected()).toBe(created.id);
 });
 
 for (const confirmed of [true, false])

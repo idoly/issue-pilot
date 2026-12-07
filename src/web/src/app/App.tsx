@@ -39,7 +39,6 @@ function AgentWorkspace(props: {
   sourceExpanded: boolean;
   sourceDetailsOpen: boolean;
   onCloseSource: () => void;
-  onRefresh: (issueKey: string) => Promise<unknown>;
   onToggleAgent: () => void;
   onToggleDetails: () => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -63,7 +62,6 @@ function AgentWorkspace(props: {
         issue={props.issue}
         drafts={agentDrafts}
         hidden={props.sourceExpanded && !props.sourceAgentOpen}
-        onRefresh={props.onRefresh}
         onWorkspaceActivity={() => setWorkspaceActivity((count) => count + 1)}
         userSubject={currentUser()?.subject}
         codeWriteAllowed={codeWriteAllowed()}
@@ -111,18 +109,18 @@ function AppWorkspace(props: { initialView?: AppView }) {
   const [view, setView] = createSignal<AppView>(props.initialView ?? (linkedIssue ? "issues" : "dashboard"));
   const [selectedId, setSelectedId] = createSignal(linkedIssue);
   const [issueMode, setIssueMode] = createSignal<"list" | "versions">("list");
-  const listActive = createMemo(() => view() !== "configuration");
   const stream = createApplicationStream();
   onCleanup(() => stream.dispose());
-  const issueList = createIssueList(listActive, stream);
+  const issueList = createIssueList(stream);
   const viewer = createMemo(() => {
     const user = currentUser();
     return user ? JSON.stringify([user.subject, user.role, Boolean(user.isAdmin)]) : null;
   });
-  const [confirmed, setConfirmed] = createSignal<{ id: string; viewer: string | null }>();
+  // The last detail read for a selection; it is shown only while the same Issue and viewer remain selected.
+  const [confirmed, setConfirmed] = createSignal<{ id: string; viewer: string | null; detail: IssueDetail }>();
   const issue = () => {
     const selection = confirmed();
-    return selection && selection.id === selectedId() && selection.viewer === viewer() ? (issueList.detail(selection.id) ?? null) : null;
+    return selection && selection.id === selectedId() && selection.viewer === viewer() ? selection.detail : null;
   };
   const revisionsMatch = (detail: IssueDetail) => [detail, ...detail.relatedIssues].every((row) => issueList.summary(row.id)?.revision === row.revision);
   const [loading, setLoading] = createSignal(true);
@@ -204,26 +202,25 @@ function AppWorkspace(props: { initialView?: AppView }) {
   };
   const detailTask = createLatestTask();
   onCleanup(detailTask.cancel);
-  const readDetail = async (id: string, kind: "selection" | "update" | "sample") => {
+  const readDetail = async (id: string, kind: "selection" | "update") => {
     if (untrack(selectedId) !== id || untrack(view) !== "issues") return;
-    if (kind === "update") void issueList.refresh();
     const request = detailTask.begin();
-    const read = issueList.beginDetailRead();
+    // A list change pushed during the read is compared with its result once that is published.
+    const sampledList = untrack(issueList.items);
     const reveal = revealNavigation === id;
     const reader = untrack(viewer);
     const isCurrent = () => request.isCurrent() && untrack(selectedId) === id && untrack(view) === "issues" && untrack(viewer) === reader;
-    let published = false;
+    let published: IssueDetail | undefined;
     try {
       const detail = await getIssue(id, request.signal);
       if (!isCurrent()) return;
-      read.publish(detail);
-      setConfirmed({ id, viewer: reader });
+      setConfirmed({ id, viewer: reader, detail });
       if (reveal && revealNavigation === id) revealInQueue(id, detail);
       setIssueError("");
-      published = true;
+      published = detail;
     } catch (error) {
       if (!isCurrent()) return;
-      if (kind === "selection") issueList.clearDetail(id);
+      if (kind === "selection") setConfirmed((selection) => (selection?.id === id ? undefined : selection));
       setIssueError(error instanceof Error ? errorText(error) : "工单加载失败");
       throw error;
     } finally {
@@ -232,19 +229,20 @@ function AppWorkspace(props: { initialView?: AppView }) {
       if (current) {
         if (reveal && revealNavigation === id) revealNavigation = undefined;
         setLoading(false);
-        if (published && read.hasNewerList()) refreshSampledDetail();
+        if (published && untrack(issueList.items) !== sampledList) refreshStaleDetail(published, false);
       }
     }
   };
   const refreshIssue = (id: string) => readDetail(id, "update");
-  function refreshSampledDetail() {
-    const current = untrack(issue);
-    if (untrack(view) !== "issues" || untrack(loading) || !current || detailTask.active) return;
+  /** Re-reads a loaded detail that the list contradicts or whose last read failed. Callers pass both: a signal read right after a write still returns the old value. */
+  function refreshStaleDetail(current: IssueDetail | null, failed: boolean) {
+    if (untrack(view) !== "issues" || !current || detailTask.active) return;
     // The server revision includes committed detail changes as well as summary and Agent state.
-    const changed = !untrack(() => revisionsMatch(current));
-    if (untrack(issueError) || changed) void readDetail(current.id, "sample").catch(() => undefined);
+    if (failed || !untrack(() => revisionsMatch(current))) void readDetail(current.id, "update").catch(() => undefined);
   }
-  createEffect(issueList.listVersion, refreshSampledDetail);
+  createEffect(issueList.items, () => {
+    if (!untrack(loading)) refreshStaleDetail(untrack(issue), Boolean(untrack(issueError)));
+  });
   createEffect(
     () => ({ id: selectedId(), reload: issueReloadToken(), active: view() === "issues", reader: viewer() }),
     ({ id, active, reader }) => {
@@ -453,7 +451,6 @@ function AppWorkspace(props: { initialView?: AppView }) {
                         }}
                         onDirtyChange={setSourceDirty}
                         onResize={(panel, size) => setSourceSizes((current) => ({ ...current, [panel]: size }))}
-                        onRefresh={refreshIssue}
                         onToggleAgent={() => setSourceAgentOpen((open) => !open)}
                         onToggleDetails={() => setSourceDetailsOpen((open) => !open)}
                       />
@@ -476,7 +473,6 @@ function AppWorkspace(props: { initialView?: AppView }) {
                           await refreshIssue(current().id);
                         }}
                         onCreatedFollowUp={(issueKey) => {
-                          void issueList.refresh();
                           // A new history entry keeps Back on the source Issue; the reveal shows the follow-up in a containing scope.
                           openIssueLink(issueKey);
                         }}

@@ -31,6 +31,8 @@ class ResizeObserverMock implements ResizeObserver {
 
 export class EventSourceMock extends EventTarget {
   static instances: EventSourceMock[] = [];
+  /** Lets a test file answer each new connection as the server would; see serveIssueSnapshots. */
+  static connected: ((source: EventSourceMock) => void) | undefined;
   readonly url: string;
   closed = false;
   closeCalls = 0;
@@ -39,6 +41,7 @@ export class EventSourceMock extends EventTarget {
     super();
     this.url = String(url);
     EventSourceMock.instances.push(this);
+    EventSourceMock.connected?.(this);
   }
 
   emit(type: string, data?: unknown): void {

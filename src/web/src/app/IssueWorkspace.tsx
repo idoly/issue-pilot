@@ -71,7 +71,7 @@ function IssueFileRow(props: { fileName: string; label?: string; thumbnail?: str
 
 export function IssueWorkspace(props: {
   issue: IssueDetail;
-  /** The shared Issue list supplies related-Issue candidates; opening the editor refreshes it. */
+  /** The shared Issue list supplies related-Issue candidates. */
   issueList: IssueListResource;
   elementRef?: (element: HTMLElement) => void;
   hidden?: boolean;
@@ -80,7 +80,7 @@ export function IssueWorkspace(props: {
   onOpenSource: () => void;
   onUpdated: () => Promise<void>;
   onOpenIssue?: (issueKey: string) => void;
-  /** Opens an Issue created from this one, a production follow-up or a version child, and refreshes the list. */
+  /** Opens an Issue created from this one, a production follow-up or a version child. */
   onCreatedFollowUp: (issueKey: string) => void;
   onEditDirtyChange?: (dirty: boolean) => void;
 }) {

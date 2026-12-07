@@ -40,7 +40,12 @@ export function WorkspaceStorage(props: { issues: IssueListItem[]; stream?: Appl
   onSettled(() => {
     refresh();
     // Sampling and maintenance announce themselves on the application stream; a reconnect re-reads.
-    const unsubscribe = props.stream?.subscribe({ ready: () => refresh(), workspaceStats: () => refresh() });
+    const unsubscribe = props.stream?.subscribe({
+      liveChange: (live) => {
+        if (live) refresh();
+      },
+      workspaceStats: () => refresh(),
+    });
     return () => {
       unsubscribe?.();
       latest.cancel();

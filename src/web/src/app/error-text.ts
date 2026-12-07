@@ -148,7 +148,6 @@ const messages: ErrorTexts = {
   agent_message_failed: "消息发送失败，请重试",
   invalid_agent_image: `只能粘贴 PNG、JPEG、GIF 或 WebP 图片，最多 ${sharedConfig.limits.agentImage.files} 张`,
   agent_image_limit_exceeded: `图片最多 ${sharedConfig.limits.agentImage.files} 张，单张不超过 ${megabytes(sharedConfig.limits.agentImage.fileBytes)}，合计不超过 ${megabytes(sharedConfig.limits.agentImage.requestBytes)}`,
-  issue_refresh_failed: "工单状态刷新失败，等待下次连接重试",
 };
 
 /** Maps an error (or its code) to display text: context overrides, then the shared table, then the fallback or the code itself. */

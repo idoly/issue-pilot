@@ -7,7 +7,8 @@ const state = vi.hoisted(() => ({
   apply: vi.fn<typeof import("../data/client").applyIssueScopeTransition>(),
   plan: vi.fn<typeof import("../data/client").planIssueScopeTransition>(),
   create: vi.fn<typeof import("../data/client").createIssue>(),
-  list: vi.fn<typeof import("../data/client").listIssues>(),
+  /** The summaries the application stream's snapshot lists. */
+  list: vi.fn<() => Promise<import("../data/client").IssueExecutionItem[]>>(),
   retry: vi.fn<typeof import("../data/client").retryIssue>(),
   approve: vi.fn<typeof import("../data/client").approveIssue>(),
   update: vi.fn<typeof import("../data/client").updateIssue>(),
@@ -21,7 +22,6 @@ vi.mock("../data/client", async (original) => ({
   planIssueScopeTransition: state.plan,
   applyIssueScopeTransition: state.apply,
   createIssue: state.create,
-  listIssues: state.list,
   retryIssue: state.retry,
   approveIssue: state.approve,
   updateIssue: state.update,
@@ -47,10 +47,11 @@ vi.mock("./ApplicationResources", () => ({
 import { IssueWorkspace } from "./IssueWorkspace";
 import { settle } from "../test-settle";
 import { createIssueList } from "./issue-list";
+import { fakeStream } from "../test-stream";
 
 /** An idle shared list: tests that need relation candidates mount their own active list. */
 function Workspace(props: Omit<Parameters<typeof IssueWorkspace>[0], "issueList">) {
-  const issueList = createIssueList(() => false);
+  const issueList = createIssueList(fakeStream().stream);
   return <IssueWorkspace {...props} issueList={issueList} />;
 }
 
@@ -299,7 +300,7 @@ it("refuses relation additions in the edit dialog without a prepared runtime vie
   const fetchMock = vi.fn<typeof globalThis.fetch>();
   vi.stubGlobal("fetch", fetchMock);
   render(() => {
-    const issueList = createIssueList();
+    const issueList = snapshotIssueList();
     return (
       <IssueWorkspace
         issue={{ ...issue, relatedIssues: [existing], workspace: { ...issue.workspace, runtimeReady: false, lastError: null } }}
@@ -387,8 +388,15 @@ function versionFixture() {
   state.list.mockImplementation(async () => [downstream, billing, upstream, main]);
   return { main, upstream, billing, downstream };
 }
+/** An Issue list fed `state.list` as the application stream's first snapshot. */
+function snapshotIssueList() {
+  const feed = fakeStream();
+  const issueList = createIssueList(feed.stream);
+  void state.list().then(feed.snapshot);
+  return issueList;
+}
 function VersionWorkspace(props: Omit<Parameters<typeof IssueWorkspace>[0], "issueList">) {
-  const issueList = createIssueList();
+  const issueList = snapshotIssueList();
   return <IssueWorkspace {...props} issueList={issueList} />;
 }
 
