@@ -190,7 +190,7 @@ it("reconciles a newer list change that arrived during a slow detail request", a
 
 it("opens the home list's first Issue showing its summary before its detail", async () => {
   render(() => <App />);
-  await within(await screen.findByRole("list", { name: "待处理工单" })).findByText(current.title);
+  await within(await screen.findByRole("list", { name: "未解决工单列表" })).findByText(current.title);
   const detail = deferred<IssueDetail>();
   api.detail.mockReturnValueOnce(detail.promise);
   fireEvent.click(screen.getByRole("radio", { name: "工单" }));
@@ -240,7 +240,7 @@ it("shows the new summary instead of restoring a detail whose revision changed w
   current.title = "New summary";
   current.description = "New details";
   await push([summary()]);
-  await within(screen.getByRole("list", { name: "待处理工单" })).findByText(current.title);
+  await within(screen.getByRole("list", { name: "未解决工单列表" })).findByText(current.title);
   const detail = deferred<IssueDetail>();
   api.detail.mockReturnValueOnce(detail.promise);
   fireEvent.click(screen.getByRole("radio", { name: "工单" }));
@@ -341,7 +341,7 @@ it("shares one list between the queue and the homepage", async () => {
   await push([summary()]);
   await within(screen.getByLabelText("工单队列")).findByText(current.title);
   fireEvent.click(screen.getByRole("radio", { name: "首页" }));
-  await within(await screen.findByRole("list", { name: "待处理工单" })).findByText(current.title);
+  await within(await screen.findByRole("list", { name: "未解决工单列表" })).findByText(current.title);
   expect(screen.getByRole("region", { name: "当前运营状态" })).toBeTruthy();
 });
 

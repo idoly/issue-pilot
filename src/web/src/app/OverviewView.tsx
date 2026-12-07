@@ -1,5 +1,6 @@
 import "./overview.css";
-import { createMemo, createSignal, onSettled } from "solid-js";
+import { createMemo, createSignal, onSettled, Show } from "solid-js";
+import { hasAdministratorAccess } from "../../../domain/contracts";
 import { Segmented } from "../ui";
 import { Dashboard } from "./Dashboard";
 import { Statistics } from "./Statistics";
@@ -10,7 +11,7 @@ import type { IssueListResource } from "./issue-list";
 
 type OverviewScope = "all" | "mine";
 
-/** One screen: current counts, Issues needing attention beside period statistics, then workspace storage. */
+/** One screen: current counts, unresolved Issues beside period statistics, then workspace storage for administrators. */
 export function OverviewView(props: { issues: IssueListResource; stream?: ApplicationStream | undefined; onSelectIssue: (issueKey: string) => void }) {
   const { currentUser } = useApplicationResources();
   const [scope, setScope] = createSignal<OverviewScope>("all");
@@ -51,7 +52,10 @@ export function OverviewView(props: { issues: IssueListResource; stream?: Applic
         </header>
         <Dashboard issues={scopedIssues()} loading={props.issues.loading()} onSelectIssue={props.onSelectIssue} />
         <Statistics issues={scopedIssues()} />
-        <WorkspaceStorage issues={props.issues.items()} stream={props.stream} />
+        {/* Disk use and reclamation are operations work; only administrators can act on them. */}
+        <Show when={hasAdministratorAccess(currentUser())}>
+          <WorkspaceStorage issues={props.issues.items()} stream={props.stream} />
+        </Show>
       </div>
     </main>
   );

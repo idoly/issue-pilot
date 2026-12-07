@@ -1,4 +1,4 @@
-/* Home: one screen of counts, Issues needing attention beside period statistics, then workspace storage. */
+/* Home: one screen of counts, unresolved Issues beside period statistics, then workspace storage for administrators. */
 .overview-view {
   grid-column: 1 / -1;
   min-width: 0;
@@ -109,7 +109,7 @@
 .dashboard-summary {
   display: grid;
   grid-area: kpi;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 14px;
 }
 .dashboard-kpi {
@@ -137,6 +137,7 @@
 .dashboard-kpi.failed > strong {
   color: var(--fail);
 }
+.dashboard-kpi.pending > strong,
 .dashboard-kpi.unassigned > strong {
   color: var(--wait);
 }
@@ -145,7 +146,7 @@
   font-size: 12px;
 }
 
-/* Issues needing attention; the list fills the row beside the statistics and scrolls inside it. */
+/* Unresolved Issues; the list fills the row beside the statistics and scrolls inside it. */
 .dashboard-attention {
   grid-area: attention;
 }
@@ -596,6 +597,10 @@
   .dashboard-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
+  }
+  /* An odd last count takes the whole row instead of leaving a gap beside it. */
+  .dashboard-kpi:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
   .dashboard-attention-item {
     grid-template-columns: minmax(0, 1fr) auto;

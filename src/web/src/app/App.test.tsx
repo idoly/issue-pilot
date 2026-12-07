@@ -496,9 +496,9 @@ describe("issue pilot workspace", () => {
       fireEvent.click(await screen.findByRole("link", { name: issue.title }));
     } else if (origin === "overview") {
       fireEvent.click(screen.getByRole("radio", { name: "首页" }));
-      const attention = await screen.findByRole("region", { name: "需要关注" });
+      const attention = await screen.findByRole("region", { name: "未解决工单" });
       // The card is present while the list loads; wait for its rows.
-      await within(attention).findByRole("list", { name: "待处理工单" });
+      await within(attention).findByRole("list", { name: "未解决工单列表" });
       fireEvent.click(within(attention).getByText(issue.title).closest("button")!);
     } else {
       await chooseIdentity("刘宜展");
@@ -726,9 +726,9 @@ describe("issue pilot workspace", () => {
     render(() => <App />);
 
     await waitFor(() => expect(screen.getByRole("heading", { name: "运营总览" })).toBeTruthy());
-    const attention = await waitFor(() => screen.getByRole("region", { name: "需要关注" }));
+    const attention = await waitFor(() => screen.getByRole("region", { name: "未解决工单" }));
     // The card is present while the list loads; wait for its rows.
-    await within(attention).findByRole("list", { name: "待处理工单" });
+    await within(attention).findByRole("list", { name: "未解决工单列表" });
     expect(within(attention).getByText("执行失败")).toBeTruthy();
     expect(within(attention).getByText("执行中")).toBeTruthy();
     expect(screen.getByLabelText("当前运营状态").textContent).toContain("正在执行1");
@@ -758,9 +758,9 @@ describe("issue pilot workspace", () => {
     );
     render(() => <App />);
     try {
-      const attention = await screen.findByRole("region", { name: "需要关注" });
+      const attention = await screen.findByRole("region", { name: "未解决工单" });
       // The card is present while the list loads; wait for its rows.
-      await within(attention).findByRole("list", { name: "待处理工单" });
+      await within(attention).findByRole("list", { name: "未解决工单列表" });
       fireEvent.click(within(attention).getByText("批量审批偶发超时").closest("button")!);
       await screen.findByRole("heading", { name: "批量审批偶发超时" });
       finish(users);
@@ -820,9 +820,9 @@ describe("issue pilot workspace", () => {
     try {
       render(() => <App />);
 
-      const attention = await waitFor(() => screen.getByRole("region", { name: "需要关注" }));
+      const attention = await waitFor(() => screen.getByRole("region", { name: "未解决工单" }));
       // The card is present while the list loads; wait for its rows.
-      await within(attention).findByRole("list", { name: "待处理工单" });
+      await within(attention).findByRole("list", { name: "未解决工单列表" });
       fireEvent.click(within(attention).getByText("批量审批偶发超时").closest("button")!);
 
       await waitFor(() => expect(screen.getByRole("heading", { name: "批量审批偶发超时" })).toBeTruthy());
@@ -847,9 +847,9 @@ describe("issue pilot workspace", () => {
     issueFeed.summaries.mockResolvedValueOnce(manyIssues);
     render(() => <App />);
 
-    const attention = await waitFor(() => screen.getByRole("region", { name: "需要关注" }));
+    const attention = await waitFor(() => screen.getByRole("region", { name: "未解决工单" }));
     // The card is present while the list loads; wait for its rows.
-    await within(attention).findByRole("list", { name: "待处理工单" });
+    await within(attention).findByRole("list", { name: "未解决工单列表" });
     expect(within(attention).getAllByRole("listitem")).toHaveLength(12);
   });
 
@@ -1215,19 +1215,12 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "重试处理" })).toBeNull());
 
     fireEvent.click(screen.getByRole("radio", { name: "首页" }));
-    // One screen: period statistics and workspace storage show together, without tabs.
+    // One screen of period statistics without tabs; workspace storage is for administrators only.
     const metrics = within(await screen.findByRole("group", { name: "周期产出指标" }));
     expect(metrics.getByText("新增").parentElement?.textContent).toContain("3");
     expect(metrics.getByText("解决").parentElement?.textContent).toContain("0");
-    await waitFor(() => expect(screen.getByRole("heading", { name: "工作区存储" })).toBeTruthy());
-    expect(await screen.findByText("每 15 分钟自动检查 · 已解决保留 7 天")).toBeTruthy();
-    expect(screen.getByText("20.0 GB")).toBeTruthy();
-    expect(screen.getByText("解决后纳入")).toBeTruthy();
-    expect(screen.getByText("仓库目录缺失")).toBeTruthy();
-    expect(screen.getByText("仓库记录不完整或混合")).toBeTruthy();
-    expect(screen.getByText("仓库路径不一致")).toBeTruthy();
-    expect(screen.getByText("仓库目录名冲突")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "个人处理情况" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "工作区存储" })).toBeNull();
 
     fireEvent.click(screen.getByRole("radio", { name: "配置" }));
     await fireEvent.click(await screen.findByRole("tab", { name: "服务" }));
@@ -1808,8 +1801,24 @@ describe("issue pilot workspace", () => {
     view.unmount();
   });
 
+  test("shows workspace storage on the home page to administrators", async () => {
+    const client = await import("../data/client");
+    vi.mocked(client.loadCurrentUser).mockResolvedValueOnce({ ...(await client.loadCurrentUser()), isAdmin: true });
+    render(() => <App />);
+    await waitFor(() => expect(screen.getByRole("heading", { name: "工作区存储" })).toBeTruthy());
+    expect(await screen.findByText("每 15 分钟自动检查 · 已解决保留 7 天")).toBeTruthy();
+    expect(screen.getByText("20.0 GB")).toBeTruthy();
+    expect(screen.getByText("解决后纳入")).toBeTruthy();
+    expect(screen.getByText("仓库目录缺失")).toBeTruthy();
+    expect(screen.getByText("仓库记录不完整或混合")).toBeTruthy();
+    expect(screen.getByText("仓库路径不一致")).toBeTruthy();
+    expect(screen.getByText("仓库目录名冲突")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "重新采样" })).toBeTruthy();
+  });
+
   test("renders Issue statistics while Workspace inspection is pending and aborts it on navigation", async () => {
-    const { loadWorkspaceStats } = await import("../data/client");
+    const { loadWorkspaceStats, loadCurrentUser } = await import("../data/client");
+    vi.mocked(loadCurrentUser).mockResolvedValueOnce({ ...(await loadCurrentUser()), isAdmin: true });
     let workspaceSignal: AbortSignal | undefined;
     vi.mocked(loadWorkspaceStats).mockImplementationOnce(
       (signal) =>

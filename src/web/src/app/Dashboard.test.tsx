@@ -55,6 +55,7 @@ describe("Dashboard focus ranking", () => {
         .getByText(label)
         .parentElement!.querySelector("strong")!.textContent;
     expect(metric("活动工单")).toBe("6");
+    expect(metric("待确认")).toBe("1");
     expect(metric("正在执行")).toBe("2");
     expect(metric("执行失败")).toBe("2");
     expect(metric("未分配")).toBe("5");

@@ -11,7 +11,7 @@ function attentionRank(issue: IssueExecutionItem): number {
   return state === "failed" ? 0 : state === "running" || state === "preparing" ? 1 : 2;
 }
 
-/** The home page's live part: current counts and the unresolved Issues that need someone, failures first. */
+/** The home page's live part: current counts and the unresolved Issues, failures and running work first. */
 export function Dashboard(props: { issues: IssueExecutionItem[]; loading: boolean; onSelectIssue: (issueKey: string) => void }) {
   const { catalog } = useApplicationResources();
   // Unchanged rows keep their summary objects across list changes; a minute tick keeps "N 分钟前" truthful.
@@ -26,6 +26,8 @@ export function Dashboard(props: { issues: IssueExecutionItem[]; loading: boolea
       .map((row) => row.issue),
   );
   const running = createMemo(() => activeIssues().filter(isIssueActive).length);
+  // Waiting for someone to read the result and decide: the most common waiting state.
+  const pending = createMemo(() => activeIssues().filter((issue) => issue.status === "pending").length);
   const preparing = createMemo(() => activeIssues().filter((issue) => executionState(issue).key === "preparing").length);
   const failed = createMemo(() => activeIssues().filter((issue) => issue.workspaceStatus === "failed").length);
   const unassigned = createMemo(() => activeIssues().filter((issue) => !issue.assigneeSubject).length);
@@ -37,6 +39,10 @@ export function Dashboard(props: { issues: IssueExecutionItem[]; loading: boolea
         <div class="dashboard-kpi">
           <span>活动工单</span>
           <strong>{ready() ? activeIssues().length : "–"}</strong>
+        </div>
+        <div class={["dashboard-kpi", { pending: ready() && pending() > 0 }]}>
+          <span>待确认</span>
+          <strong>{ready() ? pending() : "–"}</strong>
         </div>
         <div class={["dashboard-kpi", { running: ready() && running() > 0 }]}>
           <span>正在执行</span>
@@ -54,9 +60,9 @@ export function Dashboard(props: { issues: IssueExecutionItem[]; loading: boolea
           <strong>{ready() ? unassigned() : "–"}</strong>
         </div>
       </section>
-      <section class="overview-card dashboard-attention" aria-label="需要关注">
+      <section class="overview-card dashboard-attention" aria-label="未解决工单">
         <header class="overview-card-header">
-          <h2>需要关注</h2>
+          <h2>未解决工单</h2>
           <span>失败和执行中优先，其余按最近更新</span>
         </header>
         <Show
@@ -68,7 +74,7 @@ export function Dashboard(props: { issues: IssueExecutionItem[]; loading: boolea
           }
         >
           <Show when={focusIssues().length} fallback={<div class="dashboard-empty">当前没有未解决工单</div>}>
-            <div class="dashboard-attention-list ip-scrollbar" role="list" aria-label="待处理工单" tabindex={0}>
+            <div class="dashboard-attention-list ip-scrollbar" role="list" aria-label="未解决工单列表" tabindex={0}>
               <For each={focusIssues()} keyed={(row) => row.id}>
                 {(issue) => {
                   const state = () => executionState(issue());

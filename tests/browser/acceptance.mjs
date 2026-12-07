@@ -208,7 +208,7 @@ try {
   assert.deepEqual(searchRequests, [expectedSearch, expectedSearch]);
   const navigation = page.getByRole("radiogroup", { name: "工作台视图" });
   for (const [key, name, content] of [
-    ["Home", "首页", page.getByRole("list", { name: "待处理工单" })],
+    ["Home", "首页", page.getByRole("list", { name: "未解决工单列表" })],
     ["End", "配置", page.getByRole("tablist", { name: "配置分类" })],
   ]) {
     await page.keyboard.press(key);
@@ -1213,9 +1213,9 @@ try {
   ];
   await page.getByRole("radio", { name: "首页", exact: true }).click();
   const home = page.getByRole("main", { name: "首页", exact: true });
-  const activity = home.getByRole("list", { name: "待处理工单" });
+  const activity = home.getByRole("list", { name: "未解决工单列表" });
   const summary = home.getByRole("region", { name: "当前运营状态" });
-  const attention = home.getByRole("region", { name: "需要关注" });
+  const attention = home.getByRole("region", { name: "未解决工单" });
   const statistics = home.getByRole("region", { name: "统计", exact: true });
   const storage = home.getByRole("region", { name: "工作区存储" });
   await home.getByText("Home scroll fixture 1", { exact: true }).waitFor();
@@ -1228,15 +1228,16 @@ try {
     const [summaryBox, attentionBox, statisticsBox] = await Promise.all([summary, attention, statistics].map((part) => part.boundingBox()));
     const layout = JSON.stringify({ viewport, summaryBox, attentionBox, statisticsBox });
     assert.ok(summaryBox.y + summaryBox.height <= attentionBox.y, layout);
-    // Wide screens put the statistics beside the Issues needing attention; narrow ones stack them.
+    // Wide screens put the statistics beside the unresolved Issues; narrow ones stack them.
     if (viewport.width > 960) assert.ok(attentionBox.x + attentionBox.width <= statisticsBox.x && Math.abs(attentionBox.y - statisticsBox.y) < 1, layout);
     else assert.ok(attentionBox.y + attentionBox.height <= statisticsBox.y, layout);
-    // The attention list scrolls inside its card instead of growing the page.
+    // The unresolved list scrolls inside its card instead of growing the page.
     assert.ok(await activity.evaluate((node) => node.clientHeight > 0 && node.scrollHeight > node.clientHeight), layout);
     await activity.press("End");
     await page.waitForFunction((node) => node.scrollTop + node.clientHeight >= node.scrollHeight - 1, await activity.elementHandle());
     await activity.evaluate((node) => node.scrollTo(0, 0));
     await storage.getByText("共享 Git 占用", { exact: true }).scrollIntoViewIfNeeded();
+    // The bootstrap user is an administrator, so the home page includes workspace storage.
     assert.ok(await storage.getByRole("button", { name: "重新采样" }).isVisible());
     assert.equal(await page.evaluate(() => window.scrollY), 0);
     if (process.env.ISSUE_PILOT_BROWSER_ARTIFACTS) await page.screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, `home-${viewport.width}x${viewport.height}.png`) });
@@ -1288,7 +1289,7 @@ try {
     app.issueSummariesChanged();
     await page.getByText(externallyEditedDescription, { exact: true }).waitFor();
     await page.getByRole("radio", { name: "首页", exact: true }).click();
-    await page.getByRole("list", { name: "待处理工单", exact: true }).getByText(synchronizedTitle, { exact: true }).waitFor();
+    await page.getByRole("list", { name: "未解决工单列表", exact: true }).getByText(synchronizedTitle, { exact: true }).waitFor();
     await synchronization.db.update(issues).set({ description: "Description changed while viewing the homepage", updatedAt: new Date() }).where(eq(issues.id, issue.id));
     app.issueSummariesChanged();
     await page.getByRole("radio", { name: "工单", exact: true }).click();
@@ -1383,7 +1384,7 @@ try {
     else await scopeQueue.getByText("Foreign cc browser Issue", { exact: true }).waitFor({ state: "hidden" });
   }
   await page.getByRole("radio", { name: "首页", exact: true }).click();
-  await page.getByRole("list", { name: "待处理工单", exact: true }).getByText("Foreign cc browser Issue", { exact: true }).click();
+  await page.getByRole("list", { name: "未解决工单列表", exact: true }).getByText("Foreign cc browser Issue", { exact: true }).click();
   await page.getByRole("heading", { name: "Foreign cc browser Issue", exact: true }).waitFor();
   await scopeQueue.getByText("Foreign cc browser Issue", { exact: true }).waitFor();
   assert.equal(await scopeSelect.innerText(), "抄送我的");
@@ -1401,7 +1402,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await assertCompactIdentity();
   await page.getByRole("radio", { name: "首页", exact: true }).click();
-  await page.getByRole("list", { name: "待处理工单", exact: true }).getByText("Foreign cc browser Issue", { exact: true }).click();
+  await page.getByRole("list", { name: "未解决工单列表", exact: true }).getByText("Foreign cc browser Issue", { exact: true }).click();
   await page.getByRole("heading", { name: "Foreign cc browser Issue", exact: true }).waitFor();
   await assertCompactIdentity();
   await identity.focus();
