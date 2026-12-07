@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Coordinated backend + Web release for an Issue Pilot checkout.
 #
-# Validate an independent candidate, stop the old process, then fast-forward the live checkout and
-# publish the verified Web generation. Reuse matching dependencies. Never force-kill or reset Git.
+# Validate an independent candidate, refuse to stop while Agent work would have to drain, stop the old
+# process, then fast-forward the live checkout and publish the verified Web generation. A failure after
+# the stop and before the fast-forward starts the previous revision again; a later failure reports the
+# exact state and recovery commands. Reuse matching dependencies. Never force-kill or reset Git.
 set -euo pipefail
 
 usage() {
@@ -15,10 +17,14 @@ Usage: scripts/host/release.sh --root <live-checkout> --candidate <verified-chec
                              will apply database migrations. A verified checkpoint is created there
                              after workers stop.
   --root <dir>               Live application checkout. Its current HEAD is the previous revision.
+  --allow-drain              Stop even while Agent rounds run or wait, or when their activity cannot
+                             be read. The stop then waits for that work, and the wait is downtime.
   -h, --help                 Show this help.
 
 Node and Python default to /usr/local/node/bin/node and /usr/bin/python3; override with NODE and
-PYTHON. Port, data paths and the Web root are read from the checkout's root configuration.
+PYTHON. Port, data paths and the Web root are read from the checkout's root configuration. The UTC
+times of the stop, start and health check and the downtime are printed and saved as
+last-release.json in the runner's host state directory.
 EOF
 }
 
@@ -26,12 +32,14 @@ root=
 candidate=
 revision=
 checkpoint_root=
+allow_drain=0
 while (($#)); do
   case $1 in
     --candidate) candidate=${2:?--candidate needs a directory}; shift 2 ;;
     --revision) revision=${2:?--revision needs a revision}; shift 2 ;;
     --checkpoint) checkpoint_root=${2:?--checkpoint needs a directory}; shift 2 ;;
     --root) root=${2:?--root needs a directory}; shift 2 ;;
+    --allow-drain) allow_drain=1; shift ;;
     -h | --help) usage; exit 0 ;;
     *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -44,16 +52,36 @@ fi
 
 node_bin=${NODE:-/usr/local/node/bin/node}
 python_bin=${PYTHON:-/usr/bin/python3}
+release_script=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")
 fail() { echo "$*" >&2; exit 1; }
+# Epoch seconds with milliseconds; output and the release record show them as UTC ISO 8601.
+now_epoch() { date -u +%s.%3N; }
+utc() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%S.%3NZ; }
+seconds_between() { "$python_bin" -c 'import sys; print(f"{float(sys.argv[2]) - float(sys.argv[1]):.1f}")' "$1" "$2"; }
 
+# Steps after the stop: stopping → stopped → switched (the checkout moved) → started.
+phase=checks
+web_state="unchanged (previous build)"
+checkpoint=
+stop_requested=
+log_file=
 success=0
+refused=0
 work=
 cleanup() {
+  if ((!success)); then
+    case $phase in
+      stopping) echo "The stop did not finish; the previous process may still be draining and was not restarted. Check: $(runner_command)status" >&2 ;;
+      stopped) recover_before_switch ;;
+      switched | started) report_after_switch ;;
+    esac
+  fi
   if [[ -n $work ]]; then
-    if ((success)); then
+    # A refusal before the stop is an expected outcome, not evidence; drop its database copy.
+    if ((success || refused)); then
       rm -rf "$work"
     else
-      echo "Release evidence preserved at $work" >&2
+      echo "Release evidence preserved at $work; delete it after inspection (it may hold a private database copy)." >&2
     fi
   fi
 }
@@ -67,6 +95,8 @@ candidate=$(cd "$candidate" && pwd -P)
 runner="$root/scripts/host/runner.py"
 web_check="$candidate/scripts/prune-web-assets.ts"
 [[ -f $runner && -f $candidate/scripts/host/runner.py && -f $web_check ]] || fail "Missing live runner or candidate release tools."
+runner_command() { printf '%q ' "$python_bin" "$runner" --root "$root"; }
+q() { printf '%q' "$1"; }
 
 # Verify both checkouts without changing files the running process may still load.
 previous=$(git -C "$root" rev-parse HEAD)
@@ -120,6 +150,8 @@ web_root=${config_values[1]}
 state_root=${config_values[2]}
 database_file=${config_values[3]}
 build=${config_values[4]}
+# The runner keeps its lock, logs and launch history in one private host state directory.
+control_dir=$(dirname "${config_values[5]}")
 [[ $build == "$candidate/"* && -d $build/assets ]] || fail "Missing independent candidate Web build."
 [[ -d $state_root && ! -L $state_root && -f $database_file && ! -L $database_file ]] ||
   fail "The configured state root or database is missing; refusing to stop the service."
@@ -127,12 +159,81 @@ build=${config_values[4]}
 "$node_bin" "$web_check" "$build" --check-current
 "$node_bin" "$web_check" "$web_root" --check-current
 
+# Prints "<busy Issues> <detail>". Revisions before /health/activity answer 404; their Issue list marks
+# queued and running Agents, readable without a subject only in selectable identity mode.
+read_activity() {
+  "$python_bin" - "$base_url" <<'PY'
+import json
+import sys
+import urllib.error
+import urllib.request
+
+base = sys.argv[1]
+# The listener is local; proxy variables from the operator's shell must not redirect these reads.
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def get(path):
+    # Without an HTML Accept header, unknown paths answer 404 instead of the Web page.
+    with opener.open(urllib.request.Request(base + path, headers={"Accept": "application/json"}), timeout=10) as response:
+        return json.load(response)
+
+
+def count(value):
+    if type(value) is not int or value < 0:
+        raise ValueError(f"invalid count {value!r}")
+    return value
+
+
+try:
+    try:
+        body = get("/health/activity")
+        running, queued = count(body["running"]), count(body["queued"])
+        print(running + queued, f"running={running} queued={queued}")
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise SystemExit(f"Agent activity endpoint answered HTTP {error.code}.")
+        issues = get("/api/issues")
+        if not isinstance(issues, list):
+            raise ValueError("the Issue list is not a list")
+        busy = sum(1 for issue in issues if isinstance(issue, dict) and issue.get("agentRunning") is True)
+        print(busy, f"agentRunning={busy} (Issue list; this revision has no /health/activity)")
+except (OSError, ValueError, KeyError, TypeError) as error:
+    raise SystemExit(f"Cannot read Agent activity: {error}")
+PY
+}
+
+# Stopping drains running and queued rounds without a deadline; refuse unless the operator accepted that.
+check_activity() {
+  local activity busy
+  if ! activity=$(read_activity); then
+    ((allow_drain)) || { refused=1; fail "Agent activity is unknown; the service was not stopped. Retry, or pass --allow-drain to stop anyway and wait for any running work."; }
+    echo "Agent activity is unknown; --allow-drain given." >&2
+    return 0
+  fi
+  busy=${activity%% *}
+  echo "Agent activity: ${activity#* }"
+  if ((busy > 0)); then
+    ((allow_drain)) || { refused=1; fail "$busy Issue(s) have running or queued Agent work; the service was not stopped. Retry when idle, or pass --allow-drain to wait for the drain (it counts as downtime)."; }
+    echo "--allow-drain given: the stop waits for $busy Issue(s) to drain." >&2
+  fi
+}
+
 # Hold the runner's lock across stop, checkout/Web switch and start.
 exec {release_lock}>>"${config_values[5]}"
 flock -n "$release_lock" || fail "Another start, stop or release operation is still running."
-running_revision=$("$python_bin" "$runner" --root "$root" --node "$node_bin" status |
-  "$python_bin" -c 'import json,sys; print(json.load(sys.stdin).get("revision") or "")')
+mapfile -t service < <("$python_bin" "$runner" --root "$root" --node "$node_bin" status |
+  "$python_bin" -c 'import json, sys; s = json.load(sys.stdin); print(int(bool(s.get("running")))); print(s.get("revision") or ""); print(s.get("log") or "")')
+((${#service[@]} == 3)) || fail "Cannot read the runner status."
+service_running=${service[0]}
+running_revision=${service[1]}
+log_file=${service[2]}
 [[ -z $running_revision || $running_revision == "$previous" ]] || fail "Live HEAD differs from the running revision; inspect before release."
+if ((service_running)); then
+  check_activity
+else
+  echo "The service is not running; no Agent work to drain."
+fi
 work=$(mktemp -d "${TMPDIR:-/tmp}/issue-pilot-release.XXXXXXXX")
 # 4. Compare the live migration records with the candidate folders; only schema changes need a database copy.
 preflight_state="$work/preflight-state"
@@ -213,11 +314,117 @@ print("Migration preflight passed on the database copy.")
 PY
 fi
 
-# 5. Do not touch the live sources or assets unless the old process has drained and exited.
+# Prints "<none|applied|partial|unknown> <detail>" for the schema changes this release planned.
+migration_state() {
+  "$python_bin" - "$database_file" "$work/migrations.json" <<'PY' 2>/dev/null || echo "unknown (the migration records could not be read)"
+import contextlib
+import json
+import pathlib
+import sqlite3
+import sys
+
+database, state_file = sys.argv[1:3]
+state = json.loads(pathlib.Path(state_file).read_text())
+total = len(state["pending"]) + int(state["bookkeepingUpgrade"])
+if not total:
+    print("none (no schema change was pending)")
+    raise SystemExit
+with contextlib.closing(sqlite3.connect(pathlib.Path(database).as_uri() + "?mode=ro", uri=True)) as live:
+    columns = {row[1] for row in live.execute("PRAGMA table_info(__drizzle_migrations)")}
+    names = {row[0] for row in live.execute("SELECT name FROM __drizzle_migrations")} if "name" in columns else set()
+done = sum(name in names for name in state["pending"]) + int(state["bookkeepingUpgrade"] and "name" in columns)
+kind = "none" if done == 0 else "applied" if done == total else "partial"
+print(f"{kind} ({done} of {total} pending schema changes recorded in {database})")
+PY
+}
+
+service_summary() {
+  "$python_bin" "$runner" --root "$root" --node "$node_bin" status 2>/dev/null |
+    "$python_bin" -c 'import json, sys; s = json.load(sys.stdin); print("running PID %s at %s" % (s["pid"], s.get("revision") or "an unknown revision") if s.get("running") else "stopped")' 2>/dev/null ||
+    echo "unknown (runner status failed)"
+}
+
+# After the checkout moved (or changed under the release), print the state and the documented recovery.
+report_after_switch() {
+  local head_now migrations rerun
+  head_now=$(git -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)
+  migrations=$(migration_state)
+  rerun=$(printf '%q ' "$release_script" --root "$root" --candidate "$candidate" --revision "$head")
+  [[ -z $checkpoint_root ]] || rerun+=$(printf -- '--checkpoint %q' "$checkpoint_root")
+  cat >&2 <<EOF
+Release $previous -> $head failed after the stop. Current state:
+  checkout:   HEAD $head_now (previous $previous, candidate $head)$([[ -z $(git -C "$root" status --porcelain 2>/dev/null) ]] || echo ", with uncommitted changes")
+  Web:        $web_state
+  service:    $(service_summary)
+  migrations: ${migrations#* }
+  checkpoint: ${checkpoint:-none}
+Recovery (docs/RUNBOOK.md, 恢复与回退):
+  Inspect:    tail -n 200 $(q "$log_file")
+  Finish this release after fixing the cause:
+    $rerun
+EOF
+  if [[ ${migrations%% *} == none ]]; then
+    cat >&2 <<EOF
+  Or roll back without a database restore: release a revert of $previous..$head from the candidate:
+    git -C $(q "$candidate") revert --no-edit $previous..$head
+    git -C $(q "$candidate") diff --quiet $previous HEAD
+    (cd $(q "$candidate") && npm run build)
+    $(printf '%q ' "$release_script" --root "$root" --candidate "$candidate")--revision "\$(git -C $(q "$candidate") rev-parse HEAD)"
+EOF
+  elif [[ -n $checkpoint ]]; then
+    cat >&2 <<EOF
+  Or roll back to the checkpoint taken before the migrations (writes since then are lost; get authorization):
+    rollback=\$(mktemp -d $(q "$(dirname "$root")")/issue-pilot-rollback.XXXXXXXX)
+    git -C $(q "$root") worktree add --detach "\$rollback" $previous
+    cp -al $(q "$root/node_modules") "\$rollback/node_modules"
+    (cd "\$rollback" && npm run build)
+    $(runner_command)stop
+    evidence=\$(mktemp -d $(q "$control_dir")/failed-database.XXXXXXXX)
+    for file in $(q "$database_file") $(q "$database_file-wal") $(q "$database_file-shm"); do if [[ -e \$file ]]; then mv "\$file" "\$evidence/"; fi; done
+    install -m 600 $(q "$checkpoint/database.sqlite") $(q "$database_file")
+    git -C $(q "$root") checkout --detach $previous
+    "\$rollback/scripts/host/release.sh" --root $(q "$root") --candidate "\$rollback" --revision $previous
+EOF
+  else
+    echo "  A migration may have run without a checkpoint; preserve the database and inspect before any rollback." >&2
+  fi
+}
+
+# Before the fast-forward the checkout and Web still match the previous revision, so it can start again.
+recover_before_switch() {
+  local healthy_now
+  if [[ $(git -C "$root" rev-parse HEAD 2>/dev/null) != "$previous" || -n $(git -C "$root" status --porcelain 2>/dev/null) ]]; then
+    echo "The live checkout is no longer clean at the previous revision $previous; it was not restarted." >&2
+    report_after_switch
+    return 0
+  fi
+  echo "Release failed after the stop and before the fast-forward; starting the previous revision $previous again." >&2
+  echo "Start: $(utc "$(now_epoch)")" >&2
+  if "$python_bin" "$runner" --root "$root" --node "$node_bin" --lock-fd "$release_lock" start --revision "$previous"; then
+    healthy_now=$(now_epoch)
+    echo "Healthy: $(utc "$healthy_now"); the previous revision runs again with unchanged sources and Web. Downtime: $(seconds_between "$stop_requested" "$healthy_now") s." >&2
+  else
+    echo "The previous revision did not start; the service is down. Inspect: tail -n 200 $(q "$log_file"); then start it: $(runner_command)start --revision $previous" >&2
+  fi
+  if [[ -n $checkpoint ]]; then
+    echo "Checkpoint $checkpoint was created before the failure; no migration ran." >&2
+  fi
+}
+
+# 5. Do not touch the live sources or assets unless the old process has drained and exited. Re-check the
+# activity right before the stop so work admitted during the preflight is not drained unnoticed.
+if ((service_running)); then
+  check_activity
+fi
+phase=stopping
+stop_requested=$(now_epoch)
+echo "Stop requested: $(utc "$stop_requested")"
 "$python_bin" "$runner" --root "$root" --node "$node_bin" --lock-fd "$release_lock" stop
+stopped=$(now_epoch)
+phase=stopped
+echo "Stopped: $(utc "$stopped") ($(seconds_between "$stop_requested" "$stopped") s after the request)"
 
 # 6. Checkpoint only when this release will migrate, from the stopped consistent database.
-checkpoint=
 if ((pending_count > 0)); then
   checkpoint=$($python_bin - "$database_file" "$checkpoint_root" <<'PY'
 import contextlib
@@ -253,10 +460,12 @@ fi
 [[ $(git -C "$root" rev-parse HEAD) == "$previous" ]] || fail "Live HEAD changed during release."
 [[ -z $(git -C "$root" status --porcelain) ]] || fail "Live checkout changed during release."
 git -C "$root" merge --ff-only "$head"
+phase=switched
 [[ $(git -C "$root" rev-parse HEAD) == "$head" ]] || fail "Live HEAD did not reach the candidate."
 if cmp -s "$build/index.html" "$web_root/index.html" && cmp -s "$build/.vite/manifest.json" "$web_root/.vite/manifest.json"; then
   echo "Web entry and manifest already match the build."
 else
+  web_state="partially copied from the candidate build; its entry may still be the previous one"
   mkdir -p "$web_root/assets"
   cp -rp "$build/assets/." "$web_root/assets/"
   cp -p "$build/.vite/manifest.json" "$web_root/.vite/manifest.json.tmp"
@@ -264,22 +473,61 @@ else
   cp -p "$build/index.html" "$web_root/index.html.tmp"
   mv -f "$web_root/index.html.tmp" "$web_root/index.html"
 fi
+web_state="the candidate build (old files not pruned)"
 
 # 8. Keep the checkout and Web generation coherent on failure. Refuse a partial rollback.
+start_requested=$(now_epoch)
+echo "Start: $(utc "$start_requested")"
 if ! "$python_bin" "$runner" --root "$root" --node "$node_bin" --lock-fd "$release_lock" start --revision "$head"; then
   if ! "$python_bin" "$runner" --root "$root" --node "$node_bin" --lock-fd "$release_lock" stop; then
     fail "The failed process did not stop. Sources and Web retained; inspect the runner and logs before recovery."
   fi
-  echo "Start failed. Sources and Web are still paired at $head; previous revision: $previous." >&2
-  if [[ -n $checkpoint ]]; then
-    echo "A migration may have run. Preserve the database and $checkpoint; verify the migration records before any rollback." >&2
-  fi
-  fail "Use the documented coordinated rollback after inspecting the failure."
+  fail "Start failed; the new process was stopped. Sources and Web stay paired at $head."
 fi
+phase=started
 
 curl -fsS --max-time 10 "$base_url/health" || fail "Health endpoint did not confirm the new process."
+healthy=$(now_epoch)
 echo
+downtime=$(seconds_between "$stop_requested" "$healthy")
+echo "Healthy: $(utc "$healthy"); downtime $downtime s from the stop request."
 "$python_bin" "$runner" --root "$root" --node "$node_bin" status
+
+# The record survives the run so the next operator can see what changed and how long it took.
+"$python_bin" - "$control_dir/last-release.json" "$previous" "$head" "$stop_requested" "$stopped" "$start_requested" "$healthy" "$work/migrations.json" "$checkpoint" <<'PY'
+import datetime
+import json
+import os
+import sys
+
+target, previous, revision = sys.argv[1:4]
+stop_requested, stopped, started, healthy = map(float, sys.argv[4:8])
+state = json.loads(open(sys.argv[8]).read())
+
+
+def utc(epoch):
+    return datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+record = {
+    "previous": previous,
+    "revision": revision,
+    "stopRequestedAt": utc(stop_requested),
+    "stoppedAt": utc(stopped),
+    "startedAt": utc(started),
+    "healthyAt": utc(healthy),
+    "downtimeSeconds": round(healthy - stop_requested, 1),
+    "migrations": state["pending"] + (["migration bookkeeping upgrade"] if state["bookkeepingUpgrade"] else []),
+    "checkpoint": sys.argv[9] or None,
+}
+temporary = target + ".tmp"
+descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+os.fchmod(descriptor, 0o600)
+with os.fdopen(descriptor, "w") as output:
+    output.write(json.dumps(record, indent=2) + "\n")
+os.replace(temporary, target)
+PY
+echo "Release record: $control_dir/last-release.json"
 
 # 9. Prune retired outputs only after health succeeds; never pipe output (EPIPE aborts deletion).
 "$node_bin" "$root/scripts/prune-web-assets.ts" "$web_root" >"$work/prune-dry-run.txt"

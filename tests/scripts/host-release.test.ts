@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -38,13 +38,46 @@ function output(error: unknown): string {
   return `${stdout ?? ""}${stderr ?? ""}`;
 }
 
-test("release validates artifacts before stopping, then switches source and Web only after stop", async () => {
+interface Activity {
+  running: number;
+  queued: number;
+}
+
+/** The live listener: /health/activity, or a revision without it (404) whose Issue list answers or is refused. */
+async function liveListener() {
+  const state: { replies: Activity[]; issues?: Array<{ agentRunning: boolean }> | "refused" | undefined; activityReads: number } = { replies: [{ running: 0, queued: 0 }], activityReads: 0 };
+  const server = createServer((request, response) => {
+    response.setHeader("content-type", "application/json");
+    if (request.url === "/health/activity") state.activityReads++;
+    if (request.url === "/health/activity" && state.issues === undefined) response.end(JSON.stringify(state.replies.length > 1 ? state.replies.shift() : state.replies[0]));
+    else if (request.url === "/api/issues" && Array.isArray(state.issues)) response.end(JSON.stringify(state.issues));
+    else {
+      response.statusCode = request.url === "/api/issues" ? 401 : 404;
+      response.end("{}");
+    }
+  });
+  await new Promise<void>((resolve) => {
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const { port } = server.address() as AddressInfo;
+  return {
+    state,
+    url: `http://127.0.0.1:${port}`,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      }),
+  };
+}
+
+test("release validates artifacts and activity before stopping, then switches source and Web only after stop", async () => {
   const sandbox = await mkdtemp(path.join(tmpdir(), "issue-pilot-host-release-test-"));
   const live = path.join(sandbox, "live");
   const candidate = path.join(sandbox, "candidate");
   const trace = path.join(sandbox, "release-trace");
   const lock = path.join(sandbox, "operation.lock");
-  const env = { ...process.env, NODE: process.execPath, PYTHON: "/usr/bin/python3", PATH: `${sandbox}:${process.env.PATH}` };
+  const listener = await liveListener();
+  const env = { ...process.env, NODE: process.execPath, PYTHON: "/usr/bin/python3", PATH: `${sandbox}:${process.env.PATH}`, TEST_BASE_URL: listener.url };
   try {
     await git(["init", "-b", "main", live]);
     await fixtureFile(live, ".gitignore", "/node_modules/\n/src/web/dist/\n/data/\n");
@@ -62,7 +95,7 @@ test("release validates artifacts before stopping, then switches source and Web 
       live,
       "scripts/host/runner.py",
       `
-import argparse, fcntl, json, os, pathlib
+import argparse, fcntl, json, os, pathlib, subprocess
 p = argparse.ArgumentParser()
 p.add_argument("--root", type=pathlib.Path, required=True)
 p.add_argument("--node")
@@ -76,10 +109,10 @@ if a.action == "config":
     lock = ${JSON.stringify(lock)}
     if os.environ["TEST_RELEASE_MODE"] == "lock-changed" and (root / "release-revision.txt").read_text() == "new":
         lock += ".new"
-    print(json.dumps(dict(baseUrl="http://127.0.0.1:1", host="127.0.0.1", stateRoot=str(root / "data"),
+    print(json.dumps(dict(baseUrl=os.environ["TEST_BASE_URL"], host="127.0.0.1", stateRoot=str(root / "data"),
         databaseFile=str(root / "data/db.sqlite"), webRoot=str(web), operationLock=lock)))
 elif a.action == "status":
-    print("{}")
+    print(json.dumps(dict(running=os.environ.get("TEST_SERVICE_RUNNING") == "1", log="/fixture/application.log")))
 else:
     fcntl.flock(a.lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     revision = (root / "release-revision.txt").read_text()
@@ -90,13 +123,19 @@ else:
     mode = os.environ["TEST_RELEASE_MODE"]
     if a.action == "stop" and (mode == "stop-fails" or (mode == "start-fails" and revision == "new")):
         raise SystemExit(1)
+    if a.action == "stop" and mode == "ff-fails":
+        # Another Git operation holds the index: the fast-forward fails before changing HEAD or files.
+        (root / ".git/index.lock").touch()
     if a.action == "start" and mode == "start-fails":
         raise SystemExit(1)
+    if a.action == "start" and a.revision != subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip():
+        raise SystemExit("start revision does not match the checkout")
 `,
     );
     await fixtureFile(sandbox, "curl", "#!/bin/sh\nprintf '%s\\n' '{\"ok\":true}'\n", 0o755);
     await git(["-C", live, "add", "."]);
     await git(["-C", live, "commit", "-m", "fixture base"]);
+    const previous = await git(["-C", live, "rev-parse", "HEAD"]);
     await git(["-C", live, "worktree", "add", "--detach", candidate, "HEAD"]);
     await fixtureFile(candidate, "release-revision.txt", "new");
     await git(["-C", candidate, "commit", "-am", "fixture candidate"]);
@@ -110,7 +149,11 @@ else:
     for (const checkout of [live, candidate]) await mkdir(path.join(checkout, "node_modules"));
     await generation(live, "old");
     await generation(candidate, "new");
-    const run = (mode: string) => exec("bash", [release, "--root", live, "--candidate", candidate, "--revision", head], { env: { ...env, TEST_RELEASE_MODE: mode, TMPDIR: sandbox } });
+    const run = (mode: string, options: { running?: boolean; allowDrain?: boolean } = {}) =>
+      exec("bash", [release, "--root", live, "--candidate", candidate, "--revision", head, ...(options.allowDrain ? ["--allow-drain"] : [])], {
+        env: { ...env, TEST_RELEASE_MODE: mode, TMPDIR: sandbox, TEST_SERVICE_RUNNING: options.running ? "1" : "0" },
+      });
+    const releaseWork = async () => (await readdir(sandbox)).filter((name) => name.startsWith("issue-pilot-release."));
 
     await assert.rejects(run("lock-changed"), /Candidate changes the host operation lock/);
     // Records written before drizzle 1.0 hold only the SQL hash; the migrator then upgrades its table, a schema change.
@@ -132,22 +175,81 @@ else:
     await assert.rejects(run("ok"), /web_manifest_html_mismatch/);
     await assert.rejects(readFile(trace), { code: "ENOENT" });
     await generation(candidate, "new");
-    await assert.rejects(run("stop-fails"));
+    for (const name of await releaseWork()) await rm(path.join(sandbox, name), { recursive: true });
+
+    // A running service with Agent work is not stopped, whichever source reports the work.
+    listener.state.replies = [{ running: 1, queued: 0 }];
+    await assert.rejects(
+      run("ok", { running: true }),
+      (error) => /running=1 queued=0/.test(output(error)) && /1 Issue\(s\) have running or queued Agent work; the service was not stopped/.test(output(error)),
+    );
+    listener.state.issues = [{ agentRunning: true }, { agentRunning: false }, { agentRunning: true }];
+    await assert.rejects(run("ok", { running: true }), (error) => /agentRunning=2 \(Issue list/.test(output(error)) && /2 Issue\(s\) have running or queued/.test(output(error)));
+    listener.state.issues = "refused";
+    await assert.rejects(run("ok", { running: true }), (error) => /HTTP Error 401/.test(output(error)) && /Agent activity is unknown; the service was not stopped/.test(output(error)));
+    // Work admitted during the preflight is caught by the second read, right before the stop.
+    listener.state.issues = undefined;
+    listener.state.replies = [
+      { running: 0, queued: 0 },
+      { running: 0, queued: 1 },
+    ];
+    const reads = listener.state.activityReads;
+    await assert.rejects(run("ok", { running: true }), (error) => /Schema changes pending: 0[\s\S]*1 Issue\(s\) have running or queued/.test(output(error)));
+    assert.equal(listener.state.activityReads, reads + 2);
+    await assert.rejects(readFile(trace), { code: "ENOENT" });
+    assert.deepEqual(await releaseWork(), [], "a refusal keeps no release work or database copy");
+
+    // --allow-drain accepts the drain; the stop failing then leaves the old process alone.
+    listener.state.replies = [{ running: 1, queued: 2 }];
+    await assert.rejects(
+      run("stop-fails", { running: true, allowDrain: true }),
+      (error) => /Stop requested: \d{4}-\d\d-\d\dT[\d:.]+Z/.test(output(error)) && /stop did not finish/.test(output(error)),
+    );
     assert.equal(await readFile(trace, "utf8"), "stop old old runner=old\n");
     assert.equal(await readFile(path.join(live, "release-revision.txt"), "utf8"), "old");
 
-    await assert.rejects(run("start-fails"), /failed process did not stop/);
-    assert.equal(await readFile(trace, "utf8"), "stop old old runner=old\nstop old old runner=old\nstart new new runner=new\nstop new new runner=new\n");
+    // A failure after the stop but before the fast-forward starts the previous revision again, unchanged.
+    await assert.rejects(run("ff-fails"), (error) => new RegExp(`starting the previous revision ${previous} again[\\s\\S]*Downtime: \\d+\\.\\d s`).test(output(error)));
+    await unlink(path.join(live, ".git/index.lock"));
+    assert.equal(await readFile(trace, "utf8"), "stop old old runner=old\nstop old old runner=old\nstart old old runner=old\n");
+    assert.equal(await git(["-C", live, "rev-parse", "HEAD"]), previous);
+
+    await assert.rejects(run("start-fails"), (error) => {
+      const text = output(error);
+      return (
+        /failed process did not stop/.test(text) &&
+        text.includes(`Release ${previous} -> ${head} failed after the stop`) &&
+        /migrations: \(no schema change was pending\)/.test(text) &&
+        text.includes(`revert --no-edit ${previous}..${head}`)
+      );
+    });
+    assert.equal(
+      await readFile(trace, "utf8"),
+      "stop old old runner=old\nstop old old runner=old\nstart old old runner=old\nstop old old runner=old\nstart new new runner=new\nstop new new runner=new\n",
+    );
     assert.match(await readFile(path.join(live, "src/web/dist/index.html"), "utf8"), /newABCDE/);
     const retiredBundle = path.join(live, "src/web/dist/assets/index-oldABCDE.js");
     assert.equal(await readFile(retiredBundle, "utf8"), "old"); // No prune on failure.
     for (const metadata of ["index.previous.html", ".vite/manifest.previous.json"]) await assert.rejects(readFile(path.join(live, "src/web/dist", metadata)), { code: "ENOENT" });
 
-    assert.match((await run("ok")).stdout, /release complete/);
+    listener.state.replies = [{ running: 0, queued: 0 }];
+    const released = (await run("ok", { running: true })).stdout;
+    assert.match(released, /Agent activity: running=0 queued=0/);
+    assert.match(released, /Healthy: [\d:.TZ-]+; downtime \d+\.\d s from the stop request/);
+    assert.match(released, /release complete/);
+    const recordFile = path.join(sandbox, "last-release.json");
+    assert.equal((await stat(recordFile)).mode & 0o777, 0o600);
+    const record = JSON.parse(await readFile(recordFile, "utf8"));
+    assert.deepEqual(Object.keys(record), ["previous", "revision", "stopRequestedAt", "stoppedAt", "startedAt", "healthyAt", "downtimeSeconds", "migrations", "checkpoint"]);
+    assert.deepEqual([record.previous, record.revision, record.migrations, record.checkpoint], [head, head, [], null]);
+    const times = [record.stopRequestedAt, record.stoppedAt, record.startedAt, record.healthyAt].map((value: string) => Date.parse(value));
+    assert.deepEqual(times, times.toSorted());
+    assert.ok(Math.abs(record.downtimeSeconds - (times[3]! - times[0]!) / 1000) <= 0.051, `downtime ${record.downtimeSeconds}`);
     await assert.rejects(readFile(retiredBundle), { code: "ENOENT" });
     assert.equal(await readFile(path.join(live, "src/web/dist/assets/index-newABCDE.js"), "utf8"), "new");
     assert.match((await run("ok")).stdout, /Would remove 0 files/);
   } finally {
+    await listener.close();
     await rm(sandbox, { recursive: true, force: true });
   }
 });

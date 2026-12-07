@@ -70,9 +70,51 @@ HTTP 200 只说明 SSE 连接已建立。先看当前连接有没有收到 `snap
 
 ## 恢复与回退
 
-- **旧进程未停稳**：保留运行文件，不切版本。新版本启动失败时，发布脚本会尝试停止新进程；源码与 Web 保持同版，不单独回退页面或依赖。
-- **需要回退版本**：确认进程及子进程已退出，核对迁移日志和上线后写入。从目标 Git 提交和锁文件在独立 checkout 准备并验证源码、依赖和 Web，再协调切换。旧机器或检查点不会包含新写入；若已执行迁移，先按[恢复检查点](ai/STORAGE.md#restoring-a-checkpoint)评估数据损失并取得授权。
+- **旧进程未停稳**：保留运行文件，不切版本，发布脚本也不会重启它。
+- **快进前失败**：发布脚本自动启动上一版本，核对 status 和 `/health` 即可；失败材料见脚本输出。
+- **快进后失败**：新版本启动失败时，发布脚本会尝试停止新进程；源码与 Web 保持同版，不单独回退页面或依赖。按脚本输出的现场和命令修复后重跑同一发布，或按下面的步骤回退。
+- **失败材料**：`/tmp/issue-pilot-release.*`（0700）可能含 0600 数据库副本，确认不再需要后删除；`/tmp` 是内存盘。
 - **状态缺失或不匹配**：保留数据库、未知目录、脏工作树、隔离暂存和失败材料。不补建空工单根，不改绑会话，不猜测 Git 分支或从远端覆盖。迁移、存储／Git 修复或异常恢复后，按影响范围核对数据库完整性与外键、文件权限、refs 与工作树。
+
+### 回退
+
+回退同样要停机，先核对[停机上限](DEPLOYMENT.md#停机上限30-秒)。版本和检查点取自 `~/.local/state/issue-pilot-host/last-release.json`（`previous`、`revision`、`migrations`、`checkpoint`），发布失败时取脚本输出。旧机器或检查点都不含之后的写入。
+
+**没有执行迁移**：在发布用的候选 worktree 提交回退，按常规发布。回退后的树与上一版本完全相同，沿用其已通过的验证；之后的候选必须基于这个回退提交，否则无法快进。
+
+```bash
+root=/home/idoly/issue-pilot
+candidate=/absolute/path/to/release-checkout   # HEAD 为已发布的版本
+previous=<上一版本>; revision=<已发布版本>
+git -C "$candidate" revert --no-edit "$previous..$revision"
+git -C "$candidate" diff --quiet "$previous" HEAD
+(cd "$candidate" && npm run build)
+"$candidate/scripts/host/release.sh" --root "$root" --candidate "$candidate" --revision "$(git -C "$candidate" rev-parse HEAD)"
+```
+
+**已执行迁移**：新版本不会降级数据库，只能换回迁移前的检查点并启动上一版本，检查点之后的写入全部丢失，须先取得授权（[恢复检查点](ai/STORAGE.md#restoring-a-checkpoint)）。依次执行，任一步失败就停止并保留现场：
+
+```bash
+root=/home/idoly/issue-pilot
+previous=<上一版本>; checkpoint=<检查点目录>   # 目录内有 database.sqlite
+db=$(python3 "$root/scripts/host/runner.py" --root "$root" config | python3 -c 'import json, sys; print(json.load(sys.stdin)["databaseFile"])')
+# 1. 停机前在独立 worktree 构建上一版本的 Web；依赖输入未变，硬链接复用运行目录的依赖
+rollback=$(mktemp -d /home/idoly/issue-pilot-rollback.XXXXXXXX)
+git -C "$root" worktree add --detach "$rollback" "$previous"
+cp -al "$root/node_modules" "$rollback/node_modules"
+(cd "$rollback" && npm run build)
+# 2. 停止服务
+python3 "$root/scripts/host/runner.py" --root "$root" stop
+# 3. 迁移后的数据库及 -wal/-shm 移到私有目录留作现场，换回检查点
+evidence=$(mktemp -d /home/idoly/.local/state/issue-pilot-host/failed-database.XXXXXXXX)
+for file in "$db" "$db-wal" "$db-shm"; do if [[ -e $file ]]; then mv "$file" "$evidence/"; fi; done
+install -m 600 "$checkpoint/database.sqlite" "$db"
+# 4. 检出上一版本，由发布脚本切换 Web 并启动；快进为空操作，待执行迁移应为 0
+git -C "$root" checkout --detach "$previous"
+"$rollback/scripts/host/release.sh" --root "$root" --candidate "$rollback" --revision "$previous"
+```
+
+完成后运行目录停在上一版本的分离 HEAD，下一次发布照常快进。附件、对话、工作文件和 Git 不随检查点回退，按影响范围核对数据库完整性与外键、refs 和工作树。
 
 ## 工单状态审计
 
@@ -170,7 +212,7 @@ PY
 
 ## 发布与监控
 
-正常发布按[部署更新](DEPLOYMENT.md#已有应用的部署更新)选择流程，需要停机时先核对[停机上限](DEPLOYMENT.md#停机上限30-秒)。发布失败见[恢复与回退](#恢复与回退)。
+正常发布按[部署更新](DEPLOYMENT.md#已有应用的部署更新)选择流程，需要停机时先核对[停机上限](DEPLOYMENT.md#停机上限30-秒)。最近一次成功发布的版本、各步时间和停机秒数见 `~/.local/state/issue-pilot-host/last-release.json`。发布失败见[恢复与回退](#恢复与回退)。
 
 健康探针用于 cron 巡检，不替代发布后的手工检查。它读取 `/health`、数据盘余量、可用内存、最近 24 小时由 runner 记录的启动次数和当前日志大小；每次只输出一行，以 `ts=<UTC 时间>` 开头，正常以 0 退出，任一越界以 1 退出。它只读状态，不启动、停止或清理任何进程与文件。
 
