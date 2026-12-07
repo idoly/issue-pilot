@@ -6,7 +6,7 @@ import { useApplicationResources } from "./ApplicationResources";
 import { creationProblem, IssueCreationNotice, type CreationProblem } from "./IssueCreationNotice";
 import { DescriptionField, selectedChoice } from "./IssueForm";
 import { errorText } from "./error-text";
-import { servicesForWorkMode } from "./model";
+import { servicesForWorkMode, workModeLabel } from "./model";
 
 /** A development Issue creates a production-investigation follow-up linked back to it. */
 export function FollowUpDialog(props: { issue: IssueDetail; open: boolean; register: (open: () => void) => void; onClose: () => void; onCreated: (issueKey: string) => void }) {
@@ -80,7 +80,7 @@ export function FollowUpDialog(props: { issue: IssueDetail; open: boolean; regis
         <div class="create-issue-form compact-issue-form follow-up-form">
           <label>
             <span>处理方式</span>
-            <Input aria-label="正式跟进处理方式" value="正式问题调查" disabled />
+            <Input aria-label="正式跟进处理方式" value={workModeLabel.production_analysis} disabled />
           </label>
           <label>
             <span>服务</span>

@@ -866,10 +866,10 @@ describe("issue pilot workspace", () => {
       fireEvent.click(within(dialog).getByLabelText("工单处理方式"));
       const listbox = await screen.findByRole("listbox");
       expect(within(listbox).queryByText("正式数据处理")).toBeNull();
-      expect(within(listbox).queryByText("开发缺陷修复")).toBeNull();
-      expect(within(listbox).queryByText("开发功能开发")).toBeNull();
-      expect(within(listbox).getByText("正式问题调查")).toBeTruthy();
-      expect(within(listbox).getByText("测试问题调查")).toBeTruthy();
+      expect(within(listbox).queryByText("开发 · 缺陷修复")).toBeNull();
+      expect(within(listbox).queryByText("开发 · 功能开发")).toBeNull();
+      expect(within(listbox).getByText("正式 · 分析")).toBeTruthy();
+      expect(within(listbox).getByText("测试 · 分析")).toBeTruthy();
       view.unmount();
     }
   });
@@ -888,7 +888,7 @@ describe("issue pilot workspace", () => {
     fireEvent.click(await screen.findByRole("option", { name: "Viewer · viewer@example.test" }));
     await waitFor(() => expect(within(dialog).getByLabelText("工单处理人").closest(".ui-select")?.textContent).toContain("Viewer"));
     fireEvent.click(within(dialog).getByLabelText("工单处理方式"));
-    fireEvent.click(await screen.findByRole("option", { name: "开发缺陷修复" }));
+    fireEvent.click(await screen.findByRole("option", { name: "开发 · 缺陷修复" }));
     // The option list hides the product user; the submitted payload must not carry it either.
     // Reject the call so the shared fixture Issue list stays unchanged for later tests.
     vi.mocked(client.createIssue).mockRejectedValueOnce(new Error("fixture_not_created"));
@@ -920,11 +920,11 @@ describe("issue pilot workspace", () => {
     const dialog = await screen.findByRole("dialog", { name: "新建工单" });
     await waitFor(() => expect(within(dialog).getByLabelText("关联工单")).toBeTruthy());
     fireEvent.click(within(dialog).getByLabelText("工单处理方式"));
-    fireEvent.click(within(await screen.findByRole("listbox")).getByText("测试问题调查"));
+    fireEvent.click(within(await screen.findByRole("listbox")).getByText("测试 · 分析"));
     await waitFor(() => expect(within(dialog).getByLabelText("关联工单")).toBeTruthy());
 
     fireEvent.click(within(dialog).getByLabelText("工单处理方式"));
-    fireEvent.click(within(await screen.findByRole("listbox")).getByText("正式问题调查"));
+    fireEvent.click(within(await screen.findByRole("listbox")).getByText("正式 · 分析"));
     const relationSelect = await waitFor(() => within(dialog).getByLabelText("关联工单"));
     fireEvent.click(relationSelect);
     const options = await screen.findByRole("listbox");
@@ -937,7 +937,7 @@ describe("issue pilot workspace", () => {
     fireEvent.keyDown(relationSelect, { key: "Escape", code: "Escape" });
     await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
     fireEvent.click(within(dialog).getByLabelText("工单处理方式"));
-    fireEvent.click(await screen.findByRole("option", { name: "测试问题调查" }));
+    fireEvent.click(await screen.findByRole("option", { name: "测试 · 分析" }));
     await waitFor(() => expect(within(dialog).getByLabelText("关联工单").closest(".ui-select")?.textContent).toContain("ISSUE-20260810-038"));
   });
 
@@ -1168,8 +1168,8 @@ describe("issue pilot workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "变更处理范围" }));
     const scopeDialog = await waitFor(() => screen.getByRole("dialog", { name: "变更处理范围" }));
     fireEvent.click(within(scopeDialog).getByLabelText("目标处理方式"));
-    fireEvent.click(within(await screen.findByRole("listbox")).getByText("开发缺陷修复"));
-    await waitFor(() => expect(within(scopeDialog).getByLabelText("目标处理方式").closest(".ui-select")?.textContent).toContain("开发缺陷修复"));
+    fireEvent.click(within(await screen.findByRole("listbox")).getByText("开发 · 缺陷修复"));
+    await waitFor(() => expect(within(scopeDialog).getByLabelText("目标处理方式").closest(".ui-select")?.textContent).toContain("开发 · 缺陷修复"));
     fireEvent.click(within(scopeDialog).getByRole("button", { name: "预检变更" }));
     const scopePreview = await waitFor(() => within(scopeDialog).getByRole("region", { name: "范围变更预览" }));
     expect(scopePreview.classList.contains("scope-transition-preview")).toBe(true);
@@ -1188,7 +1188,7 @@ describe("issue pilot workspace", () => {
     expect(within(followUpDialog).getByText(/附件不会复制/)).toBeTruthy();
     fireEvent.click(within(followUpDialog).getByRole("button", { name: "取消" }));
     const scopeHistory = screen.getByRole("heading", { name: "处理历史" }).closest("section")!;
-    expect(scopeHistory.textContent).toContain("Orders · 正式问题调查 → Orders · 开发缺陷修复");
+    expect(scopeHistory.textContent).toContain("Orders（正式 · 分析）→ Orders（开发 · 缺陷修复）");
     expect(scopeHistory.textContent).toContain("严欣");
     expect(screen.queryByRole("button", { name: "释放工作区" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "编辑工单" }));

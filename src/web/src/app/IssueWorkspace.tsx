@@ -459,7 +459,7 @@ export function IssueWorkspace(props: {
                 <div class="issue-attachment-row scope-history-row">
                   <span>
                     <strong>
-                      {transition.from.service.name} · {workModeLabel[transition.from.workMode]} → {transition.to.service.name} · {workModeLabel[transition.to.workMode]}
+                      {transition.from.service.name}（{workModeLabel[transition.from.workMode]}）→ {transition.to.service.name}（{workModeLabel[transition.to.workMode]}）
                     </strong>
                     <small class="scope-history-meta">
                       <span>{transition.actor.name}</span>

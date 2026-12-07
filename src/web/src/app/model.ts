@@ -99,21 +99,20 @@ export function dependencyHint(
   return waiting.length ? { text: `上游未合入：${names(waiting)}`, waiting: true } : { text: `依赖 ${names(issue.dependsOn)}`, waiting: false };
 }
 
-/** A version child's kind in the version's own words. */
-export const versionChildType: Record<IssueType, string> = { feature_development: "功能", defect_fix: "缺陷", smart_analysis: "分析" };
-
+/** The one vocabulary for Issue kinds, wherever a kind is shown or chosen. */
 export const typeLabel: Record<IssueType, string> = {
-  smart_analysis: "智能分析",
+  smart_analysis: "分析",
   defect_fix: "缺陷修复",
   feature_development: "功能开发",
 };
 
-export const workModeLabel: Record<IssueWorkMode, string> = {
-  production_analysis: "正式问题调查",
-  test_analysis: "测试问题调查",
-  development_fix: "开发缺陷修复",
-  development_feature: "开发功能开发",
-};
+/** A work mode is an environment and a kind; each part keeps its own label, such as 正式 · 分析. */
+export const workModeLabel = Object.fromEntries(
+  ISSUE_WORK_MODES.map((mode) => {
+    const scope = issueScopeForWorkMode(mode);
+    return [mode, `${sharedConfig.defaults.environments[scope.environmentKind]} · ${typeLabel[scope.issueType]}`];
+  }),
+) as Record<IssueWorkMode, string>;
 
 const workModeOptions = ISSUE_WORK_MODES.map((value) => ({ value, label: workModeLabel[value] }));
 

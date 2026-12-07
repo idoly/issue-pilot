@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { attachmentDisplayName, fileSize, relativeTime } from "./model";
+import { attachmentDisplayName, fileSize, relativeTime, thinkingLevelLabel, typeLabel, workModeLabel } from "./model";
 
 describe("workspace display values", () => {
   it("formats file sizes without an external editor URL", () => {
@@ -14,6 +14,26 @@ describe("workspace display values", () => {
     vi.setSystemTime(new Date("2026-08-15T00:00:00.000Z"));
     expect(relativeTime("2026-08-14T23:55:00.000Z")).toBe("5 分钟前");
     vi.useRealTimers();
+  });
+});
+
+describe("Issue kinds", () => {
+  it("uses one kind vocabulary and names a work mode by its environment and kind", () => {
+    expect(typeLabel).toEqual({ smart_analysis: "分析", defect_fix: "缺陷修复", feature_development: "功能开发" });
+    expect(workModeLabel).toEqual({
+      production_analysis: "正式 · 分析",
+      test_analysis: "测试 · 分析",
+      development_fix: "开发 · 缺陷修复",
+      development_feature: "开发 · 功能开发",
+    });
+  });
+});
+
+describe("thinkingLevelLabel", () => {
+  it("names known levels in Chinese and shows unknown ones as sent", () => {
+    expect(["off", "minimal", "low", "medium", "high", "xhigh", "max"].map(thinkingLevelLabel)).toEqual(["关闭", "最低", "低", "中", "高", "很高", "最高"]);
+    expect(thinkingLevelLabel("ultra")).toBe("ultra");
+    expect(thinkingLevelLabel("toString")).toBe("toString");
   });
 });
 

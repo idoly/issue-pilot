@@ -9,7 +9,7 @@ import { CheckCircle2, DotsThree, GitBranch, Plus } from "../ui/icons";
 import { useApplicationResources } from "./ApplicationResources";
 import { errorText } from "./error-text";
 import { orderVersionChildren, type IssueListResource } from "./issue-list";
-import { dependencyHint, executionBadge, executionState, localDateTime, versionChildState, versionChildType, versionMergeLabel, type VersionChildMerge } from "./model";
+import { dependencyHint, executionBadge, executionState, localDateTime, typeLabel, versionChildState, versionMergeLabel, type VersionChildMerge } from "./model";
 import { VersionPushDialog, type VersionPushTarget } from "./VersionPushDialog";
 
 /** Opens another Issue in place for an unmodified primary click and leaves other clicks to the browser. */
@@ -141,7 +141,7 @@ export function VersionSections(props: {
                       </IssueLink>
                       <small class="version-issue-meta">
                         <span class="version-chip">{child.service.name}</span>
-                        <span>{versionChildType[child.type]}</span>
+                        <span>{typeLabel[child.type]}</span>
                         <span>{child.assignee || "未分配"}</span>
                         <Show when={hint()}>{(value) => <span class={["version-dependency", { waiting: value().waiting }]}>{value().text}</span>}</Show>
                       </small>

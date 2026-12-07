@@ -282,7 +282,7 @@ for (const outcome of ["success", "failure"] as const)
       fireEvent.click(within(dialog).getByRole("button", { name: "预检变更" }));
       await waitFor(() => expect(state.plan).toHaveBeenCalledOnce());
       fireEvent.click(within(dialog).getByLabelText("目标处理方式"));
-      fireEvent.click(await screen.findByRole("option", { name: "测试问题调查" }));
+      fireEvent.click(await screen.findByRole("option", { name: "测试 · 分析" }));
       fireEvent.click(within(dialog).getByLabelText("目标服务"));
       fireEvent.click(await screen.findByRole("option", { name: "Inventory" }));
       finish();
@@ -460,7 +460,7 @@ it("shows a version's branch per repository and its children with one action eac
   const row = (title: string) => within(children).getByText(title).closest<HTMLElement>(".version-child-row")!;
   expect(row(upstream.title).querySelector(".version-state")?.textContent).toBe("已批准");
   expect(row(billing.title).querySelector(".version-state")?.textContent).toBe("有新提交");
-  expect(row(billing.title).textContent).toContain("缺陷");
+  expect(row(billing.title).textContent).toContain("缺陷修复");
   expect(row(downstream.title).querySelector(".version-state")?.textContent).toBe("待批准");
   expect(row(downstream.title).textContent).toContain("上游未合入：入库审核时间刷数");
   // Approval happens in the child's own detail; the list offers merge for approved work and otherwise opens the child.
@@ -523,7 +523,7 @@ it("creates a child in any development service as a feature or a defect with a r
       .map((option) => option.textContent),
   ).toEqual(["SRM", "OMS", "MDM"]);
   fireEvent.click(within(services).getByRole("option", { name: "MDM" }));
-  fireEvent.click(within(dialog).getByRole("radio", { name: "缺陷" }));
+  fireEvent.click(within(dialog).getByRole("radio", { name: "缺陷修复" }));
   fireEvent.click(within(dialog).getByLabelText("依赖工单"));
   fireEvent.click(within(await screen.findByRole("listbox")).getByText(new RegExp(upstream.id)));
   fireEvent.input(within(dialog).getByLabelText("工单标题"), { target: { value: "对账单导出" } });

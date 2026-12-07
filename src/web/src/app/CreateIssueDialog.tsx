@@ -8,7 +8,7 @@ import { creationProblem, IssueCreationNotice, type CreationProblem } from "./Is
 import { AttachmentPicker, DescriptionField, RelatedIssueSelect, selectedChoice } from "./IssueForm";
 import { errorText } from "./error-text";
 import type { IssueListResource } from "./issue-list";
-import { availableWorkModes as workModesFor, personLabel, priorityOptions, servicesForWorkMode } from "./model";
+import { availableWorkModes as workModesFor, personLabel, priorityOptions, servicesForWorkMode, typeLabel } from "./model";
 import { sharedConfig } from "../../../../issue-pilot.config.ts";
 
 /** What the dialog creates besides an ordinary Issue: a version's main Issue, or one of its children. */
@@ -17,8 +17,8 @@ export type CreateIssuePreset = { kind: "version" } | { kind: "child"; parent: I
 const dialogTitles = { issue: "新建工单", version: "新建版本", child: "新建子工单" } as const;
 /** A child is a feature or a defect of its version; the work mode follows. */
 const childTypes = [
-  { value: "development_feature", label: "功能" },
-  { value: "development_fix", label: "缺陷" },
+  { value: "development_feature", label: typeLabel.feature_development },
+  { value: "development_fix", label: typeLabel.defect_fix },
 ] as const satisfies ReadonlyArray<{ value: IssueWorkMode; label: string }>;
 const childWorkModes: readonly IssueWorkMode[] = childTypes.map(({ value }) => value);
 

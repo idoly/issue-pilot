@@ -105,8 +105,8 @@ const messages: ErrorTexts = {
   // Versions, approvals and dependencies
   invalid_version_name: "版本号只能包含字母、数字、点、下划线和连字符，以字母或数字开头，最多 64 个字符。",
   version_name_exists: "该版本号已被使用。",
-  version_requires_production_analysis: "版本主工单的处理方式必须是正式问题调查。",
-  version_child_requires_development: "子工单必须是开发缺陷修复或开发功能开发工单。",
+  version_requires_production_analysis: "版本主工单的处理方式必须是「正式 · 分析」。",
+  version_child_requires_development: "子工单的处理方式必须是「开发 · 缺陷修复」或「开发 · 功能开发」。",
   invalid_version_input: "版本主工单不能属于其他版本。",
   version_parent_unavailable: "版本不存在或已完成，不能添加子工单。",
   version_has_unresolved_children: "版本还有未解决的子工单，请先解决或删除。",
