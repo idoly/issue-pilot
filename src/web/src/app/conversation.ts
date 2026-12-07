@@ -274,6 +274,8 @@ export function activityForEvent(event: RunEvent["event"]): AgentActivity | null
     return { text: `第 ${event.attempt}/${event.maxAttempts} 次重试上下文摘要…`, tone: "warning" };
   }
   if (event.type === "summarization_retry_attempt_start") return { text: "正在重建上下文摘要…", tone: "info" };
+  // The bubble's 排队中 turning into 未送达 is easy to miss; the status line says it, and screen readers hear it.
+  if (event.type === "issue_user_delivery" && event.state === "rejected") return { text: "排队的消息未送达（已取消）", tone: "warning" };
   return undefined;
 }
 
@@ -347,7 +349,8 @@ function sameRow(left: ConversationRow, right: ConversationRow): boolean {
  * across turns share one tool group. A round ends when its last assistant message stops before the next user
  * message (input sent while running continues the round), when anything other than a failed or aborted message's
  * own tool calls follows that message (a retry or continuation without new input), or, for the latest round, when
- * the Issue stops running. Rows equal to one in `previous` reuse that object.
+ * the Issue stops running. Input still queued or never delivered belongs to no round: it neither starts nor extends
+ * one, and a round that ends after it is marked before it. Rows equal to one in `previous` reuse that object.
  */
 export function conversationRows(
   entries: ConversationEntry[],
@@ -380,7 +383,19 @@ export function conversationRows(
     const started = endTime(entry);
     round = { size: 0, toolRows: [], ...(started === undefined ? {} : { started }) };
   };
+  // Undelivered input waits here until the next entry has decided whether the open round ended before it.
+  let undelivered: ConversationRow[] = [];
+  const placeUndelivered = () => {
+    if (!undelivered.length) return;
+    rows.push(...undelivered);
+    undelivered = [];
+    group = undefined;
+  };
   for (const entry of entries) {
+    if (entry.kind === "user" && entry.delivery) {
+      undelivered.push({ kind: "entry", id: entry.id, entry });
+      continue;
+    }
     if (entry.kind === "user" && (closeRound(false) || !round.size)) startRound(entry);
     else if (
       entry.kind !== "user" &&
@@ -391,6 +406,7 @@ export function conversationRows(
     ) {
       if (closeRound(false, true)) startRound(entry);
     }
+    placeUndelivered();
     round.size += 1;
     const ended = endTime(entry);
     if (ended !== undefined && (round.ended === undefined || ended > round.ended)) round.ended = ended;
@@ -410,6 +426,7 @@ export function conversationRows(
     rows.push({ kind: "entry", id: entry.id, entry });
   }
   if (!latest.running) closeRound(true);
+  placeUndelivered();
   if (!previous.length) return rows;
   const earlier = new Map(previous.map((row) => [row.id, row]));
   return rows.map((row) => {

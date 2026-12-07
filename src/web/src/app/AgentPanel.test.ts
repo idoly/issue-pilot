@@ -2029,6 +2029,35 @@ describe("Conversation rows", () => {
     expect(conversationRows(project(failed.slice(0, -1))).at(-1)).not.toHaveProperty("continued");
   });
 
+  it("keeps queued and undelivered input out of rounds", () => {
+    const kinds = (rows: ReturnType<typeof conversationRows>) => rows.map((row) => (row.kind === "tools" ? "tools" : row.kind === "entry" ? row.entry.kind : row.outcome));
+    const queued = envelope({ type: "issue_user", message: "Waiting for a slot", delivery: "queued" }, "queued", 200);
+    const cancelled = envelope({ type: "issue_user", message: "Stopped before it ran", delivery: "rejected" }, "cancelled", 210);
+    // Input waiting while idle neither starts a round of its own nor moves the finished round's marker below it.
+    const waiting = conversationRows(project([...round, queued]));
+    expect(kinds(waiting)).toEqual(["user", "tools", "assistant", "complete", "user"]);
+    expect(waiting[3]).toMatchObject({ kind: "round", outcome: "complete", durationMs: 134_000, at: at(134) });
+    expect(kinds(conversationRows(project([...round, cancelled])))).toEqual(["user", "tools", "assistant", "complete", "user"]);
+    // The latest round keeps the Issue's error even when undelivered input follows it.
+    const failed = [...round.slice(0, 3), envelope({ type: "message_end", message: { ...assistant([], "error"), errorMessage: "529 overloaded" } }, "failure", 20), cancelled];
+    expect(conversationRows(project(failed), { running: false, lastError: "model_response_failed" }).at(-2)).toMatchObject({ kind: "round", outcome: "error", errorCode: "model_response_failed" });
+    // A later delivered message starts the next round from its own time, not the undelivered one's.
+    const next = [
+      ...round,
+      cancelled,
+      envelope({ type: "issue_user", message: "Again" }, "again", 300),
+      envelope({ type: "message_end", message: assistant([{ type: "text", text: "Fine." }], "stop") }, "fine", 310),
+    ];
+    const rows = conversationRows(project(next));
+    expect(kinds(rows)).toEqual(["user", "tools", "assistant", "complete", "user", "user", "assistant", "complete"]);
+    expect(rows.at(-1)).toMatchObject({ durationMs: 10_000 });
+    // Input queued while the round runs stays where it was sent and the round goes on around it.
+    const steered = [...round.slice(0, 3), envelope({ type: "issue_user", message: "Later", delivery: "queued" }, "later", 7), ...round.slice(3)];
+    expect(kinds(conversationRows(project(steered)))).toEqual(["user", "tools", "user", "tools", "assistant", "complete"]);
+    expect(conversationRows(project(steered)).at(-1)).toMatchObject({ durationMs: 134_000 });
+    expect(kinds(conversationRows(project([...round.slice(0, 3), queued]), { running: true }))).toEqual(["user", "tools", "user"]);
+  });
+
   it("reuses unchanged rows so a streaming delta re-renders only what it changed", () => {
     const streaming = new ConversationProjection(project(round.slice(0, 5)));
     const first = conversationRows(streaming.snapshot(), { running: true });
@@ -2073,6 +2102,8 @@ describe("Conversation rows", () => {
       source.emit("message", event({ type: "issue_user_delivery", entryId: "cancelled", state: "rejected" }));
       await waitFor(async () => expect((await bubble("Pulled later")).querySelector(".agent-delivery")).toBeNull());
       expect((await bubble("Cancelled later")).querySelector(".agent-delivery")?.textContent).toBe("未送达（已取消）");
+      // The status line, a live region, also says it, so the change is not only a label under a bubble.
+      await waitFor(() => expect(view.container.querySelector('.agent-status-run[aria-live="polite"]')?.textContent).toContain("排队的消息未送达（已取消）"));
     } finally {
       view.unmount();
     }
