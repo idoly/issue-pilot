@@ -105,6 +105,18 @@ function textBody(text: string): ToolBody {
   return json === undefined ? { kind: "text", text } : { kind: "json", text: json };
 }
 
+const factLabels: Record<string, string> = { phase: "阶段", elapsedMs: "耗时", phaseElapsedMs: "分阶段耗时", sqlDispatchAttempted: "已发送 SQL", retryAfterSeconds: "建议等待（秒）" };
+
+function fact(key: string, item: unknown): string {
+  if (typeof item === "boolean") return item ? "是" : "否";
+  if (key.endsWith("Ms") && typeof item === "number") return duration(item);
+  if (item && typeof item === "object")
+    return Object.entries(item)
+      .map(([name, part]) => `${name} ${fact(key, part)}`)
+      .join(" · ");
+  return String(item);
+}
+
 /** Stable error codes and DMS failures ({error, diagnostics}) read as text plus key/value facts, never raw JSON. */
 function errorBody(text: string): ToolBody | undefined {
   const trimmed = text.trim();
@@ -117,20 +129,7 @@ function errorBody(text: string): ToolBody | undefined {
   }
   const failure = record(value);
   if (typeof failure.error !== "string") return undefined;
-  const labels: Record<string, string> = { phase: "阶段", elapsedMs: "耗时", phaseElapsedMs: "分阶段耗时", sqlDispatchAttempted: "已发送 SQL", retryAfterSeconds: "建议等待（秒）" };
-  const show = (key: string, item: unknown): string =>
-    typeof item === "boolean"
-      ? item
-        ? "是"
-        : "否"
-      : key.endsWith("Ms") && typeof item === "number"
-        ? duration(item)
-        : typeof item === "object" && item !== null
-          ? Object.entries(item)
-              .map(([name, part]) => `${name} ${show(key, part)}`)
-              .join(" · ")
-          : String(item);
-  return { kind: "error", code: failure.error, diagnostics: Object.entries(record(failure.diagnostics)).map(([key, item]) => [labels[key] ?? key, show(key, item)]) };
+  return { kind: "error", code: failure.error, diagnostics: Object.entries(record(failure.diagnostics)).map(([key, item]) => [factLabels[key] ?? key, fact(key, item)]) };
 }
 
 function exitStatus(entry: ToolEntry, output: string): string {
