@@ -534,11 +534,16 @@ it("says how many matching version Issues the flat list leaves out and offers th
     { ...base, id: "child", title: "child task", parentId: "main", workspaceStatus: "failed" },
   ]);
   const versions = vi.fn<() => void>();
-  render(() => <Queue selectedId="plain" userSubject="alice" initialStatus="failed" onSelect={() => {}} onShowVersions={versions} />);
+  const view = render(() => <Queue selectedId="plain" userSubject="alice" initialStatus="failed" onSelect={() => {}} onShowVersions={versions} />);
   await screen.findByText("plain task");
   expect(screen.getByText("另有 1 张版本工单符合筛选")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "在版本中查看" }));
   expect(versions).toHaveBeenCalledOnce();
+  view.unmount();
+  // An ordinary visit to the list keeps it free of the note.
+  render(() => <Queue selectedId="plain" userSubject="alice" onSelect={() => {}} onShowVersions={versions} />);
+  await screen.findByText("plain task");
+  expect(screen.queryByText(/张版本工单符合筛选/)).toBeNull();
 });
 
 it("offers the other Issues and a new one when the chosen scope is empty", async () => {

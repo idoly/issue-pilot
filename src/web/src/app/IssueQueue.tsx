@@ -141,8 +141,9 @@ export function IssueQueue(props: {
     return pinnedItems.concat(ordinaryItems);
   });
   const listedIssues = createMemo(() => filtered().filter(listedInQueue));
-  // Version Issues that pass the filters but only the tree lists, so a home page count is never silently short.
-  const unlistedVersionIssues = createMemo(() => (props.tree ? 0 : filtered().length - listedIssues().length));
+  // Opened for a home page count, the list names the counted version Issues that only the tree lists, so the count is
+  // never silently short. Ordinary visits keep the list free of this note.
+  const unlistedVersionIssues = createMemo(() => (props.tree || props.initialStatus === undefined ? 0 : filtered().length - listedIssues().length));
   // The tree filters whole versions: one shows when its main Issue or any child passes the filters, with all its children.
   const versionsWith = (rows: readonly IssueExecutionItem[]) => {
     const ids = new Set(rows.map(({ id }) => id));
