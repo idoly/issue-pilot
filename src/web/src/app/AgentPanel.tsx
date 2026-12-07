@@ -179,13 +179,16 @@ export function ConversationItem(props: { issue: IssueDetail; entry: Conversatio
 function RoundEnd(props: { marker: RoundMarker }) {
   const label = () => {
     const marker = props.marker;
-    if (marker.outcome === "error") return `✕ 失败${marker.errorCode ? `：${errorText(marker.errorCode)}` : marker.reason ? `：${marker.reason}` : ""}`;
+    const cause = marker.errorCode ? `：${errorText(marker.errorCode)}` : marker.reason ? `：${marker.reason}` : "";
+    // A failed attempt that the work went on from (an automatic retry or a continuation) did not fail the round.
+    if (marker.outcome === "error" && marker.continued) return `出错${cause}，随后继续`;
+    if (marker.outcome === "error") return `✕ 失败${cause}`;
     if (marker.outcome === "aborted") return marker.reason ? `已中止：${marker.reason}` : "已中止";
     return "本轮结束";
   };
   const facts = () => [duration(props.marker.durationMs), clockTime(props.marker.at)].filter(Boolean);
   return (
-    <div class={["agent-round-end", props.marker.outcome]} role="separator" aria-label={[label(), ...facts()].join(" · ")}>
+    <div class={["agent-round-end", props.marker.outcome, props.marker.continued && "continued"]} role="separator" aria-label={[label(), ...facts()].join(" · ")}>
       <span>{label()}</span>
       <For each={facts()}>{(fact) => <span>{fact}</span>}</For>
     </div>

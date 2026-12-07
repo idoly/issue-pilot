@@ -277,6 +277,10 @@
 .agent-round-end.aborted {
   color: var(--wait);
 }
+/* An attempt the work went on from is a note, not a failed round. */
+.agent-round-end.error.continued {
+  color: var(--wait);
+}
 
 /* Tool calls: consecutive calls share one group, one 28px row each; details expand in place. */
 .agent-tools {

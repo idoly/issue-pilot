@@ -308,6 +308,8 @@ export interface RoundMarker {
   errorCode?: string;
   /** The model's own error or abort text, when it gave one. */
   reason?: string;
+  /** More content followed without new input (Pi's automatic retry, 继续处理 or 重试处理): the work went on. */
+  continued?: true;
   at?: string;
   durationMs?: number;
 }
@@ -329,7 +331,14 @@ function sameRow(left: ConversationRow, right: ConversationRow): boolean {
   if (left.kind === "tools" && right.kind === "tools")
     return left.settled === right.settled && left.tools.length === right.tools.length && left.tools.every((tool, index) => tool === right.tools[index]);
   if (left.kind === "round" && right.kind === "round")
-    return left.outcome === right.outcome && left.errorCode === right.errorCode && left.reason === right.reason && left.at === right.at && left.durationMs === right.durationMs;
+    return (
+      left.outcome === right.outcome &&
+      left.errorCode === right.errorCode &&
+      left.reason === right.reason &&
+      left.continued === right.continued &&
+      left.at === right.at &&
+      left.durationMs === right.durationMs
+    );
   return false;
 }
 
@@ -348,7 +357,7 @@ export function conversationRows(
   const rows: ConversationRow[] = [];
   let group: ToolEntry[] | undefined;
   let round: { size: number; started?: number; ended?: number; last?: AssistantEntry; toolRows: Array<Extract<ConversationRow, { kind: "tools" }>> } = { size: 0, toolRows: [] };
-  const closeRound = (final: boolean): boolean => {
+  const closeRound = (final: boolean, continued = false): boolean => {
     const last = round.last;
     const stopped = last !== undefined && !last.streaming && roundStops.has(last.stopReason ?? "");
     if (!round.size || (!stopped && !final)) return false;
@@ -359,6 +368,7 @@ export function conversationRows(
       id: `round:${rows.at(-1)?.id ?? ""}`,
       outcome: failure || (stopped && last.stopReason === "error") ? "error" : stopped && last.stopReason === "aborted" ? "aborted" : "complete",
       ...(failure ? { errorCode: failure } : reason ? { reason } : {}),
+      ...(continued ? { continued: true as const } : {}),
       ...(round.ended === undefined ? {} : { at: new Date(round.ended).toISOString() }),
       ...(round.started === undefined || round.ended === undefined ? {} : { durationMs: Math.max(0, round.ended - round.started) }),
     });
@@ -379,7 +389,7 @@ export function conversationRows(
       failedStops.has(round.last.stopReason ?? "") &&
       !(entry.kind === "tool" && round.last.toolCalls?.includes(entry.toolCallId))
     ) {
-      if (closeRound(false)) startRound(entry);
+      if (closeRound(false, true)) startRound(entry);
     }
     round.size += 1;
     const ended = endTime(entry);

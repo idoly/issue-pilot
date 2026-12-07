@@ -2018,13 +2018,15 @@ describe("Conversation rows", () => {
       "assistant",
       "complete",
     ]);
-    expect(rows[4]).toMatchObject({ kind: "round", outcome: "aborted", durationMs: 20_000 });
+    expect(rows[4]).toMatchObject({ kind: "round", outcome: "aborted", continued: true, durationMs: 20_000 });
     expect(rows[6]).toMatchObject({ kind: "round", outcome: "complete", durationMs: 0 });
     // The aborted message's call never ran: its finished round settles it, while a running round does not.
     expect(rows[3]).toMatchObject({ kind: "tools", settled: true });
     expect(conversationRows(project(aborted), { running: true }).find((row) => row.kind === "tools" && row.tools[0]!.toolCallId === "b")).not.toHaveProperty("settled");
     const failed = [...round.slice(0, 3), envelope({ type: "message_end", message: { ...assistant([], "error"), errorMessage: "529 overloaded" } }, "failure", 20), done("c", 30)];
-    expect(conversationRows(project(failed)).filter((row) => row.kind === "round")).toMatchObject([{ outcome: "error", reason: "529 overloaded" }, { outcome: "complete" }]);
+    // An attempt the work went on from (Pi's automatic retry) is marked as continued, not as a failed round.
+    expect(conversationRows(project(failed)).filter((row) => row.kind === "round")).toMatchObject([{ outcome: "error", reason: "529 overloaded", continued: true }, { outcome: "complete" }]);
+    expect(conversationRows(project(failed.slice(0, -1))).at(-1)).not.toHaveProperty("continued");
   });
 
   it("reuses unchanged rows so a streaming delta re-renders only what it changed", () => {
