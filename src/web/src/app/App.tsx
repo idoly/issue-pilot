@@ -12,7 +12,7 @@ import { IssueQueue } from "./IssueQueue";
 import { IssueWorkspace } from "./IssueWorkspace";
 import type { SourcePanel } from "./CodeBrowser";
 
-import { createIssueList, defaultQueueScope, type QueueMembership, type QueueScope } from "./issue-list";
+import { createIssueList, defaultQueueScope, inQueueScope, type QueueMembership, type QueueScope, type QueueStatusFilter } from "./issue-list";
 import { errorText } from "./error-text";
 import { environmentKind } from "./model";
 import { AccountMenu } from "./AccountMenu";
@@ -139,6 +139,8 @@ function AppWorkspace(props: { initialView?: AppView }) {
   const [treeScope, setTreeScope] = createSignal<QueueScope>("all");
   const queueScope = () => (issueMode() === "versions" ? treeScope() : (listScope() ?? defaultQueueScope(currentUser()?.role)));
   const [queueReveal, setQueueReveal] = createSignal<{ key: string; subject: string; issue: QueueMembership } | undefined>(undefined);
+  // The status filter a home page count opens the queue with; cleared on leaving the Issue view, so 工单 starts from 未解决.
+  const [queueStatus, setQueueStatus] = createSignal<QueueStatusFilter>();
   const [dashboardTarget, setDashboardTarget] = createSignal(linkedIssue);
   const [sourceExpanded, setSourceExpanded] = createSignal(false);
   // Narrow screens show one Issue pane at a time; opening an Issue starts on its details.
@@ -306,7 +308,10 @@ function AppWorkspace(props: { initialView?: AppView }) {
       detailTask.cancel();
       setQueueReveal(undefined);
       if (!active || revealNavigation !== id) revealNavigation = undefined;
-      if (!active) return;
+      if (!active) {
+        setQueueStatus(undefined);
+        return;
+      }
       setSourceExpanded(false);
       setSourceDirty(false);
       if (!id) {
@@ -367,6 +372,30 @@ function AppWorkspace(props: { initialView?: AppView }) {
     setView("issues");
     return true;
   };
+  /**
+   * A home page count opens the 工单 list with its status filter: in 全部, or for 我的 the first of the person's own
+   * scopes that lists every counted Issue. The queue then selects the first match; narrow screens show the list.
+   */
+  const openQueue = (status: QueueStatusFilter, mine?: readonly QueueMembership[]) => {
+    if (!mayNavigate()) return;
+    const subject = currentUser()?.subject ?? "";
+    const own: QueueScope[] = [defaultQueueScope(currentUser()?.role), "assigned", "reported"];
+    setListScope((mine && own.find((scope) => mine.every((issue) => inQueueScope(issue, scope, subject)))) || "all");
+    setQueueStatus(status);
+    setIssueMode("list");
+    setKeepExternalSelection(false);
+    setMobilePane("queue");
+    setView("issues");
+  };
+  /** Approvals wait on version children, which only the 版本 tree lists. */
+  const openVersions = () => {
+    if (!mayNavigate()) return;
+    setTreeScope("all");
+    setIssueMode("versions");
+    setKeepExternalSelection(false);
+    setMobilePane("queue");
+    setView("issues");
+  };
   return (
     <>
       <IssueSearchDialog onOpenIssue={openIssueLink} />
@@ -426,7 +455,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
         >
           <Switch>
             <Match when={view() === "dashboard"}>
-              <OverviewView issues={issueList} stream={stream} onSelectIssue={openIssueLink} />
+              <OverviewView issues={issueList} stream={stream} onSelectIssue={openIssueLink} onOpenQueue={openQueue} onOpenVersions={openVersions} />
             </Match>
             <Match when={view() === "issues"}>
               <div class="issue-pane-switch">
@@ -448,7 +477,8 @@ function AppWorkspace(props: { initialView?: AppView }) {
                 tree={issueMode() === "versions"}
                 keepExternalSelection={keepExternalSelection()}
                 reveal={queueReveal()}
-                onSelect={(issueKey) => {
+                initialStatus={queueStatus()}
+                onSelect={(issueKey, automatic) => {
                   if (!untrack(mayNavigate)) return;
                   if (issueKey === untrack(selectedId)) {
                     // On narrow screens the tap still opens the Issue's pane, as a new selection does.
@@ -464,7 +494,8 @@ function AppWorkspace(props: { initialView?: AppView }) {
                   setIssueEditDirty(false);
                   setDashboardTarget("");
                   setKeepExternalSelection(false);
-                  setMobilePane("details");
+                  // The queue's own choice keeps a narrow screen on the list the person is reading.
+                  if (!automatic) setMobilePane("details");
                   setSelectedId(issueKey);
                 }}
               />

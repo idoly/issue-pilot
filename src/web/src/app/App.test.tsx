@@ -776,6 +776,46 @@ describe("issue pilot workspace", () => {
     expect(accountTrigger().getAttribute("title")).toContain("owner@example.test");
   });
 
+  test("opens the 工单 queue filtered from a home page count", async () => {
+    render(() => <App />);
+    const summary = await screen.findByRole("region", { name: "当前运营状态" });
+    const count = (label: string) => within(screen.getByRole("region", { name: "当前运营状态" })).getByRole("button", { name: new RegExp(`^${label}`) });
+    await waitFor(() =>
+      expect(
+        within(summary)
+          .getByRole("button", { name: /^执行失败/ })
+          .querySelector("strong")?.textContent,
+      ).toBe("1"),
+    );
+    // Developers approve version children too; the fixture has none waiting.
+    expect(
+      within(summary)
+        .getByRole("button", { name: /^待批准/ })
+        .querySelector("strong")?.textContent,
+    ).toBe("0");
+    fireEvent.click(count("执行失败"));
+    const statusFilter = () => within(screen.getByLabelText("工单队列")).getByLabelText("按状态筛选");
+    await waitFor(() => expect(statusFilter().textContent).toContain("执行失败"));
+    expect(queueScope().textContent).toContain("全部");
+    const queue = screen.getByLabelText("工单队列");
+    await within(queue).findByText("ISSUE-20260810-038");
+    expect(within(queue).queryByText("ISSUE-20260810-042")).toBeNull();
+    await screen.findByRole("heading", { name: "批量审批偶发超时" });
+    // The queue's own selection leaves a narrow screen on the filtered list.
+    expect(document.getElementById("app-content")!.dataset.pane).toBe("queue");
+    // 我的 counts open the person's own scope that lists them; 工单 from the header starts from 未解决 again.
+    fireEvent.click(screen.getByRole("radio", { name: "首页" }));
+    const mine = await screen.findByRole("radio", { name: "我的" });
+    fireEvent.click(mine);
+    await waitFor(() => expect(mine.getAttribute("aria-checked")).toBe("true"));
+    fireEvent.click(count("待确认"));
+    await waitFor(() => expect(statusFilter().textContent).toContain("待确认"));
+    expect(queueScope().textContent).toContain("分配给我");
+    fireEvent.click(screen.getByRole("radio", { name: "首页" }));
+    fireEvent.click(await screen.findByRole("radio", { name: "工单" }));
+    await waitFor(() => expect(statusFilter().textContent).toContain("未解决"));
+  });
+
   test("keeps the current identity when an older user-list request finishes after dashboard navigation", async () => {
     const client = await import("../data/client");
     const users = await client.loadUsers();
@@ -2091,7 +2131,7 @@ describe("issue pilot workspace", () => {
       within(statusOptions)
         .getAllByRole("option")
         .map((option) => option.textContent),
-    ).toEqual(["未解决", "待确认", "已解决", "全部工单"]);
+    ).toEqual(["未解决", "待确认", "正在执行", "执行失败", "未分配", "已解决", "全部工单"]);
     fireEvent.click(within(statusOptions).getByText("全部工单"));
 
     fireEvent.click(within(queue).getByLabelText("按环境筛选"));

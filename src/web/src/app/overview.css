@@ -106,12 +106,15 @@
 }
 
 /* Current counts. */
+/* One row of equal counts, five or six depending on the role. */
 .dashboard-summary {
   display: grid;
   grid-area: kpi;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   gap: 14px;
 }
+/* Each count opens the queue (or the version tree) showing what it counts. */
 .dashboard-kpi {
   display: grid;
   min-width: 0;
@@ -121,6 +124,17 @@
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-ui),
+    border-color var(--motion-ui);
+}
+.dashboard-kpi:hover {
+  border-color: var(--border-strong);
+  background: var(--hover);
 }
 .dashboard-kpi > span {
   color: var(--text-2);
@@ -596,6 +610,7 @@
   }
   .dashboard-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: row;
     gap: 10px;
   }
   /* An odd last count takes the whole row instead of leaving a gap beside it. */

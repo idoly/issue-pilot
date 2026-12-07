@@ -1,9 +1,10 @@
 import { Skeleton } from "../ui";
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 
-import { isIssueActive, type IssueExecutionItem } from "../data/client";
+import { canApproveVersionChild, type IssueExecutionItem } from "../data/client";
 import { ChevronRight } from "../ui/icons";
 import { useApplicationResources } from "./ApplicationResources";
+import { inQueueStatus, pendingApprovalCount, type QueueStatusFilter } from "./issue-list";
 import { environmentName, executionState, localDateTime, relativeTime } from "./model";
 
 function attentionRank(issue: IssueExecutionItem): number {
@@ -11,9 +12,28 @@ function attentionRank(issue: IssueExecutionItem): number {
   return state === "failed" ? 0 : state === "running" || state === "preparing" ? 1 : 2;
 }
 
-/** The home page's live part: current counts and the unresolved Issues, failures and running work first. */
-export function Dashboard(props: { issues: IssueExecutionItem[]; loading: boolean; onSelectIssue: (issueKey: string) => void }) {
-  const { catalog } = useApplicationResources();
+/** A count that opens the 工单 queue with the same status filter; the queue applies the same rule. The tone colors a nonzero count. */
+const queueCounts: Array<{ filter: QueueStatusFilter; label: string; tone: string }> = [
+  { filter: "active", label: "活动工单", tone: "active" },
+  { filter: "pending", label: "待确认", tone: "pending" },
+  { filter: "running", label: "正在执行", tone: "running" },
+  { filter: "failed", label: "执行失败", tone: "failed" },
+  { filter: "unassigned", label: "未分配", tone: "unassigned" },
+];
+
+/**
+ * The home page's live part: counts that open the matching queue, and the unresolved Issues, failures and running
+ * work first. Product and developer users, who may approve version children, also see the approvals waiting.
+ */
+export function Dashboard(props: {
+  issues: IssueExecutionItem[];
+  loading: boolean;
+  onSelectIssue: (issueKey: string) => void;
+  /** Receives the counted Issues too, so the queue can pick a scope that lists them all. */
+  onOpenQueue?: (filter: QueueStatusFilter, issues: IssueExecutionItem[]) => void;
+  onOpenVersions?: () => void;
+}) {
+  const { catalog, currentUser } = useApplicationResources();
   // Unchanged rows keep their summary objects across list changes; a minute tick keeps "N 分钟前" truthful.
   const [minute, setMinute] = createSignal(Date.now());
   const minuteTimer = window.setInterval(() => setMinute(Date.now()), 60_000);
@@ -25,40 +45,43 @@ export function Dashboard(props: { issues: IssueExecutionItem[]; loading: boolea
       .sort((left, right) => left.rank - right.rank || right.updatedAt - left.updatedAt)
       .map((row) => row.issue),
   );
-  const running = createMemo(() => activeIssues().filter(isIssueActive).length);
-  // Waiting for someone to read the result and decide: the most common waiting state.
-  const pending = createMemo(() => activeIssues().filter((issue) => issue.status === "pending").length);
+  const counts = createMemo(
+    () => Object.fromEntries(queueCounts.map(({ filter }) => [filter, props.issues.filter((issue) => inQueueStatus(issue, filter)).length])) as Record<QueueStatusFilter, number>,
+  );
   const preparing = createMemo(() => activeIssues().filter((issue) => executionState(issue).key === "preparing").length);
-  const failed = createMemo(() => activeIssues().filter((issue) => issue.workspaceStatus === "failed").length);
-  const unassigned = createMemo(() => activeIssues().filter((issue) => !issue.assigneeSubject).length);
+  const approvals = createMemo(() => pendingApprovalCount(props.issues));
   const ready = () => !props.loading;
 
   return (
     <>
       <section class="dashboard-summary" aria-label="当前运营状态" aria-busy={props.loading ? "true" : "false"}>
-        <div class="dashboard-kpi">
-          <span>活动工单</span>
-          <strong>{ready() ? activeIssues().length : "–"}</strong>
-        </div>
-        <div class={["dashboard-kpi", { pending: ready() && pending() > 0 }]}>
-          <span>待确认</span>
-          <strong>{ready() ? pending() : "–"}</strong>
-        </div>
-        <div class={["dashboard-kpi", { running: ready() && running() > 0 }]}>
-          <span>正在执行</span>
-          <strong>{ready() ? running() : "–"}</strong>
-          <Show when={ready() && preparing() > 0}>
-            <small>含 {preparing()} 个环境准备中</small>
-          </Show>
-        </div>
-        <div class={["dashboard-kpi", { failed: ready() && failed() > 0 }]}>
-          <span>执行失败</span>
-          <strong>{ready() ? failed() : "–"}</strong>
-        </div>
-        <div class={["dashboard-kpi", { unassigned: ready() && unassigned() > 0 }]}>
-          <span>未分配</span>
-          <strong>{ready() ? unassigned() : "–"}</strong>
-        </div>
+        <For each={queueCounts}>
+          {(count) => (
+            <button
+              type="button"
+              class={["dashboard-kpi", { [count.tone]: ready() && counts()[count.filter] > 0 }]}
+              title={`在工单列表中查看${count.label}`}
+              onClick={() =>
+                props.onOpenQueue?.(
+                  count.filter,
+                  props.issues.filter((issue) => inQueueStatus(issue, count.filter)),
+                )
+              }
+            >
+              <span>{count.label}</span>
+              <strong>{ready() ? counts()[count.filter] : "–"}</strong>
+              <Show when={count.filter === "running" && ready() && preparing() > 0}>
+                <small>含 {preparing()} 个环境准备中</small>
+              </Show>
+            </button>
+          )}
+        </For>
+        <Show when={canApproveVersionChild(currentUser()?.role)}>
+          <button type="button" class={["dashboard-kpi", { pending: ready() && approvals() > 0 }]} title="在版本中查看待批准的子工单" onClick={() => props.onOpenVersions?.()}>
+            <span>待批准</span>
+            <strong>{ready() ? approvals() : "–"}</strong>
+          </button>
+        </Show>
       </section>
       <section class="overview-card dashboard-attention" aria-label="未解决工单">
         <header class="overview-card-header">

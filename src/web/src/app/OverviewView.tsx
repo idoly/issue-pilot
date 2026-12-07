@@ -7,12 +7,19 @@ import { Statistics } from "./Statistics";
 import { WorkspaceStorage } from "./WorkspaceStorage";
 import { useApplicationResources } from "./ApplicationResources";
 import type { ApplicationStream } from "./application-stream";
-import type { IssueListResource } from "./issue-list";
+import type { IssueListResource, QueueMembership, QueueStatusFilter } from "./issue-list";
 
 type OverviewScope = "all" | "mine";
 
 /** One screen: current counts, unresolved Issues beside period statistics, then workspace storage for administrators. */
-export function OverviewView(props: { issues: IssueListResource; stream?: ApplicationStream | undefined; onSelectIssue: (issueKey: string) => void }) {
+export function OverviewView(props: {
+  issues: IssueListResource;
+  stream?: ApplicationStream | undefined;
+  onSelectIssue: (issueKey: string) => void;
+  /** Opens the 工单 queue with a count's status filter; under 我的 it also receives the counted Issues. */
+  onOpenQueue?: (filter: QueueStatusFilter, mine?: readonly QueueMembership[]) => void;
+  onOpenVersions?: () => void;
+}) {
   const { currentUser } = useApplicationResources();
   const [scope, setScope] = createSignal<OverviewScope>("all");
   // The indicator follows the application stream instead of always claiming pushes arrive.
@@ -50,7 +57,13 @@ export function OverviewView(props: { issues: IssueListResource; stream?: Applic
             {live() ? "实时更新" : "正在连接"}
           </span>
         </header>
-        <Dashboard issues={scopedIssues()} loading={props.issues.loading()} onSelectIssue={props.onSelectIssue} />
+        <Dashboard
+          issues={scopedIssues()}
+          loading={props.issues.loading()}
+          onSelectIssue={props.onSelectIssue}
+          onOpenQueue={(filter, counted) => props.onOpenQueue?.(filter, scope() === "mine" ? counted : undefined)}
+          onOpenVersions={() => props.onOpenVersions?.()}
+        />
         <Statistics issues={scopedIssues()} />
         {/* Disk use and reclamation are operations work; only administrators can act on them. */}
         <Show when={hasAdministratorAccess(currentUser())}>

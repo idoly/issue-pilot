@@ -5,7 +5,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/solid/menu";
 import { ChevronDown, ChevronRight, Download, Pin, Plus, Search } from "../ui/icons";
 import { DingtalkImport } from "./DingtalkImportDialog";
 import { canUseIssueWorkMode } from "../../../domain/contracts";
-import { listIssuePins, setIssuePinned, type IssueExecutionItem, type IssueStatus } from "../data/client";
+import { listIssuePins, setIssuePinned, type IssueExecutionItem } from "../data/client";
 import { CreateIssueDialog, type CreateIssuePreset } from "./CreateIssueDialog";
 import { createLatestTask } from "../data/latest";
 import { errorText } from "./error-text";
@@ -16,25 +16,34 @@ import { dependencyHint, environmentName, executionBadge, executionState, localD
 import {
   createVersionMerges,
   inQueueScope,
+  inQueueStatus,
   mergedChildCount,
   pendingApprovalCount,
   QUEUE_SCOPES,
+  QUEUE_STATUSES,
   queueScopeContaining,
   versionServices,
   versionTree,
   type IssueListResource,
   type QueueMembership,
   type QueueScope,
+  type QueueStatusFilter,
 } from "./issue-list";
 import type { VersionMergeState } from "../data/client";
-
-type QueueStatusFilter = "active" | "pending" | "resolved" | "all";
 
 const queueScopeLabels: Record<QueueScope, string> = { assigned: "分配给我", reported: "我报告的", cc: "抄送我的", all: "全部" };
 /** How an empty scope names what it holds; 全部 never offers itself. */
 const emptyScopeLabels: Record<QueueScope, string> = { assigned: "分配给你的", reported: "你报告的", cc: "抄送你的", all: "" };
 
-const statusMatches = (status: IssueStatus, filter: QueueStatusFilter) => filter === "all" || (filter === "active" ? status !== "resolved" : status === filter);
+const queueStatusLabels: Record<QueueStatusFilter, string> = {
+  active: "未解决",
+  pending: statusLabel.pending,
+  running: "正在执行",
+  failed: "执行失败",
+  unassigned: "未分配",
+  resolved: statusLabel.resolved,
+  all: "全部工单",
+};
 /** A version's main Issue and its children belong to the 版本 tree only; the flat 工单 list leaves them out. */
 const listedInQueue = (issue: IssueExecutionItem) => !issue.versionName && !issue.parentId;
 
@@ -61,7 +70,10 @@ export function IssueQueue(props: {
   tree?: boolean;
   keepExternalSelection?: boolean;
   reveal?: { key: string; subject: string; issue: QueueMembership };
-  onSelect: (id: string) => void;
+  /** The status filter the queue opens with, such as a home page count's; it is then the person's to change. */
+  initialStatus?: QueueStatusFilter | undefined;
+  /** `automatic` marks the queue's own choice after its filters or rows changed, not the person's. */
+  onSelect: (id: string, automatic?: boolean) => void;
   /** Opens an Issue created elsewhere, such as by a DingTalk import; false when navigation was refused. */
   onOpenIssue: (key: string) => boolean;
 }) {
@@ -78,7 +90,7 @@ export function IssueQueue(props: {
   const [pinningIssueKeys, setPinningIssueKeys] = createSignal<string[]>([]);
   const [query, setQuery] = createSignal("");
   const scope = () => props.scope;
-  const [status, setStatus] = createSignal<QueueStatusFilter>("active");
+  const [status, setStatus] = createSignal<QueueStatusFilter>(() => props.initialStatus ?? "active");
   const [environmentFilter, setEnvironmentFilter] = createSignal("all");
   const [serviceFilter, setServiceFilter] = createSignal("all");
   const [collapsedVersions, setCollapsedVersions] = createSignal<string[]>([]);
@@ -98,7 +110,7 @@ export function IssueQueue(props: {
       // Opening an Issue from elsewhere widens the queue scope instead of switching identity.
       props.onScopeChange(queueScopeContaining(reveal.issue, subject, untrack(scope)), tree);
       setQuery("");
-      setStatus((current) => (statusMatches(reveal.issue.status, current) ? current : "all"));
+      setStatus((current) => (inQueueStatus(reveal.issue, current) ? current : "all"));
       setEnvironmentFilter("all");
       setServiceFilter("all");
       if (parentId) setCollapsedVersions((ids) => ids.filter((id) => id !== parentId));
@@ -114,7 +126,7 @@ export function IssueQueue(props: {
       const environmentMatch = environmentFilter() === "all" || issue.environmentKey === environmentFilter();
       const serviceMatch = serviceFilter() === "all" || issue.service.key === serviceFilter();
       const searchMatch = !term || `${issue.id} ${issue.title} ${issue.service.key} ${issue.service.name} ${issue.environmentKey}`.toLowerCase().includes(term);
-      return scopeMatch && statusMatches(issue.status, status()) && environmentMatch && serviceMatch && searchMatch;
+      return scopeMatch && inQueueStatus(issue, status()) && environmentMatch && serviceMatch && searchMatch;
     });
   };
   const filtered = createMemo(() => {
@@ -235,7 +247,7 @@ export function IssueQueue(props: {
       // Background changes update rows, not navigation. Explicit filters and actual removal may select another Issue.
       if (!keepExternalSelection && !visible.some((row) => row.issue.id === selectedId) && (filterChanged || !items.some((issue) => issue.id === selectedId))) {
         const next = visible[0]?.issue.id ?? "";
-        if (next !== selectedId) props.onSelect(next);
+        if (next !== selectedId) props.onSelect(next, true);
       }
     },
   );
@@ -320,15 +332,10 @@ export function IssueQueue(props: {
             aria-label="按状态筛选"
             value={status()}
             onChange={(value) => {
-              const selected = selectedChoice(value, ["active", "pending", "resolved", "all"] as const);
+              const selected = selectedChoice(value, QUEUE_STATUSES);
               if (selected) setStatus(selected);
             }}
-            options={[
-              { value: "active", label: "未解决" },
-              { value: "pending", label: statusLabel.pending },
-              { value: "resolved", label: statusLabel.resolved },
-              { value: "all", label: "全部工单" },
-            ]}
+            options={QUEUE_STATUSES.map((value) => ({ value, label: queueStatusLabels[value] }))}
           />
           <Select
             aria-label="按服务筛选"

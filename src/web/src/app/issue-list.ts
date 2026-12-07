@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
-import { loadVersionMerges, type IssueExecutionItem, type IssueListItem, type UserRole, type VersionMergeState } from "../data/client";
+import { isIssueActive, loadVersionMerges, type IssueExecutionItem, type UserRole, type VersionMergeState } from "../data/client";
 import { createLatestTask } from "../data/latest";
 import type { ApplicationStream } from "./application-stream";
 import { errorText } from "./error-text";
@@ -7,7 +7,23 @@ import { errorText } from "./error-text";
 /** Queue scopes relative to the current user. Pins remain assignee-only regardless of scope. */
 export const QUEUE_SCOPES = ["assigned", "reported", "cc", "all"] as const;
 export type QueueScope = (typeof QUEUE_SCOPES)[number];
-export type QueueMembership = Pick<IssueListItem, "assigneeSubject" | "reporterSubject" | "ccSubjects" | "status">;
+export type QueueMembership = Pick<IssueExecutionItem, "assigneeSubject" | "reporterSubject" | "ccSubjects" | "status" | "workspaceStatus" | "agentRunning">;
+
+/** The queue's status filter. Besides business status it names the unresolved Issues the home page counts. */
+export const QUEUE_STATUSES = ["active", "pending", "running", "failed", "unassigned", "resolved", "all"] as const;
+export type QueueStatusFilter = (typeof QUEUE_STATUSES)[number];
+
+/** One rule for the queue's status filter and the home page's counts, so a count opens exactly its Issues. */
+export function inQueueStatus(issue: QueueMembership, filter: QueueStatusFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "resolved") return issue.status === "resolved";
+  if (issue.status === "resolved") return false;
+  if (filter === "pending") return issue.status === "pending";
+  if (filter === "running") return isIssueActive(issue);
+  if (filter === "failed") return issue.workspaceStatus === "failed";
+  if (filter === "unassigned") return !issue.assigneeSubject;
+  return true;
+}
 
 /** Where a person's 工单 queue starts: developers from the Issues assigned to them, product and test from those they reported. */
 export function defaultQueueScope(role: UserRole | undefined): QueueScope {

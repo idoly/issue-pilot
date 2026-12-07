@@ -462,16 +462,16 @@ it("reveals an external selection by widening to a scope that contains it", asyn
   render(() => <Queue selectedId={selected()} keepExternalSelection userSubject="alice" reveal={reveal()} onSelect={setSelected} />);
   await screen.findByText("assigned task");
   setSelected("copied");
-  setReveal({ key: "copied", subject: "alice", issue: { assigneeSubject: "bob", reporterSubject: "reporter", ccSubjects: ["alice"], status: "open" } });
+  setReveal({ key: "copied", subject: "alice", issue: { assigneeSubject: "bob", reporterSubject: "reporter", ccSubjects: ["alice"], status: "open", workspaceStatus: "ready", agentRunning: false } });
   await screen.findByText("copied task");
   expect(screen.getByLabelText("按范围筛选").textContent).toContain("抄送我的");
   setSelected("unrelated");
-  setReveal({ key: "unrelated", subject: "alice", issue: { assigneeSubject: "bob", reporterSubject: "reporter", ccSubjects: [], status: "open" } });
+  setReveal({ key: "unrelated", subject: "alice", issue: { assigneeSubject: "bob", reporterSubject: "reporter", ccSubjects: [], status: "open", workspaceStatus: "ready", agentRunning: false } });
   await screen.findByText("unrelated task");
   expect(screen.getByLabelText("按范围筛选").textContent).toContain("全部");
   // A scope that already contains the revealed Issue is kept.
   setSelected("copied");
-  setReveal({ key: "copied", subject: "alice", issue: { assigneeSubject: "bob", reporterSubject: "reporter", ccSubjects: ["alice"], status: "open" } });
+  setReveal({ key: "copied", subject: "alice", issue: { assigneeSubject: "bob", reporterSubject: "reporter", ccSubjects: ["alice"], status: "open", workspaceStatus: "ready", agentRunning: false } });
   await waitFor(() => expect(screen.getByText("unrelated task")).toBeTruthy());
   expect(screen.getByLabelText("按范围筛选").textContent).toContain("全部");
   expect(selected()).toBe("copied");
@@ -487,13 +487,43 @@ it("lists unresolved Issues by default and shows every status to reveal a resolv
   expect(screen.getByLabelText("按状态筛选").textContent).toContain("未解决");
   expect(screen.queryByText("done task")).toBeNull();
   // An unresolved Issue keeps the status filter.
-  setReveal({ key: "alice", subject: "alice", issue: { assigneeSubject: "alice", reporterSubject: "reporter", ccSubjects: [], status: "open" } });
+  setReveal({ key: "alice", subject: "alice", issue: { assigneeSubject: "alice", reporterSubject: "reporter", ccSubjects: [], status: "open", workspaceStatus: "ready", agentRunning: false } });
   await settle();
   expect(screen.getByLabelText("按状态筛选").textContent).toContain("未解决");
   setSelected("done");
-  setReveal({ key: "done", subject: "alice", issue: { assigneeSubject: "alice", reporterSubject: "reporter", ccSubjects: [], status: "resolved" } });
+  setReveal({ key: "done", subject: "alice", issue: { assigneeSubject: "alice", reporterSubject: "reporter", ccSubjects: [], status: "resolved", workspaceStatus: "ready", agentRunning: false } });
   await screen.findByText("done task");
   expect(screen.getByLabelText("按状态筛选").textContent).toContain("全部工单");
+});
+
+it("opens with a home count's status filter and filters execution state and unassigned Issues", async () => {
+  const base = rows()[0]!;
+  mocks.list.mockResolvedValue([
+    { ...base, id: "failed", title: "failed task", workspaceStatus: "failed" },
+    { ...base, id: "running", title: "running task", agentRunning: true },
+    { ...base, id: "free", title: "free task", assigneeSubject: null, assignee: null, reporterSubject: "alice" },
+    { ...base, id: "done", title: "done task", status: "resolved", workspaceStatus: "failed", resolvedAt: new Date().toISOString() },
+  ]);
+  const [selected, setSelected] = createSignal("");
+  const select = vi.fn<(id: string, automatic?: boolean) => void>((id) => setSelected(id));
+  render(() => <Queue selectedId={selected()} userSubject="alice" initialStatus="failed" onSelect={select} />);
+  await screen.findByText("failed task");
+  expect(screen.getByLabelText("按状态筛选").textContent).toContain("执行失败");
+  expect(screen.queryByText("running task")).toBeNull();
+  expect(screen.queryByText("done task")).toBeNull();
+  // The queue selects the first match, as with any filter change, and says the choice was its own.
+  await waitFor(() => expect(selected()).toBe("failed"));
+  expect(select).toHaveBeenCalledWith("failed", true);
+  fireEvent.click(screen.getByLabelText("按状态筛选"));
+  fireEvent.click(await screen.findByRole("option", { name: "正在执行" }));
+  await screen.findByText("running task");
+  expect(screen.queryByText("failed task")).toBeNull();
+  fireEvent.click(screen.getByLabelText("按范围筛选"));
+  fireEvent.click(await screen.findByRole("option", { name: "全部" }));
+  fireEvent.click(screen.getByLabelText("按状态筛选"));
+  fireEvent.click(await screen.findByRole("option", { name: "未分配" }));
+  await screen.findByText("free task");
+  expect(screen.queryByText("running task")).toBeNull();
 });
 
 it("offers the other Issues and a new one when the chosen scope is empty", async () => {
@@ -610,7 +640,11 @@ it("shows versions as folders of their children in dependency order and keeps se
   // Opening a child from elsewhere opens its collapsed folder.
   fireEvent.click(within(folder).getByRole("button", { name: "收起版本 v8.6.0" }));
   await waitFor(() => expect(treeTitles()).toHaveLength(1));
-  setReveal({ key: "ISSUE-20261202-001", subject: "alice", issue: { assigneeSubject: "alice", reporterSubject: "reporter", ccSubjects: [], status: "open" } });
+  setReveal({
+    key: "ISSUE-20261202-001",
+    subject: "alice",
+    issue: { assigneeSubject: "alice", reporterSubject: "reporter", ccSubjects: [], status: "open", workspaceStatus: "ready", agentRunning: false },
+  });
   await waitFor(() => expect(treeTitles()).toHaveLength(4));
 
   // A matching child keeps its whole version; an explicit filter that hides everything clears the selection.
