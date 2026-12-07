@@ -1,0 +1,29 @@
+diff --git a/node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/http-proxy.js b/node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/http-proxy.js
+--- a/node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/http-proxy.js
++++ b/node_modules/@anthropic-ai/sandbox-runtime/dist/sandbox/http-proxy.js
+@@ -49,6 +49,16 @@ export function createHttpProxyServer(options) {
+     const server = createServer(options.maxHeaderSize !== undefined
+         ? { maxHeaderSize: options.maxHeaderSize }
+         : {});
++    // Issue Pilot patch: closeAllConnections() does not reach CONNECT sockets, so a half-open tunnel whose upstream
++    // never sends EOF kept server.close(), and with it SandboxManager.reset(), pending until the peer closed.
++    const establishedTunnels = new Set();
++    const closeHttpConnections = server.closeAllConnections.bind(server);
++    server.closeAllConnections = () => {
++        for (const tunnel of establishedTunnels)
++            tunnel.destroy();
++        establishedTunnels.clear();
++        closeHttpConnections();
++    };
+     let terminatedTunnels = 0;
+     /** The commands told of the tunnel cap in this burst of refusals. */
+     const toldOfCap = new Set();
+@@ -530,6 +540,8 @@ export function createHttpProxyServer(options) {
+             });
+             socket.on('close', () => upstream.destroy());
+             upstream.on('close', () => socket.destroy());
++            establishedTunnels.add(socket);
++            socket.once('close', () => establishedTunnels.delete(socket));
+         }
+         catch (err) {
+             logForDebugging(`Error handling CONNECT: ${err}`, { level: 'error' });

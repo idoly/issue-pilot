@@ -217,6 +217,46 @@ test("a configured raw TCP MCP client uses the authenticated proxy even without 
   }
 });
 
+// A tunnel whose upstream peer never sends EOF stays half-open after its client ends; the SRT patch makes
+// closeAllConnections() destroy it, so sandbox shutdown cannot wait for an unresponsive database.
+for (const ending of ["ends its connection", "is killed"] as const)
+  test(`sandbox cleanup does not wait for a proxied peer that never closes when the client ${ending}`, { timeout: 30_000 }, async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-half-open-"));
+    const peers = new Set<import("node:net").Socket>();
+    const server = createUnixServer({ allowHalfOpen: true }, (socket) => {
+      peers.add(socket);
+      socket.on("error", () => undefined);
+      socket.write("greeting");
+    });
+    await new Promise<void>((resolve) => {
+      server.listen(0, "127.0.0.2", resolve);
+    });
+    const port = (server.address() as { port: number }).port;
+    try {
+      const code =
+        ending === "ends its connection"
+          ? `const s=require('node:net').connect(${port},'127.0.0.2');s.on('data',()=>{s.end();setTimeout(()=>process.exit(0),300)})`
+          : `const s=require('node:net').connect(${port},'127.0.0.2');s.on('data',()=>setTimeout(()=>process.kill(process.pid,'SIGKILL'),300))`;
+      const command = await prepareIssueCommand({ writeRoot: root, networkDomains: [`127.0.0.2:${port}`] }, [process.execPath, "-e", code]);
+      const [executable, ...args] = command.argv;
+      await executeLocalCommand(executable!, args, { cwd: root, timeout: 10_000 });
+      assert.equal(peers.size, 1, "the client reached the peer through the proxy");
+      const outcome = await Promise.race([
+        command.cleanup().then(() => "closed"),
+        new Promise((resolve) => {
+          setTimeout(() => resolve("waiting"), 5_000).unref();
+        }),
+      ]);
+      assert.equal(outcome, "closed");
+    } finally {
+      for (const peer of peers) peer.destroy();
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+      });
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
 test("stdio PATH overrides cannot replace the trusted sandbox executables", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-sandbox-path-")),
     own = path.join(root, "own"),

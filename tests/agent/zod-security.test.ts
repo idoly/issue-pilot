@@ -13,7 +13,7 @@ const exec = promisify(execFile);
 const project = fileURLToPath(new URL("../../", import.meta.url));
 const probe = fileURLToPath(new URL("../helpers/zod-security-probe.mjs", import.meta.url));
 const patchFiles = dependencyPatches.map((patch) => patch.file);
-const targets = [...dependencyPatches.map((patch) => patch.name), "@modelcontextprotocol/sdk", "@anthropic-ai/sandbox-runtime"];
+const targets = [...new Set([...dependencyPatches.map((patch) => patch.name), "@modelcontextprotocol/sdk", "@anthropic-ai/sandbox-runtime"])];
 
 async function patchedPaths(): Promise<string[]> {
   const files = await Promise.all(patchFiles.map((name) => readFile(path.join(project, "patches", name), "utf8")));

@@ -2,7 +2,7 @@
 
 Maintenance reference. [Development](../docs/DEVELOPMENT.md) · [Agent contracts](../docs/ai/README.md)
 
-The lockfile fixes package versions. The [patch manifest](manifest.ts) selects the required runtime and build-only patches for both installation and verification. [postinstall](../scripts/apply-pi-sdk-patch.mjs) checks versions and forward/reverse patch context using Git; drift fails rather than being ignored. At startup [buildApi](../src/http/api.ts) also checks that the installed Pi and zod files contain every added line of their patches ([dependency-patches.ts](../src/http/dependency-patches.ts)), so an install that skipped scripts refuses to start with dependency_patch_not_applied. Run npm ci with the patch files in an independent checkout. Source edits do not update live node_modules.
+The lockfile fixes package versions. The [patch manifest](manifest.ts) selects the required runtime and build-only patches for both installation and verification. [postinstall](../scripts/apply-pi-sdk-patch.mjs) checks versions and forward/reverse patch context using Git; drift fails rather than being ignored. At startup [buildApi](../src/http/api.ts) also checks that the installed files of every runtime patch (Pi, zod and SRT) contain each added line ([dependency-patches.ts](../src/http/dependency-patches.ts)), so an install that skipped scripts refuses to start with dependency_patch_not_applied. Run npm ci with the patch files in an independent checkout. Source edits do not update live node_modules.
 
 ## Pi output persistence
 
@@ -27,6 +27,14 @@ Zod 4.6.7 fixes the v4 Classic/Mini paths for [GHSA-mrhx-c7xc-m3w5](https://gith
 Normal, asynchronous and unbounded schemas retain their behavior. No new business limit is introduced. SRT imports zod/v3, so one installed Zod version does not mean one schema implementation.
 
 [zod-security.test.ts](../tests/agent/zod-security.test.ts) checks entry points, normal/oversized/async input, MCP retry and SRT configuration, patch idempotency, drift and installed hashes. Remove this patch when upstream v3 has equivalent protection.
+
+## SRT half-open tunnel shutdown
+
+Patch: [sandbox-runtime 0.0.83](@anthropic-ai+sandbox-runtime+0.0.83.patch).
+
+An established HTTP CONNECT tunnel relays each direction independently (`allowHalfOpen`), so after the sandboxed client ends, the tunnel stays open until the upstream peer sends EOF. Node's `closeAllConnections()` does not reach CONNECT sockets, so an unresponsive peer (for example a database host that never answers FIN) kept `SandboxManager.reset()` pending; on 2026-12-07 a live shutdown waited about 12 minutes for kernel FIN retries. The patch tracks established tunnels in the HTTP proxy and destroys them when SRT force-closes the server; tunnel relay semantics while running are unchanged.
+
+Verify [sandbox-boundary.test.ts](../tests/agent/sandbox-boundary.test.ts) (cleanup with a peer that never closes) and patch integrity in zod-security.test.ts. Remove this patch when upstream SRT closes established tunnels on reset.
 
 ## Monaco inline-diff copying
 
