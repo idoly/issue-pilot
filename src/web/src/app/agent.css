@@ -711,8 +711,15 @@ details.agent-tool-input > .agent-code {
   display: grid;
   height: 100%;
   min-height: 120px;
-  place-items: center;
+  place-content: center;
+  justify-items: center;
+  gap: 4px;
+  padding: 0 16px;
   color: var(--text-3);
+  text-align: center;
+}
+.agent-empty small {
+  font-size: 12px;
 }
 .agent-scroll-latest {
   --ui-button-default-color: var(--text);

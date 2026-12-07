@@ -1824,6 +1824,20 @@ describe("Agent conversation loading", () => {
       }
     });
 
+  it("says what a version's empty conversation is for", async () => {
+    EventSourceMock.instances.length = 0;
+    const view = render(() => AgentPanel({ issue: { ...issue, versionName: "v8.6.0" }, drafts: new AgentDraftStore() }));
+    try {
+      const source = EventSourceMock.instances[0]!;
+      source.emit("open");
+      source.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: "open" }));
+      expect(await screen.findByText("还没有对话")).toBeTruthy();
+      expect(view.container.querySelector(".agent-empty")?.textContent).toBe("还没有对话在这里与 Agent 讨论版本规划、范围和发布说明");
+    } finally {
+      view.unmount();
+    }
+  });
+
   it("requires the new Issue snapshot and ignores readiness from the old stream", async () => {
     vi.useFakeTimers();
     EventSourceMock.instances.length = 0;

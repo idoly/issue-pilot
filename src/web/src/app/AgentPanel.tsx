@@ -760,7 +760,14 @@ export function AgentPanel(props: {
           <div ref={conversation} class="agent-conversation" role="log">
             <Conversation issue={props.issue} entries={entries()} running={processing()} userSubject={props.userSubject} />
             <Show when={!entries().length && (snapshotReady() || (!error() && !streamError()))}>
-              <div class="agent-empty">{snapshotReady() ? "还没有对话" : "正在加载对话…"}</div>
+              <div class="agent-empty">
+                <Show when={snapshotReady()} fallback="正在加载对话…">
+                  <span>还没有对话</span>
+                  <Show when={props.issue.versionName}>
+                    <small>在这里与 Agent 讨论版本规划、范围和发布说明</small>
+                  </Show>
+                </Show>
+              </div>
             </Show>
           </div>
         </div>
