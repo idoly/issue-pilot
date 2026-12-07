@@ -1,15 +1,4 @@
-import {
-  iconDefinitions,
-  fileNames,
-  fileExtensions,
-  folderNames,
-  folderNamesExpanded,
-  file,
-  folder,
-  folderExpanded,
-  rootFolder,
-  rootFolderExpanded,
-} from "material-icon-theme/dist/material-icons.json";
+import { iconDefinitions, fileNames, fileExtensions, folderNames, file, folder, rootFolder } from "material-icon-theme/dist/material-icons.json";
 import { version } from "material-icon-theme/package.json";
 
 type IconTheme = {
@@ -17,28 +6,31 @@ type IconTheme = {
   fileNames: Record<string, string>;
   fileExtensions: Record<string, string>;
   folderNames: Record<string, string>;
-  folderNamesExpanded: Record<string, string>;
   file: string;
   folder: string;
-  folderExpanded: string;
   rootFolder: string;
-  rootFolderExpanded: string;
 };
-const theme: IconTheme = { iconDefinitions, fileNames, fileExtensions, folderNames, folderNamesExpanded, file, folder, folderExpanded, rootFolder, rootFolderExpanded };
+const theme: IconTheme = { iconDefinitions, fileNames, fileExtensions, folderNames, file, folder, rootFolder };
+
+/** The theme names every open folder icon after its closed one; EditorIcons.test.ts checks this against the installed theme. */
+export function openFolderIcon(closed: string): string {
+  return closed.replace(/(\.clone)?\.svg$/, "-open$1.svg");
+}
 
 export function EditorFileIcon(props: { path: string; directory?: boolean; expanded?: boolean; root?: boolean }) {
   const source = () => {
     const name = props.path.split("/").at(-1)?.toLowerCase() ?? "";
     let key: string | undefined;
-    if (props.root) key = props.expanded ? theme.rootFolderExpanded : theme.rootFolder;
-    else if (props.directory) key = (props.expanded ? theme.folderNamesExpanded : theme.folderNames)[name] ?? (props.expanded ? theme.folderExpanded : theme.folder);
+    if (props.root) key = theme.rootFolder;
+    else if (props.directory) key = theme.folderNames[name] ?? theme.folder;
     else {
       key = theme.fileNames[name];
       const parts = name.split(".");
       for (let index = 1; !key && index < parts.length; index++) key = theme.fileExtensions[parts.slice(index).join(".")];
       key ??= theme.file;
     }
-    const file = theme.iconDefinitions[key]?.iconPath.split("/").at(-1);
+    const closed = theme.iconDefinitions[key]?.iconPath.split("/").at(-1);
+    const file = closed && (props.root || props.directory) && props.expanded ? openFolderIcon(closed) : closed;
     return file ? `/assets/editor-icons-${version}/${encodeURIComponent(file)}` : undefined;
   };
   return <img class="editor-file-icon" draggable={false} src={source()} alt="" aria-hidden="true" width="16" height="16" />;
