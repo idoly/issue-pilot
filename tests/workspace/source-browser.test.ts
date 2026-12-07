@@ -15,7 +15,7 @@ import { openApplicationDatabase } from "../../src/db/bootstrap.ts";
 import { environments, issueRepositories, issues, issueWorkspaces, serviceDeployments, services, subjects } from "../../src/db/schema.ts";
 import { prepareIssueRuntime } from "../../src/workspace/runtime.ts";
 import { SourceBrowser } from "../../src/workspace/source-browser.ts";
-import { issueRepositoryStorePath, withSharedCheckout, WorktreeManager } from "../../src/workspace/git.ts";
+import { issueRepositoryStorePath, WorktreeManager } from "../../src/workspace/git.ts";
 import { claimIssueRoot, issueRoot } from "../../src/workspace/state.ts";
 import { openIssueWorkFile } from "../../src/workspace/work-files.ts";
 
@@ -355,7 +355,7 @@ test("browses only registered Issue repository content", async (context) => {
     await git(["-C", remote, "add", "README.md", "same-directory"]);
     await git(["-C", remote, "commit", "-m", "snapshot"]);
     const worktrees = new WorktreeManager(root);
-    const { workspacePath: readOnlyRepository, cachePath, baseCommit } = await worktrees.prepareShared({ url: remote, baseBranch: "main" });
+    const { workspacePath: readOnlyRepository, baseCommit } = await worktrees.prepareShared({ url: remote, baseBranch: "main" });
     await database.db.insert(issueRepositories).values({
       issueId: readOnlyIssue!.id,
       url: remote,
@@ -378,7 +378,8 @@ test("browses only registered Issue repository content", async (context) => {
     await assert.rejects(realBrowser.issueDiff(readOnlyIssue!, "application"), /source_issue_base_unavailable/);
     const snapshotTree = await realBrowser.tree(readOnlyIssue!, "application");
     const snapshotHistory = await realBrowser.history(readOnlyIssue!, "application");
-    assert.equal(await worktrees.evictSharedCheckout({ checkout: readOnlyRepository, commonDirectory: cachePath, commit: baseCommit }), true);
+    // A snapshot that is not materialized is read from Git, and materialized again only for filesystem reads.
+    await rm(readOnlyRepository, { recursive: true });
     assert.deepEqual(await realBrowser.tree(readOnlyIssue!, "application"), snapshotTree);
     assert.deepEqual(await realBrowser.file(readOnlyIssue!, "application", "README.md"), snapshot);
     assert.deepEqual(await realBrowser.history(readOnlyIssue!, "application"), snapshotHistory);
@@ -387,16 +388,13 @@ test("browses only registered Issue repository content", async (context) => {
     await assert.rejects(realBrowser.tree(readOnlyIssue!, "application", "missing/directory"), /source_path_not_found/);
     await assert.rejects(realBrowser.tree(readOnlyIssue!, "application", "README.md"), /source_path_not_directory/);
     await assert.rejects(access(readOnlyRepository), { code: "ENOENT" });
-    await withSharedCheckout(async () => {
-      assert.equal((await realBrowser.file(readOnlyIssue!, "application", "same-directory/README.md")).content, snapshot.content);
-      const file = await openIssueWorkFile(root, readOnlyIssue!.key, "application/README.md", { repositories: await realBrowser.workFileRepositories(readOnlyIssue!) });
-      try {
-        assert.equal(await file.handle.readFile("utf8"), snapshot.content);
-        assert.equal(await worktrees.evictSharedCheckout({ checkout: readOnlyRepository, commonDirectory: cachePath, commit: baseCommit }), false);
-      } finally {
-        await file.handle.close();
-      }
-    });
+    assert.equal((await realBrowser.file(readOnlyIssue!, "application", "same-directory/README.md")).content, snapshot.content);
+    const file = await openIssueWorkFile(root, readOnlyIssue!.key, "application/README.md", { repositories: await realBrowser.workFileRepositories(readOnlyIssue!) });
+    try {
+      assert.equal(await file.handle.readFile("utf8"), snapshot.content);
+    } finally {
+      await file.handle.close();
+    }
 
     await database.db.update(issueWorkspaces).set({ runtimeReady: false }).where(eq(issueWorkspaces.issueId, issue!.id));
     await assert.rejects(browser.repositories(issue!), /source_browser_unavailable/);

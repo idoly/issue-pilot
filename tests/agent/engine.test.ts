@@ -237,7 +237,7 @@ for (const [sessionFails, gitFails] of [
   [true, false],
   [false, true],
 ])
-  test(`retains session and Git cleanup failures and always closes the checkout lease (${sessionFails}, ${gitFails})`, async () => {
+  test(`retains session and Git cleanup failures (${sessionFails}, ${gitFails})`, async () => {
     const root = await mkdtemp(join(tmpdir(), "issue-pilot-engine-cleanup-"));
     const engine = new AgentEngine({} as never, root);
     const internal = engine as unknown as {};
@@ -248,11 +248,6 @@ for (const [sessionFails, gitFails] of [
       async stop() {
         calls.push("session");
         if (sessionFails) throw sessionError;
-      },
-    };
-    agentRecord(internal, "issue-1").checkoutLease = {
-      close() {
-        calls.push("lease");
       },
     };
     agentRecord(internal, "issue-1").personalGit = {
@@ -274,12 +269,11 @@ for (const [sessionFails, gitFails] of [
           return true;
         },
       );
-      assert.deepEqual(calls, ["session", "lease", "git"]);
+      assert.deepEqual(calls, ["session", "git"]);
       assert.equal(Boolean(peekAgent(internal, "issue-1")?.session), false);
       assert.equal(Boolean(peekAgent(internal, "issue-1")?.personalGit), false);
-      assert.equal(Boolean(peekAgent(internal, "issue-1")?.checkoutLease), false);
       await engine.runExclusive(["issue-1"], (reservation) => reservation.closeSession("issue-1"));
-      assert.deepEqual(calls, ["session", "lease", "git"]);
+      assert.deepEqual(calls, ["session", "git"]);
     } finally {
       await engine.close();
       await rm(root, { recursive: true, force: true });

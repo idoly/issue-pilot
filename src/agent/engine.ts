@@ -10,7 +10,7 @@ import type { JsonAgentSessionEvent, SessionManager } from "@earendil-works/pi-c
 
 import { stableErrorReason } from "../diagnostics.ts";
 import { createPersonalGitEnvironment, type PersonalGitEnvironment } from "../workspace/git-credentials.ts";
-import { SharedCheckoutLease, WorktreeRollbackFailure } from "../workspace/git.ts";
+import { WorktreeRollbackFailure } from "../workspace/git.ts";
 import { applicationParameterBounds, applicationParameters } from "../configuration/parameters.ts";
 import { loadIssueDeployments } from "../workspace/issue-services.ts";
 import { IssueWorkFileStore } from "../workspace/work-files.ts";
@@ -62,7 +62,6 @@ interface IssueAgent {
   /** Admitted entries whose round is still queued; a continuation must not schedule a second one. */
   scheduledMessages: Set<string>;
   session?: ManagedPiSession | undefined;
-  checkoutLease?: SharedCheckoutLease | undefined;
   personalGit?: PersonalGitEnvironment | undefined;
   /** Developer Issues commit with the credential owner's identity; a sender's identity must not override it. */
   personalIdentity: boolean;
@@ -117,8 +116,7 @@ export class AgentEngine implements AgentController {
   /** Drop an Issue's record once nothing refers to it. */
   private release(issueId: string): void {
     const agent = this.agents.get(issueId);
-    if (agent && !agent.activity && !agent.rounds.size && !agent.abort && !agent.reserved && !agent.scheduledMessages.size && !agent.session && !agent.checkoutLease && !agent.personalGit)
-      this.agents.delete(issueId);
+    if (agent && !agent.activity && !agent.rounds.size && !agent.abort && !agent.reserved && !agent.scheduledMessages.size && !agent.session && !agent.personalGit) this.agents.delete(issueId);
   }
 
   enqueue(issueId: string, latestMessage?: string): void {
@@ -316,7 +314,7 @@ export class AgentEngine implements AgentController {
     this.closing = true;
     await this.waitForIdle();
     const failures: unknown[] = [];
-    for (const [issueId] of [...this.agents].filter(([, agent]) => agent.session || agent.personalGit || agent.checkoutLease)) {
+    for (const [issueId] of [...this.agents].filter(([, agent]) => agent.session || agent.personalGit)) {
       try {
         await this.stopSession(issueId);
       } catch (error) {
@@ -448,8 +446,8 @@ export class AgentEngine implements AgentController {
             const managed = agent.session;
             if (managed) {
               if (managed.retireAfterRound || !this.isReusableSession(issueId, managed)) await this.stopSession(issueId, managed);
-            } else if (agent.personalGit || agent.checkoutLease) {
-              // Cancelled during preparation: release the personal SSH material and checkout pins now.
+            } else if (agent.personalGit) {
+              // Cancelled during preparation: release the personal SSH material now.
               await this.stopSession(issueId);
             }
             this.database.transaction((transaction) => {
@@ -551,8 +549,6 @@ export class AgentEngine implements AgentController {
     }
 
     const workDirectory = await assertIssueRoot(this.stateRoot, issue.key);
-    const checkoutLease = new SharedCheckoutLease();
-    this.agent(issue.id).checkoutLease = checkoutLease;
     const prepared = await prepareAgentRound({
       database: this.database,
       stateRoot: this.stateRoot,
@@ -560,7 +556,6 @@ export class AgentEngine implements AgentController {
       inputs,
       gitIdentity,
       ...(personalGit ? { personalGit } : {}),
-      checkoutLease,
       signal: () => this.roundSignal(issue.id),
       onScopeChanged: () => {
         const current = this.agents.get(issue.id)?.session;
@@ -890,20 +885,14 @@ export class AgentEngine implements AgentController {
     const agent = this.agents.get(issueId);
     const managed = agent?.session;
     if (!agent || (expected && managed !== expected)) return;
-    const { personalGit, checkoutLease } = agent;
+    const { personalGit } = agent;
     agent.session = undefined;
-    agent.checkoutLease = undefined;
     agent.personalGit = undefined;
     agent.personalIdentity = false;
     this.release(issueId);
     const failures: unknown[] = [];
     try {
       await managed?.stop();
-    } catch (error) {
-      failures.push(error);
-    }
-    try {
-      checkoutLease?.close();
     } catch (error) {
       failures.push(error);
     }

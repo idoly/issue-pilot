@@ -17,7 +17,6 @@ import type { ServiceToolScope } from "./service-query-tool.ts";
 import { resolveIssueCapabilities } from "../configuration/user-credentials.ts";
 import { projectCapabilityConfiguration } from "../configuration/credentials.ts";
 import type { IssueProjectManager, PreparedIssueProject } from "../workspace/project.ts";
-import type { SharedCheckoutLease } from "../workspace/git.ts";
 import { assertIssueRoot } from "../workspace/state.ts";
 import { openVerifiedAttachmentFile } from "../workspace/attachments.ts";
 
@@ -29,7 +28,6 @@ export interface PrepareAgentRoundInput {
   inputs: RoundInputs;
   gitIdentity: GitCommitIdentity;
   personalGit?: PersonalGitEnvironment;
-  checkoutLease: SharedCheckoutLease;
   /** The round's abort signal; throws when the round is already cancelled. */
   signal: () => AbortSignal | undefined;
   /** Called after the workspace tool changes this round's read roots. */
@@ -53,13 +51,13 @@ export interface PreparedAgentRound {
 
 /** Everything a round needs before the session starts: workspace, evidence, credentials, tools and prompt context. */
 export async function prepareAgentRound(input: PrepareAgentRoundInput): Promise<PreparedAgentRound> {
-  const { database, inputs, personalGit, checkoutLease } = input;
+  const { database, inputs, personalGit } = input;
   const { issue, service, owner, model } = inputs;
   const environmentKind = service.environmentKind;
   const agentConfiguration = model.configuration;
   const workDirectory = await assertIssueRoot(input.stateRoot, issue.key);
   input.signal();
-  const project = await checkoutLease.run(() => input.projectManager.prepare(issue, environmentKind, personalGit?.env, input.signal()));
+  const project = await input.projectManager.prepare(issue, environmentKind, personalGit?.env, input.signal());
   input.signal();
   const sharedRepositories = project.repositories.every((repository) => repository.access === "read");
   await chmod(workDirectory, 0o700);
@@ -101,7 +99,6 @@ export async function prepareAgentRound(input: PrepareAgentRoundInput): Promise<
     ...(personalGit ? { personalGit } : {}),
     commitEnvironment: gitIdentityEnvironment(commitIdentity),
     networkDomains: agentConfiguration.runtime.networkAllowedDomains ?? [],
-    checkoutLease,
     onScopeChanged: (updatedRoots) => {
       if (updatedRoots) readRoots = updatedRoots;
       input.onScopeChanged(updatedRoots);

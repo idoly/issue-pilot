@@ -13,7 +13,7 @@ import { objectToolParameters } from "./tool-schema.ts";
 import { currentIssueScope, issueServiceIds, listEnvironmentServices, loadServiceRepositorySet, proposedServiceIds, setServiceIncluded, type ServiceScopeChange } from "../workspace/issue-services.ts";
 import { loadDeploymentRepositories } from "../workspace/deployment.ts";
 import path from "node:path";
-import { issueRepositoryWorkspaceNames, repositoryStorePath, type SharedCheckoutLease } from "../workspace/git.ts";
+import { issueRepositoryWorkspaceNames, repositoryStorePath } from "../workspace/git.ts";
 import type { IssueProjectManager, PreparedIssueProject } from "../workspace/project.ts";
 import type { PersonalGitEnvironment } from "../workspace/git-credentials.ts";
 import { resolveRecordedRepository } from "../workspace/runtime.ts";
@@ -46,7 +46,6 @@ type WorkspaceToolOptions = {
   personalGit?: PersonalGitEnvironment;
   commitEnvironment: Record<string, string>;
   networkDomains: readonly string[];
-  checkoutLease?: SharedCheckoutLease;
   onScopeChanged?: (readRoots?: string[]) => void;
 };
 
@@ -260,13 +259,11 @@ export async function createWorkspaceTool(database: Database, issue: Issue, envi
         if (include !== included.includes(target.service.id) || (include && !workspace?.runtimeReady)) {
           const scope = { before: included, serviceId: target.service.id, operation: input.operation };
           const development = canModifyIssueCode(environmentKind);
-          const prepare = () =>
-            development
-              ? prepareDevelopmentScope(database, current, scope, () => projects.prepare(current, environmentKind, personalGit?.env), signal)
-              : projects.prepare(current, environmentKind, personalGit?.env, signal, scope);
           let readRoots: string[] | undefined;
           try {
-            const project = await (options.checkoutLease ? options.checkoutLease.run(prepare) : prepare());
+            const project = development
+              ? await prepareDevelopmentScope(database, current, scope, () => projects.prepare(current, environmentKind, personalGit?.env), signal)
+              : await projects.prepare(current, environmentKind, personalGit?.env, signal, scope);
             readRoots = project.readRoots;
           } finally {
             onScopeChanged?.(readRoots);

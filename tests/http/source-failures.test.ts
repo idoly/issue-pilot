@@ -35,7 +35,8 @@ for (const state of ["development_workspace", "development_snapshot", "read_only
       const checkout = path.join(sharedCheckoutsRoot(fixture.root), path.basename(shared), prepared.baseCommit);
       if (state === "read_only") {
         await fs.symlink(prepared.workspacePath, path.join(root, "repo"));
-        assert.equal(await manager.evictSharedCheckout({ checkout, commit: prepared.baseCommit, commonDirectory: shared }), true);
+        // The snapshot is not materialized; reads rebuild it from the retained commit.
+        await fs.rm(checkout, { recursive: true });
       }
       const database = openDatabase(fixture.databaseFile);
       try {

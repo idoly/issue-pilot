@@ -2,7 +2,6 @@
 interface AgentRecord {
   key?: string;
   session?: unknown;
-  checkoutLease?: unknown;
   personalGit?: unknown;
   personalIdentity: boolean;
   reserved: boolean;

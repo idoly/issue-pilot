@@ -1,7 +1,6 @@
 import { eq } from "drizzle-orm";
 import { create as contentDisposition } from "content-disposition";
 import { issueRelations, issues } from "../db/schema.ts";
-import { withSharedCheckout } from "../workspace/git.ts";
 import { issueRoot } from "../workspace/state.ts";
 import { listIssueWorkFiles, openIssueWorkFile } from "../workspace/work-files.ts";
 import { ISSUE_WORK_MODES, relatedIssueEntryName } from "../domain/contracts.ts";
@@ -65,13 +64,13 @@ export function registerWorkspaceRoutes(context: ApiRouteContext): void {
     await requireCurrentUser(database, request);
     const issue = requireIssue(database, request.params.key);
     const relative = relativeWorkPath(request.query.path, true);
-    return withSharedCheckout(async () => listIssueWorkFiles(context.stateRoot, issue.key, relative, await fileAccess(issue, request)));
+    return listIssueWorkFiles(context.stateRoot, issue.key, relative, await fileAccess(issue, request));
   });
   app.get<{ Params: { key: string }; Querystring: { path: string } }>("/api/issues/:key/files/download", { logLevel: "silent" }, async (request, reply) => {
     await requireCurrentUser(database, request);
     const issue = requireIssue(database, request.params.key);
     const relative = relativeWorkPath(request.query.path);
-    const file = await withSharedCheckout(async () => openIssueWorkFile(context.stateRoot, issue.key, relative, await fileAccess(issue, request)));
+    const file = await openIssueWorkFile(context.stateRoot, issue.key, relative, await fileAccess(issue, request));
     reply.header("Content-Type", "application/octet-stream");
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("Content-Length", file.size);

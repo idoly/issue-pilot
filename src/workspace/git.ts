@@ -186,46 +186,6 @@ export async function managedGitDirectoryExists(directory: string): Promise<bool
 
 const repositoryQueue = new KeyedSerialQueue();
 
-const checkoutUsers = new Map<string, number>();
-const checkoutLease = new AsyncLocalStorage<SharedCheckoutLease>();
-const checkoutUseTime = new Map<string, number>();
-
-/** Keep materialized paths available through the owning request or Agent session. */
-export class SharedCheckoutLease {
-  private readonly paths = new Set<string>();
-  private closed = false;
-
-  run<T>(operation: () => Promise<T>): Promise<T> {
-    return checkoutLease.run(this, operation);
-  }
-
-  pin(path: string): void {
-    if (this.closed) throw new Error("shared_checkout_lease_closed");
-    if (this.paths.has(path)) return;
-    this.paths.add(path);
-    checkoutUsers.set(path, (checkoutUsers.get(path) ?? 0) + 1);
-  }
-
-  close(): void {
-    this.closed = true;
-    for (const path of this.paths) {
-      const remaining = checkoutUsers.get(path)! - 1;
-      if (remaining) checkoutUsers.set(path, remaining);
-      else checkoutUsers.delete(path);
-    }
-    this.paths.clear();
-  }
-}
-
-export async function withSharedCheckout<T>(operation: () => Promise<T>): Promise<T> {
-  const lease = new SharedCheckoutLease();
-  try {
-    return await lease.run(operation);
-  } finally {
-    lease.close();
-  }
-}
-
 /** Trailers that record a version merge (Issue and source tip) or revert (Issue and reverted commits) in a squash commit. */
 export const versionTrailers = { issue: "Issue-Pilot-Issue", source: "Issue-Pilot-Source", reverts: "Issue-Pilot-Reverts" } as const;
 
@@ -673,7 +633,7 @@ export class WorktreeManager {
     throw new Error("shared_checkout_changed");
   }
 
-  /** Materialize only an exact checkout recorded or evicted by this owner. */
+  /** Materialize only an exact checkout whose commit this owner retained, rebuilding it when it is missing. */
   async openSharedCheckout(url: string, commit: string, publishedBranch?: string): Promise<string> {
     if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error("shared_checkout_changed");
     const repositoryKey = repositoryHash(url, 20);
@@ -684,84 +644,6 @@ export class WorktreeManager {
       if (!(await managedGitDirectoryExists(checkout))) await this.assertSnapshotCommit(url, commit, publishedBranch);
       return this.prepareCommitCheckout(store, repositoryKey, commit);
     });
-  }
-
-  /** Remove an idle snapshot. It holds no unique data: its retained ref lets the same commit be materialized again. */
-  async evictSharedCheckout({ checkout, commit, commonDirectory }: Awaited<ReturnType<typeof listSharedCheckouts>>[number]): Promise<boolean> {
-    const repositoryKey = basename(commonDirectory);
-    if (
-      !/^[a-f0-9]{20}$/.test(repositoryKey) ||
-      !/^[a-f0-9]{40}$/.test(commit) ||
-      resolve(this.repositoriesRoot, repositoryKey) !== commonDirectory ||
-      resolve(this.sharedCheckoutsRoot, repositoryKey, commit) !== checkout
-    )
-      throw new Error("shared_checkout_changed");
-    return this.serialized(repositoryKey, async () => {
-      if (checkoutUsers.has(checkout) || !(await managedGitDirectoryExists(checkout))) return false;
-      if (!(await managedGitDirectoryExists(commonDirectory))) throw new Error("repository_cache_not_found");
-      await this.assertSharedCheckout(checkout, commit, commonDirectory);
-      // Detach the public cache path before deleting files. A failed cleanup must not expose a half-removed checkout.
-      const control = resolve(this.stateRoot, "control");
-      if (!(await managedGitDirectoryExists(control))) await mkdir(control, { recursive: true, mode: 0o700 });
-      if (!(await managedGitDirectoryExists(control))) throw new Error("shared_checkout_changed");
-      const quarantine = await mkdtemp(resolve(control, "shared-checkout-eviction-"));
-      const retired = resolve(quarantine, "checkout");
-      try {
-        await rename(checkout, retired);
-      } catch (error) {
-        await rmdir(quarantine).catch((cleanup: unknown) => {
-          throw new AggregateError([error, cleanup], "shared_checkout_cleanup_failed");
-        });
-        throw error;
-      }
-      await rmdir(dirname(checkout)).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== "ENOTEMPTY") throw error;
-      });
-      await rm(retired, { recursive: true });
-      await rmdir(quarantine);
-      checkoutUseTime.delete(checkout);
-      return true;
-    });
-  }
-
-  async reclaimSharedCheckouts(highWater: number, target: number, onFailure: (error: unknown) => void, stopping: () => boolean): Promise<void> {
-    if (highWater <= 0) return;
-    if (target < 0 || target >= highWater) throw new Error("shared_checkout_target_must_be_below_high_water");
-    if (!(await managedGitDirectoryExists(this.sharedCheckoutsRoot))) return;
-    const { diskUsageMs, diskUsageOutputBytes } = issuePilotConfig.limits.process;
-    const usage = await executeLocalCommand("du", ["-x", "-B1", "-d2", "--", this.sharedCheckoutsRoot], { timeout: diskUsageMs, maxOutputBytes: diskUsageOutputBytes });
-    if (usage.code !== 0) throw new Error("shared_checkout_disk_usage_failed", { cause: new Error(usage.stderr) });
-    const stdout = usage.stdout;
-    const measured = new Map(
-      stdout
-        .trimEnd()
-        .split("\n")
-        .map((line) => {
-          const separator = line.indexOf("\t");
-          return [line.slice(separator + 1), Number(line.slice(0, separator))] as const;
-        }),
-    );
-    let remaining = measured.get(this.sharedCheckoutsRoot);
-    if (remaining === undefined || !Number.isSafeInteger(remaining) || remaining < 0) throw new Error("invalid_shared_checkout_disk_usage");
-    if (remaining <= highWater || stopping()) return;
-    const candidates = [];
-    for (const candidate of await listSharedCheckouts(this.stateRoot)) {
-      const { checkout } = candidate;
-      if (checkoutUsers.has(checkout)) continue;
-      const used = measured.get(checkout);
-      if (!used || !Number.isSafeInteger(used) || used < 0) continue;
-      const timestamp = checkoutUseTime.get(checkout) ?? (await lstat(checkout)).mtimeMs;
-      candidates.push({ ...candidate, used, timestamp });
-    }
-    for (const candidate of candidates.sort((left, right) => left.timestamp - right.timestamp).slice(0, 8)) {
-      if (remaining <= target || stopping()) break;
-      try {
-        if (await this.evictSharedCheckout(candidate)) remaining -= candidate.used;
-      } catch (error) {
-        checkoutUseTime.set(candidate.checkout, Date.now());
-        onFailure(new Error(`shared_checkout_reclaim_failed:${basename(candidate.commonDirectory)}/${candidate.commit}`, { cause: error }));
-      }
-    }
   }
 
   private validateRepositoryInput(input: PrepareSharedCheckoutInput): void {
@@ -847,8 +729,6 @@ export class WorktreeManager {
       if ((await realpath(checkoutParent)) !== checkoutParent) throw new Error("shared_checkout_changed");
       await this.buildSnapshot(cachePath, workspacePath, commit);
     }
-    checkoutLease.getStore()?.pin(workspacePath);
-    if (issuePilotConfig.workspace.sharedCheckoutHighWaterBytes > 0) checkoutUseTime.set(workspacePath, Date.now());
     return workspacePath;
   }
 

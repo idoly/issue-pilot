@@ -2,7 +2,6 @@ import type { FastifyRequest } from "fastify";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { personGitIdentity } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
-import { withSharedCheckout } from "../workspace/git.ts";
 import { requireCurrentUser, requireDeveloperUser, requireIssue, runIssueExclusive, type ApiRouteContext } from "./route-context.ts";
 
 const sourceFileBodyLimit = issuePilotConfig.limits.sourceBrowser.fileBytes;
@@ -41,11 +40,7 @@ export function registerSourceBrowserRoutes(context: Pick<ApiRouteContext, "app"
       try {
         await requireCurrentUser(database, request);
         const issue = requireIssue(database, request.params.key);
-        return await withSharedCheckout(async () => {
-          // The shared checkout lock can outlive the reader's authorization.
-          await requireCurrentUser(database, request);
-          return operation(issue, request, controller.signal);
-        });
+        return await operation(issue, request, controller.signal);
       } catch (error) {
         if (controller.signal.aborted) {
           reply.hijack();

@@ -10,7 +10,6 @@ import {
   repositoryStorePath,
   repositoryWorkspaceNames,
   retainedSnapshotRef,
-  SharedCheckoutLease,
   uncommittedCaptureRef,
   WorktreeManager,
   WorktreeRemovalFailure,
@@ -574,7 +573,6 @@ test("shared snapshots are read-only, unregistered Git views that share unchange
     await chmod(join(first.workspacePath, ".git", "HEAD"), 0o644);
     await writeFile(join(first.workspacePath, ".git", "HEAD"), `${second.baseCommit}\n`);
     await assert.rejects(manager.openSharedCheckout(remote, first.baseCommit), /shared_checkout_changed/);
-    await assert.rejects(manager.evictSharedCheckout({ checkout: first.workspacePath, commonDirectory: first.cachePath, commit: first.baseCommit }), /shared_checkout_changed/);
     await access(first.workspacePath);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -625,8 +623,8 @@ test("refuses a shared checkout that is a registered Git worktree", async () => 
   }
 });
 
-test("evicts only idle shared checkouts and restores the exact commit without the upstream", async () => {
-  const root = await mkdtemp(join(tmpdir(), "issue-pilot-eviction-"));
+test("rebuilds a missing shared checkout of the exact retained commit without the upstream", async () => {
+  const root = await mkdtemp(join(tmpdir(), "issue-pilot-snapshot-rebuild-"));
   try {
     const remote = join(root, "origin");
     await git(["init", "-b", "main", remote]);
@@ -634,24 +632,15 @@ test("evicts only idle shared checkouts and restores the exact commit without th
     await git(["-C", remote, "add", "."]);
     await git(["-C", remote, "commit", "-m", "snapshot"]);
     const state = join(root, "state");
-    const manager = new WorktreeManager(state);
-    const lease = new SharedCheckoutLease();
-    const { workspacePath: checkout, cachePath: commonDirectory, baseCommit: commit } = await lease.run(() => manager.prepareShared({ url: remote, baseBranch: "main" }));
+    const { workspacePath: checkout, cachePath: commonDirectory, baseCommit: commit } = await new WorktreeManager(state).prepareShared({ url: remote, baseBranch: "main" });
     assert.equal(await git(["-C", commonDirectory, "show-ref", "--hash", retainedSnapshotRef(commit)]), commit);
-    const fail = (error: unknown) => {
-      throw error;
-    };
-    await manager.reclaimSharedCheckouts(1, 0, fail, () => false);
-    assert.equal(await readFile(join(checkout, "fixture.txt"), "utf8"), "original snapshot\n");
-    lease.close();
+    // A snapshot holds no unique data: without it and without the upstream, the retained ref rebuilds the same commit.
     await rename(remote, join(root, "unavailable-origin"));
-    await manager.reclaimSharedCheckouts(1, 0, fail, () => false);
-    await assert.rejects(access(checkout), { code: "ENOENT" });
-    assert.deepEqual(await readdir(join(state, "control")), []);
+    await rm(checkout, { recursive: true });
     const afterRestart = new WorktreeManager(state);
     assert.equal(await afterRestart.openSharedCheckout(remote, commit), checkout);
     assert.equal(await readFile(join(checkout, "fixture.txt"), "utf8"), "original snapshot\n");
-    assert.equal(await afterRestart.evictSharedCheckout({ checkout, commonDirectory, commit }), true);
+    await rm(checkout, { recursive: true });
     await git(["-C", commonDirectory, "update-ref", "-d", retainedSnapshotRef(commit)]);
     await assert.rejects(afterRestart.openSharedCheckout(remote, commit));
     await assert.rejects(access(checkout), { code: "ENOENT" });

@@ -254,7 +254,7 @@ test("a failed Pi abort is reported to the caller after the running round still 
   }
 });
 
-test("cancelling during preparation releases the personal SSH environment and checkout lease", async () => {
+test("cancelling during preparation releases the personal SSH environment", async () => {
   const f = await createApiFixture();
   const db = openDatabase(f.databaseFile);
   const errors: unknown[] = [];
@@ -277,11 +277,6 @@ test("cancelling during preparation releases the personal SSH environment and ch
         closed.push("git");
       },
     };
-    agentRecord(internal, id).checkoutLease = {
-      close() {
-        closed.push("lease");
-      },
-    };
     started = true;
     await gate;
     internal.roundSignal(id);
@@ -295,9 +290,8 @@ test("cancelling during preparation releases the personal SSH environment and ch
     const stopping = engine.abort(issue!.id);
     release();
     await stopping;
-    assert.deepEqual(closed, ["lease", "git"]);
+    assert.deepEqual(closed, ["git"]);
     assert.equal(Boolean(peekAgent(internal, issue!.id)?.personalGit), false);
-    assert.equal(Boolean(peekAgent(internal, issue!.id)?.checkoutLease), false);
     assert.deepEqual(errors, []);
   } finally {
     release();
