@@ -761,7 +761,7 @@ describe("issue pilot workspace", () => {
     await within(attention).findByRole("list", { name: "未解决工单列表" });
     expect(within(attention).getByText("执行失败")).toBeTruthy();
     expect(within(attention).getByText("执行中")).toBeTruthy();
-    expect(screen.getByLabelText("当前运营状态").textContent).toContain("正在执行1");
+    expect(screen.getByLabelText("当前运营状态").textContent).toContain("执行中1");
     expect(screen.getByLabelText("当前运营状态").textContent).toContain("执行失败1");
     expect(within(attention).getByText("刘宜展")).toBeTruthy();
 
@@ -2221,7 +2221,7 @@ describe("issue pilot workspace", () => {
       within(statusOptions)
         .getAllByRole("option")
         .map((option) => option.textContent),
-    ).toEqual(["未解决", "待确认", "正在执行", "执行失败", "未分配", "已解决", "全部工单"]);
+    ).toEqual(["未解决", "待确认", "执行中", "执行失败", "未分配", "已解决", "全部工单"]);
     fireEvent.click(within(statusOptions).getByText("全部工单"));
 
     fireEvent.click(within(queue).getByLabelText("按环境筛选"));

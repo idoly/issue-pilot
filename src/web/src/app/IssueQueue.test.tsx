@@ -515,7 +515,7 @@ it("opens with a home count's status filter and filters execution state and unas
   await waitFor(() => expect(selected()).toBe("failed"));
   expect(select).toHaveBeenCalledWith("failed", true);
   fireEvent.click(screen.getByLabelText("按状态筛选"));
-  fireEvent.click(await screen.findByRole("option", { name: "正在执行" }));
+  fireEvent.click(await screen.findByRole("option", { name: "执行中" }));
   await screen.findByText("running task");
   expect(screen.queryByText("failed task")).toBeNull();
   fireEvent.click(screen.getByLabelText("按范围筛选"));

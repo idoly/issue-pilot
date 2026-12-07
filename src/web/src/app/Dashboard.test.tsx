@@ -60,9 +60,9 @@ describe("Dashboard focus ranking", () => {
       within(screen.getByRole("region", { name: "当前运营状态" }))
         .getByText(label)
         .parentElement!.querySelector("strong")!.textContent;
-    expect(metric("活动工单")).toBe("6");
+    expect(metric("未解决")).toBe("6");
     expect(metric("待确认")).toBe("1");
-    expect(metric("正在执行")).toBe("2");
+    expect(metric("执行中")).toBe("2");
     expect(metric("执行失败")).toBe("2");
     expect(metric("未分配")).toBe("5");
     expect(issues).toEqual(before);
@@ -120,7 +120,7 @@ describe("Dashboard counts", () => {
     expect(open).toHaveBeenLastCalledWith("pending", [issues[2]]);
     fireEvent.click(count("未分配"));
     expect(open).toHaveBeenLastCalledWith("unassigned", [issues[0]]);
-    fireEvent.click(count("正在执行"));
+    fireEvent.click(count("执行中"));
     expect(open).toHaveBeenLastCalledWith("running", []);
   });
 

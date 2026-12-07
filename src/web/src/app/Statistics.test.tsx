@@ -43,6 +43,12 @@ for (const reversed of [false, true])
     render(() => <Statistics issues={reversed ? [...issues].reverse() : issues} />);
     const section = (await screen.findByRole("heading", { name: "个人处理情况" })).closest("section")!;
     const cells = (name: string) => [...within(section).getByText(name).closest("tr")!.querySelectorAll("td")].map((cell) => cell.textContent);
+    // The columns use the queue's own status words.
+    expect(
+      within(section)
+        .getAllByRole("columnheader")
+        .map((header) => header.textContent),
+    ).toEqual(["处理人", "已解决", "未解决"]);
     expect(cells("真实处理人")).toEqual(["1", "2"]);
     expect(cells("未分配")).toEqual(["1", "0"]);
     expect(within(section).getAllByRole("row")).toHaveLength(3);

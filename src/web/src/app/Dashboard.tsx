@@ -14,9 +14,9 @@ function attentionRank(issue: IssueExecutionItem): number {
 
 /** A count that opens the 工单 queue with the same status filter; the queue applies the same rule. The tone colors a nonzero count. */
 const queueCounts: Array<{ filter: QueueStatusFilter; label: string; tone: string }> = [
-  { filter: "active", label: "活动工单", tone: "active" },
+  { filter: "active", label: "未解决", tone: "active" },
   { filter: "pending", label: "待确认", tone: "pending" },
-  { filter: "running", label: "正在执行", tone: "running" },
+  { filter: "running", label: "执行中", tone: "running" },
   { filter: "failed", label: "执行失败", tone: "failed" },
   { filter: "unassigned", label: "未分配", tone: "unassigned" },
 ];

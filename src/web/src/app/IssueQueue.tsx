@@ -38,7 +38,7 @@ const emptyScopeLabels: Record<QueueScope, string> = { assigned: "分配给你�
 const queueStatusLabels: Record<QueueStatusFilter, string> = {
   active: "未解决",
   pending: statusLabel.pending,
-  running: "正在执行",
+  running: "执行中",
   failed: "执行失败",
   unassigned: "未分配",
   resolved: statusLabel.resolved,

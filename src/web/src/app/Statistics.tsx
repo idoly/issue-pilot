@@ -124,8 +124,8 @@ export function Statistics(props: { issues: IssueListItem[] }) {
               <thead>
                 <tr>
                   <th scope="col">处理人</th>
-                  <th scope="col">完成</th>
-                  <th scope="col">处理中</th>
+                  <th scope="col">已解决</th>
+                  <th scope="col">未解决</th>
                 </tr>
               </thead>
               <tbody>
