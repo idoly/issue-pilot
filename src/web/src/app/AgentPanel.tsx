@@ -1,4 +1,4 @@
-import { Button } from "../ui";
+import { Badge, Button } from "../ui";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid/collapsible";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/solid/popover";
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from "solid-js";
@@ -34,7 +34,7 @@ import {
 } from "./conversation";
 import { AgentStreamController } from "./agent-stream";
 import { errorText, type ErrorTexts } from "./error-text";
-import { thinkingLevelLabel } from "./model";
+import { executionBadge, executionState, thinkingLevelLabel, versionStatus } from "./model";
 import { PasteEditorModel, type PasteEditResult } from "./paste-editor";
 import type { AgentDraftImage, SubmittedAgentMessage, AgentDraftStore } from "./agent-drafts";
 import { ToolCall } from "./ToolCall";
@@ -342,6 +342,8 @@ export function AgentPanel(props: {
   const sendBlockedReason = () => (issueStatus() === "resolved" ? "工单已解决，重开后可发送" : "开发工单仅开发角色可发送消息");
   const canSubmit = () => canSend() && !sending() && !submitted() && (images().length > 0 || /\S/.test(draft()));
   const usage = createMemo(() => footerUsage(footer()));
+  // The same state the details header shows; a version's main Issue reads as in progress until completed.
+  const issueState = () => (props.issue.versionName ? versionStatus(props.issue) : executionState(props.issue));
   const clearUnread = () => {
     unreadEntryIds.clear();
     setUnread(0);
@@ -737,6 +739,14 @@ export function AgentPanel(props: {
 
   return (
     <section ref={panel} class="agent-panel" aria-label={`${props.issue.id} Agent 会话`} tabindex={0} hidden={props.hidden} onKeyDown={handlePanelKeyDown}>
+      {/* Shown only on narrow screens, where the conversation pane hides the details: the Issue stays identifiable. */}
+      <div class="agent-issue-bar">
+        <span class="issue-key">{props.issue.id}</span>
+        <span class="agent-issue-bar-title" title={props.issue.title}>
+          {props.issue.title}
+        </span>
+        <Badge status={executionBadge[issueState().key]} text={issueState().label} />
+      </div>
       <div class="agent-transcript">
         <div
           ref={transcript}

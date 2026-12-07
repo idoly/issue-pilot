@@ -842,6 +842,21 @@ describe("Agent conversation state", () => {
     }
   });
 
+  it("names the Issue, its title and its state in the narrow-screen identity row", () => {
+    EventSourceMock.instances.length = 0;
+    for (const [fields, state] of [
+      [{ title: "Narrow fixture", workspace: { status: "failed" as const } }, "执行失败"],
+      [{ title: "Version fixture", versionName: "1.2.0" }, "进行中"],
+    ] as const) {
+      const view = render(() => AgentPanel({ issue: issueFixture(fields), drafts: new AgentDraftStore() }));
+      const bar = view.container.querySelector(".agent-issue-bar")!;
+      expect(bar.querySelector(".issue-key")?.textContent).toBe("ISSUE-20260810-001");
+      expect(bar.querySelector(".agent-issue-bar-title")?.textContent).toBe(fields.title);
+      expect(bar.querySelector(".ui-badge")?.textContent).toBe(state);
+      view.unmount();
+    }
+  });
+
   it("updates auxiliary SDK usage without changing the main context or reconnecting", async () => {
     EventSourceMock.instances.length = 0;
     const issue = issueFixture({

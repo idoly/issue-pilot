@@ -2268,6 +2268,48 @@ textarea {
   }
 }
 
+/* The conversation pane's Issue identity row; only the one-pane layout hides the details beside it. */
+.agent-issue-bar {
+  display: none;
+}
+@media (max-width: 960px) {
+  .app-content[data-pane="conversation"]:not(.source-expanded) .agent-issue-bar {
+    display: flex;
+    min-width: 0;
+    height: 28px;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 12px;
+    line-height: 16px;
+  }
+  .agent-issue-bar > .issue-key {
+    flex: none;
+  }
+  .agent-issue-bar-title {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    color: var(--text);
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* The badge's own dot separates the state. */
+  .agent-issue-bar-title::before {
+    margin-right: 6px;
+    color: var(--text-3);
+    content: "·";
+  }
+  .agent-issue-bar > .ui-badge {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+
 @media (max-width: 600px) {
   .issue-actions .ui-button {
     min-height: 44px;
