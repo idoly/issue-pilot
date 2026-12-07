@@ -54,6 +54,8 @@ function contrast(foreground: [number, number, number], background: [number, num
 const readable: Array<[string, string[]]> = [
   ["--text", ["--canvas", "--surface", "--sunken", "--hover", "--accent-soft"]],
   ["--text-2", ["--canvas", "--surface", "--sunken", "--hover"]],
+  // Timestamps, hints and empty states are body text too, so they meet the body-text floor.
+  ["--text-3", ["--canvas", "--surface", "--sunken"]],
   ["--accent-text", ["--canvas", "--surface", "--sunken", "--accent-soft"]],
   ["--on-accent", ["--accent", "--accent-hover"]],
   ["--on-scrim", ["--scrim"]],
@@ -62,11 +64,8 @@ const readable: Array<[string, string[]]> = [
   ["--fail", ["--surface", "--fail-soft"]],
   ["--ok", ["--surface", "--ok-soft"]],
 ];
-// Timestamps, placeholders and hints: large-text / non-text contrast is the floor.
-const supporting: Array<[string, string[]]> = [
-  ["--text-3", ["--canvas", "--surface", "--sunken"]],
-  ...["--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5"].map((token): [string, string[]] => [token, ["--canvas", "--surface"]]),
-];
+// Categorical series marks: large-text / non-text contrast is the floor.
+const supporting: Array<[string, string[]]> = ["--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5"].map((token): [string, string[]] => [token, ["--canvas", "--surface"]]);
 
 describe("theme tokens", () => {
   for (const brand of brands)

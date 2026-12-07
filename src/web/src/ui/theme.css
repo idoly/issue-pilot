@@ -29,7 +29,7 @@
   --border-strong: light-dark(oklch(0.861 calc(0.015 * var(--brand-n)) var(--brand-h)), oklch(0.371 calc(0.028 * var(--brand-n)) var(--brand-h)));
   --text: light-dark(oklch(0.236 calc(0.02 * var(--brand-n)) var(--brand-h)), oklch(0.932 calc(0.011 * var(--brand-n)) var(--brand-h)));
   --text-2: light-dark(oklch(0.48 calc(0.025 * var(--brand-n)) var(--brand-h)), oklch(0.76 calc(0.025 * var(--brand-n)) var(--brand-h)));
-  --text-3: light-dark(oklch(0.6 calc(0.021 * var(--brand-n)) var(--brand-h)), oklch(0.62 calc(0.027 * var(--brand-n)) var(--brand-h)));
+  --text-3: light-dark(oklch(0.54 calc(0.021 * var(--brand-n)) var(--brand-h)), oklch(0.62 calc(0.027 * var(--brand-n)) var(--brand-h)));
 
   --run: light-dark(oklch(0.509 0.2 var(--run-h)), oklch(0.74 0.14 var(--run-h)));
   --run-soft: light-dark(oklch(0.955 0.025 var(--run-h)), oklch(0.29 0.06 var(--run-h)));
