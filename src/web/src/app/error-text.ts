@@ -206,8 +206,22 @@ const messages: ErrorTexts = {
   agent_image_limit_exceeded: `图片最多 ${sharedConfig.limits.agentImage.files} 张，单张不超过 ${megabytes(sharedConfig.limits.agentImage.fileBytes)}，合计不超过 ${megabytes(sharedConfig.limits.agentImage.requestBytes)}`,
 };
 
-/** Maps an error (or its code) to display text: context overrides, then the shared table, then the fallback or the code itself. */
+/** What browsers report when fetch cannot reach the server (Chromium, Firefox, Safari, Node); callers often pass only the message. */
+const networkFailures = new Set(["Failed to fetch", "NetworkError when attempting to fetch resource.", "Load failed", "fetch failed"]);
+
+/** Failures without an application code: the network, or an HTTP status whose body named no error. */
+function transportText(error: unknown, code: string): string | undefined {
+  if (networkFailures.has(code) || (error instanceof TypeError && /fetch|network/i.test(code))) return "无法连接服务器，请检查网络后重试。";
+  const status = /^request_failed:(\d{3})$/.exec(code)?.[1];
+  if (!status) return undefined;
+  return status.startsWith("5") ? `服务暂时不可用（HTTP ${status}），请稍后重试；如持续出现请联系管理员。` : `请求失败（HTTP ${status}），请刷新页面后重试。`;
+}
+
+/**
+ * Maps an error (or its code) to display text: context overrides, then the shared table, then the context's
+ * fallback, then a message for network and bare HTTP failures, then the code itself.
+ */
 export function errorText(error: unknown, overrides?: ErrorTexts, fallback?: string): string {
   const code = errorMessage(error);
-  return overrides?.[code] ?? messages[code] ?? fallback ?? code;
+  return overrides?.[code] ?? messages[code] ?? fallback ?? transportText(error, code) ?? code;
 }
