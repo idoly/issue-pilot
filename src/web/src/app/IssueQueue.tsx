@@ -310,6 +310,9 @@ export function IssueQueue(props: {
           fallback={
             <div class="queue-loading">
               <Skeleton active paragraph={{ rows: 5 }} />
+              <p class="queue-loading-status" role="status">
+                {props.issueList.retrying() ? "推送连接失败，正在自动重连…" : "正在连接…"}
+              </p>
             </div>
           }
         >

@@ -27,6 +27,7 @@ export function fakeStream() {
     },
     push: (change: IssueListChange) => listeners.forEach((listener) => listener.issues?.(change)),
     workspaceStats: () => listeners.forEach((listener) => listener.workspaceStats?.()),
+    retry: () => listeners.forEach((listener) => listener.retry?.()),
     setLive,
   };
 }

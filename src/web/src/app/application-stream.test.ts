@@ -87,7 +87,8 @@ it("reports pushes live only between a connection's snapshot and its loss", () =
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   const stream = createApplicationStream(undefined, 1_000, 45_000);
   const liveChange = vi.fn<(live: boolean) => void>();
-  stream.subscribe({ liveChange });
+  const retry = vi.fn<() => void>();
+  stream.subscribe({ liveChange, retry });
   expect(stream.live()).toBe(false);
   sources().at(-1)!.emit("snapshot", { issues: [] });
   expect(stream.live()).toBe(true);
@@ -102,6 +103,8 @@ it("reports pushes live only between a connection's snapshot and its loss", () =
   document.dispatchEvent(new Event("visibilitychange"));
   expect(stream.live()).toBe(false);
   expect(liveChange.mock.calls.map(([live]) => live)).toEqual([true, false, true, false]);
+  // Only the failed connection asked for a retry; releasing a hidden page is not a failure.
+  expect(retry).toHaveBeenCalledOnce();
   stream.dispose();
   hidden.mockRestore();
 });

@@ -87,6 +87,17 @@ it("replaces the list with each reconnect's snapshot, so a removed Issue cannot 
   expect(list.summary(third.id)).toBeUndefined();
 });
 
+it("reports a failed connection until the next snapshot arrives", () => {
+  const { feed, list } = mount();
+  expect(list.retrying()).toBe(false);
+  feed.retry();
+  flush();
+  expect([list.loading(), list.retrying()]).toEqual([true, true]);
+  feed.snapshot([row("first")]);
+  flush();
+  expect([list.loading(), list.retrying()]).toEqual([false, false]);
+});
+
 it("lists an Issue this page created until its push arrives, without replacing a pushed summary", () => {
   const { feed, list, titles } = mount();
   const first = row("first");

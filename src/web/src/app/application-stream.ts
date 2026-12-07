@@ -11,6 +11,8 @@ export interface ApplicationStreamListener {
   workspaceStats?(): void;
   /** Pushes started (after a connection's snapshot) or stopped (connection lost, replaced or released while hidden). */
   liveChange?(live: boolean): void;
+  /** A connection failed (error, silence or an unreadable frame); a reconnect is scheduled. */
+  retry?(): void;
 }
 
 export interface ApplicationStream {
@@ -88,6 +90,7 @@ export function createApplicationStream(
     const recover = () => {
       if (source !== current) return;
       close();
+      notify((listener) => listener.retry?.());
       reconnectTimer = setTimeout(connect, reconnectDelay(reconnectMs, failures++));
     };
     const touch = () => {

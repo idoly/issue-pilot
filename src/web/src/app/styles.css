@@ -633,6 +633,10 @@ textarea {
 .queue-error {
   color: var(--fail);
 }
+.queue-loading-status {
+  margin: 12px 0 0;
+  font-size: 12px;
+}
 /* Version tree: a version folder row and its children, indented on a guide line. */
 .version-tree {
   display: grid;

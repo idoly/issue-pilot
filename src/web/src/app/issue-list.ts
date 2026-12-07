@@ -73,6 +73,8 @@ function reuseSummary(previous: IssueExecutionItem | undefined, summary: IssueEx
 export function createIssueList(stream: ApplicationStream) {
   const [summaries, setSummaries] = createSignal<ReadonlyMap<string, IssueExecutionItem>>(new Map());
   const [loading, setLoading] = createSignal(true);
+  // A failed connection since the last snapshot, so a list still loading can say it is reconnecting.
+  const [retrying, setRetrying] = createSignal(false);
   let previousItems: IssueExecutionItem[] = [];
   const items = createMemo(() => {
     const next = [...summaries().values()];
@@ -85,6 +87,10 @@ export function createIssueList(stream: ApplicationStream) {
     snapshot(issues) {
       setSummaries((previous) => new Map(issues.map((summary) => [summary.id, reuseSummary(previous.get(summary.id), summary)])));
       setLoading(false);
+      setRetrying(false);
+    },
+    retry() {
+      setRetrying(true);
     },
     issues({ changed, removed }) {
       setSummaries((previous) => {
@@ -104,6 +110,7 @@ export function createIssueList(stream: ApplicationStream) {
   return {
     items,
     loading,
+    retrying,
     summary: (id: string) => summaries().get(id),
     /** Lists an Issue this page just created before its push arrives; a pushed summary is never replaced. */
     created(issue: IssueExecutionItem) {

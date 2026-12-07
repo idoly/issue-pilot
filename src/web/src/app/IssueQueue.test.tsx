@@ -235,6 +235,18 @@ it("does not release a new identity's pin controls when the old preferences load
   await waitFor(() => expect(screen.getByRole("button", { name: "取消固定 bob" })).toHaveProperty("disabled", false));
 });
 
+it("says it is connecting while the list waits for its first snapshot, and that it is reconnecting after a failure", async () => {
+  // The first snapshot never comes in this test; the feed drives the connection state instead.
+  mocks.list.mockImplementationOnce(() => new Promise<IssueExecutionItem[]>(() => {}));
+  render(() => <Queue selectedId="" userSubject="alice" onSelect={() => {}} />);
+  expect((await screen.findByRole("status")).textContent).toBe("正在连接…");
+  feed.retry();
+  await waitFor(() => expect(screen.getByRole("status").textContent).toBe("推送连接失败，正在自动重连…"));
+  feed.snapshot(rows());
+  await screen.findByText("alice task");
+  expect(screen.queryByText("推送连接失败，正在自动重连…")).toBeNull();
+});
+
 it("waits for an identity before opening the creation dialog", async () => {
   const [subject, setSubject] = createSignal("");
   render(() => <Queue selectedId="" userSubject={subject()} onSelect={() => {}} />);
