@@ -114,9 +114,11 @@ export class AgentEventBus {
       return;
     }
     if (event.type === "message_end") {
+      // A tool result message is persisted right after this event, so its call needs no replay entry any more.
+      const resultOf = event.message.role === "toolResult" ? event.message.toolCallId : undefined;
       this.replay.set(
         envelope.issueId,
-        current.filter(({ event }) => event.type !== "message_start" && event.type !== "message_update"),
+        current.filter(({ event }) => event.type !== "message_start" && event.type !== "message_update" && (resultOf === undefined || !("toolCallId" in event) || event.toolCallId !== resultOf)),
       );
       return;
     }
@@ -132,10 +134,11 @@ export class AgentEventBus {
     }
     if (event.type === "tool_execution_end") {
       const toolCallId = event.toolCallId;
-      this.replay.set(
-        envelope.issueId,
-        current.filter(({ event }) => !("toolCallId" in event) || event.toolCallId !== toolCallId),
-      );
+      // Pi writes a call's result message after its end event; in a parallel batch only after every call has
+      // finished. Until then the end is the only copy of the result, so it replaces the running call. Nested
+      // calls and saved query completions (published after the message) have no result message to wait for.
+      const running = !event.parentToolCallId && current.some(({ event }) => event.type === "tool_execution_start" && event.toolCallId === toolCallId);
+      this.replay.set(envelope.issueId, [...current.filter(({ event }) => !("toolCallId" in event) || event.toolCallId !== toolCallId), ...(running ? [envelope] : [])]);
     }
   }
 }

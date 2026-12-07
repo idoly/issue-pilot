@@ -161,7 +161,8 @@ test("forwards to the Web only the events its conversation reads, and keeps the 
   subscription.activate(({ id }) => forwarded.push(id));
   for (const [id, event] of events.slice(-1)) bus.publish({ id, issueId: "issue-1", createdAt: "2026-08-08T00:00:00.000Z", event });
   assert.deepEqual(failures, []);
-  assert.deepEqual(forwarded, ["agent-start", "assistant-start", "text-delta", "assistant-end", "result-end", "status"]);
+  // The tool result message repeats its call's end event; without nested calls it is not forwarded.
+  assert.deepEqual(forwarded, ["agent-start", "assistant-start", "text-delta", "assistant-end", "status"]);
   assert.deepEqual(
     observed,
     events.map(([id]) => id),
@@ -388,6 +389,14 @@ test("retains only the current non-durable Agent state for reconnecting clients"
   );
 
   bus.publish(event("tool-end", { type: "tool_execution_end", toolCallId: "call-1", toolName: "bash", result: { content: [{ type: "text", text: "done" }] }, isError: false }));
+  // The end holds the result until Pi writes the call's result message.
+  assert.deepEqual(
+    bus.replayCurrent("issue-1").map(({ id }) => id),
+    ["start", "tool-end"],
+  );
+  const toolResult = { role: "toolResult" as const, toolCallId: "call-1", toolName: "bash", content: [{ type: "text" as const, text: "done" }], isError: false, timestamp: 0 };
+  bus.publish(event("result-start", { type: "message_start", message: toolResult }));
+  bus.publish(event("result-end", { type: "message_end", message: toolResult }));
   assert.deepEqual(
     bus.replayCurrent("issue-1").map(({ id }) => id),
     ["start"],
@@ -398,6 +407,65 @@ test("retains only the current non-durable Agent state for reconnecting clients"
 
   bus.publish(event("complete", { type: "issue_status", status: "complete" }));
   assert.deepEqual(bus.replayCurrent("issue-1"), []);
+});
+
+test("a reconnect inside a parallel batch keeps every finished call's result until Pi writes the result messages", () => {
+  const bus = new AgentEventBus();
+  const event = (id: string, value: RunEvent["event"]): RunEvent => ({ id, issueId: "issue-1", createdAt: "2026-12-08T00:00:00.000Z", event: value });
+  const result = (toolCallId: string) => ({
+    role: "toolResult" as const,
+    toolCallId,
+    toolName: "read",
+    content: [{ type: "text" as const, text: `${toolCallId} result` }],
+    isError: false,
+    timestamp: 0,
+  });
+  const ids = () => bus.replayCurrent("issue-1").map(({ id }) => id);
+  bus.publish(event("start", { type: "agent_start" }));
+  for (const call of ["a", "b", "c"]) bus.publish(event(`${call}-start`, { type: "tool_execution_start", toolCallId: call, toolName: "read", args: { path: call } }));
+  // Parallel calls finish in any order; their result messages follow only after all of them have.
+  bus.publish(event("b-end", { type: "tool_execution_end", toolCallId: "b", toolName: "read", result: { content: result("b").content }, isError: false }));
+  bus.publish(event("a-end", { type: "tool_execution_end", toolCallId: "a", toolName: "read", result: { content: result("a").content }, isError: false }));
+  assert.deepEqual(ids(), ["start", "c-start", "b-end", "a-end"]);
+  // A page that reconnects now completes a and b from replay, since the transcript has no result for them yet.
+  const reconnect = subscribeBufferedAgentDisplayEvents(bus, "issue-1");
+  const live: RunEvent[] = [];
+  reconnect.activate((value) => live.push(value));
+  bus.publish(event("c-end", { type: "tool_execution_end", toolCallId: "c", toolName: "read", result: { content: result("c").content }, isError: false }));
+  for (const call of ["a", "b", "c"]) {
+    bus.publish(event(`${call}-message-start`, { type: "message_start", message: result(call) }));
+    bus.publish(event(`${call}-message-end`, { type: "message_end", message: result(call) }));
+  }
+  assert.deepEqual(ids(), ["start"]);
+  // Live, each result reaches the Web once: through its end event, not again as a message.
+  assert.deepEqual(
+    live.map(({ id }) => id),
+    ["c-end"],
+  );
+  // A nested call has no result message of its own and leaves no entry behind.
+  bus.publish(event("script-start", { type: "tool_execution_start", toolCallId: "script", toolName: "codemode", args: {} }));
+  bus.publish(event("nested-start", { type: "tool_execution_start", toolCallId: "script/1", parentToolCallId: "script", toolName: "read", args: {} }));
+  bus.publish(event("nested-end", { type: "tool_execution_end", toolCallId: "script/1", parentToolCallId: "script", toolName: "read", result: { content: [] }, isError: false }));
+  assert.deepEqual(ids(), ["start", "script-start"]);
+  reconnect.unsubscribe();
+});
+
+test("the Web stream forwards a live tool result message only for the nested calls it carries", () => {
+  const bus = new AgentEventBus();
+  const live: RunEvent[] = [];
+  const subscription = subscribeBufferedAgentDisplayEvents(bus, "issue-1");
+  subscription.activate((value) => live.push(value));
+  const message = { role: "toolResult" as const, toolCallId: "script", toolName: "codemode", content: [{ type: "text" as const, text: "done" }], isError: false, timestamp: 0 };
+  const nestedCalls = { calls: [{ id: "script/1", name: "read", status: "ok" as const }], complete: true };
+  const publish = (id: string, value: RunEvent["event"]) => bus.publish({ id, issueId: "issue-1", createdAt: "2026-12-08T00:00:00.000Z", event: value });
+  publish("plain-start", { type: "message_start", message });
+  publish("plain-end", { type: "message_end", message });
+  publish("nested-end", { type: "message_end", message: { ...message, nestedCalls } });
+  assert.deepEqual(
+    live.map(({ id }) => id),
+    ["nested-end"],
+  );
+  subscription.unsubscribe();
 });
 
 test("drops replayed activity when the round leaves running even without a status event", () => {

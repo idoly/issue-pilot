@@ -118,13 +118,17 @@ const webEventTypes: Record<AgentEvent["type"], boolean> = {
   issue_status: true,
 };
 
-/** Whether the Web Agent stream forwards an event: assistant text/thinking and visible messages only. */
+/** Whether the Web Agent stream forwards a live or current event: assistant text/thinking and visible messages only. Transcript replay is not filtered. */
 export function webAgentEvent(event: AgentEvent): boolean {
   if (!webEventTypes[event.type]) return false;
   if (event.type === "message_start") return event.message.role === "assistant";
   if (event.type === "message_update") return event.assistantMessageEvent.type === "text_delta" || event.assistantMessageEvent.type === "thinking_delta";
   // The visible input is its issue-pilot-user admission; prompts and hidden custom messages are model-facing copies.
-  if (event.type === "message_end") return event.message.role !== "user" && !(event.message.role === "custom" && !event.message.display);
+  // A live tool result message repeats its call's tool_execution_end, except for the nested calls Pi attaches to it.
+  if (event.type === "message_end") {
+    if (event.message.role === "toolResult") return event.message.nestedCalls !== undefined;
+    return event.message.role !== "user" && !(event.message.role === "custom" && !event.message.display);
+  }
   return true;
 }
 
