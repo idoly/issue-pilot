@@ -228,7 +228,7 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
   app.post("/api/me/mcp-services", { logLevel: "silent" }, async (request, reply) => {
     const result = await runScopeExclusive(async () => {
       const { subject } = await requireCurrentUser(database, request);
-      const input = parseMcpConfiguration(request.body);
+      const input = parseMcpConfiguration(request.body, undefined, { personal: true });
       assertRemote(input.transport);
       return mutate(() => {
         const [row] = database.db
@@ -245,7 +245,7 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
     runScopeExclusive(async () => {
       const { subject } = await requireCurrentUser(database, request);
       const current = requirePersonal(subject, request.params.id);
-      const input = parseMcpConfiguration(request.body, current);
+      const input = parseMcpConfiguration(request.body, current, { personal: true });
       assertRemote(input.transport);
       if (unchanged(current, input)) return project(current);
       return mutate(() => {

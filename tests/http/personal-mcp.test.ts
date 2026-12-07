@@ -36,6 +36,18 @@ test("every user manages only their own remote personal connections and never re
     // A trailing dot names the same Dgate host for TLS, so the URL is refused instead of escaping the Dgate policy.
     const qualified = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("qualified", "https://dgate-mcp-cn-hangzhou.aliyuncs.com./mcp/dgate") });
     assert.equal(JSON.parse(qualified.body).error, "invalid_mcp_url");
+    // The server connects to a personal URL itself, so it may not name the host or a cloud metadata service. Private
+    // business networks stay allowed, and deployment rows (developer-configured) keep their own rules.
+    for (const host of ["localhost", "127.0.0.1", "[::1]", "169.254.169.254", "100.100.100.200", "[fd00:ec2::254]", "[::ffff:127.0.0.1]", "[64:ff9b::a9fe:a9fe]", "0.0.0.0"]) {
+      const refused = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("host", `https://${host}/mcp`) });
+      assert.equal(refused.statusCode, 400, host);
+      assert.equal(JSON.parse(refused.body).error, "invalid_mcp_url", host);
+    }
+    const privateNetwork = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("intranet", "https://10.0.0.8/mcp") });
+    assert.equal(privateNetwork.statusCode, 201, privateNetwork.body);
+    const toHost = await f.app.inject({ method: "PATCH", url: `/api/me/mcp-services/${JSON.parse(privateNetwork.body).id}`, headers: product, payload: remote("intranet", "https://127.0.0.1/mcp") });
+    assert.equal(JSON.parse(toHost.body).error, "invalid_mcp_url");
+    assert.equal((await f.app.inject({ method: "DELETE", url: `/api/me/mcp-services/${JSON.parse(privateNetwork.body).id}`, headers: product })).statusCode, 204);
 
     // Names are unique per owner only; another owner may reuse one.
     const duplicate = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("dgate", DGATE_ENDPOINTS[1].url) });

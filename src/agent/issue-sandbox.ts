@@ -101,27 +101,46 @@ function embeddedIPv4(text: string): string | undefined {
   return undefined;
 }
 
-function allowOpenNetworkTarget(host: string): boolean {
-  if (applicationParameters().networkMode !== "open") return false;
-  let hostname: string;
+/** A host or IP literal as URL parsing normalizes it, without IPv6 brackets or a trailing dot; undefined when unparsable. */
+function normalizedHost(host: string): string | undefined {
+  const bare = host.replace(/^\[|\]$/g, "");
   try {
-    hostname = new URL(`http://${isIP(host) === 6 ? `[${host}]` : host}`).hostname
+    return new URL(`http://${isIP(bare) === 6 ? `[${bare}]` : bare}`).hostname
       .replace(/^\[|\]$/g, "")
       .replace(/\.$/, "")
       .toLowerCase();
   } catch {
-    return false;
+    return undefined;
   }
-  if (hostname === "localhost" || hostname.endsWith(".localhost")) return false;
+}
+
+/** Whether a literal, or the IPv4 address an IPv6 transition form carries, matches `list`. */
+function literalMatches(hostname: string, list: BlockList): boolean {
   const family = isIP(hostname);
-  if (!family) return true;
-  const type = family === 6 ? "ipv6" : "ipv4";
+  if (!family) return false;
+  if (list.check(hostname, family === 6 ? "ipv6" : "ipv4")) return true;
+  const embedded = family === 6 ? embeddedIPv4(hostname) : undefined;
+  return embedded !== undefined && list.check(embedded, "ipv4");
+}
+
+/**
+ * localhost names and loopback, link-local, multicast and cloud-metadata literals: the targets no automatic grant
+ * reaches and a personal MCP URL may not name. Private business networks are not among them.
+ */
+export function isHostControlTarget(host: string): boolean {
+  const hostname = normalizedHost(host);
+  if (hostname === undefined) return true;
+  return hostname === "localhost" || hostname.endsWith(".localhost") || literalMatches(hostname, automaticNetworkDeny);
+}
+
+function allowOpenNetworkTarget(host: string): boolean {
+  if (applicationParameters().networkMode !== "open") return false;
+  const hostname = normalizedHost(host);
+  if (hostname === undefined || isHostControlTarget(hostname)) return false;
+  // The host's own addresses, whatever their range, are application ports and services, not open targets.
   const local = new BlockList();
   for (const item of Object.values(os.networkInterfaces()).flatMap((items) => items ?? [])) local.addAddress(item.address.split("%", 1)[0]!, item.family === "IPv6" ? "ipv6" : "ipv4");
-  const denied = (address: string, family: "ipv4" | "ipv6") => automaticNetworkDeny.check(address, family) || local.check(address, family);
-  if (denied(hostname, type)) return false;
-  const embedded = type === "ipv6" ? embeddedIPv4(hostname) : undefined;
-  return embedded === undefined || !denied(embedded, "ipv4");
+  return !literalMatches(hostname, local);
 }
 
 // The proxy reads the configured allow list on each connection, so replacing it reaches running sessions too.

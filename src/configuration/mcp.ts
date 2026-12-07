@@ -1,3 +1,4 @@
+import { isHostControlTarget } from "../agent/issue-sandbox.ts";
 import type { mcpServices } from "../db/schema.ts";
 import { MCP_TRANSPORTS, type McpStdioConfiguration } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
@@ -29,7 +30,8 @@ function parseStdio(value: unknown): McpStdioConfiguration {
   if (cwd.includes("\0")) throw new DomainError("invalid_mcp_stdio", "bad_request");
   return { command, args, env, cwd };
 }
-export function parseMcpConfiguration(body: unknown, existing?: McpRow) {
+/** `personal` rows are any user's own: their URL may not name the host itself or a cloud metadata service. */
+export function parseMcpConfiguration(body: unknown, existing?: McpRow, { personal = false } = {}) {
   const input = record(body),
     name = text(input.name, "mcp_name", 100);
   const transport = choice(input.transport, "mcp_transport", MCP_TRANSPORTS);
@@ -45,6 +47,7 @@ export function parseMcpConfiguration(body: unknown, existing?: McpRow) {
     }
     // A trailing dot names the same host for TLS and DNS, so host-based policies could miss it.
     if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.hash || endpoint.hostname.endsWith(".")) throw new DomainError("invalid_mcp_url", "bad_request");
+    if (personal && isHostControlTarget(endpoint.hostname)) throw new DomainError("invalid_mcp_url", "bad_request");
   }
   if (typeof input.enabled !== "boolean" || "authorization" in input || "stdio" in input) throw new DomainError("invalid_mcp_configuration", "bad_request");
   const update = record(input.credentialUpdate);
