@@ -9,7 +9,8 @@ import type { AgentFooterStats, AgentRunState, IssueDetail, IssueStatus, RunEven
 import { EventSourceMock } from "../test-setup";
 import { AgentPanel, ConversationItem } from "./AgentPanel";
 import { AgentDraftStore } from "./agent-drafts";
-import { activityForEvent, ConversationProjection, boundedText, codemodeCalls, diffLineClass, resultText, toolNestedCalls, toolLabel, toolLabelParts, type ConversationEntry } from "./conversation";
+import { activityForEvent, ConversationProjection, conversationRows, resultText, type ConversationEntry, type ToolEntry } from "./conversation";
+import { describeTool } from "./tool-view";
 import { settle } from "../test-settle";
 
 function issueFixture(fields: Omit<Partial<IssueDetail>, "workspace"> & { workspace?: Partial<IssueDetail["workspace"]> } = {}): IssueDetail {
@@ -203,19 +204,15 @@ describe("Agent conversation state", () => {
       fetchRequest.mockRestore();
     }
   });
-  it("bounds large tool output before storing it in UI state without changing the source result", () => {
+  it("keeps the server's display projection as is instead of bounding tool output a second time", () => {
     const source = `${"a".repeat(30_000)}${"b".repeat(30_000)}`;
-    const entries = applyAgentEvent([], event({ type: "tool_execution_end", toolCallId: "call-large", toolName: "sls", result: { content: [{ type: "text", text: source }] }, isError: false }));
-    const displayed = entries[0]?.kind === "tool" ? entries[0].result?.content[0] : undefined;
-    expect(displayed?.type).toBe("text");
-    const displayedText = displayed?.type === "text" ? displayed.text : "";
-    expect(displayedText.length).toBe(issuePilotConfig.web.agentToolOutputCharacters);
-    expect(displayedText.startsWith("a".repeat(100))).toBe(true);
-    expect(displayedText.endsWith("b".repeat(100))).toBe(true);
-    expect(displayedText).toContain("显示已截断，保留开头和结尾");
-    expect(entries[0]?.kind === "tool" && entries[0].result?.displayTruncated).toBe(true);
-    expect(boundedText(source, 40_000)).toBe(displayedText);
-    expect(source).toHaveLength(60_000);
+    const entries = applyAgentEvent(
+      [],
+      event({ type: "tool_execution_end", toolCallId: "call-large", toolName: "sls", result: { content: [{ type: "text", text: source }], displayTruncated: true }, isError: false }),
+    );
+    const tool = entries[0] as ToolEntry;
+    expect(resultText(tool)).toBe(source);
+    expect(tool.result?.displayTruncated).toBe(true);
   });
 
   it("marks display truncation before opening a tool and clears it for a complete shorter result", async () => {
@@ -237,8 +234,9 @@ describe("Agent conversation state", () => {
       workingDirectory: "/fixture/workspaces/issue",
       workspace: { status: "ready", sourceAvailable: false },
     });
-    const original = { content: [{ type: "text" as const, text: "x".repeat(issuePilotConfig.web.agentToolOutputCharacters + 1) }] };
-    const [entries, setEntries] = createSignal(applyAgentEvent([], event({ type: "tool_execution_update", toolCallId: "bounded", toolName: "read", args: {}, partialResult: original })));
+    // The server bounds the text and flags it; the row says so before the card opens.
+    const bounded = { content: [{ type: "text" as const, text: "bounded head\n…（显示已截断，保留开头和结尾）…\nbounded tail" }], displayTruncated: true };
+    const [entries, setEntries] = createSignal(applyAgentEvent([], event({ type: "tool_execution_update", toolCallId: "bounded", toolName: "fixture", args: {}, partialResult: bounded })));
     const view = render(() =>
       ConversationItem({
         issue,
@@ -252,14 +250,13 @@ describe("Agent conversation state", () => {
       expect(card.open).toBe(false);
       expect(view.container.querySelector("pre")).toBeNull();
       expect(card.querySelector("summary")?.textContent).toContain("显示已截断");
-      expect(original.content[0].text).toHaveLength(issuePilotConfig.web.agentToolOutputCharacters + 1);
       card.open = true;
       fireEvent(card, new Event("toggle"));
       await waitFor(() => expect(view.container.querySelector("pre")?.textContent).toContain("显示已截断"));
       setEntries((current) =>
         applyAgentEvent(
           current,
-          event({ type: "tool_execution_end", toolCallId: "bounded", toolName: "read", result: { content: [{ type: "text", text: "Complete short result" }] }, isError: false }),
+          event({ type: "tool_execution_end", toolCallId: "bounded", toolName: "fixture", result: { content: [{ type: "text", text: "Complete short result" }] }, isError: false }),
         ),
       );
       await screen.findByText("Complete short result");
@@ -286,7 +283,7 @@ describe("Agent conversation state", () => {
     expect(entries).toEqual([{ id: "message-1", kind: "assistant", blocks: [{ contentIndex: 0, type: "text", value: "检查完成" }], streaming: true }]);
 
     entries = applyAgentEvent(entries, event({ type: "message_end", message: assistant([{ type: "text", text: "检查已完成" }], "stop") }));
-    expect(entries).toEqual([{ id: "message-1", kind: "assistant", blocks: [{ contentIndex: 0, type: "text", value: "检查已完成" }], stopReason: "stop", usage }]);
+    expect(entries).toEqual([{ id: "message-1", kind: "assistant", blocks: [{ contentIndex: 0, type: "text", value: "检查已完成" }], stopReason: "stop", at: "2026-08-06T00:00:00.000Z" }]);
   });
 
   it("keeps sparse Pi content indexes out of the rendered block array", () => {
@@ -333,7 +330,7 @@ describe("Agent conversation state", () => {
         { contentIndex: 1, type: "text", value: "Tests pass" },
       ],
       stopReason: "stop",
-      usage,
+      at: "2026-08-06T00:00:00.000Z",
     });
   });
 
@@ -373,14 +370,38 @@ describe("Agent conversation state", () => {
       }),
     );
     expect(entries).toBe(parent);
-    const calls = [{ id: "script/1", name: "service_query", args: "{}", status: "ok" as const, durationMs: 15 }];
+    const calls = [
+      { id: "script/1", name: "service_query", args: '{"capability":"sls","logstore":"app"}', status: "ok" as const, durationMs: 15 },
+      { id: "script/2", name: "service_query", args: "{", status: "error" as const, error: "invalid_service_query_input" },
+      { id: "script/3", name: "read", args: '{"path":"notes.md"}', status: "ok" as const },
+    ];
     entries = applyAgentEvent(
       entries,
       event({ type: "tool_execution_end", toolCallId: "script", toolName: "codemode", result: { content: [{ type: "text", text: "Summary" }], details: { calls } }, isError: false }),
     );
     expect(entries).toHaveLength(1);
-    expect(codemodeCalls(entries[0] as Extract<ConversationEntry, { kind: "tool" }>)).toEqual(calls);
     expect(JSON.stringify(entries)).not.toContain("intermediate data");
+    const view = describeTool(entries[0] as ToolEntry);
+    expect(view).toMatchObject({ verb: "codemode", target: "3 次调用：service_query×2, read", inputs: [{ lang: "js", text: "return await tools.service_query({});", folded: true }] });
+    expect(view.body.kind === "codemode" && view.body.calls.map((call) => [call.status, call.view.verb, call.view.target, call.error])).toEqual([
+      ["ok", "SLS", "app", undefined],
+      ["error", "查询", "", "invalid_service_query_input"],
+      ["ok", "read", "notes.md", undefined],
+    ]);
+  });
+
+  it("keeps saved nested query evidence on its script's row instead of a separate card", () => {
+    const parent = event({ type: "tool_execution_start", toolCallId: "script", toolName: "codemode", args: { code: "return 1" } }, "parent");
+    const result = { content: [{ type: "text" as const, text: "{}" }], details: { provider: "aliyun-sls-cli" }, queryResult: { sessionId: "session", entryId: "saved" } };
+    const saved = event({ type: "tool_execution_end", parentToolCallId: "script", toolCallId: "script/1", toolName: "service_query", result, isError: false, durationMs: 9 }, "saved");
+    const calls = [{ id: "script/1", name: "service_query", args: '{"capability":"sls","logstore":"app"}', status: "ok" as const, durationMs: 9 }];
+    const end = event({ type: "tool_execution_end", toolCallId: "script", toolName: "codemode", result: { content: [{ type: "text", text: "done" }], details: { calls } }, isError: false });
+    const entries = [parent, saved, saved, end].reduce(applyAgentEvent, [] as ConversationEntry[]);
+    expect(entries).toHaveLength(1);
+    const script = entries[0] as ToolEntry;
+    expect(script.nested).toMatchObject([{ toolCallId: "script/1", parentToolCallId: "script", result: { queryResult: { entryId: "saved" } } }]);
+    const view = describeTool(script);
+    expect(view.body.kind === "codemode" && view.body.calls[0]?.entry).toMatchObject({ toolCallId: "script/1", arguments: { capability: "sls", logstore: "app" } });
   });
 
   it("appends visible user messages and images", () => {
@@ -389,19 +410,14 @@ describe("Agent conversation state", () => {
     ]);
   });
 
-  it("projects official compaction, branch, custom, and bash session messages", () => {
+  it("projects official compaction, branch and custom session messages", () => {
     let entries = applyAgentEvent([], event({ type: "message_end", message: { role: "compactionSummary", summary: "Earlier context", tokensBefore: 42_000, timestamp: Date.now() } }));
     entries = applyAgentEvent(entries, event({ type: "message_end", message: { role: "branchSummary", summary: "Alternate approach", fromId: "branch-1", timestamp: Date.now() } }));
     entries = applyAgentEvent(entries, event({ type: "message_end", message: { role: "custom", customType: "notice", content: "Injected context", display: true, timestamp: Date.now() } }));
-    entries = applyAgentEvent(
-      entries,
-      event({ type: "message_end", message: { role: "bashExecution", command: "npm test", output: "passed", exitCode: 0, cancelled: false, truncated: false, timestamp: Date.now() } }),
-    );
     expect(entries).toMatchObject([
       { kind: "summary", summaryType: "compaction", summary: "Earlier context", tokensBefore: 42_000 },
       { kind: "summary", summaryType: "branch", summary: "Alternate approach" },
       { kind: "custom", label: "notice", blocks: [{ type: "text", value: "Injected context" }] },
-      { kind: "bash", command: "npm test", output: "passed", exitCode: 0 },
     ]);
   });
 
@@ -413,8 +429,8 @@ describe("Agent conversation state", () => {
       ["/home/idoly/issue-pilot/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js", 3390, 55],
       ["/home/idoly/issue-pilot/node_modules/@earendil-works/pi-coding-agent/dist/core/tools/read.js", 1, 180],
     ] as const;
-    const labels = pathsAndRanges.map(([path, offset, limit], index) =>
-      toolLabel({
+    const labels = pathsAndRanges.map(([path, offset, limit], index) => {
+      const view = describeTool({
         id: `tool-${index}`,
         kind: "tool",
         toolCallId: `call-${index}`,
@@ -422,8 +438,9 @@ describe("Agent conversation state", () => {
         status: "complete",
         startedAt: "2026-08-06T00:00:00.000Z",
         arguments: { path, offset, limit },
-      } satisfies ConversationEntry),
-    );
+      });
+      return `${view.verb} ${view.target}${view.extra}`;
+    });
 
     expect(labels).toEqual([
       "read ~/issue-pilot/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/user-message.js:1-180",
@@ -432,11 +449,6 @@ describe("Agent conversation state", () => {
       "read ~/issue-pilot/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/interactive-mode.js:3390-3444",
       "read ~/issue-pilot/node_modules/@earendil-works/pi-coding-agent/dist/core/tools/read.js:1-180",
     ]);
-    expect(toolLabelParts(labels[0])).toEqual({
-      action: "read",
-      target: "~/issue-pilot/node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/components/user-message.js",
-      range: ":1-180",
-    });
   });
 
   it("uses the current issue workspace as tilde", () => {
@@ -453,12 +465,12 @@ describe("Agent conversation state", () => {
         limit: 220,
       },
     } satisfies ConversationEntry;
-    expect(toolLabel(entry, "/fixture/data/workspaces/ISSUE-20260807-001")).toBe("read ~/srm-api-manage/src/PurchaseOrderServiceImpl.java:2940-3159");
-    expect(toolLabel(entry, "/fixture/data/workspaces/ISSUE-20260807-00")).toContain("/fixture/data/workspaces/ISSUE-20260807-001/");
-    expect(toolLabel(entry, "/fixture/data/workspaces/ISSUE-20260807-002")).toContain("/fixture/data/workspaces/ISSUE-20260807-001/");
+    expect(describeTool(entry, "/fixture/data/workspaces/ISSUE-20260807-001")).toMatchObject({ target: "~/srm-api-manage/src/PurchaseOrderServiceImpl.java", extra: ":2940-3159" });
+    expect(describeTool(entry, "/fixture/data/workspaces/ISSUE-20260807-00").target).toContain("/fixture/data/workspaces/ISSUE-20260807-001/");
+    expect(describeTool(entry, "/fixture/data/workspaces/ISSUE-20260807-002").target).toContain("/fixture/data/workspaces/ISSUE-20260807-001/");
   });
 
-  it("uses Pi read range defaults and only colors display-diff prefixes", () => {
+  it("uses Pi read range defaults", () => {
     const entry = {
       id: "tool-1",
       kind: "tool",
@@ -468,9 +480,7 @@ describe("Agent conversation state", () => {
       startedAt: "2026-08-06T00:00:00.000Z",
       arguments: { path: "src/index.ts", limit: 20 },
     } satisfies ConversationEntry;
-    expect(toolLabel(entry)).toBe("read src/index.ts:1-20");
-    expect(diffLineClass("+12 const value = a - b")).toBe("added");
-    expect(diffLineClass(" 11 const value = a + b")).toBeUndefined();
+    expect(describeTool(entry)).toMatchObject({ verb: "read", target: "src/index.ts", extra: ":1-20" });
   });
 
   it("keeps SDK tool cards compact, lazily mounts retained output and preserves expansion across updates", async () => {
@@ -502,7 +512,7 @@ describe("Agent conversation state", () => {
       durationMs: 3700,
       arguments: { command: "npm test" },
       result: {
-        content: [{ type: "text", text: `\u001b[31m${Array.from({ length: 14 }, (_, i) => `line ${i + 1}`).join("\n")}\u001b[0m` }],
+        content: [{ type: "text", text: `\u001b[31m${Array.from({ length: 24 }, (_, i) => `line ${i + 1}`).join("\n")}\u001b[0m` }],
         details: { fullOutputPath: "/state/workspaces/issue-20260810-001/full.log" },
         nestedCalls: { calls: [{ id: "nested", name: "service_query", status: "unfinished" }], complete: false },
       },
@@ -512,17 +522,18 @@ describe("Agent conversation state", () => {
     try {
       const card = view.container.querySelector("details")!;
       expect(card.open).toBe(false);
+      expect(card.querySelector("summary")?.getAttribute("aria-label")).toBe("工具 $ npm test");
       expect(view.container.querySelector("pre")).toBeNull();
-      expect(view.container.querySelector(".agent-nested-call")).toBeNull();
       card.open = true;
       fireEvent(card, new Event("toggle"));
       await screen.findByText("嵌套调用记录不完整");
-      const output = view.container.querySelector("pre")!;
+      expect(view.container.querySelector("pre.bash")?.textContent).toBe("npm test");
+      const output = view.container.querySelector(".agent-terminal")!;
       expect(output.textContent).toContain("line 1\n");
-      expect(output.textContent).toContain("line 14");
+      expect(output.textContent).toContain("line 24");
       expect(output.textContent).not.toContain("\u001b");
-      expect(screen.getByText("未完成")).toBeTruthy();
-      expect(screen.getByRole("link", { name: "输出文件" }).getAttribute("href")).toBe(`/api/issues/${issue.id}/files/download?path=full.log`);
+      expect(screen.getByRole("button", { name: "展开全部" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "完整输出" }).getAttribute("href")).toBe(`/api/issues/${issue.id}/files/download?path=full.log`);
       setEntry(
         reconcile({
           ...initial,
@@ -530,6 +541,7 @@ describe("Agent conversation state", () => {
           durationMs: 3800,
           result: {
             ...initial.result!,
+            content: [{ type: "text", text: `${initial.result!.content[0]!.type === "text" ? initial.result!.content[0].text : ""}\n\nCommand exited with code 2` }],
             details: { fullOutputPath: "https://external.example/private.log" },
             nestedCalls: { calls: [{ id: "nested", name: "service_query", status: "ok" }], complete: true },
           },
@@ -538,10 +550,12 @@ describe("Agent conversation state", () => {
       await screen.findByText("失败");
       expect(view.container.querySelector("details")).toBe(card);
       expect(card.open).toBe(true);
-      expect(view.container.querySelector("pre")).toBe(output);
+      expect(view.container.querySelector(".agent-terminal")).toBe(output);
+      expect(output.textContent).not.toContain("Command exited");
+      expect(card.querySelector("summary")?.textContent).toContain("exit 2");
+      expect(card.querySelector(".agent-tool-footer")?.textContent).toBe("exit 2 · 3.8s");
       expect(screen.queryByText("嵌套调用记录不完整")).toBeNull();
-      expect(screen.queryByRole("link", { name: "输出文件" })).toBeNull();
-      expect(screen.getByText("3.8s")).toBeTruthy();
+      expect(screen.queryByRole("link", { name: "完整输出" })).toBeNull();
       card.open = false;
       fireEvent(card, new Event("toggle"));
       await waitFor(() => expect(view.container.querySelector("pre")).toBeNull());
@@ -568,8 +582,8 @@ describe("Agent conversation state", () => {
       });
       const entries = (metadataFirst ? [metadata, completion] : [completion, metadata]).reduce(applyAgentEvent, [] as ConversationEntry[]);
       expect(entries).toHaveLength(1);
-      const entry = entries[0] as Extract<ConversationEntry, { kind: "tool" }>;
-      expect(toolNestedCalls(entry)).toEqual(nestedCalls.calls);
+      const entry = entries[0] as ToolEntry;
+      expect(entry.result?.nestedCalls?.calls).toEqual(nestedCalls.calls);
       expect(entry.result?.nestedCalls?.complete).toBe(false);
       expect(entry.durationMs).toBe(123);
       expect(resultText(entry)).toBe("parent result");
@@ -723,7 +737,7 @@ describe("Agent conversation state", () => {
         expect(screen.getByText("check the uncertain operation")).toBeTruthy();
         expect(screen.getByAltText("uncertain.png")).toBeTruthy();
         expect((screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement).disabled).toBe(code === "resolved_issue_cannot_run_agent");
-        const retry = screen.getByRole("button", { name: "按原 ID 重试" });
+        const retry = screen.getByRole("button", { name: "重试（同一消息）" });
         expect(retry).toHaveProperty("disabled", code === "resolved_issue_cannot_run_agent");
         expect(fetchRequest).toHaveBeenCalledTimes(1);
       } finally {
@@ -742,7 +756,7 @@ describe("Agent conversation state", () => {
       const editor = screen.getByLabelText("发送给 Agent");
       fireEvent.input(editor, { target: { value: "retained input" } });
       fireEvent.keyDown(editor, { key: "Enter", code: "Enter" });
-      fireEvent.click(await screen.findByRole("button", { name: "按原 ID 重试" }));
+      fireEvent.click(await screen.findByRole("button", { name: "重试（同一消息）" }));
       await waitFor(() => expect(screen.queryByLabelText("已提交消息")).toBeNull());
       const requests = fetchRequest.mock.calls.map(([, init]) => ({ id: new Headers(init?.headers).get("x-issue-pilot-message-id"), body: init?.body }));
       expect(requests[0]?.id).toBeTruthy();
@@ -818,7 +832,9 @@ describe("Agent conversation state", () => {
         issueStatus: "pending",
       }),
     );
-    await waitFor(() => expect(screen.getByRole("group", { name: "会话用量" }).textContent?.trim()).toBe("↑100 ↓10 R900 CH90.0% $0.100 (来源未标明) 上下文 10.0%/10k (auto)"));
+    const usageGroup = () => screen.getByRole("group", { name: "会话用量" });
+    await waitFor(() => expect(usageGroup().textContent?.trim()).toBe("上下文 10% · ↑100 ↓10 · $0.10"));
+    expect(usageGroup().title).toContain("缓存读取 Token（会话累计）：900");
     const editor = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
     fireEvent.input(editor, { target: { value: "draft survives usage updates" } });
     for (const [index, kind] of ["cache_warm", "native_auxiliary"].entries())
@@ -841,7 +857,18 @@ describe("Agent conversation state", () => {
           `auxiliary-${index}`,
         ),
       );
-    await waitFor(() => expect(screen.getByRole("group", { name: "会话用量" }).textContent?.trim()).toBe("↑100 ↓10 R1.1k CH90.0% $0.140 (来源未标明) 上下文 10.0%/10k (auto)"));
+    await waitFor(() => expect(usageGroup().title).toContain("缓存读取 Token（会话累计）：1.1k"));
+    expect(usageGroup().textContent?.trim()).toBe("上下文 10% · ↑100 ↓10 · $0.14");
+    expect(usageGroup().title).toBe(
+      [
+        "输入 Token（会话累计）：100",
+        "输出 Token（会话累计）：10",
+        "缓存读取 Token（会话累计）：1.1k",
+        "最近一次主模型请求的缓存命中率：90.0%",
+        "会话累计费用，记录来源不等于最终账单：$0.140（来源未标明）",
+        "上下文占用 / 模型上限：10.0% / 10k，自动压缩已开启",
+      ].join("\n"),
+    );
     expect(editor.value).toBe("draft survives usage updates");
     expect(EventSourceMock.instances).toHaveLength(1);
     view.unmount();
@@ -873,6 +900,7 @@ describe("Agent conversation state", () => {
         workspace: { status: "ready", sourceAvailable: false },
       });
       const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
+      const usageTitle = () => screen.getByRole("group", { name: "会话用量" }).title;
       try {
         const source = EventSourceMock.instances[0]!;
         source.emit(
@@ -894,7 +922,7 @@ describe("Agent conversation state", () => {
             issueStatus: "pending",
           }),
         );
-        await screen.findByText("上下文 10.0%/10k (auto)");
+        await waitFor(() => expect(usageTitle()).toContain("上下文占用 / 模型上限：10.0% / 10k"));
         source.emit(
           "message",
           event({
@@ -910,8 +938,8 @@ describe("Agent conversation state", () => {
             },
           }),
         );
-        await screen.findByText("$0.300 (来源未标明)");
-        expect(screen.getByText("上下文 10.0%/10k (auto)")).toBeTruthy();
+        await waitFor(() => expect(usageTitle()).toContain("$0.300（来源未标明）"));
+        expect(usageTitle()).toContain("上下文占用 / 模型上限：10.0% / 10k");
 
         source.emit(
           "message",
@@ -923,8 +951,8 @@ describe("Agent conversation state", () => {
             },
           }),
         );
-        await screen.findByText("上下文 20.0%/10k (auto)");
-        expect(screen.getByText("$0.300 (来源未标明)")).toBeTruthy();
+        await waitFor(() => expect(usageTitle()).toContain("上下文占用 / 模型上限：20.0% / 10k"));
+        expect(usageTitle()).toContain("$0.300（来源未标明）");
       } finally {
         view.unmount();
       }
@@ -956,13 +984,14 @@ describe("Agent conversation state", () => {
         workspace: { status: "ready", sourceAvailable: false },
       });
       const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
+      const cost = (text: string) => waitFor(() => expect(screen.getByRole("group", { name: "会话用量" }).title).toContain(`会话累计费用，记录来源不等于最终账单：${text}`));
       try {
         const source = EventSourceMock.instances[0]!;
         const footer = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0.1, costSource, latestCacheHitRate: null, contextPercent: null, contextWindow: 0, autoCompact: true };
         const charged = { ...usage, cost: { ...usage.cost, total: 0.1, ...(flag === undefined ? {} : { totalFromProvider: flag }) } };
         const base = { parentId: null, timestamp: new Date().toISOString() };
         source.emit("snapshot_ready", snapshot({ footer, runState: "idle", issueStatus: "pending" }));
-        await screen.findByText(`$0.100 (${label})`);
+        await cost(`$0.100（${label}）`);
         source.emit("message", event({ type: "entry_appended", entry: { ...base, type: "usage", id: "auxiliary", kind: "auxiliary", provider: "test", model: "model", usage: charged } }));
         source.emit("message", event({ type: "message_end", message: { ...assistant([], "stop"), usage: charged } }));
         source.emit("message", event({ type: "message_end", message: { role: "toolResult", toolCallId: "nested", toolName: "fixture", content: [], isError: false, usage: charged, timestamp: 1 } }));
@@ -971,7 +1000,7 @@ describe("Agent conversation state", () => {
           event({ type: "entry_appended", entry: { ...base, type: "compaction", id: "compaction", summary: "Summary", firstKeptEntryId: "compaction", tokensBefore: 0, usage: charged } }),
         );
         source.emit("message", event({ type: "entry_appended", entry: { ...base, type: "branch_summary", id: "branch", fromId: "previous", summary: "Branch", usage: charged } }));
-        await screen.findByText(`$0.600 (${label})`);
+        await cost(`$0.600（${label}）`);
         source.emit(
           "message",
           event({
@@ -979,20 +1008,20 @@ describe("Agent conversation state", () => {
             entry: { ...base, type: "usage", id: "zero", kind: "zero", provider: "test", model: "model", usage: { ...charged, cost: { ...charged.cost, total: 0, totalFromProvider: !flag } } },
           }),
         );
-        expect(screen.getByText(`$0.600 (${label})`)).toBeTruthy();
+        await cost(`$0.600（${label}）`);
         const mixed = event({
           type: "entry_appended",
           entry: { ...base, type: "usage", id: "mixed", kind: "other", provider: "test", model: "model", usage: { ...charged, cost: { ...charged.cost, totalFromProvider: !flag } } },
         });
         source.emit("message", mixed);
-        await screen.findByText("$0.700 (混合来源)");
+        await cost("$0.700（混合来源）");
         source.emit("message", event({ type: "session_reset" }));
         await waitFor(() => expect(EventSourceMock.instances).toHaveLength(2));
         const resumed = EventSourceMock.instances[1]!;
         resumed.emit("message", mixed);
         resumed.emit("snapshot_ready", snapshot({ footer: { ...footer, cost: 0.7, costSource: "mixed" }, runState: "idle", issueStatus: "pending" }));
-        await screen.findByText("$0.700 (混合来源)");
-        expect(screen.queryByText("$0.800 (混合来源)")).toBeNull();
+        await cost("$0.700（混合来源）");
+        expect(screen.getByRole("group", { name: "会话用量" }).title).not.toContain("$0.800");
       } finally {
         view.unmount();
       }
@@ -1126,7 +1155,7 @@ describe("Agent conversation state", () => {
     fireEvent.scroll(transcript);
     source.emit("message", event({ type: "issue_user", message: "Arrived after scrolling" }, "message-unread"));
     await waitFor(() => expect(screen.getByRole("button", { name: "1 条新消息" })).toBeTruthy());
-    expect(screen.getByRole("group", { name: "会话用量" }).textContent?.trim()).toBe("↑11M ↓1.3M R498M CH95.0% $385.206 (来源未标明) 上下文 32.9%/272k (auto)");
+    expect(screen.getByRole("group", { name: "会话用量" }).textContent?.trim()).toBe("上下文 33% · ↑11M ↓1.3M · $385.21");
     expect(screen.getByText("model")).toBeTruthy();
     const composer = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
     fireEvent.input(composer, { target: { value: "draft survives replay" } });
@@ -1142,38 +1171,6 @@ describe("Agent conversation state", () => {
     const resolvedView = render(() => AgentPanel({ issue: { ...issue, status: "resolved" }, drafts: new AgentDraftStore() }));
     expect((screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement).disabled).toBe(true);
     resolvedView.unmount();
-  });
-
-  it("ignores Pi queue updates, since the application never uses Pi's steering or follow-up queues", async () => {
-    EventSourceMock.instances.length = 0;
-    const issue = issueFixture({
-      id: "ISSUE-20260810-001",
-      title: "Test",
-      description: "",
-      editVersion: "a".repeat(64),
-      priority: "p1",
-      type: "defect_fix",
-      status: "in_progress",
-      assignee: null,
-      assigneeSubject: null,
-      service: { key: "service", name: "Service" },
-      updatedAt: new Date().toISOString(),
-      repositories: [],
-      attachments: [],
-      environmentKey: "prod",
-      workingDirectory: "/fixture/workspaces/issue",
-      workspace: { status: "running", sourceAvailable: false },
-    });
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
-    const source = EventSourceMock.instances[0]!;
-    source.emit("open");
-    source.emit("message", event({ type: "queue_update", steering: ["replayed steering"], followUp: [] }, "queue-replay"));
-    source.emit("snapshot_ready", snapshot({ runState: "running", issueStatus: "in_progress" }));
-    source.emit("message", event({ type: "queue_update", steering: [], followUp: ["live follow-up"] }, "queue-live"));
-    await settle();
-    expect(screen.queryByText(/replayed steering|live follow-up|插话|后续：/)).toBeNull();
-    expect(source.closed).toBe(false);
-    view.unmount();
   });
 
   it("reconnects the conversation when a resolved Issue is reopened", async () => {
@@ -1384,32 +1381,35 @@ describe("Agent conversation state", () => {
     scheduled(performance.now());
     await waitFor(() => expect(screen.getByText("First second")).toBeTruthy());
     expect(screen.getByRole("button", { name: "1 条新消息" })).toBeTruthy();
-    expect(view.container.querySelector(".agent-message.assistant .agent-streaming-block")?.textContent).toBe("First second");
-    expect(view.container.querySelector(".agent-message.assistant .markdown-body")).toBeNull();
-
+    // Streaming text uses the final Markdown renderer, once per frame, so finishing does not reflow the message.
+    const answer = view.container.querySelector(".agent-message.assistant > .markdown-body")!;
+    expect(answer.textContent?.trim()).toBe("First second");
+    expect(markdownParse).toHaveBeenCalledTimes(2);
     const assistantNode = view.container.querySelector(".agent-message.assistant");
-    const block = view.container.querySelector(".agent-streaming-block");
-    const thinking = view.container.querySelector(".agent-thinking .agent-streaming-block");
-    expect(thinking?.textContent).toBe("Reasoning");
+    const thinking = view.container.querySelector<HTMLDetailsElement>(".agent-thinking")!;
+    expect(thinking.open).toBe(true);
+    expect(thinking.querySelector("summary")?.textContent).toBe("思考 · 9 字");
+    expect(thinking.querySelector(".markdown-body")?.textContent?.trim()).toBe("Reasoning");
     source.emit("message", event({ type: "message_update", usage, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: " queued" } }, "stream-queued"));
     expect(requestFrame).toHaveBeenCalledTimes(2);
     frames.get(frameId)!(performance.now());
     frames.delete(frameId);
     await screen.findByText("First second queued");
     expect(view.container.querySelector(".agent-message.assistant")).toBe(assistantNode);
-    expect(view.container.querySelector(".agent-streaming-block")).toBe(block);
-    expect(view.container.querySelector(".agent-thinking .agent-streaming-block")).toBe(thinking);
-    expect(markdownParse).not.toHaveBeenCalled();
+    expect(view.container.querySelector(".agent-message.assistant > .markdown-body")).toBe(answer);
+    expect(view.container.querySelector(".agent-thinking")).toBe(thinking);
+    expect(markdownParse).toHaveBeenCalledTimes(3);
     for (let index = 0; index < 10; index += 1) {
       source.emit("message", event({ type: "message_update", usage, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "!" } }, `stream-${index}`));
+      source.emit("message", event({ type: "message_update", usage, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "?" } }, `stream-extra-${index}`));
       frames.get(frameId)!(performance.now());
       frames.delete(frameId);
-      await screen.findByText(`First second queued${"!".repeat(index + 1)}`);
+      await screen.findByText(`First second queued${"!?".repeat(index + 1)}`);
       expect(view.container.querySelector(".agent-message.assistant")).toBe(assistantNode);
-      expect(view.container.querySelector(".agent-streaming-block")).toBe(block);
-      expect(view.container.querySelector(".agent-thinking .agent-streaming-block")).toBe(thinking);
+      expect(view.container.querySelector(".agent-message.assistant > .markdown-body")).toBe(answer);
     }
-    expect(markdownParse).not.toHaveBeenCalled();
+    // One render per frame, however many deltas arrived in it.
+    expect(markdownParse).toHaveBeenCalledTimes(13);
     source.emit("message", event({ type: "message_update", usage, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: " discarded" } }, "stream-discarded"));
     expect(requestFrame).toHaveBeenCalledTimes(13);
     source.emit(
@@ -1429,14 +1429,16 @@ describe("Agent conversation state", () => {
       ),
     );
     await waitFor(() => expect(screen.getByText("Final response")).toBeTruthy());
-    expect(view.container.querySelector(".agent-message.assistant .agent-streaming-block")).toBeNull();
-    expect(view.container.querySelector(".agent-message.assistant .markdown-body")?.textContent).toContain("Final response");
+    expect(view.container.querySelector(".agent-message.assistant > .markdown-body")).toBe(answer);
     expect(cancelFrame).toHaveBeenCalledWith(frameId);
     expect(view.container.querySelector(".agent-message.assistant")).toBe(assistantNode);
+    // Thinking folds to its summary once the message is complete.
+    await waitFor(() => expect(thinking.open).toBe(false));
+    expect(thinking.querySelector("summary")?.textContent).toBe("思考 · 15 字");
+    expect(screen.queryByText("Final reasoning")).toBeNull();
+    thinking.open = true;
+    fireEvent(thinking, new Event("toggle"));
     await screen.findByText("Final reasoning");
-    expect(view.container.querySelector(".agent-thinking details")).toBeNull();
-    expect(screen.queryByText("思考过程")).toBeNull();
-    expect(markdownParse).toHaveBeenCalledTimes(2);
     expect(view.container.querySelector(".markdown-body img")?.hasAttribute("onerror")).toBe(false);
     expect(screen.queryByText("First second queued")).toBeNull();
     expect(screen.getByRole("button", { name: "1 条新消息" })).toBeTruthy();
@@ -1585,18 +1587,13 @@ describe("Agent conversation state", () => {
     expect(second.getByText("会话文件缺失，消息未接收。请保留草稿并联系管理员检查会话绑定。")).toBeTruthy();
     const messageId = new Headers(fetchRequest.mock.calls[0]![1]!.headers).get("X-Issue-Pilot-Message-Id");
     expect(messageId).toBeTruthy();
-    fetchRequest.mockResolvedValueOnce(new Response(JSON.stringify({ state: "unknown" })));
-    fireEvent.click(second.getByRole("button", { name: "查询接收状态" }));
-    await second.findByText(/暂时无法确认接收结果/);
-    expect(second.getByText("slow question")).toBeTruthy();
+    // The retained message is never resent on its own: retry under the same ID, restore into an empty draft, or discard.
+    expect(second.getByRole("button", { name: "重试（同一消息）" })).toBeTruthy();
+    expect(second.getByRole("button", { name: "放回草稿" })).toHaveProperty("disabled", true);
+    fireEvent.click(second.getByRole("button", { name: "丢弃" }));
+    await waitFor(() => expect(second.queryByText("slow question")).toBeNull());
     expect(secondEditor.value).toBe("new independent draft");
-    fetchRequest.mockResolvedValueOnce(new Response(JSON.stringify({ state: "started" })));
-    fireEvent.click(second.getByRole("button", { name: "查询接收状态" }));
-    await second.findByText("消息已接收，请查看会话中的处理进度。");
-    expect(second.queryByText("slow question")).toBeNull();
-    expect(secondEditor.value).toBe("new independent draft");
-    expect(fetchRequest.mock.calls.slice(1).every(([url, init]) => url === `/api/issues/${issue.id}/agent-messages/${messageId}` && (!init?.method || init.method === "GET"))).toBe(true);
-    expect(fetchRequest).toHaveBeenCalledTimes(3);
+    expect(fetchRequest).toHaveBeenCalledTimes(1);
   });
 
   for (const code of ["agent_session_file_missing", "resolved_issue_cannot_run_agent"])
@@ -1854,5 +1851,79 @@ describe("Agent conversation loading", () => {
     expect(analysisComposer.disabled).toBe(false);
     expect(screen.queryByText(/开发工单只有开发角色可以发送消息/)).toBeNull();
     allowed.unmount();
+  });
+});
+
+describe("Conversation rows", () => {
+  const at = (seconds: number) => new Date(Date.UTC(2026, 11, 8, 1, 0, seconds)).toISOString();
+  const envelope = (payload: RunEvent["event"], id: string, seconds: number): RunEvent => ({ id, issueId: "issue", createdAt: at(seconds), event: payload });
+  const call = (id: string, path: string) => ({ type: "toolCall" as const, id, name: "read", arguments: { path } });
+  const done = (id: string, seconds: number) =>
+    envelope({ type: "tool_execution_end", toolCallId: id, toolName: "read", result: { content: [{ type: "text", text: "ok" }] }, isError: false, durationMs: 1_000 }, `${id}-end`, seconds);
+  const round = [
+    envelope({ type: "issue_user", message: "Check it" }, "question", 0),
+    envelope({ type: "message_end", message: assistant([call("a", "a.ts")], "toolUse") }, "turn-1", 5),
+    done("a", 6),
+    envelope({ type: "message_end", message: assistant([call("b", "b.ts")], "toolUse") }, "turn-2", 10),
+    done("b", 11),
+    envelope({ type: "message_end", message: assistant([{ type: "text", text: "Done." }], "stop") }, "answer", 134),
+  ];
+  const project = (events: RunEvent[]) => events.reduce(applyAgentEvent, [] as ConversationEntry[]);
+
+  it("skips tool-call-only messages so calls across turns share one group, then ends the round", () => {
+    const rows = conversationRows(project(round));
+    expect(rows.map((row) => (row.kind === "tools" ? `tools:${row.tools.map((tool) => tool.toolCallId).join(",")}` : row.kind === "entry" ? row.entry.kind : row.outcome))).toEqual([
+      "user",
+      "tools:a,b",
+      "assistant",
+      "complete",
+    ]);
+    expect(rows.at(-1)).toMatchObject({ kind: "round", outcome: "complete", durationMs: 134_000, at: at(134) });
+  });
+
+  it("keeps the latest round open while it runs and marks a failure with the Issue's error", () => {
+    expect(conversationRows(project(round), { running: true }).map((row) => row.kind)).toEqual(["entry", "tools", "entry"]);
+    const failed = [...round.slice(0, 3), envelope({ type: "message_end", message: { ...assistant([], "error"), errorMessage: "529 overloaded" } }, "failure", 20)];
+    expect(conversationRows(project(failed), { running: false, lastError: "model_response_failed" }).at(-1)).toMatchObject({ kind: "round", outcome: "error", errorCode: "model_response_failed" });
+    // Earlier rounds keep the model's own error; the Issue's lastError only describes the latest one.
+    const older = conversationRows(project([...failed, envelope({ type: "issue_user", message: "Try again" }, "again", 30)]), { running: true, lastError: "model_response_failed" });
+    expect(older.find((row) => row.kind === "round")).toMatchObject({ outcome: "error", reason: "529 overloaded" });
+    const aborted = [...round.slice(0, 3), envelope({ type: "message_end", message: { ...assistant([], "aborted"), errorMessage: "Request was aborted" } }, "abort", 20)];
+    expect(conversationRows(project(aborted)).at(-1)).toMatchObject({ kind: "round", outcome: "aborted", durationMs: 20_000 });
+    expect(conversationRows(project(aborted)).at(-1)).not.toHaveProperty("reason");
+  });
+
+  it("continues a round when input arrives while it is still working", () => {
+    const steered = [...round.slice(0, 3), envelope({ type: "issue_user", message: "Also check c" }, "steer", 7), ...round.slice(3)];
+    const rows = conversationRows(project(steered));
+    expect(rows.filter((row) => row.kind === "round")).toEqual([expect.objectContaining({ outcome: "complete", durationMs: 134_000 })]);
+  });
+
+  it("renders the round end and the user message time, and stops a running round from the composer", async () => {
+    EventSourceMock.instances.length = 0;
+    const fetchRequest = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const view = render(() => AgentPanel({ issue: issueFixture({ agentRunning: true }), drafts: new AgentDraftStore() }));
+    try {
+      const source = EventSourceMock.instances[0]!;
+      for (const item of round.slice(0, 5)) source.emit("message", item);
+      source.emit("snapshot_ready", snapshot({ runState: "running", issueStatus: "open" }));
+      await screen.findByText("Check it");
+      expect(view.container.querySelectorAll(".agent-tools")).toHaveLength(1);
+      expect(view.container.querySelectorAll(".agent-tools .agent-tool")).toHaveLength(2);
+      expect(view.container.querySelector(".agent-message.user time")?.getAttribute("datetime")).toBe(at(0));
+      expect(view.container.querySelector(".agent-round-end")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "中止处理" }));
+      expect(fetchRequest).toHaveBeenCalledOnce();
+      expect(fetchRequest.mock.calls[0]?.[0]).toBe("/api/issues/ISSUE-20260810-001/abort");
+      source.emit("message", round[5]!);
+      source.emit("message", event({ type: "issue_run_state", state: "idle" }));
+      const marker = await screen.findByRole("separator");
+      expect(marker.textContent).toContain("本轮结束");
+      expect(marker.textContent).toContain("2m14s");
+      expect(screen.queryByRole("button", { name: "中止处理" })).toBeNull();
+    } finally {
+      view.unmount();
+      fetchRequest.mockRestore();
+    }
   });
 });

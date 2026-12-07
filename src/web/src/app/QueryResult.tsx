@@ -6,9 +6,8 @@ import { Markdown } from "../ui/Markdown";
 import { currentUserSubject, readIssueQueryResult } from "../data/client";
 import { createLatestTask } from "../data/latest";
 import { sharedConfig } from "../../../../issue-pilot.config.ts";
-import type { ConversationEntry } from "./conversation";
+import type { ToolEntry } from "./conversation";
 
-type ToolEntry = Extract<ConversationEntry, { kind: "tool" }>;
 const PAGE_SIZE = 50;
 const collator = new Intl.Collator("zh-CN", { numeric: true });
 
@@ -137,7 +136,7 @@ function DmsResult(props: { entry: ToolEntry; text: string }) {
     return record(details) ? [details.environment, details.service, details.instanceAlias, details.schema].filter((part) => typeof part === "string").join(" / ") : "";
   };
   return (
-    <Show when={content()} fallback={<pre class="agent-tool-output">{props.text}</pre>}>
+    <Show when={content()} fallback={<pre class="agent-code">{props.text}</pre>}>
       {(text) => (
         <section class="agent-query-result" aria-label="DMS 查询结果">
           <div class="agent-query-meta">{source()}</div>
@@ -153,7 +152,7 @@ function DmsResult(props: { entry: ToolEntry; text: string }) {
             />
           </div>
           <p class="agent-query-meta">DMS 返回的文本表格，保留服务端格式</p>
-          <Show when={mode() === "table"} fallback={<pre class="agent-tool-output">{props.text}</pre>}>
+          <Show when={mode() === "table"} fallback={<pre class="agent-code">{props.text}</pre>}>
             <div class="agent-query-scroll ip-scrollbar" role="region" aria-label="DMS 查询结果，可滚动" tabindex={0}>
               <Markdown source={text()} cache={false} />
             </div>
@@ -245,7 +244,7 @@ function QueryTable(props: { entry: ToolEntry; text: string }) {
             />
             <span class="agent-query-meta">本次返回 {data().rows.length} 条</span>
           </div>
-          <Show when={mode() === "table"} fallback={<pre class="agent-tool-output">{props.text}</pre>}>
+          <Show when={mode() === "table"} fallback={<pre class="agent-code">{props.text}</pre>}>
             <Show when={data().rows.length > 0} fallback={<p class="agent-query-meta">本次查询未返回记录</p>}>
               <Input
                 aria-label="筛选本次查询结果"

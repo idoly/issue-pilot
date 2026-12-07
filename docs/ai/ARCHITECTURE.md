@@ -53,7 +53,7 @@ SQLite, JSONL, Git, attachments and work files jointly retain facts. There is no
 | Web requests and DTOs | [client.ts](../../src/web/src/data/client.ts) |
 | Identity, resources, drafts and late responses | [ApplicationResources.tsx](../../src/web/src/app/ApplicationResources.tsx), [agent-drafts.ts](../../src/web/src/app/agent-drafts.ts) |
 | Issue summaries and cross-view refresh | [issue-list.ts](../../src/web/src/app/issue-list.ts), [App.tsx](../../src/web/src/app/App.tsx) |
-| SSE, conversation and display budgets | [agent-stream.ts](../../src/web/src/app/agent-stream.ts), [conversation.ts](../../src/web/src/app/conversation.ts), [event-display.ts](../../src/agent/event-display.ts) |
+| SSE, conversation and display budgets | [agent-stream.ts](../../src/web/src/app/agent-stream.ts), [conversation.ts](../../src/web/src/app/conversation.ts), [tool-view.ts](../../src/web/src/app/tool-view.ts), [event-display.ts](../../src/agent/event-display.ts) |
 | Source and editors | [source-browser.ts](../../src/workspace/source-browser.ts), [CodeBrowser.tsx](../../src/web/src/app/CodeBrowser.tsx), [SourceText.tsx](../../src/web/src/app/SourceText.tsx), [monaco.ts](../../src/web/src/app/monaco.ts) |
 
 Routes coordinate owners; they do not reimplement Git, attachment transactions, external protocols or command authorization. Keep HTTP and Web DTOs aligned. Prefer public SDK APIs and small local adapters.

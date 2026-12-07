@@ -1049,7 +1049,7 @@ describe("issue pilot workspace", () => {
     expect(agentRegion.querySelector(".agent-conversation")).toBeTruthy();
     expect(agentRegion.querySelector(".agent-composer")).toBeTruthy();
     // The absolute working directory lives with the details' 工作目录 heading, not under the composer.
-    expect(agentRegion.querySelector(".agent-meta")?.textContent).not.toContain("/fixture/workspaces/issue");
+    expect(agentRegion.querySelector(".agent-status")?.textContent).not.toContain("/fixture/workspaces/issue");
     expect(screen.getByRole("heading", { name: "工作目录" }).getAttribute("title")).toContain("/fixture/workspaces/issue");
     expect(screen.getByRole("heading", { name: "代码分支" })).toBeTruthy();
     expect(screen.getByText("hotfix-issue")).toBeTruthy();
@@ -2152,7 +2152,7 @@ describe("issue pilot workspace", () => {
     expect(EventSourceMock.instances).toHaveLength(connectionCount);
     expect(getIssue).toHaveBeenCalledTimes(requests + 2);
     expect(screen.getByRole("button", { name: "重新打开" })).toBeTruthy();
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText("处理中…")).toBeNull();
   });
   test("queue navigation becomes its own history entry so Back restores the previous Issue", async () => {
     const client = await import("../data/client");

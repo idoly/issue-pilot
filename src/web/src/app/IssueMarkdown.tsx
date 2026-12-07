@@ -53,6 +53,7 @@ export function resolveIssueFileLink(href: string, issue: IssueFileContext): str
   return issueWorkFileUrl(issue.id, selected);
 }
 
-export function IssueMarkdown(props: { source: string; issue: IssueFileContext }) {
-  return <Markdown source={props.source} resolveLink={(href) => resolveIssueFileLink(href, props.issue)} />;
+/** cache=false for text that changes every frame, such as a streaming reply: it would only evict useful entries. */
+export function IssueMarkdown(props: { source: string; issue: IssueFileContext; cache?: boolean }) {
+  return <Markdown source={props.source} cache={props.cache} resolveLink={(href) => resolveIssueFileLink(href, props.issue)} />;
 }

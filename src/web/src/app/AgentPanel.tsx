@@ -1,7 +1,6 @@
 import { Button } from "../ui";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid/collapsible";
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from "solid-js";
-import type { ImageContent } from "@earendil-works/pi-ai";
 
 import { sharedConfig } from "../../../../issue-pilot.config.ts";
 import {
@@ -9,7 +8,6 @@ import {
   abortAgent,
   createAgentMessageId,
   sendAgentMessage,
-  agentMessageReceipt,
   type AgentCostSource,
   type AgentFooterStats,
   type IssueDetail,
@@ -17,120 +15,37 @@ import {
   type AgentRunState,
   type RunEvent,
 } from "../data/client";
+import { mergeMessageUpdates } from "../../../agent/event-display.ts";
 import { contextTokens, mergeFooterUsage, validAssistantUsage } from "../../../agent/usage.ts";
 import { ArrowDown, ChevronRight } from "../ui/icons";
-import { IssueMarkdown, resolveIssueFileLink } from "./IssueMarkdown";
-import { QueryResult } from "./QueryResult";
+import { IssueMarkdown } from "./IssueMarkdown";
 import {
   activityForEvent,
   ConversationProjection,
   assistantNotice,
-  diffLineClass,
+  conversationRows,
   duration,
-  resultText,
-  toolNestedCalls,
-  toolLabel,
-  toolLabelParts,
   type AgentActivity,
+  type AssistantEntry,
   type ConversationEntry,
+  type ConversationRow,
+  type RoundMarker,
 } from "./conversation";
 import { AgentStreamController } from "./agent-stream";
 import { errorText, type ErrorTexts } from "./error-text";
 import { PasteEditorModel, type PasteEditResult } from "./paste-editor";
 import type { AgentDraftImage, SubmittedAgentMessage, AgentDraftStore } from "./agent-drafts";
+import { ToolCall } from "./ToolCall";
+import "./agent.css";
 
 const sendErrors: ErrorTexts = { issue_already_running: "工单正在被其他操作处理，请稍后重试。" };
 
-function ToolEntry(props: { issue: IssueDetail; entry: Extract<ConversationEntry, { kind: "tool" }>; userSubject?: string }) {
-  const [expanded, setExpanded] = createSignal(false);
-  const label = createMemo(() => toolLabel(props.entry, props.issue.workingDirectory));
-  const labelParts = createMemo(() => toolLabelParts(label()));
-  const diff = createMemo(() => {
-    if (props.entry.name !== "edit" || !props.entry.result?.details || typeof props.entry.result.details !== "object") return [];
-    const diffText = (props.entry.result.details as Record<string, unknown>).diff;
-    return typeof diffText === "string" ? diffText.split("\n") : [];
-  });
-  const text = createMemo(() => resultText(props.entry));
-  const calls = createMemo(() => toolNestedCalls(props.entry));
-  const outputFile = () => {
-    const details = props.entry.result?.details;
-    if (!details || typeof details !== "object" || !("fullOutputPath" in details) || typeof details.fullOutputPath !== "string") return undefined;
-    return resolveIssueFileLink(details.fullOutputPath, props.issue);
-  };
-  const images = () => props.entry.result?.content.filter((part): part is ImageContent => part.type === "image") ?? [];
-  return (
-    <details class={`agent-tool ${props.entry.status}`} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary class="agent-tool-head" aria-label={`工具 ${label()}`}>
-        <ChevronRight size={14} />
-        <code title={label()}>
-          <b>{labelParts().action}</b>
-          <Show when={labelParts().target}>
-            <span>{labelParts().target}</span>
-          </Show>
-          <Show when={labelParts().range}>
-            <em>{labelParts().range}</em>
-          </Show>
-        </code>
-        <span class="agent-tool-state">{{ running: "执行中", complete: "完成", error: "失败" }[props.entry.status]}</span>
-        <Show when={props.entry.parentToolCallId}>
-          <span class="agent-tool-timing">子查询</span>
-        </Show>
-        <Show when={props.entry.result?.displayTruncated}>
-          <span class="agent-tool-timing" title="页面只保留输出开头和结尾，未修改会话原始记录">
-            显示已截断
-          </span>
-        </Show>
-        <Show when={props.entry.durationMs !== undefined}>
-          <span class="agent-tool-timing">{duration(props.entry.durationMs)}</span>
-        </Show>
-      </summary>
-      <Show when={expanded()}>
-        <Show when={diff().length}>
-          <pre class="agent-tool-diff">
-            <For each={diff()}>
-              {(line) => (
-                <span class={diffLineClass(line)}>
-                  {line}
-                  {"\n"}
-                </span>
-              )}
-            </For>
-          </pre>
-        </Show>
-        <For each={calls()}>
-          {(call) => (
-            <div class={`agent-nested-call ${call.status}`}>
-              <code>{call.name}</code>
-              <span>{{ running: "执行中", ok: "完成", error: "失败", cancelled: "已取消", unfinished: "未完成" }[call.status]}</span>
-              <Show when={call.durationMs !== undefined}>
-                <span>{duration(call.durationMs)}</span>
-              </Show>
-              <Show when={call.error}>
-                <span>{call.error}</span>
-              </Show>
-            </div>
-          )}
-        </For>
-        <Show when={props.entry.result?.nestedCalls?.complete === false}>
-          <div class="agent-tool-timing">嵌套调用记录不完整</div>
-        </Show>
-        <Show when={text()}>
-          <QueryResult entry={props.entry} text={text()} issueKey={props.issue.id} userSubject={props.userSubject} />
-        </Show>
-        <Show when={outputFile()}>
-          {(href) => (
-            <a class="agent-tool-file" href={href()} download>
-              输出文件
-            </a>
-          )}
-        </Show>
-        <For each={images()}>{(image) => <img class="agent-inline-image" src={`data:${image.mimeType};base64,${image.data}`} alt="工具输出图片" />}</For>
-        <Show when={!text() && !diff().length && !calls().length && !images().length}>
-          <div class="agent-tool-timing">{props.entry.status === "running" ? "等待工具结果…" : "无文本输出"}</div>
-        </Show>
-      </Show>
-    </details>
-  );
+/** Local clock time of a message or round end; other days also show the date. */
+function clockTime(value: string | undefined, now = new Date()): string {
+  const date = value ? new Date(value) : undefined;
+  if (!date || Number.isNaN(date.getTime())) return "";
+  const time = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return date.toDateString() === now.toDateString() ? time : `${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
 }
 
 function SessionSummaryEntry(props: { issue: IssueDetail; entry: Extract<ConversationEntry, { kind: "summary" }> }) {
@@ -169,38 +84,39 @@ function CustomMessageEntry(props: { issue: IssueDetail; entry: Extract<Conversa
   );
 }
 
-function BashMessageEntry(props: { entry: Extract<ConversationEntry, { kind: "bash" }> }) {
-  const failed = () => props.entry.cancelled || (props.entry.exitCode !== undefined && props.entry.exitCode !== 0);
+/** Streaming text goes through the same Markdown renderer, once per animation frame, so finishing does not reflow. */
+function AssistantText(props: { issue: IssueDetail; value: string; streaming: boolean }) {
+  return <IssueMarkdown issue={props.issue} source={props.value} cache={!props.streaming} />;
+}
+
+/** Thinking stays open while it is the block being streamed and folds once the answer or the message moves on. */
+function ThinkingBlock(props: { issue: IssueDetail; value: string; live: boolean }) {
+  const [open, setOpen] = createSignal(() => props.live);
   return (
-    <section class={`agent-tool ${failed() ? "error" : "complete"}`}>
-      <strong class="agent-bash-command">$ {props.entry.command}</strong>
-      <Show when={props.entry.output}>
-        <pre class="agent-tool-output">{props.entry.output}</pre>
+    <details class="agent-thinking" open={open()} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>思考 · {props.value.length.toLocaleString()} 字</summary>
+      <Show when={open()}>
+        <AssistantText issue={props.issue} value={props.value} streaming={props.live} />
       </Show>
-      <Show when={props.entry.truncated}>
-        <div class="agent-tool-timing">输出已截断</div>
-      </Show>
-    </section>
+    </details>
   );
 }
 
-function AssistantBlock(props: { issue: IssueDetail; block: Extract<ConversationEntry, { kind: "assistant" }>["blocks"][number]; streaming: boolean }) {
-  // Keep streaming as text; completed answers and thinking render inline as Markdown.
+function AssistantMessage(props: { issue: IssueDetail; entry: AssistantEntry }) {
+  // Every delta publishes a new entry; these memos keep unchanged blocks from rendering their Markdown again.
+  const streaming = createMemo(() => props.entry.streaming === true);
+  const lastBlock = createMemo(() => props.entry.blocks.length - 1);
   return (
-    <Show
-      when={props.streaming}
-      fallback={
-        <div class={{ "agent-thinking": props.block.type === "thinking" }}>
-          <IssueMarkdown issue={props.issue} source={props.block.value} />
-        </div>
-      }
-    >
-      <div class={{ "agent-thinking": props.block.type === "thinking" }}>
-        <div class="agent-streaming-block" aria-busy="true">
-          {props.block.value}
-        </div>
-      </div>
-    </Show>
+    <div class="agent-message assistant">
+      <For each={props.entry.blocks} keyed={(block) => block.contentIndex}>
+        {(block, index) => (
+          <Show when={block().type === "thinking"} fallback={<AssistantText issue={props.issue} value={block().value} streaming={streaming()} />}>
+            <ThinkingBlock issue={props.issue} value={block().value} live={streaming() && index() === lastBlock()} />
+          </Show>
+        )}
+      </For>
+      <Show when={assistantNotice(props.entry)}>{(notice) => <div class="agent-message-notice">{notice()}</div>}</Show>
+    </div>
   );
 }
 
@@ -213,27 +129,24 @@ export function ConversationItem(props: { issue: IssueDetail; entry: Conversatio
           const entry = () => props.entry as Extract<ConversationEntry, { kind: "user" }>;
           return (
             <div class="agent-message user">
-              <IssueMarkdown issue={props.issue} source={entry().text} />
-              <For each={entry().images ?? []}>{(image) => <img class="agent-inline-image" src={`data:${image.mimeType};base64,${image.data}`} alt="用户粘贴的图片" />}</For>
+              <div class="agent-bubble">
+                <IssueMarkdown issue={props.issue} source={entry().text} />
+                <For each={entry().images ?? []}>{(image) => <img class="agent-inline-image" src={`data:${image.mimeType};base64,${image.data}`} alt="用户粘贴的图片" />}</For>
+              </div>
+              <Show when={clockTime(entry().at)}>
+                <time class="agent-time" datetime={entry().at}>
+                  {clockTime(entry().at)}
+                </time>
+              </Show>
             </div>
           );
         }}
       </Match>
       <Match when={props.entry.kind === "assistant"}>
-        {(_matched) => {
-          const entry = () => props.entry as Extract<ConversationEntry, { kind: "assistant" }>;
-          return (
-            <div class="agent-message assistant">
-              <For each={entry().blocks} keyed={(block) => block.contentIndex}>
-                {(block) => <AssistantBlock issue={props.issue} block={block()} streaming={entry().streaming === true} />}
-              </For>
-              <Show when={assistantNotice(entry())}>{(notice) => <div class="agent-message-notice">{notice()}</div>}</Show>
-            </div>
-          );
-        }}
+        <AssistantMessage issue={props.issue} entry={props.entry as AssistantEntry} />
       </Match>
       <Match when={props.entry.kind === "tool"}>
-        <ToolEntry issue={props.issue} entry={props.entry as Extract<ConversationEntry, { kind: "tool" }>} userSubject={props.userSubject} />
+        <ToolCall issue={props.issue} entry={props.entry as Extract<ConversationEntry, { kind: "tool" }>} userSubject={props.userSubject} />
       </Match>
       <Match when={props.entry.kind === "summary"}>
         <SessionSummaryEntry issue={props.issue} entry={props.entry as Extract<ConversationEntry, { kind: "summary" }>} />
@@ -241,10 +154,50 @@ export function ConversationItem(props: { issue: IssueDetail; entry: Conversatio
       <Match when={props.entry.kind === "custom"}>
         <CustomMessageEntry issue={props.issue} entry={props.entry as Extract<ConversationEntry, { kind: "custom" }>} />
       </Match>
-      <Match when={props.entry.kind === "bash"}>
-        <BashMessageEntry entry={props.entry as Extract<ConversationEntry, { kind: "bash" }>} />
-      </Match>
     </Switch>
+  );
+}
+
+function RoundEnd(props: { marker: RoundMarker }) {
+  const label = () => {
+    const marker = props.marker;
+    if (marker.outcome === "error") return `✕ 失败${marker.errorCode ? `：${errorText(marker.errorCode)}` : marker.reason ? `：${marker.reason}` : ""}`;
+    if (marker.outcome === "aborted") return marker.reason ? `已中止：${marker.reason}` : "已中止";
+    return "本轮结束";
+  };
+  const facts = () => [duration(props.marker.durationMs), clockTime(props.marker.at)].filter(Boolean);
+  return (
+    <div class={["agent-round-end", props.marker.outcome]} role="separator" aria-label={[label(), ...facts()].join(" · ")}>
+      <span>{label()}</span>
+      <For each={facts()}>{(fact) => <span>{fact}</span>}</For>
+    </div>
+  );
+}
+
+const rowOf = <K extends ConversationRow["kind"]>(row: ConversationRow, kind: K) => (row.kind === kind ? (row as Extract<ConversationRow, { kind: K }>) : undefined);
+
+/** The transcript as display rows: consecutive tool calls share one group and finished rounds end with a marker. */
+export function Conversation(props: { issue: IssueDetail; entries: ConversationEntry[]; running?: boolean; userSubject?: string }) {
+  // Only the live panel knows whether the latest round still runs; history shows every round as finished.
+  const rows = createMemo(() => conversationRows(props.entries, props.running === undefined ? { running: false } : { running: props.running, lastError: props.issue.workspace.lastError }));
+  return (
+    <For each={rows()} keyed={(row) => row.id}>
+      {(row) => (
+        <Switch>
+          <Match when={rowOf(row(), "tools")}>
+            {(group) => (
+              <div class="agent-tools">
+                <For each={group().tools} keyed={(tool) => tool.toolCallId}>
+                  {(tool) => <ToolCall issue={props.issue} entry={tool()} userSubject={props.userSubject} />}
+                </For>
+              </div>
+            )}
+          </Match>
+          <Match when={rowOf(row(), "round")}>{(marker) => <RoundEnd marker={marker()} />}</Match>
+          <Match when={rowOf(row(), "entry")}>{(item) => <ConversationItem issue={props.issue} entry={item().entry} userSubject={props.userSubject} />}</Match>
+        </Switch>
+      )}
+    </For>
   );
 }
 
@@ -292,29 +245,27 @@ function footerAfterEvent(current: AgentFooterStats, event: RunEvent["event"]): 
 
 const costSourceLabels: Record<AgentCostSource, string> = { provider: "供应商报告", estimated: "估算", unknown: "来源未标明", mixed: "混合来源" };
 
-function footerMetrics(footer: AgentFooterStats) {
+/** The status line keeps context share, tokens and cost; every metric and what it means is in its tooltip. */
+function footerUsage(footer: AgentFooterStats): { summary: string; details: string } {
   const contextPercent = footer.contextPercent === null ? "?" : `${footer.contextPercent.toFixed(1)}%`;
-  return [
-    { text: footer.input ? `↑${formatTokens(footer.input)}` : "", title: "输入 Token（会话累计）", tone: "tokens" },
-    { text: footer.output ? `↓${formatTokens(footer.output)}` : "", title: "输出 Token（会话累计）", tone: "tokens" },
-    { text: footer.cacheRead ? `R${formatTokens(footer.cacheRead)}` : "", title: "缓存读取 Token（会话累计）", tone: "cache" },
-    { text: footer.cacheWrite ? `W${formatTokens(footer.cacheWrite)}` : "", title: "缓存写入 Token（会话累计）", tone: "cache" },
-    {
-      text: footer.latestCacheHitRate !== null && (footer.cacheRead > 0 || footer.cacheWrite > 0) ? `CH${footer.latestCacheHitRate.toFixed(1)}%` : "",
-      title: "最近一次主模型请求的缓存命中率",
-      tone: "cache",
-    },
-    {
-      text: footer.cost ? `$${footer.cost.toFixed(3)}${footer.costSource === null ? "" : ` (${costSourceLabels[footer.costSource]})`}` : "",
-      title: "会话累计费用；记录来源不等于最终账单",
-      tone: "cost",
-    },
-    {
-      text: footer.contextWindow > 0 ? `上下文 ${contextPercent}/${formatTokens(footer.contextWindow)}${footer.autoCompact ? " (auto)" : ""}` : "",
-      title: `当前上下文占用 / 模型上下文上限；自动压缩${footer.autoCompact ? "已开启" : "已关闭"}`,
-      tone: "context",
-    },
-  ].filter((metric) => metric.text);
+  const tokens = [footer.input ? `↑${formatTokens(footer.input)}` : "", footer.output ? `↓${formatTokens(footer.output)}` : ""].filter(Boolean).join(" ");
+  const summary = [footer.contextWindow > 0 ? `上下文 ${footer.contextPercent === null ? "?" : `${Math.round(footer.contextPercent)}%`}` : "", tokens, footer.cost ? `$${footer.cost.toFixed(2)}` : ""];
+  const details = [
+    ["输入 Token（会话累计）", footer.input ? formatTokens(footer.input) : ""],
+    ["输出 Token（会话累计）", footer.output ? formatTokens(footer.output) : ""],
+    ["缓存读取 Token（会话累计）", footer.cacheRead ? formatTokens(footer.cacheRead) : ""],
+    ["缓存写入 Token（会话累计）", footer.cacheWrite ? formatTokens(footer.cacheWrite) : ""],
+    ["最近一次主模型请求的缓存命中率", footer.latestCacheHitRate !== null && (footer.cacheRead > 0 || footer.cacheWrite > 0) ? `${footer.latestCacheHitRate.toFixed(1)}%` : ""],
+    ["会话累计费用，记录来源不等于最终账单", footer.cost ? `$${footer.cost.toFixed(3)}${footer.costSource === null ? "" : `（${costSourceLabels[footer.costSource]}）`}` : ""],
+    ["上下文占用 / 模型上限", footer.contextWindow > 0 ? `${contextPercent} / ${formatTokens(footer.contextWindow)}，自动压缩${footer.autoCompact ? "已开启" : "已关闭"}` : ""],
+  ];
+  return {
+    summary: summary.filter(Boolean).join(" · "),
+    details: details
+      .filter(([, value]) => value)
+      .map(([title, value]) => `${title}：${value}`)
+      .join("\n"),
+  };
 }
 
 export function AgentPanel(props: {
@@ -377,7 +328,8 @@ export function AgentPanel(props: {
   let issueGeneration = 0;
   const unreadEntryIds = new Set<string>();
   let messageUpdateFrame: number | undefined;
-  let pendingMessageUpdates: Array<{ envelope: RunEvent; deltas: string[] | null }> = [];
+  // Streaming deltas wait for the next animation frame, joined per content block, and apply in one pass.
+  let pendingMessageUpdates: RunEvent[] = [];
   createEffect(
     () => ({ revision: draftStore.revision(), issueId: props.issue.id }),
     ({ issueId }) => loadDraft(issueId),
@@ -386,9 +338,8 @@ export function AgentPanel(props: {
   const codeWriteAllowed = () => props.codeWriteAllowed !== false;
   const canSend = () => issueStatus() !== "resolved" && codeWriteAllowed();
   const sendBlockedReason = () => (issueStatus() === "resolved" ? "工单已解决，重开后可发送" : "开发工单仅开发角色可发送消息");
-  const canInterrupt = processing;
   const canSubmit = () => canSend() && !sending() && !submitted() && (images().length > 0 || /\S/.test(draft()));
-  const usageMetrics = () => footerMetrics(footer());
+  const usage = createMemo(() => footerUsage(footer()));
   const clearUnread = () => {
     unreadEntryIds.clear();
     setUnread(0);
@@ -425,29 +376,33 @@ export function AgentPanel(props: {
     panel?.focus({ preventScroll: true });
   };
   let aborting = false;
+  /** Esc and the stop button: interrupt the round and cancel queued work; unsent drafts stay. */
+  const interrupt = () => {
+    if (aborting || !processing()) return;
+    aborting = true;
+    const key = props.issue.id;
+    const generation = issueGeneration;
+    const record = draftRecord;
+    void abortAgent(key)
+      .catch((failure: unknown) => {
+        if (generation === issueGeneration && draftStore.isCurrent(key, record)) {
+          record.error = failure instanceof Error ? failure.message : "agent_abort_failed";
+          setError(record.error);
+        }
+      })
+      .finally(() => {
+        aborting = false;
+      });
+  };
   const handlePanelKeyDown = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
     // Portal events can reach the panel even though the native dialog owns keyboard interaction.
     if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
     if (event.key === "Escape") {
       if (props.hidden || event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (!canInterrupt()) return;
+      if (!processing()) return;
       event.preventDefault();
       event.stopPropagation();
-      if (aborting) return;
-      aborting = true;
-      const key = props.issue.id;
-      const generation = issueGeneration;
-      const record = draftRecord;
-      void abortAgent(key)
-        .catch((failure: unknown) => {
-          if (generation === issueGeneration && draftStore.isCurrent(key, record)) {
-            record.error = failure instanceof Error ? failure.message : "agent_abort_failed";
-            setError(record.error);
-          }
-        })
-        .finally(() => {
-          aborting = false;
-        });
+      interrupt();
       return;
     }
     if (event.key !== "Enter" || event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -486,14 +441,7 @@ export function AgentPanel(props: {
   const applyPendingMessageUpdates = () => {
     const pending = pendingMessageUpdates;
     pendingMessageUpdates = [];
-    if (!pending.length) return;
-    const updates = pending.map(({ envelope, deltas }) => {
-      if (!deltas || envelope.event.type !== "message_update") return envelope;
-      const update = envelope.event.assistantMessageEvent;
-      if (!update || !("delta" in update) || typeof update.delta !== "string") return envelope;
-      return { ...envelope, event: { ...envelope.event, assistantMessageEvent: { ...update, delta: deltas.join("") } } } as RunEvent;
-    });
-    updateConversation(updates);
+    if (pending.length) updateConversation(pending);
   };
   const flushMessageUpdates = () => {
     if (messageUpdateFrame !== undefined) window.cancelAnimationFrame(messageUpdateFrame);
@@ -505,26 +453,12 @@ export function AgentPanel(props: {
     messageUpdateFrame = undefined;
     pendingMessageUpdates = [];
   };
-  const queueMessageUpdate = (envelope: RunEvent) => {
-    if (envelope.event.type !== "message_update") {
-      pendingMessageUpdates.push({ envelope, deltas: null });
-      return;
-    }
-    const update = envelope.event.assistantMessageEvent;
-    const isDelta = update && "delta" in update && typeof update.delta === "string";
-    const previousPending = pendingMessageUpdates[pendingMessageUpdates.length - 1];
-    const previousEvent = previousPending?.envelope.event;
-    const previous = previousEvent?.type === "message_update" ? previousEvent.assistantMessageEvent : undefined;
-    if (isDelta && previousPending?.deltas && previous && "delta" in previous && update.type === previous.type && update.contentIndex === previous.contentIndex) {
-      previousPending.envelope = envelope;
-      previousPending.deltas.push(update.delta);
-      return;
-    }
-    pendingMessageUpdates.push({ envelope, deltas: isDelta ? [update.delta] : null });
-  };
   const append = (event: RunEvent) => {
     if (event.event.type === "message_update") {
-      queueMessageUpdate(event);
+      const last = pendingMessageUpdates.at(-1);
+      const merged = last && mergeMessageUpdates(last, event);
+      if (merged) pendingMessageUpdates[pendingMessageUpdates.length - 1] = merged;
+      else pendingMessageUpdates.push(event);
       if (messageUpdateFrame === undefined)
         messageUpdateFrame = window.requestAnimationFrame(() => {
           messageUpdateFrame = undefined;
@@ -652,28 +586,6 @@ export function AgentPanel(props: {
         });
       }
       // A remounted panel for this Issue reloads the record's outcome.
-      if (draftStore.isCurrent(issueId, record)) draftStore.touch();
-    }
-  };
-  const checkSubmission = async () => {
-    const issueId = props.issue.id;
-    const record = draftRecord;
-    if (record.sending || !record.submitted) return;
-    const value = record.submitted;
-    record.sending = true;
-    draftStore.touch();
-    try {
-      const receipt = await agentMessageReceipt(issueId, value.id);
-      if (!draftStore.isCurrent(issueId, record)) return;
-      if (receipt.state === "queued" || receipt.state === "started") {
-        discardImages(value.images);
-        record.submitted = undefined;
-        record.error = "消息已接收，请查看会话中的处理进度。";
-      } else record.error = receipt.state === "rejected" ? "消息已接收后取消，请查看会话再决定是否重新发送。" : "暂时无法确认接收结果。原消息已保留，请查看会话后再决定是否重新发送。";
-    } catch {
-      if (draftStore.isCurrent(issueId, record)) record.error = "接收状态查询失败，原消息仍保留。";
-    } finally {
-      record.sending = false;
       if (draftStore.isCurrent(issueId, record)) draftStore.touch();
     }
   };
@@ -841,10 +753,8 @@ export function AgentPanel(props: {
             }
           }}
         >
-          <div ref={conversation} class="agent-conversation" role="log" aria-live="polite">
-            <For each={entries()} keyed={(entry) => entry.id}>
-              {(entry) => <ConversationItem issue={props.issue} entry={entry()} userSubject={props.userSubject} />}
-            </For>
+          <div ref={conversation} class="agent-conversation" role="log">
+            <Conversation issue={props.issue} entries={entries()} running={processing()} userSubject={props.userSubject} />
             <Show when={!entries().length && (snapshotReady() || (!error() && !streamError()))}>
               <div class="agent-empty">{snapshotReady() ? "还没有对话" : "正在加载对话…"}</div>
             </Show>
@@ -857,40 +767,32 @@ export function AgentPanel(props: {
         </Show>
       </div>
       <div class="agent-dock ip-scrollbar">
-        <Show when={processing() || activity()}>
-          <div class={`agent-working ${activity()?.tone ?? "info"}`} role="status">
-            <i />
-            {activity()?.text ?? "处理中…"}
-          </div>
-        </Show>
         <Show when={submitted()}>
           {(value) => (
-            <div class="agent-submitted" aria-label="已提交消息">
-              <strong>{sending() ? "正在发送" : "发送未确认，原消息已保留"}</strong>
-              <details>
-                <summary>查看原消息</summary>
-                <pre>{value().message}</pre>
+            <div class="agent-submitted" role="group" aria-label="已提交消息">
+              <p>
+                <strong>{sending() ? "正在发送" : "发送未确认"}</strong>
+                <span title={value().message}>{value().message.split("\n", 1)[0]}</span>
                 <For each={value().images}>{(image) => <img src={image.url} alt={image.file.name || "已提交图片"} />}</For>
-              </details>
+              </p>
               <Show when={!sending()}>
-                <Button size="small" onClick={() => void checkSubmission()}>
-                  查询接收状态
-                </Button>
-                <Button size="small" disabled={!canSend()} onClick={() => void retrySubmission()}>
-                  按原 ID 重试
-                </Button>
-                <Button size="small" disabled={Boolean(draft() || images().length)} onClick={() => releaseSubmission(true)}>
-                  移入空草稿
-                </Button>
-                <Button size="small" onClick={() => releaseSubmission(false)}>
-                  移除记录
-                </Button>
+                <div class="agent-submitted-actions">
+                  <Button size="small" disabled={!canSend()} title="用原消息 ID 重发；已接收的消息不会再执行一次" onClick={() => void retrySubmission()}>
+                    重试（同一消息）
+                  </Button>
+                  <Button size="small" disabled={Boolean(draft() || images().length)} title="草稿为空时可放回" onClick={() => releaseSubmission(true)}>
+                    放回草稿
+                  </Button>
+                  <Button size="small" type="text" onClick={() => releaseSubmission(false)}>
+                    丢弃
+                  </Button>
+                </div>
               </Show>
             </div>
           )}
         </Show>
         <div class="agent-composer-gutter">
-          <div class={`agent-composer thinking-${agent().thinkingLevel || "off"}`}>
+          <div class="agent-composer">
             <Show when={images().length}>
               <div class="agent-composer-images">
                 <For each={images()}>
@@ -925,10 +827,15 @@ export function AgentPanel(props: {
             <div class="agent-composer-actions">
               <span>
                 Enter 发送 · Shift+Enter 换行
-                <Show when={canInterrupt()}>
+                <Show when={processing()}>
                   <span title="中断当前处理并取消后续排队，保留未发送草稿"> · Esc 中断</span>
                 </Show>
               </span>
+              <Show when={processing()}>
+                <Button size="small" danger aria-label="中止处理" onClick={interrupt}>
+                  停止
+                </Button>
+              </Show>
               <Button type="primary" size="small" aria-label="发送消息" loading={sending()} disabled={!canSubmit()} onClick={() => void submit()}>
                 {sending() ? "发送中" : "发送"}
               </Button>
@@ -945,34 +852,18 @@ export function AgentPanel(props: {
             {errorText(error())}
           </div>
         </Show>
-        <footer class="agent-meta">
-          <div class="agent-meta-secondary">
-            <div
-              class="agent-meta-usage"
-              role="group"
-              aria-label="会话用量"
-              title={usageMetrics()
-                .map((metric) => `${metric.title}：${metric.text}`)
-                .join("\n")}
-            >
-              <For each={usageMetrics()}>
-                {(metric) => (
-                  <>
-                    <span class={`agent-meta-metric ${metric.tone}`} title={metric.title}>
-                      {metric.text}
-                    </span>{" "}
-                  </>
-                )}
-              </For>
-            </div>
-            <span class="agent-meta-model">
-              <b title={`模型：${agent().model || "无模型"}`}>{agent().model || "无模型"}</b>
-              <Show when={agent().thinkingLevel}>
-                <span class="agent-meta-thinking" title="思考级别">
-                  · {agent().thinkingLevel}
-                </span>
-              </Show>
-            </span>
+        <footer class="agent-status">
+          <div class="agent-status-run" role="status" aria-live="polite">
+            <b title={`模型：${agent().model || "无模型"}`}>{agent().model || "无模型"}</b>
+            <Show when={agent().thinkingLevel}>
+              <span title="思考级别">· {agent().thinkingLevel}</span>
+            </Show>
+            <Show when={processing() || activity()}>
+              <span class={["agent-activity", activity()?.tone ?? "info"]}>{activity()?.text ?? "处理中…"}</span>
+            </Show>
+          </div>
+          <div class="agent-status-usage" role="group" aria-label="会话用量" title={usage().details}>
+            {usage().summary}
           </div>
         </footer>
       </div>

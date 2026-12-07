@@ -597,7 +597,6 @@ export async function readIssueQueryResult(key: string, reference: import("../..
 }
 export const abortAgent = (key: string) => request<void>(issuePath(key, "/abort"), { method: "POST" });
 export const retryIssue = (key: string) => request<void>(issuePath(key, "/retry"), { method: "POST" });
-export const agentMessageReceipt = (key: string, id: string) => request<{ state: "queued" | "started" | "rejected" | "unknown" }>(issuePath(key, `/agent-messages/${encodeURIComponent(id)}`));
 export function createAgentMessageId(): string {
   // getRandomValues is also available when the host serves the Web UI over plain HTTP.
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");

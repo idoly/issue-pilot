@@ -1,11 +1,11 @@
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show } from "solid-js";
 import { Button, Modal, Select } from "../ui";
 import { listIssueSessions, readIssueSession, type IssueDetail, type IssueSessionSummary } from "../data/client";
 import { MessageSquare } from "../ui/icons";
 import { useApplicationResources } from "./ApplicationResources";
 import { createLatestTask } from "../data/latest";
 import { ConversationProjection, type ConversationEntry } from "./conversation";
-import { ConversationItem } from "./AgentPanel";
+import { Conversation } from "./AgentPanel";
 import { errorText, type ErrorTexts } from "./error-text";
 import { localDateTime } from "./model";
 
@@ -154,7 +154,7 @@ export function IssueSessionControls(props: { issue: IssueDetail }) {
           </Show>
           <Show when={entries().length}>
             <div class="agent-panel session-history ip-scrollbar" role="region" aria-label="历史对话" aria-busy={busy() ? "true" : "false"} tabindex={0}>
-              <For each={entries()}>{(entry) => <ConversationItem issue={props.issue} entry={entry} userSubject={currentUser()?.subject} />}</For>
+              <Conversation issue={props.issue} entries={entries()} userSubject={currentUser()?.subject} />
             </div>
           </Show>
           <Show when={nextOffset() !== null}>
