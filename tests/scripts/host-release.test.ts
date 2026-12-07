@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { git } from "../helpers/git.ts";
 
@@ -27,6 +30,12 @@ async function generation(checkout: string, id: string) {
   await fixtureFile(checkout, `${web}/${asset}`, id);
   await fixtureFile(checkout, `${web}/.vite/manifest.json`, JSON.stringify({ "index.html": { file: asset } }));
   await fixtureFile(checkout, `${web}/index.html`, `<script src="/${asset}"></script>`);
+}
+
+/** Output of a failed script run, for predicates on stdout and stderr together. */
+function output(error: unknown): string {
+  const { stdout, stderr } = error as { stdout?: string; stderr?: string };
+  return `${stdout ?? ""}${stderr ?? ""}`;
 }
 
 test("release validates artifacts before stopping, then switches source and Web only after stop", async () => {
@@ -143,7 +152,7 @@ else:
   }
 });
 
-test("the health probe detects nine recent launches with only five rotated logs", async () => {
+test("the health probe stamps its line and counts only unclean launches against the threshold", async () => {
   if (process.getuid?.() === 0) return;
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-host-probe-test-"));
   try {
@@ -164,14 +173,72 @@ test("the health probe detects nine recent launches with only five rotated logs"
     await fixtureFile(root, "scripts/host/runner.py", await readFile(runner, "utf8"));
     await fixtureFile(root, "curl", "#!/bin/sh\nprintf '%s\\n' '{\"ok\":true}'\n", 0o755);
     for (let i = 0; i < 5; i++) await fixtureFile(host, `application.${i}.log`, "fixture");
+    // Nine launches, mostly releases; four followed a run without a clean shutdown.
     await fixtureFile(host, "launches.json", JSON.stringify([now - 90_000, ...Array.from({ length: 9 }, (_, i) => now - i - 1)]), 0o600);
+    await fixtureFile(host, "unclean-launches.json", JSON.stringify([now - 90_000, ...Array.from({ length: 4 }, (_, i) => now - i - 1)]), 0o600);
     const probeHost = (...options: string[]) =>
-      exec("bash", [probe, "--root", root, "--min-free-mb", "0", "--min-available-mb", "0", ...options], {
+      exec("bash", [probe, "--min-free-mb", "0", "--min-available-mb", "0", ...options], {
         env: { ...process.env, NODE: process.execPath, PYTHON: "/usr/bin/python3", PATH: `${root}:${process.env.PATH}`, XDG_STATE_HOME: root },
       });
-    await assert.rejects(probeHost(), (error: unknown) => error instanceof Error && "stdout" in error && /restarts_24h=9 .*status=breach failed=restarts_24h/.test(String(error.stdout)));
-    assert.match((await probeHost("--max-restarts-24h", "9")).stdout, /restarts_24h=9 .*status=ok/);
+    const line = (rest: string) => new RegExp(`^ts=\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ issue-pilot ${rest}\\n$`);
+    await assert.rejects(probeHost("--root", root), (error) => line("health=ok .*launches_24h=9 restarts_24h=4 .*status=breach failed=restarts_24h").test(output(error)));
+    assert.match((await probeHost("--root", root, "--max-restarts-24h", "4")).stdout, line("health=ok .*launches_24h=9 restarts_24h=4 .*status=ok"));
+    await assert.rejects(probeHost("--root", path.join(root, "missing")), (error) => line("health=unknown status=breach failed=runner_missing").test(output(error)));
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the runner records a launch as unclean only when the previous run logged no clean shutdown", async () => {
+  if (process.getuid?.() === 0) return;
+  const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-host-runner-test-"));
+  const port = await new Promise<number>((resolve) => {
+    const probePort = createServer().listen(0, "127.0.0.1", () => {
+      const { port: free } = probePort.address() as AddressInfo;
+      probePort.close(() => resolve(free));
+    });
+  });
+  const run = (...args: string[]) =>
+    exec("/usr/bin/python3", [path.join(root, "scripts/host/runner.py"), "--root", root, "--node", process.execPath, ...args], { env: { ...process.env, XDG_STATE_HOME: root } });
+  try {
+    await fixtureFile(
+      root,
+      "src/config.ts",
+      `export const applicationConfig = ${JSON.stringify({ stateRoot: path.join(root, "data"), databaseFile: path.join(root, "data/db.sqlite"), webRoot: path.join(root, "web"), http: { host: "127.0.0.1", port } })};`,
+    );
+    await fixtureFile(root, "data/db.sqlite", "");
+    await fixtureFile(root, "web/index.html", "");
+    await mkdir(path.join(root, "node_modules"));
+    // Answers health and, like api.ts, logs its clean shutdown only after closing on SIGTERM.
+    await fixtureFile(
+      root,
+      "src/http/production.ts",
+      `import { createServer } from "node:http";
+const server = createServer((_request, response) => response.end('{"ok":true}')).listen(${port}, "127.0.0.1");
+process.on("SIGTERM", () => server.close(() => console.log(JSON.stringify({ level: 30, msg: "Shutdown complete" }))));
+`,
+    );
+    await fixtureFile(root, "scripts/host/runner.py", await readFile(runner, "utf8"));
+    const launches = async () => {
+      const config = JSON.parse((await run("config")).stdout);
+      return [config.launches24h, config.uncleanLaunches24h];
+    };
+
+    await run("start"); // First launch here: no earlier run.
+    await run("stop");
+    await run("start");
+    assert.deepEqual(await launches(), [2, 0]);
+    const { pid } = JSON.parse(await readFile(path.join(root, "issue-pilot-host/process.json"), "utf8"));
+    process.kill(-pid, "SIGKILL"); // A crash or reboot: no clean shutdown in the log.
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const state = await readFile(`/proc/${pid}/stat`, "utf8").catch(() => "");
+      if (!state || state.slice(state.lastIndexOf(")") + 2).startsWith("Z")) break;
+      await delay(50);
+    }
+    await run("start");
+    assert.deepEqual(await launches(), [3, 1]);
+  } finally {
+    await run("stop").catch(() => undefined);
     await rm(root, { recursive: true, force: true });
   }
 });

@@ -31,11 +31,15 @@ pidfile = control / "process.json"
 logfile = control / "application.log"
 operation_lock = control / "operation.lock"
 launch_history = control / "launches.json"
+# Launches whose previous run did not log a clean shutdown: a crash, kill, host reboot or failed start.
+unclean_launch_history = control / "unclean-launches.json"
 launch_window_seconds = 24 * 60 * 60
 max_launch_records = 1000  # More than any supported health-probe threshold.
-# Rotated logs are application.<UTC time>.log. Keeping several means a failed retry cannot overwrite
-# the log of the last run that actually became healthy.
-kept_logs = 5
+# Rotated logs are application.<UTC time>.log, one per launch. Logs are small; keeping a few days of
+# launches means failed retries cannot overwrite the log of the last run that actually became healthy.
+kept_logs = 30
+# The application logs this after every owner has closed; nothing it writes later follows a crash.
+clean_shutdown_message = "Shutdown complete"
 
 parser = argparse.ArgumentParser(description="Start, stop or inspect the Issue Pilot host process.")
 parser.add_argument("action", nargs="?", default="restart", choices=["start", "restart", "stop", "status", "config"])
@@ -240,27 +244,48 @@ def rotate_log():
         old.unlink(missing_ok=True)
 
 
-def recent_launches(now):
+def recent_launches(history, now):
     try:
-        events = json.loads(launch_history.read_text())
+        events = json.loads(history.read_text())
     except FileNotFoundError:
         return []
     if not isinstance(events, list) or len(events) > max_launch_records or any(type(stamp) is not int for stamp in events):
-        raise RuntimeError("Invalid host launch history; inspect it before proceeding.")
+        raise RuntimeError(f"Invalid host launch history {history.name}; inspect it before proceeding.")
     return [stamp for stamp in events if now - launch_window_seconds < stamp <= now]
 
 
-def record_launch():
-    now = int(time.time())
-    events = [*recent_launches(now), now][-max_launch_records:]
-    temporary = launch_history.with_suffix(".tmp")
+def record_launch(history, now):
+    events = [*recent_launches(history, now), now][-max_launch_records:]
+    temporary = history.with_suffix(".tmp")
     temporary.write_text(json.dumps(events) + "\n")
-    temporary.replace(launch_history)
+    temporary.replace(history)
+
+
+def previous_run_clean():
+    # Each launch rotates the log, so the current log belongs to the previous run. Its clean shutdown is
+    # logged last; a crash or reboot leaves it out. A missing log means no earlier run here.
+    try:
+        with logfile.open("rb") as log:
+            size = log.seek(0, os.SEEK_END)
+            log.seek(max(0, size - 65536))
+            lines = log.read().splitlines()[1 if size > 65536 else 0:]
+    except FileNotFoundError:
+        return True
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("msg") == clean_shutdown_message:
+            return True
+    return False
 
 
 try:
     if options.action == "config":
-        print(json.dumps({**load_config(), "operationLock": str(operation_lock), "launches24h": len(recent_launches(int(time.time())))}, sort_keys=True))
+        now = int(time.time())
+        print(json.dumps({**load_config(), "operationLock": str(operation_lock), "launches24h": len(recent_launches(launch_history, now)),
+                          "uncleanLaunches24h": len(recent_launches(unclean_launch_history, now))}, sort_keys=True))
     elif options.action == "status":
         saved = current()
         report = {"running": saved is not None, "pid": saved["pid"] if saved else None,
@@ -297,8 +322,12 @@ try:
         # The API logs this value at startup so a crash can be tied to the exact checkout.
         if revision is not None:
             env["ISSUE_PILOT_REVISION"] = revision
+        clean = previous_run_clean()
         rotate_log()
-        record_launch()
+        now = int(time.time())
+        record_launch(launch_history, now)
+        if not clean:
+            record_launch(unclean_launch_history, now)
         with logfile.open("ab", buffering=0) as log:
             child = subprocess.Popen(command, cwd=root, env=env, stdin=subprocess.DEVNULL,
                                      stdout=log, stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)

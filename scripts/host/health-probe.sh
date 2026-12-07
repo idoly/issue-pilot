@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Cron-friendly health probe for a host-native Issue Pilot installation.
-# It reads /health, free disk on the state filesystem, available memory, the number of log
-# launches in the last 24 hours and the current log size. It prints exactly one line and exits
-# non-zero when any threshold is breached. It never starts, stops, restarts or deletes anything.
+# It reads /health, free disk on the state filesystem, available memory, the launches recorded in
+# the last 24 hours and the current log size. It prints exactly one line, starting with its UTC time,
+# and exits non-zero when any threshold is breached. It never starts, stops, restarts or deletes anything.
 set -euo pipefail
 
 usage() {
@@ -13,7 +13,9 @@ Usage: scripts/host/health-probe.sh [options]
   --state-root <dir>        State directory for the disk check (default: root configuration).
   --min-free-mb <n>         Minimum free disk in MiB (default 2048 or $MIN_FREE_MB).
   --min-available-mb <n>    Minimum available memory in MiB (default 128 or $MIN_AVAILABLE_MB).
-  --max-restarts-24h <n>    Maximum launch attempts in 24h, 0–999 (default 8 or $MAX_RESTARTS_24H).
+  --max-restarts-24h <n>    Maximum unclean launches in 24h, 0–999 (default 3 or $MAX_RESTARTS_24H).
+                            A launch is unclean when the previous run logged no clean shutdown
+                            (crash, kill, host reboot or failed start); releases and restarts are not.
   --max-log-mb <n>          Maximum current application log size in MiB (default 256 or $MAX_LOG_MB).
   --root <dir>              Application checkout (default: the repository containing this script).
   -h, --help                Show this help.
@@ -27,7 +29,7 @@ url=
 state_root=
 min_free_mb=${MIN_FREE_MB:-2048}
 min_available_mb=${MIN_AVAILABLE_MB:-128}
-max_restarts=${MAX_RESTARTS_24H:-8}
+max_restarts=${MAX_RESTARTS_24H:-3}
 max_log_mb=${MAX_LOG_MB:-256}
 while (($#)); do
   case $1 in
@@ -53,8 +55,10 @@ runner="$root/scripts/host/runner.py"
 state_home=${XDG_STATE_HOME:-$HOME/.local/state}
 control="$state_home/issue-pilot-host"
 
+# Cron logs carry no time of their own; every line leads with the probe time.
+timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 breach() {
-  printf 'issue-pilot health=unknown status=breach failed=%s\n' "$1"
+  printf 'ts=%s issue-pilot health=unknown status=breach failed=%s\n' "$timestamp" "$1"
   exit 1
 }
 
@@ -67,10 +71,10 @@ fi
 mapfile -t config_values < <($python_bin -c '
 import json, sys
 c = json.loads(sys.stdin.readline())
-for key in ("baseUrl", "stateRoot", "launches24h"):
+for key in ("baseUrl", "stateRoot", "launches24h", "uncleanLaunches24h"):
     print(c[key])
 ' <<<"$config")
-((${#config_values[@]} == 3)) || breach config_malformed
+((${#config_values[@]} == 4)) || breach config_malformed
 url=${url:-${config_values[0]}}
 state_root=${state_root:-${config_values[1]}}
 
@@ -87,8 +91,9 @@ disk_free_mb=$(df -Pm "$state_root" 2>/dev/null | awk 'NR == 2 { print $4 }' || 
 available_mb=$(LC_ALL=C free -m 2>/dev/null | awk '$1 == "Mem:" { print $7 }' || true)
 [[ $available_mb =~ ^[0-9]+$ ]] || available_mb=0
 
-restarts_24h=${config_values[2]}
-[[ $restarts_24h =~ ^[0-9]+$ ]] || breach config_malformed
+launches_24h=${config_values[2]}
+restarts_24h=${config_values[3]}
+[[ $launches_24h =~ ^[0-9]+$ && $restarts_24h =~ ^[0-9]+$ ]] || breach config_malformed
 
 log_bytes=0
 if [[ -f $control/application.log ]]; then
@@ -104,10 +109,9 @@ failures=()
 ((restarts_24h <= max_restarts)) || failures+=("restarts_24h")
 ((log_mb <= max_log_mb)) || failures+=("log_size")
 
+fields="health=$health disk_free_mb=$disk_free_mb memory_available_mb=$available_mb launches_24h=$launches_24h restarts_24h=$restarts_24h log_mb=$log_mb"
 if ((${#failures[@]})); then
-  printf 'issue-pilot health=%s disk_free_mb=%s memory_available_mb=%s restarts_24h=%s log_mb=%s status=breach failed=%s\n' \
-    "$health" "$disk_free_mb" "$available_mb" "$restarts_24h" "$log_mb" "${failures[*]}"
+  printf 'ts=%s issue-pilot %s status=breach failed=%s\n' "$timestamp" "$fields" "${failures[*]}"
   exit 1
 fi
-printf 'issue-pilot health=%s disk_free_mb=%s memory_available_mb=%s restarts_24h=%s log_mb=%s status=ok\n' \
-  "$health" "$disk_free_mb" "$available_mb" "$restarts_24h" "$log_mb"
+printf 'ts=%s issue-pilot %s status=ok\n' "$timestamp" "$fields"
