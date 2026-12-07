@@ -771,7 +771,12 @@ textarea {
 .version-child .queue-title {
   font-size: 13px;
 }
+/* The key stays whole; the dependency hint beside it gives way. */
+.version-child-meta > .issue-key {
+  flex: none;
+}
 .version-dependency {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }

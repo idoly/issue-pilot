@@ -475,14 +475,15 @@ export function IssueWorkspace(props: {
           </div>
         </section>
       </Show>
-      <Show when={!isVersion()}>
+      {/* Repositories are recorded when the code is prepared; until then there is no branch to show. */}
+      <Show when={!isVersion() && props.issue.repositories.length}>
         <section class="repository-band" aria-labelledby="repositories-title">
           <div class="band-title">
             <GitBranch size={16} />
             <h2 id="repositories-title">代码分支</h2>
           </div>
           <div class="issue-branch-row">
-            <Show when={props.issue.parentId && props.issue.repositories.length} fallback={<code title={branchName()}>{branchName()}</code>}>
+            <Show when={props.issue.parentId} fallback={<code title={branchName()}>{branchName()}</code>}>
               {/* A version child records its baseline per repository: the version branch where origin had it, production elsewhere. */}
               <span class="issue-branch-list">
                 <For each={props.issue.repositories}>

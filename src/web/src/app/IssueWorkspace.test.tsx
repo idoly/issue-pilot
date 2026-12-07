@@ -483,6 +483,13 @@ it("opens an approved child with nothing to merge instead of offering a merge", 
   expect(within(list).getByText(upstream.title).closest(".version-child-row")?.querySelector(".version-state")?.textContent).toBe("已批准");
 });
 
+it("shows no code branch for a child whose code is not prepared yet", async () => {
+  const { upstream } = versionFixture();
+  render(() => <VersionWorkspace issue={{ ...upstream, repositories: [] }} onOpenSource={() => {}} onUpdated={async () => {}} onCreatedFollowUp={() => {}} />);
+  expect(screen.getByRole("region", { name: "版本" })).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "代码分支" })).toBeNull();
+});
+
 it("completes a version whose children are resolved", async () => {
   const { main, upstream, billing, downstream } = versionFixture();
   state.list.mockImplementation(async () => [...[downstream, billing, upstream].map((child): IssueDetail => ({ ...child, status: "resolved" })), main]);
