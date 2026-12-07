@@ -100,7 +100,7 @@ Cancellation/timeout terminates the process group and cleans credentials. The CL
 
 ### Dgate
 
-Alibaba Cloud Agent Data Gateway is an ordinary [MCP connection](CONFIGURATION.md#mcp-connections), personal or bound to a deployment, with the user's or the service's own `Authorization: Bearer <token>`. [dgate.ts](../../src/mcp/dgate.ts) recognises an official Dgate host (`dgate-mcp-<region>.aliyuncs.com`) whoever configured the connection, so a connection cannot escape the policy below by its name or scope. The existing same-origin/redirect guards, SDK transport, Pi ownership of discovery, connection and shutdown, the mcpExecutionMs request budget and the 1 MiB MCP result budget apply unchanged. The token stays out of prompts, tool input, argv, diagnostics and logs.
+Alibaba Cloud Agent Data Gateway is an ordinary [MCP connection](CONFIGURATION.md#mcp-connections), personal or bound to a deployment, with the user's or the service's own `Authorization: Bearer <token>`. [dgate.ts](../../src/mcp/dgate.ts) recognises an official Dgate host (`dgate-mcp-<region>.aliyuncs.com`, after URL parsing lowercases and percent-decodes it, ignoring one trailing dot) whoever configured the connection, so a connection cannot escape the policy below by its name, scope or host spelling; configuration also refuses a host ending in a dot (`invalid_mcp_url`). The existing same-origin/redirect guards, SDK transport, Pi ownership of discovery, connection and shutdown, the mcpExecutionMs request budget and the 1 MiB MCP result budget apply unchanged. The token stays out of prompts, tool input, argv, diagnostics and logs.
 
 The transport adapter in [pi-extension.ts](../../src/mcp/pi-extension.ts) applies the application policy, never the server's hints:
 

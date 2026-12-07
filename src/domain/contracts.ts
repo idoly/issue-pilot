@@ -183,18 +183,13 @@ export interface SlsScope {
   targets?: Array<{ region: string; project: string; logstores: string[] }>;
 }
 
-/**
- * The regional Streamable HTTP MCP endpoints of Alibaba Cloud Agent Data Gateway (Dgate). A personal Dgate group
- * names exactly one of them, and its token is sent nowhere else. Dgate is not a deployment capability: its own
- * ACL, not service deployments, bounds what a token can reach.
- */
+/** Regional Dgate MCP endpoints the Web offers as a preset; src/mcp/dgate.ts restricts any official Dgate host. */
 export const DGATE_ENDPOINTS = [
   { region: "cn-hangzhou", url: "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate" },
   { region: "cn-shanghai", url: "https://dgate-mcp-cn-shanghai.aliyuncs.com/mcp/dgate" },
   { region: "cn-beijing", url: "https://dgate-mcp-cn-beijing.aliyuncs.com/mcp/dgate" },
   { region: "cn-shenzhen", url: "https://dgate-mcp-cn-shenzhen.aliyuncs.com/mcp/dgate" },
 ] as const;
-export type DgateEndpoint = (typeof DGATE_ENDPOINTS)[number]["url"];
 
 export interface CapabilityConfiguration {
   dbhub?: DbHubTarget[];

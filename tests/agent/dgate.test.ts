@@ -414,6 +414,9 @@ test("rounds offer the credential owner's personal connections in every environm
 test("Dgate is recognised by its official host whoever configured the connection", () => {
   for (const { url } of DGATE_ENDPOINTS) assert.equal(isDgateUrl(url), true);
   assert.equal(isDgateUrl(fakeEndpoint), true);
+  // Spellings that still reach the same host: a fully qualified trailing dot, uppercase and a percent-encoded dot.
+  for (const url of ["https://dgate-mcp-cn-hangzhou.aliyuncs.com./mcp/dgate", "https://DGATE-MCP-CN-HANGZHOU.ALIYUNCS.COM/mcp/dgate", "https://dgate-mcp-cn-hangzhou%2Ealiyuncs.com/mcp/dgate"])
+    assert.equal(isDgateUrl(url), true, url);
   assert.equal(isDgateUrl("https://dgate.example.test/mcp/dgate"), false);
   assert.equal(isDgateUrl("https://evil.example.test/dgate-mcp-cn-hangzhou.aliyuncs.com"), false);
   assert.equal(isDgateUrl("not a url"), false);

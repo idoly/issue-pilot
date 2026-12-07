@@ -33,6 +33,9 @@ test("every user manages only their own remote personal connections and never re
     assert.equal(docs.statusCode, 201, docs.body);
     assert.equal(JSON.parse(docs.body).dgate, false);
     assert.equal(docs.body.includes("fixture-query-key"), false, "a query-string key is not projected");
+    // A trailing dot names the same Dgate host for TLS, so the URL is refused instead of escaping the Dgate policy.
+    const qualified = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("qualified", "https://dgate-mcp-cn-hangzhou.aliyuncs.com./mcp/dgate") });
+    assert.equal(JSON.parse(qualified.body).error, "invalid_mcp_url");
 
     // Names are unique per owner only; another owner may reuse one.
     const duplicate = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("dgate", DGATE_ENDPOINTS[1].url) });

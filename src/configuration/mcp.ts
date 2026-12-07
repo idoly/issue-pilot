@@ -43,7 +43,8 @@ export function parseMcpConfiguration(body: unknown, existing?: McpRow) {
     } catch {
       throw new DomainError("invalid_mcp_url", "bad_request");
     }
-    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.hash) throw new DomainError("invalid_mcp_url", "bad_request");
+    // A trailing dot names the same host for TLS and DNS, so host-based policies could miss it.
+    if (endpoint.protocol !== "https:" || endpoint.username || endpoint.password || endpoint.hash || endpoint.hostname.endsWith(".")) throw new DomainError("invalid_mcp_url", "bad_request");
   }
   if (typeof input.enabled !== "boolean" || "authorization" in input || "stdio" in input) throw new DomainError("invalid_mcp_configuration", "bad_request");
   const update = record(input.credentialUpdate);

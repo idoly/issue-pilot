@@ -7,11 +7,15 @@ import { validateReadOnlySql } from "../capabilities/sql.ts";
  * Dgate host to the read-only tools below, whoever configured it. A connection is recognised by host, not by name.
  */
 export function isDgateUrl(url: string): boolean {
+  let host: string;
   try {
-    return /^dgate-mcp-[a-z0-9-]+\.aliyuncs\.com$/i.test(new URL(url).hostname);
+    host = new URL(url).hostname;
   } catch {
     return false;
   }
+  // The parser lowercases and percent-decodes the host but keeps a fully qualified name's trailing dot, which TLS
+  // and DNS still accept for the same host.
+  return /^dgate-mcp-[a-z0-9-]+\.aliyuncs\.com$/.test(host.toLowerCase().replace(/\.$/, ""));
 }
 
 /**

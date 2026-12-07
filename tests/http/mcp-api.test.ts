@@ -103,9 +103,10 @@ test("keeps query credentials private and preserves them when toggling a project
 test("rejects unsafe MCP URLs and unauthorized changes", async () => {
   const f = await createApiFixture();
   try {
-    for (const url of ["http://example.test/mcp", "https://token@example.test/mcp", "file:///tmp/mcp"]) {
+    for (const url of ["http://example.test/mcp", "https://token@example.test/mcp", "file:///tmp/mcp", "https://dgate-mcp-cn-hangzhou.aliyuncs.com./mcp/dgate"]) {
       const response = await f.app.inject({ method: "POST", url: "/api/mcp-services", headers, payload: { ...input, url } });
       assert.equal(response.statusCode, 400, response.body);
+      assert.equal(response.json().error, "invalid_mcp_url");
     }
     await f.app.inject({ method: "POST", url: "/api/users", headers, payload: { subject: "product", name: "Product", email: "product@example.test", role: "product" } });
     const response = await f.app.inject({ method: "POST", url: "/api/mcp-services", headers: { "x-issue-pilot-subject": "product" }, payload: input });
