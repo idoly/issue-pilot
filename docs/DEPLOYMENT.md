@@ -6,20 +6,27 @@
 
 ## 当前宿主机
 
-Debian 13 amd64，以 `idoly` 运行。一个 Node API 在 **3000** 提供网页、HTTP、SSE 和 MCP；生产不需要 Vite 的 4173 端口。没有 systemd service、开机自启或故障自动拉起。
+Debian 13 amd64，以 `idoly` 运行。一个 Node API 在 **3000** 提供网页、HTTP、SSE 和 MCP；生产不需要 Vite 的 4173 端口。没有 systemd service 或故障自动拉起；开机由运行用户 crontab 的 `@reboot` 行启动一次（见[开机启动](#开机启动)）。
 
 | 内容 | 实际位置 |
 | --- | --- |
 | 应用源码、依赖与 Web 产物 | `/home/idoly/issue-pilot` |
 | 业务数据 | `/home/idoly/issue-pilot/data` |
 | 根配置 | 应用目录中的 `issue-pilot.config.ts` |
-| 本机启停入口 | 应用目录中的 `restart.sh`（调用已部署的 runner 副本） |
+| 本机启停入口 | 应用目录中的 `restart.sh`（调用同目录的 `scripts/host/runner.py`） |
 | 发布、启停与巡检脚本 | 仓库内 `scripts/host/{runner.py,release.sh,health-probe.sh}` |
 | PID、锁和日志 | `~/.local/state/issue-pilot-host` |
 | 模型目录和 Pi 资源 | `~/.pi/agent` |
 | SSH 主机信任 | 运行用户的 `~/.ssh/known_hosts` |
 
-`restart.sh` 是当前机器的私有入口，新 clone 不自带；它调用 `~/.local/share/issue-pilot-runtime/host-runner.py`。更新 runner 的顺序见[协调发布](#协调发布后端与-web)。
+`restart.sh` 是本机私有入口，不在仓库中（已写入 `.git/info/exclude`），新 clone 不自带。它只调用运行目录里的 runner；runner 随发布快进更新，`release.sh` 用的也是同一个文件，不另外维护副本：
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+# The checkout's runner owns start/stop; release.sh uses the same file, so the two never drift.
+exec /usr/bin/python3 /home/idoly/issue-pilot/scripts/host/runner.py --root /home/idoly/issue-pilot "$@"
+```
 
 ## 启动、停止与重启
 
@@ -42,6 +49,16 @@ curl -fsS http://127.0.0.1:3000/health
 ```
 
 `/health` 成功说明应用和数据库连接可用，不证明模型或外部服务可用。启动不扫描全部工单或重建历史工作区；恢复顺序和 Node 编译缓存见[启动与关闭](ai/ARCHITECTURE.md#startup-and-shutdown)。异常见[重启慢或失败](RUNBOOK.md#重启慢或失败)。
+
+### 开机启动
+
+运行用户的 crontab（`crontab -e`）在[健康探针](RUNBOOK.md#发布与监控)行旁有：
+
+```cron
+@reboot sleep 30 && /home/idoly/issue-pilot/restart.sh start >> /home/idoly/.local/state/issue-pilot-host/boot-start.log 2>&1
+```
+
+开机 30 秒后执行一次 `start`，不循环重试，也不是故障自动拉起。runner 照常先核对再启动：根配置可读，数据目录和数据库存在，没有旧 `.issue-pilot` 目录，Web 产物和依赖齐全，上一进程组已退出，端口空闲；任一项不符就拒绝并把原因写入 `boot-start.log`，不新建空状态，也不按端口杀进程。已在运行时直接返回。主机重启后先看 `boot-start.log` 和 status；这次启动计入探针的 `restarts_24h`（上次运行没有正常关闭）。
 
 ## 访问与认证
 
@@ -146,10 +163,10 @@ candidate=/absolute/path/to/release-checkout
 **依赖输入变化时**：`release.sh` 在预检发现 `package.json`（含 postinstall）、`package-lock.json`、`patches/` 或 `scripts/apply-pi-sdk-patch.mjs` 与运行版本不同，会在停机前拒绝。此时手工协调，任一步失败都停止并保留现场：
 
 1. 在独立副本准备依赖和 Web 产物（`npm ci`、补丁校验、`npm run build`），完成受影响验证和生产依赖审计。仅当锁定的安装树、脚本、补丁、Node、平台及 npm 安装选项一致时，才可复用匹配的依赖。
-2. 用旧 runner 停止旧进程并等待排空：`python3 ~/.local/share/issue-pilot-runtime/host-runner.py --root /home/idoly/issue-pilot stop`。
+2. 确认 `curl -fsS http://127.0.0.1:3000/health/activity` 的 `running`、`queued` 都是 0，再停止旧进程并等待排空：`./restart.sh stop`。
 3. 只有候选迁移日志显示待执行迁移时，才在旧进程停止后从数据库创建并验证检查点（父目录要求同上）。
 4. 确认进程退出且无其他发布操作，再快进源码、切换已核验的依赖和 Web。保留 `data/`、启停脚本、Pi 配置和 SSH 身份；不制作依赖回退副本，不随应用发布升级宿主共享工具。
-5. 启动新进程：`python3 ~/.local/share/issue-pilot-runtime/host-runner.py --root /home/idoly/issue-pilot start --revision <候选提交>`。runner 参数未变时使用已部署副本；参数也变化时，用候选 `scripts/host/runner.py` 启动，成功后再同步副本。
-6. 健康检查通过且页面正常后，把仓库 `scripts/host/runner.py` 同步到 `~/.local/share/issue-pilot-runtime/host-runner.py`，并用 `./restart.sh status` 核对。清理本次切换暂存且已确认不再使用的旧依赖目录，只留正在使用的一套。
+5. 启动新进程：`./restart.sh start --revision <候选提交>`；快进后运行目录的 runner 已是候选版本。
+6. 健康检查通过且页面正常后，用 `./restart.sh status` 核对。清理本次切换暂存且已确认不再使用的旧依赖目录，只留正在使用的一套。
 
 停机或启动失败，停止后续清理，按[恢复与回退](RUNBOOK.md#恢复与回退)处理。

@@ -25,7 +25,7 @@ tail -n 100 /home/idoly/.local/state/issue-pilot-host/application.log
 | 超时或发现未知进程 | 保留现场，先查身份和日志，不重复启动、不按端口杀进程 |
 | 日志出现 `database_foreign_key_violation` | 迁移后外键检查发现孤立行（信息列出“表#rowid->父表”），服务在监听前停止。只有本次发布刚执行迁移且发布脚本生成了检查点时，才停止写入者并按[恢复检查点](ai/STORAGE.md#restoring-a-checkpoint)的授权与旧版本要求恢复；其它情况保留数据库、日志和现场，不要手工删除孤立行、关闭检查或从无关检查点覆盖数据 |
 
-应用由本机脚本管理，没有 systemd service。启动失败不删除租约 socket 或目录来“解锁”。详细身份检查和收尾边界见[启动与关闭](ai/ARCHITECTURE.md#startup-and-shutdown)。
+应用由本机脚本管理，没有 systemd service；主机开机后由 crontab 的 `@reboot` 行启动一次（[开机启动](DEPLOYMENT.md#开机启动)），结果在 `~/.local/state/issue-pilot-host/boot-start.log`。启动失败不删除租约 socket 或目录来“解锁”。详细身份检查和收尾边界见[启动与关闭](ai/ARCHITECTURE.md#startup-and-shutdown)。
 
 ## 从启动到首张工单的定位顺序
 
