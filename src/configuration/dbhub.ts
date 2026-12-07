@@ -59,6 +59,7 @@ export function dbHubConnections(deployments: readonly (typeof serviceDeployment
         transport: "stdio" as const,
         enabled: true,
         deploymentId: deployment.id,
+        ownerSubject: null,
         createdAt: deployment.createdAt,
         updatedAt: deployment.updatedAt,
         stdio: {

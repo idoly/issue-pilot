@@ -12,7 +12,6 @@ import { and, eq } from "drizzle-orm";
 import { AgentEngine } from "../../src/agent/engine.ts";
 import { openApplicationDatabase } from "../../src/db/bootstrap.ts";
 import {
-  agentSessions,
   environments,
   globalAgentConfiguration,
   issueAttachments,
@@ -318,7 +317,6 @@ test("uses unified issue runtimes while preserving read-only and writable Agent 
       await database.db.insert(issueAttachments).values({
         issueId: prodIssue!.id,
         fileName: original.workingFileName,
-        workingFileName: original.workingFileName,
         mediaType: "text/csv",
         objectKey,
         size: Buffer.byteLength(original.content),
@@ -349,12 +347,10 @@ test("uses unified issue runtimes while preserving read-only and writable Agent 
       ],
     );
     const [prodWorkspace] = await database.db.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, prodIssue!.id));
-    const [prodSession] = await database.db.select().from(agentSessions).where(eq(agentSessions.issueId, prodIssue!.id));
     assert.equal(prodRepository!.baseBranch, "prod");
     assert.equal(prodRepository!.workingBranch, null);
     assert.equal(prodRepository!.localPath, null);
     assert.equal(prodWorkspace!.runtimeReady, true);
-    assert.equal(prodSession!.workspacePath, issueRoot(stateRoot, prodIssue!.key));
     const prodRuntimeName = repositoryWorkspaceNames(remotes).get(remotes[0])!;
     assert.equal(starts[0]!.context.canModifyCode, false);
     assert.equal(sessionStops, 1);
@@ -429,8 +425,8 @@ test("uses unified issue runtimes while preserving read-only and writable Agent 
 
     for (const start of starts) {
       assert.deepEqual(
-        start.mcpConfigurations?.map((row) => row.id),
-        [ownedMcp!.id],
+        start.mcpConfigurations?.map((row) => [row.id, row.url]),
+        [["orders_tools", ownedMcp!.url]],
       );
     }
     const startsBeforeCorruption = starts.length;

@@ -128,7 +128,7 @@ test("serves recorded Issue code after restart without fetching or rebuilding hi
     for (const issue of [record!, other!]) {
       const { runtimeRoot: workspacePath } = await projects.prepare(issue, "test");
       await database.db.update(issueWorkspaces).set({ runtimeReady: true }).where(eq(issueWorkspaces.issueId, issue.id));
-      await database.db.insert(agentSessions).values({ issueId: issue.id, workspacePath, sessionFile: path.join(workspacePath, ".session-fixture.jsonl") });
+      await database.db.insert(agentSessions).values({ issueId: issue.id, sessionFile: path.join(workspacePath, ".session-fixture.jsonl") });
     }
     await writeFile(path.join(remote, "README.md"), "advanced remote version");
     await commit("advance");

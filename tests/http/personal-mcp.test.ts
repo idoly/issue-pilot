@@ -1,0 +1,141 @@
+// One MCP connection concept with three scopes: personal rows (every active user, remote only, their own Issues),
+// deployment rows (developers, remote only, the Issues in that service scope) and global rows (administrators,
+// application imports only). Dgate is an ordinary connection whose official host the projection marks.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { issuePilotConfig } from "../../issue-pilot.config.ts";
+import { openDatabase } from "../../src/db/client.ts";
+import { mcpServices, serviceDeployments } from "../../src/db/schema.ts";
+import { DGATE_ENDPOINTS } from "../../src/domain/contracts.ts";
+import { createApiFixture, createService } from "./fixture.ts";
+
+const admin = { "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subject };
+const product = { "x-issue-pilot-subject": "mcp-product" };
+const remote = (name: string, url: string, authorization = "Bearer fixture-secret") => ({
+  name,
+  url,
+  transport: "streamable_http",
+  enabled: true,
+  credentialUpdate: { mode: "replace", values: { authorization } },
+});
+
+test("every user manages only their own remote personal connections and never reads a credential back", async () => {
+  const f = await createApiFixture();
+  const db = openDatabase(f.databaseFile);
+  try {
+    await f.app.inject({ method: "POST", url: "/api/users", headers: admin, payload: { subject: "mcp-product", name: "Product", email: "product@example.test", role: "product" } });
+    const added = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("dgate", DGATE_ENDPOINTS[0].url) });
+    assert.equal(added.statusCode, 201, added.body);
+    const row = JSON.parse(added.body);
+    assert.deepEqual([row.name, row.dgate, row.credentialConfigured, row.deploymentId], ["dgate", true, true, null]);
+    assert.equal(added.body.includes("fixture-secret"), false);
+    const docs = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("docs", "https://mcp.example.test/mcp?key=fixture-query-key") });
+    assert.equal(docs.statusCode, 201, docs.body);
+    assert.equal(JSON.parse(docs.body).dgate, false);
+    assert.equal(docs.body.includes("fixture-query-key"), false, "a query-string key is not projected");
+
+    // Names are unique per owner only; another owner may reuse one.
+    const duplicate = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("dgate", DGATE_ENDPOINTS[1].url) });
+    assert.equal(JSON.parse(duplicate.body).error, "mcp_name_conflict");
+    const adminsOwn = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: admin, payload: remote("dgate", DGATE_ENDPOINTS[1].url) });
+    assert.equal(adminsOwn.statusCode, 201, adminsOwn.body);
+
+    // Personal connections cannot launch host processes.
+    const stdio = await f.app.inject({
+      method: "POST",
+      url: "/api/me/mcp-services",
+      headers: product,
+      payload: { name: "local", transport: "stdio", enabled: true, credentialUpdate: { mode: "replace", values: { stdio: { command: "node", args: [] } } } },
+    });
+    assert.equal(JSON.parse(stdio.body).error, "mcp_stdio_not_allowed");
+
+    // Each user lists only their own rows; the application list never shows personal rows.
+    const mine = await f.app.inject({ method: "GET", url: "/api/me/mcp-services", headers: product });
+    assert.deepEqual(
+      JSON.parse(mine.body).map((entry: { name: string }) => entry.name),
+      ["dgate", "docs"],
+    );
+    assert.equal(mine.body.includes("fixture-secret"), false);
+    const application = await f.app.inject({ method: "GET", url: "/api/mcp-services", headers: admin });
+    assert.deepEqual(JSON.parse(application.body), []);
+    for (const method of ["PATCH", "DELETE"] as const) {
+      const foreign = await f.app.inject({ method, url: `/api/me/mcp-services/${row.id}`, headers: admin, ...(method === "PATCH" ? { payload: remote("x", DGATE_ENDPOINTS[0].url) } : {}) });
+      assert.equal(foreign.statusCode, 404, foreign.body);
+    }
+    assert.equal((await f.app.inject({ method: "PATCH", url: `/api/mcp-services/${row.id}`, headers: admin, payload: remote("x", DGATE_ENDPOINTS[0].url) })).statusCode, 404);
+
+    // Disabling keeps the stored credential; moving the target requires a new one.
+    const disabled = await f.app.inject({
+      method: "PATCH",
+      url: `/api/me/mcp-services/${row.id}`,
+      headers: product,
+      payload: { name: "dgate", url: DGATE_ENDPOINTS[0].url, transport: "streamable_http", enabled: false, credentialUpdate: { mode: "preserve" } },
+    });
+    assert.equal(disabled.statusCode, 200, disabled.body);
+    assert.equal(JSON.parse(disabled.body).enabled, false);
+    const [stored] = db.client.prepare("SELECT authorization, owner_subject FROM mcp_services WHERE id = ?").all(row.id);
+    assert.deepEqual({ ...stored }, { authorization: "Bearer fixture-secret", owner_subject: "mcp-product" });
+    const moved = await f.app.inject({
+      method: "PATCH",
+      url: `/api/me/mcp-services/${row.id}`,
+      headers: product,
+      payload: { name: "dgate", url: DGATE_ENDPOINTS[2].url, transport: "streamable_http", enabled: true, credentialUpdate: { mode: "preserve" } },
+    });
+    assert.equal(JSON.parse(moved.body).error, "mcp_credentials_target_changed");
+
+    assert.equal((await f.app.inject({ method: "DELETE", url: `/api/me/mcp-services/${row.id}`, headers: product })).statusCode, 204);
+    assert.equal(db.db.select().from(mcpServices).all().length, 2);
+  } finally {
+    db.close();
+    await f.cleanup();
+  }
+});
+
+test("developers bind remote connections to a service deployment; global rows stay administrator-only", async () => {
+  const f = await createApiFixture();
+  const db = openDatabase(f.databaseFile);
+  try {
+    await f.app.inject({ method: "POST", url: "/api/users", headers: admin, payload: { subject: "mcp-product", name: "Product", email: "product@example.test", role: "product" } });
+    await createService(f.app, "Orders", ["prod"]);
+    const [deployment] = db.db.select().from(serviceDeployments).all();
+    const bound = { ...remote("Orders Dgate", DGATE_ENDPOINTS[0].url), serviceKey: "orders", environmentKey: "prod" };
+    const refused = await f.app.inject({ method: "POST", url: "/api/mcp-services", headers: product, payload: bound });
+    assert.equal(JSON.parse(refused.body).error, "developer_role_required");
+    const created = await f.app.inject({ method: "POST", url: "/api/mcp-services", headers: admin, payload: bound });
+    assert.equal(created.statusCode, 201, created.body);
+    const row = JSON.parse(created.body);
+    assert.deepEqual([row.deploymentId, row.service, row.dgate, row.generated], [deployment!.id, { serviceKey: "orders", serviceName: "Orders", environmentKey: "prod" }, true, false]);
+    const stdio = await f.app.inject({
+      method: "POST",
+      url: "/api/mcp-services",
+      headers: admin,
+      payload: {
+        name: "local",
+        transport: "stdio",
+        enabled: true,
+        serviceKey: "orders",
+        environmentKey: "prod",
+        credentialUpdate: { mode: "replace", values: { stdio: { command: "node", args: [] } } },
+      },
+    });
+    assert.equal(JSON.parse(stdio.body).error, "mcp_stdio_not_allowed");
+    const missing = await f.app.inject({ method: "POST", url: "/api/mcp-services", headers: admin, payload: { ...bound, name: "Other", environmentKey: "test" } });
+    assert.equal(JSON.parse(missing.body).error, "service_deployment_not_found");
+    // Every user may read the service list; credentials stay hidden.
+    const list = await f.app.inject({ method: "GET", url: "/api/mcp-services", headers: product });
+    assert.deepEqual(
+      JSON.parse(list.body).map((entry: { name: string; deploymentId: string }) => [entry.name, entry.deploymentId]),
+      [["Orders Dgate", deployment!.id]],
+    );
+    assert.equal(list.body.includes("fixture-secret"), false);
+    // A product user cannot change it; a global row needs an administrator.
+    const patch = await f.app.inject({ method: "DELETE", url: `/api/mcp-services/${row.id}`, headers: product });
+    assert.equal(JSON.parse(patch.body).error, "developer_role_required");
+    const global = await f.app.inject({ method: "POST", url: "/api/mcp-services", headers: product, payload: remote("dingtalk", "https://mcp.example.test/dingtalk") });
+    assert.equal(JSON.parse(global.body).error, "admin_role_required");
+    assert.equal((await f.app.inject({ method: "DELETE", url: `/api/mcp-services/${row.id}`, headers: admin })).statusCode, 204);
+  } finally {
+    db.close();
+    await f.cleanup();
+  }
+});

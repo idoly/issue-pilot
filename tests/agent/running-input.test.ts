@@ -60,7 +60,7 @@ async function fixture(t: TestContext) {
   await claimIssueRoot(root, issue.key);
   const work = issueRoot(root, issue.key);
   const sessionFile = (await createPrivateSessionManager(work, work)).getSessionFile()!;
-  await database.db.insert(agentSessions).values({ issueId: issue.id, sessionFile, workspacePath: work });
+  await database.db.insert(agentSessions).values({ issueId: issue.id, sessionFile });
   const published: RunEvent[] = [];
   const reported: unknown[] = [];
   const engine = new AgentEngine(

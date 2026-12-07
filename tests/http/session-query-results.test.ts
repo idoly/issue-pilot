@@ -37,7 +37,7 @@ test("full-result API reads exact direct/nested entries through the reset chain 
       timestamp: 3,
     });
     const file = manager.getSessionFile()!;
-    await database.db.insert(agentSessions).values({ issueId, sessionFile: file, workspacePath: root });
+    await database.db.insert(agentSessions).values({ issueId, sessionFile: file });
     const before = await readFile(file);
     const get = (key: string, entry: string, sessionId = manager.getSessionId()) => f.app.inject({ url: `/api/issues/${key}/sessions/${sessionId}/query-results/${entry}` });
     for (const entry of [direct, nested.result.queryResult.entryId]) {

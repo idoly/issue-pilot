@@ -87,7 +87,7 @@ test("related Issues expose their complete current working directory and convers
     const sessionFile = path.join(sessionRoot, ".session-related.jsonl");
     await mkdir(sessionRoot, { recursive: true });
     await writeFile(sessionFile, '{"type":"custom","customType":"issue-pilot-user","data":{"message":"check the contract"}}\n', { mode: 0o600 });
-    await database.db.insert(agentSessions).values({ issueId: development!.id, sessionFile, workspacePath: issueRoot(root, development!.key) });
+    await database.db.insert(agentSessions).values({ issueId: development!.id, sessionFile });
     await database.db.update(issueWorkspaces).set({ status: "ready", runtimeReady: true }).where(eq(issueWorkspaces.issueId, development!.id));
     await database.db.insert(issueRelations).values([
       { issueId: production!.id, relatedIssueId: development!.id },

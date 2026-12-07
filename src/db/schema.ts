@@ -65,9 +65,6 @@ export const userCredentials = sqliteTable("user_credentials", {
   productionDmsAuthorization: text("production_dms_authorization").notNull().default(""),
   productionSlsAccessKeyId: text("production_sls_access_key_id").notNull().default(""),
   productionSlsAccessKeySecret: text("production_sls_access_key_secret").notNull().default(""),
-  // Personal Dgate group: one of DGATE_ENDPOINTS and its access token, both or neither (src/configuration/dgate.ts).
-  dgateEndpoint: text("dgate_endpoint").notNull().default(""),
-  dgateToken: text("dgate_token").notNull().default(""),
   gitPrivateKey: text("git_private_key").notNull().default(""),
   updatedAt: date("updated_at")
     .notNull()
@@ -94,8 +91,6 @@ export const applicationSettings = sqliteTable(
     sharedDmsRevision: integer("shared_dms_revision").notNull().default(0),
     sharedSlsCredentials: json<SlsCredentials>("shared_sls_credentials"),
     sharedSlsRevision: integer("shared_sls_revision").notNull().default(0),
-    // Whether rounds may offer Dgate tools at all; off until an administrator enables it (src/configuration/dgate.ts).
-    dgateEnabled: integer("dgate_enabled", { mode: "boolean" }).notNull().default(false),
   },
   (table) => [check("application_settings_singleton", sql`${table.id} = 1`)],
 );
@@ -129,6 +124,8 @@ export const mcpServices = sqliteTable(
   "mcp_services",
   {
     deploymentId: text("deployment_id").references(() => serviceDeployments.id, { onDelete: "cascade" }),
+    // A personal connection: its tools join the Issues this user owns as credential owner (src/configuration/service-mcp.ts).
+    ownerSubject: text("owner_subject").references(() => subjects.subject, { onDelete: "cascade" }),
     id: id(),
     name: text("name").notNull(),
     url: text("url").notNull(),
@@ -138,7 +135,13 @@ export const mcpServices = sqliteTable(
     enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
     ...timestamps,
   },
-  (table) => [uniqueIndex("mcp_service_name_unique").on(table.name), check("mcp_transport_valid", sql`${table.transport} IN ('streamable_http','sse','stdio')`)],
+  (table) => [
+    uniqueIndex("mcp_service_name_unique").on(sql`ifnull(${table.ownerSubject}, '')`, table.name),
+    index("mcp_services_owner_idx")
+      .on(table.ownerSubject)
+      .where(sql`${table.ownerSubject} IS NOT NULL`),
+    check("mcp_transport_valid", sql`${table.transport} IN ('streamable_http','sse','stdio')`),
+  ],
 );
 
 export const capabilitySwitches = sqliteTable(
@@ -426,7 +429,6 @@ export const issueAttachments = sqliteTable(
     fileName: text("file_name").notNull(),
     mediaType: text("media_type").notNull(),
     size: integer("size").notNull(),
-    workingFileName: text("working_file_name"),
     objectKey: text("object_key").notNull(),
     sha256: text("sha256").notNull(),
     uploadedBy: text("uploaded_by")
@@ -458,7 +460,6 @@ export const agentSessions = sqliteTable("issue_pilot_sessions", {
     .primaryKey()
     .references(() => issues.id, { onDelete: "cascade" }),
   sessionFile: text("session_file").notNull(),
-  workspacePath: text("workspace_path").notNull(),
   ...timestamps,
 });
 

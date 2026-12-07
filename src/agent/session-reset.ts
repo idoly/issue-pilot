@@ -102,7 +102,7 @@ export async function resetIssueSession(
     await syncSessionFile(file);
     database.transaction((transaction) => {
       edit?.(transaction);
-      transaction.update(agentSessions).set({ sessionFile: file, workspacePath: root, updatedAt: new Date() }).where(eq(agentSessions.issueId, issue.id)).run();
+      transaction.update(agentSessions).set({ sessionFile: file, updatedAt: new Date() }).where(eq(agentSessions.issueId, issue.id)).run();
       transitionIssue(transaction, issue.id, { from: ISSUE_STATUSES, to: "open" });
       transaction
         .update(issueWorkspaces)

@@ -1,20 +1,21 @@
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/solid/tabs";
-import { GitBranch, HardDrives, Plug, SlidersHorizontal, Users } from "../ui/icons";
+import { GitBranch, HardDrives, Plug, Puzzle, SlidersHorizontal, Users } from "../ui/icons";
 import { ApplicationParametersView } from "./ApplicationParameters";
 import { ConfigurationView } from "./ConfigurationView";
-import { DgateSettings } from "./DgateSettings";
 import { useApplicationResources } from "./ApplicationResources";
+import { CapabilitiesView } from "./CapabilitiesView";
 import { EndpointConfiguration } from "./EndpointConfiguration";
 import { RepositoryManagement } from "./RepositoryManagement";
 import { PersonalCredentials } from "./PersonalCredentials";
 import { UserManagement } from "./UserManagement";
 
-type SettingsPanel = "users" | "services" | "repositories" | "endpoints" | "parameters";
+type SettingsPanel = "users" | "services" | "repositories" | "capabilities" | "endpoints" | "parameters";
 const settingsPanels: Array<{ key: SettingsPanel; label: string; icon: typeof Users }> = [
   { key: "users", label: "用户", icon: Users },
   { key: "repositories", label: "仓库", icon: GitBranch },
   { key: "services", label: "服务", icon: HardDrives },
+  { key: "capabilities", label: "能力", icon: Puzzle },
   { key: "endpoints", label: "端点", icon: Plug },
   { key: "parameters", label: "参数", icon: SlidersHorizontal },
 ];
@@ -64,6 +65,11 @@ export function SettingsView() {
           <UserManagement />
         </TabsPanel>
       </Show>
+      <Show when={visitedPanels().includes("capabilities")}>
+        <TabsPanel class="settings-panel settings-panel-list ip-scrollbar" value="capabilities" keepMounted>
+          <CapabilitiesView />
+        </TabsPanel>
+      </Show>
       <Show when={visitedPanels().includes("endpoints")}>
         <TabsPanel class="settings-panel settings-panel-page ip-scrollbar" value="endpoints" keepMounted>
           <EndpointConfiguration />
@@ -82,7 +88,6 @@ export function SettingsView() {
       <Show when={visitedPanels().includes("parameters")}>
         <TabsPanel class="settings-panel settings-panel-list ip-scrollbar" value="parameters" keepMounted>
           <ApplicationParametersView />
-          <DgateSettings />
         </TabsPanel>
       </Show>
       <Show when={visitedPanels().includes("services")}>

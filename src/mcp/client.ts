@@ -8,6 +8,7 @@ import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { applicationParameters } from "../configuration/parameters.ts";
 import type { McpStdioConfiguration, McpTransport } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
+import { isDgateTool, isDgateUrl } from "./dgate.ts";
 
 export interface McpConfiguration {
   id: string;
@@ -17,8 +18,6 @@ export interface McpConfiguration {
   authorization: string;
   enabled: boolean;
   stdio?: McpStdioConfiguration | null;
-  /** An application-owned connection whose tools and requests the application restricts (src/mcp/dgate.ts). */
-  toolPolicy?: "dgate";
 }
 export interface McpTool {
   name: string;
@@ -152,7 +151,12 @@ export async function inspectMcp(configuration: McpConfiguration, connect: McpCo
     const session = await connect(configuration, signal);
     let tools: Array<{ name: string; readOnly: boolean }>;
     try {
-      tools = (await session.list()).map((tool) => ({ name: tool.name, readOnly: tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true }));
+      // A Dgate connection shows only the tools an Agent session would register.
+      const listed = await session.list();
+      tools = (isDgateUrl(configuration.url) ? listed.filter((tool) => isDgateTool(tool.name)) : listed).map((tool) => ({
+        name: tool.name,
+        readOnly: tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true,
+      }));
     } catch (error) {
       try {
         await session.close();

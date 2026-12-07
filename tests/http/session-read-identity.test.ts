@@ -74,7 +74,7 @@ for (const channel of ["list", "history", "query", "SSE"] as const)
           timestamp: 1,
         });
         const sessionFile = manager.getSessionFile()!;
-        await database.db.insert(agentSessions).values({ issueId, sessionFile, workspacePath: root });
+        await database.db.insert(agentSessions).values({ issueId, sessionFile });
         const original = await readFile(sessionFile);
         // This reader owns no Issues. The bootstrap user remains active, so implicit fallback would leak data.
         const reader = "reader@example.test";

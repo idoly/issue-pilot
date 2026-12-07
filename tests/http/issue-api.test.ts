@@ -265,7 +265,7 @@ test("creates production smart-analysis Issues with related context", async () =
       workspaceName: "orders",
       commitBefore: "a".repeat(40),
     });
-    await database.db.insert(agentSessions).values({ issueId: developmentId, sessionFile, workspacePath: path.dirname(workspacePath) });
+    await database.db.insert(agentSessions).values({ issueId: developmentId, sessionFile });
     await database.db.update(issueWorkspaces).set({ status: "ready", runtimeReady: true }).where(eq(issueWorkspaces.issueId, developmentId));
     await database.close();
 

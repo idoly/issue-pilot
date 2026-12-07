@@ -15,7 +15,6 @@ import {
 import { CAPABILITY_KEYS, USER_ROLES, hasPersonalGitIdentity, managedUserChangeRequiresAdministrator, type AgentModelSelection, type UserRole } from "../domain/contracts.ts";
 import { errorDiagnostic, isClassifiedOwnerFailure } from "../diagnostics.ts";
 import { parseAgentModelSelection } from "../configuration/agent.ts";
-import { parseDgateCredentials } from "../configuration/dgate.ts";
 import { checkRevision, choice, closedRecord, record, text } from "../domain/input.ts";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { ensureCurrentSubject, requireCurrentUser, requireAdmin, requireDeveloper, serializePerson, type ApiRouteContext } from "./route-context.ts";
@@ -111,7 +110,7 @@ export function registerUserRoutes(context: Pick<ApiRouteContext, "app" | "datab
     const input = record(request.body);
     // Personal model groups are open to every role; SSH identities serve development Issues only.
     if (input.git) await requireDeveloper(database, request);
-    if (Object.keys(input).some((key) => !["model", "git", "production", "dgate", "expectedRevision"].includes(key)) || (!input.model && !input.git && !input.production && input.dgate === undefined))
+    if (Object.keys(input).some((key) => !["model", "git", "production", "expectedRevision"].includes(key)) || (!input.model && !input.git && !input.production))
       throw new DomainError("invalid_user_credentials", "bad_request");
     let modelUpdate: { selection: AgentModelSelection; apiKey?: string } | null | undefined;
     if (input.model) {
@@ -121,14 +120,6 @@ export function registerUserRoutes(context: Pick<ApiRouteContext, "app" | "datab
         modelUpdate = { selection: parseAgentModelSelection(model, await modelCatalog.list()) };
         if (model.apiKey !== undefined) modelUpdate.apiKey = text(model.apiKey, "model_api_key", 10_000);
       } else throw new DomainError("invalid_credential_update", "bad_request");
-    }
-    // A Dgate group is replaced whole or cleared; an omitted group keeps the stored endpoint and token.
-    let dgateUpdate: ReturnType<typeof parseDgateCredentials> | null | undefined;
-    if (input.dgate !== undefined) {
-      const dgate = record(input.dgate);
-      if (dgate.mode === "clear" && Object.keys(dgate).length === 1) dgateUpdate = null;
-      else if (dgate.mode === "replace" && Object.keys(dgate).every((key) => ["mode", "endpoint", "token"].includes(key))) dgateUpdate = parseDgateCredentials(dgate);
-      else throw new DomainError("invalid_credential_update", "bad_request");
     }
     const result = await changeUser(
       () => (input.git ? requireDeveloper(database, request) : ensureCurrentSubject(database, request)),
@@ -143,13 +134,7 @@ export function registerUserRoutes(context: Pick<ApiRouteContext, "app" | "datab
           productionDmsAuthorization: existing?.productionDmsAuthorization ?? "",
           productionSlsAccessKeyId: existing?.productionSlsAccessKeyId ?? "",
           productionSlsAccessKeySecret: existing?.productionSlsAccessKeySecret ?? "",
-          dgateEndpoint: existing?.dgateEndpoint ?? "",
-          dgateToken: existing?.dgateToken ?? "",
         };
-        if (dgateUpdate !== undefined) {
-          values.dgateEndpoint = dgateUpdate?.endpoint ?? "";
-          values.dgateToken = dgateUpdate?.token ?? "";
-        }
         if (modelUpdate === null) values.modelCredentials = null;
         else if (modelUpdate) {
           // A preserved key stays bound to its provider; a new group or provider requires a new key.

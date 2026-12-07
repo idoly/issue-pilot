@@ -31,7 +31,7 @@ async function fixture() {
   const manager = await createPrivateSessionManager(directory, directory);
   const request = { id: "before-crash", subject };
   appendAgentMessage(manager, { serviceId: issue.serviceId, environmentId: issue.environmentId }, "input accepted before the crash", [], request, "started");
-  await database.db.insert(agentSessions).values({ issueId: issue.id, sessionFile: manager.getSessionFile()!, workspacePath: directory });
+  await database.db.insert(agentSessions).values({ issueId: issue.id, sessionFile: manager.getSessionFile()! });
   return {
     ...f,
     database,

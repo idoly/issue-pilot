@@ -25,7 +25,7 @@ test("history, SSE and MCP do not follow a replaced Issue directory", { timeout:
     const manager = await createPrivateSessionManager(root, root);
     manager.appendCustomEntry("issue-pilot-user", { message: "Fixture transcript" });
     const file = manager.getSessionFile()!;
-    await database.db.insert(agentSessions).values({ issueId, sessionFile: file, workspacePath: root });
+    await database.db.insert(agentSessions).values({ issueId, sessionFile: file });
     await rename(root, moved);
     await symlink(moved, root);
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
@@ -63,12 +63,11 @@ test("a cross-Issue session binding cannot be replayed or receive a message", { 
     const issue = await createIssue(f.app, "session-binding");
     const issueId = f.engine.enqueued.at(-1)!;
     const otherIssue = await createIssue(f.app, "session-binding");
-    const root = issueRoot(f.root, String(issue.id));
     const otherRoot = issueRoot(f.root, String(otherIssue.id));
     const manager = await createPrivateSessionManager(otherRoot, otherRoot);
     const file = manager.getSessionFile()!;
     const original = await readFile(file);
-    await database.db.insert(agentSessions).values({ issueId, sessionFile: file, workspacePath: root });
+    await database.db.insert(agentSessions).values({ issueId, sessionFile: file });
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
     const response = await fetch(`${address}/api/issues/${issue.id}/agent-stream`, { signal: AbortSignal.timeout(3_000) });
     if (response.ok) await response.body?.cancel();
@@ -103,7 +102,7 @@ for (const channel of ["MCP", "SSE"] as const)
         const manager = await createPrivateSessionManager(root, root);
         manager.appendCustomEntry("issue-pilot-user", { message: "Preserve the recorded evidence" });
         const sessionFile = manager.getSessionFile()!;
-        await database.db.insert(agentSessions).values({ issueId: issue.id, sessionFile, workspacePath: root });
+        await database.db.insert(agentSessions).values({ issueId: issue.id, sessionFile });
         const original = await readFile(sessionFile, "utf8");
         const damaged = damage === "empty" ? "" : damage === "blank" ? " \t\n\n" : damage === "truncated" ? original.slice(0, -1) : original + "invalid JSON record\n";
         await writeFile(sessionFile, damaged);

@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { openDatabase } from "../../src/db/client.ts";
-import { loadDgateEnabled } from "../../src/configuration/dgate.ts";
 import { migrateBefore, migrateThrough } from "./migration-fixture.ts";
 
 test("the Dgate migration gives existing users no Dgate group and leaves the switch off", async () => {
@@ -25,13 +24,8 @@ test("the Dgate migration gives existing users no Dgate group and leaves the swi
     assert.deepEqual([after.dgate_endpoint, after.dgate_token, after.revision], ["", "", 7], "an existing group is untouched and no session is invalidated");
     const settings = db.client.prepare("SELECT dgate_enabled, shared_sls_revision FROM application_settings WHERE id = 1").get()!;
     assert.deepEqual([settings.dgate_enabled, settings.shared_sls_revision], [0, 2]);
-    assert.equal(loadDgateEnabled(db.db), false);
     assert.equal(db.client.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
     assert.equal(db.client.prepare("PRAGMA foreign_key_check").all().length, 0);
-
-    // Without a settings row (a fresh installation) the switch also reads as off.
-    db.client.exec("DELETE FROM application_settings");
-    assert.equal(loadDgateEnabled(db.db), false);
   } finally {
     db.close();
     await rm(root, { recursive: true, force: true });

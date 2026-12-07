@@ -59,7 +59,7 @@ test("read-only preparation validates related context before preparing repositor
     // A related Issue root replaced by a regular file must fail before repository preparation.
     await writeFile(relatedRoot, "preserve recovery evidence");
     const sessionFile = path.join(relatedRoot, ".session-current.jsonl");
-    await database.db.insert(agentSessions).values({ issueId: related!.id, sessionFile, workspacePath: relatedRoot });
+    await database.db.insert(agentSessions).values({ issueId: related!.id, sessionFile });
     const checkout = path.join(sharedCheckoutsRoot(root), "repository", "commit");
     await mkdir(checkout, { recursive: true });
     const worktrees = new WorktreeManager(root);
@@ -118,7 +118,6 @@ test("prepares current read-only issue runtimes from deployment branches", async
     await database.db.insert(agentSessions).values({
       issueId: issue!.id,
       sessionFile: path.join(rootDirectory, "session.jsonl"),
-      workspacePath: rootDirectory,
     });
 
     const projects = new IssueProjectManager(database.db, root);
@@ -137,7 +136,7 @@ test("prepares current read-only issue runtimes from deployment branches", async
     const checkoutRoot = await git(["-C", path.join(issueRoot(root, issue!.key), "remote"), "rev-parse", "--show-toplevel"]);
     assert.equal(path.relative(sharedCheckoutsRoot(root), checkoutRoot).startsWith(".."), false);
     assert.equal(workspace!.runtimeReady, false);
-    assert.equal(session!.workspacePath, issueRoot(root, issue!.key));
+    assert.ok(session!.sessionFile);
     const unchangedAt = new Date(2_000);
     await database.db.update(issueRepositories).set({ updatedAt: unchangedAt }).where(eq(issueRepositories.issueId, issue!.id));
     await database.db.update(issueWorkspaces).set({ updatedAt: unchangedAt }).where(eq(issueWorkspaces.issueId, issue!.id));

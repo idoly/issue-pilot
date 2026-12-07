@@ -1527,7 +1527,7 @@ try {
   const evidenceSession = await createPrivateSessionManager(evidenceRoot, evidenceRoot);
   const evidenceDatabase = openDatabase(databaseFile);
   try {
-    await evidenceDatabase.db.insert(agentSessions).values({ issueId: evidenceId, sessionFile: evidenceSession.getSessionFile(), workspacePath: evidenceRoot });
+    await evidenceDatabase.db.insert(agentSessions).values({ issueId: evidenceId, sessionFile: evidenceSession.getSessionFile() });
   } finally {
     evidenceDatabase.close();
   }

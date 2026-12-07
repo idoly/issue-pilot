@@ -1020,3 +1020,62 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* 能力: MCP connections as compact table rows; the test result sits under the address. */
+.capabilities-view {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.capabilities-view > .settings-page-header {
+  margin-bottom: 0;
+}
+.capabilities-view .settings-card-header > span {
+  flex: 1 1 240px;
+}
+.capability-table th[scope="row"] {
+  width: 30%;
+  white-space: nowrap;
+}
+.capability-name {
+  margin-right: 8px;
+}
+.capability-group > th {
+  background: var(--sunken);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+.capability-actions {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+.capability-enabled {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 8px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.capability-test {
+  margin: 4px 0 0;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.capability-test-error {
+  color: var(--fail);
+}
+@media (max-width: 700px) {
+  .capability-table tr {
+    display: grid;
+  }
+  .capability-table th[scope="row"],
+  .capability-actions {
+    width: auto;
+    text-align: left;
+  }
+}

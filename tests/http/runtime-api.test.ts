@@ -38,7 +38,7 @@ for (const withSession of [false, true])
         manager.appendMessage({ ...fauxAssistantMessage("Synthetic completed answer."), provider: testAgent.provider, model: testAgent.model });
         const database = openDatabase(fixture.databaseFile);
         try {
-          await database.db.insert(agentSessions).values({ issueId, sessionFile: manager.getSessionFile()!, workspacePath: work });
+          await database.db.insert(agentSessions).values({ issueId, sessionFile: manager.getSessionFile()! });
         } finally {
           database.close();
         }
@@ -106,7 +106,7 @@ for (const withSession of [false, true])
           manager.appendModelChange("session", "session-model");
           manager.appendThinkingLevelChange("high");
           manager.appendMessage({ ...fauxAssistantMessage("Recorded answer."), provider: "session", model: "session-model" });
-          await database.db.insert(agentSessions).values({ issueId, sessionFile: manager.getSessionFile()!, workspacePath: work });
+          await database.db.insert(agentSessions).values({ issueId, sessionFile: manager.getSessionFile()! });
         }
       } finally {
         await database.close();
@@ -160,7 +160,7 @@ test("counts snapshot usage once and deduplicates Pi entries appended during ses
     manager.appendMessage(fauxAssistantMessage("Synthetic completed answer."));
     const database = openDatabase(fixture.databaseFile);
     try {
-      await database.db.insert(agentSessions).values({ issueId, sessionFile: manager.getSessionFile()!, workspacePath: work });
+      await database.db.insert(agentSessions).values({ issueId, sessionFile: manager.getSessionFile()! });
     } finally {
       database.close();
     }
@@ -285,7 +285,7 @@ test("keeps SDK completions and merged deltas produced during snapshot preparati
     const session = managed;
     const repeated = fauxAssistantMessage("Same reply.", { timestamp: Date.now() });
     faux.setResponses([fauxAssistantMessage(fauxToolCall("read", { path: "evidence.txt" }, { id: "snapshot-read" }), { stopReason: "toolUse" }), repeated, repeated]);
-    await connection.db.insert(agentSessions).values({ issueId, sessionFile: manager.getSessionFile()!, workspacePath: work });
+    await connection.db.insert(agentSessions).values({ issueId, sessionFile: manager.getSessionFile()! });
     let duringRead: (() => Promise<void>) | undefined;
     // SQLite reads are synchronous; the awaited Drizzle select is the asynchronous boundary of the snapshot read.
     const prototype = Object.getPrototypeOf(connection.db.select().from(issues)) as { execute: (...args: unknown[]) => Promise<unknown> },
@@ -417,7 +417,7 @@ for (const stage of ["model discovery", "snapshot read", "session validation"] a
         const root = issueRoot(fixture.root, key);
         const manager = await createPrivateSessionManager(root, root);
         const file = manager.getSessionFile()!;
-        await connection.db.insert(agentSessions).values({ issueId: fixture.engine.enqueued[0]!, workspacePath: root, sessionFile: file });
+        await connection.db.insert(agentSessions).values({ issueId: fixture.engine.enqueued[0]!, sessionFile: file });
         const open = fs.open;
         context.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
           if (!paused && args[0] === file) {
@@ -719,7 +719,7 @@ test("keeps durable entry deduplication and recent transient duplicates after th
     const historical = manager.getEntries().at(-1)!;
     const database = openDatabase(fixture.databaseFile);
     try {
-      await database.db.insert(agentSessions).values({ issueId, sessionFile: manager.getSessionFile()!, workspacePath: work });
+      await database.db.insert(agentSessions).values({ issueId, sessionFile: manager.getSessionFile()! });
     } finally {
       await database.close();
     }

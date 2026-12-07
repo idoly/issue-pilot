@@ -130,6 +130,8 @@ vi.mock("../data/client", async (importOriginal) => {
       connection: { available: true, name: "dingtalk" },
     })),
     importDingtalkRecords: vi.fn<typeof actual.importDingtalkRecords>(),
+    loadPersonalMcpConnections: vi.fn<typeof actual.loadPersonalMcpConnections>(async () => []),
+    loadServiceMcpConnections: vi.fn<typeof actual.loadServiceMcpConnections>(async () => []),
     loadApplicationEndpoints: vi.fn<typeof import("../data/client").loadApplicationEndpoints>(async () => ({
       endpoints: [
         {
@@ -1652,10 +1654,12 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "编辑服务" })).toBeNull());
   });
 
-  test("omits the removed capability page from settings", async () => {
+  test("能力 lists inbound MCP connections apart from the 端点 page, not the retired capability switches", async () => {
     render(() => <App initialView="configuration" />);
-    await screen.findByRole("tab", { name: "用户" });
-    expect(screen.queryByRole("tab", { name: "能力" })).toBeNull();
+    fireEvent.click(await screen.findByRole("tab", { name: "能力" }));
+    expect(await screen.findByRole("region", { name: "我的 MCP" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "服务 MCP" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "端点说明" })).toBeNull();
     expect(screen.queryByRole("region", { name: "能力管理" })).toBeNull();
   });
 
@@ -1775,7 +1779,7 @@ describe("issue pilot workspace", () => {
       within(tabs)
         .getAllByRole("tab")
         .map((tab) => tab.textContent),
-    ).toEqual(["用户", "仓库", "服务", "端点", "参数"]);
+    ).toEqual(["用户", "仓库", "服务", "能力", "端点", "参数"]);
     const credentials = await screen.findByRole("region", { name: "我的凭证" });
     await within(credentials).findByText("模型 API Key");
     expect(within(credentials).getByText("SSH Key")).toBeTruthy();

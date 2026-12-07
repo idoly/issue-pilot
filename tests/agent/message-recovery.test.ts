@@ -36,7 +36,7 @@ async function fixture(t: TestContext, blockFirst = false) {
   await claimIssueRoot(root, issue.key);
   const work = issueRoot(root, issue.key);
   const manager = await createPrivateSessionManager(work, work);
-  await database.db.insert(agentSessions).values({ issueId: issue.id, sessionFile: manager.getSessionFile()!, workspacePath: work });
+  await database.db.insert(agentSessions).values({ issueId: issue.id, sessionFile: manager.getSessionFile()! });
   const engine = new AgentEngine(database.db, root);
   const internal = engine as unknown as { projectManager: IssueProjectManager; piRuntime: PiSessionRuntime };
   const project: PreparedIssueProject = { runtimeRoot: work, repositories: [], relatedIssueKeys: [], readRoots: [], runtimeReady: true };

@@ -52,7 +52,7 @@ Native browser EventSource does not send the page-selected subject header. In "g
 
 Issue comments are retired: there is no comment write route, detail has no comments field and inbound MCP exposes none. [Migration 0081](../../drizzle/20261118000000_0081_drop_issue_comments/migration.sql) dropped the issue_comments table and its rows.
 
-Configuration, users, repositories, MCP, capability switches, the Dgate switch, pins and statistics have separate owners. Do not infer bodies/permissions or impose one concurrency mechanism on all endpoints. Admin PUT /api/config/agent replaces the shared model, runtime and optional key update; it requires `expectedRevision` from GET /api/config `agent.revision`, checks it inside the configuration scope queue before writing, and returns `{ ok: true, revision }`. A stale draft gets `configuration_changed`; the Web keeps it and offers a reload. Configuration, user, credential, repository and capability writes are not refused while Issues run and do not close their sessions; running rounds keep their inputs and each Issue's next round picks up the change ([session freshness](CONFIGURATION.md#session-freshness)). A development round that was recording a new working branch on a repository such a write unbound fails with `issue_repository_configuration_changed` (409 category, reported as the Workspace error) and can be retried.
+Configuration, users, repositories, MCP, capability switches, pins and statistics have separate owners. Do not infer bodies/permissions or impose one concurrency mechanism on all endpoints. Admin PUT /api/config/agent replaces the shared model, runtime and optional key update; it requires `expectedRevision` from GET /api/config `agent.revision`, checks it inside the configuration scope queue before writing, and returns `{ ok: true, revision }`. A stale draft gets `configuration_changed`; the Web keeps it and offers a reload. Configuration, user, credential, repository and capability writes are not refused while Issues run and do not close their sessions; running rounds keep their inputs and each Issue's next round picks up the change ([session freshness](CONFIGURATION.md#session-freshness)). A development round that was recording a new working branch on a repository such a write unbound fails with `issue_repository_configuration_changed` (409 category, reported as the Workspace error) and can be retried.
 
 Failure classification follows owner outcomes first. A constraint nested in AggregateError or SuppressedError cannot make a combined operation/cleanup failure a retryable conflict. The shared diagnostic reader traverses causes, aggregate members and suppressed failures; logging projects the outer error without exposing private nested messages or SQL parameters.
 
@@ -160,16 +160,14 @@ Hash conflict is source_file_changed; read-only is source_read_only. Finalizatio
 
 GET /api/config returns each deployment's DBHub target identity (type, host, port, username, database) with passwordConfigured, which is all the service editor needs; it never returns the password. A target keeps its stored password when that identity is unchanged and password is omitted (empty string); a changed identity needs the password again. GET /api/services/:key/configuration-description (developer) renders the description with deployment-owned MCP Authorization but never DBHub passwords, native DMS Authorization or SLS keys. Ordinary configuration GET projects all credentials out.
 
-## Personal credentials and the Dgate switch
+## Personal credentials
 
 | Route | Access and behavior |
 | --- | --- |
-| GET /api/me/credentials | Active current user; status only: model selection without key, gitSshConfigured, DMS/SLS configured flags and the DMS URL, `dgateConfigured`, `dgateEndpoint` when configured, and `revision`. Never a secret |
-| PUT /api/me/credentials | `{expectedRevision, model?, git?, production?, dgate?}`; at least one group. `dgate` is `{mode: "replace", endpoint, token}` or `{mode: "clear"}`; an omitted group keeps its stored values. Every save advances the one personal revision. `git` requires the developer role; the other groups are open to every role |
-| GET /api/config/dgate | Admin; `{enabled}`, false until enabled |
-| PUT /api/config/dgate | Admin; closed body `{enabled: boolean}` → `{enabled}`. No revision; not refused while Issues run, which pick it up at their next round |
+| GET /api/me/credentials | Active current user; status only: model selection without key, gitSshConfigured, DMS/SLS configured flags and the DMS URL, and `revision`. Never a secret |
+| PUT /api/me/credentials | `{expectedRevision, model?, git?, production?}`; at least one group; an omitted group keeps its stored values. Every save advances the one personal revision. `git` requires the developer role; the other groups are open to every role |
 
-Dgate refusals: `invalid_dgate_endpoint` (not exactly one of the four regional endpoints), `invalid_dgate_token` (missing, over 4096 characters, or not visible ASCII without spaces, such as a `Bearer ` prefix), `invalid_credential_update` (unknown mode or fields), all 400; `invalid_dgate_switch` (400) and `admin_role_required` (403) for the switch; a stale personal revision is `configuration_changed` (409). Both PUT routes write nothing on refusal. Rules: [Configuration](CONFIGURATION.md#secret-mutation-and-projection); tool-side codes: [Agent](AGENT.md#dgate). Owners: [user-routes.ts](../../src/http/user-routes.ts), [configuration-routes.ts](../../src/http/configuration-routes.ts).
+`invalid_credential_update` (unknown mode or fields) is 400 and a stale personal revision is `configuration_changed` (409); a refused PUT writes nothing. Rules: [Configuration](CONFIGURATION.md#secret-mutation-and-projection). Owner: [user-routes.ts](../../src/http/user-routes.ts).
 
 ## DingTalk import
 
@@ -181,21 +179,25 @@ The response includes created/existing status and issueKey. A successful import 
 
 Each import shares its start-time timeout signal, with client disconnect cancellation. Cancellation is not an immediate bound on all queues/cleanup. Ordinary timeout is 408; staging/stream cleanup failure remains a 500, not ordinary cancellation. Read existing Issues after uncertain outcomes.
 
-## Global MCP connections
+## MCP connections
 
-There is no Web editor; administrators use these routes directly. Rows without a deployment are global connections used only by DingTalk import (the preference names one, default `dingtalk`) and are never Agent tools. Generated DBHub rows are deployment-bound and refuse PATCH/DELETE with mcp_managed_by_service (409).
+配置 → 能力 edits personal and deployment rows (配置 → 端点 is the inbound /mcp page); global rows have no Web editor. Scopes and their Agent use are in [Configuration](CONFIGURATION.md#mcp-connections). Generated DBHub rows are deployment-bound and refuse PATCH/DELETE with mcp_managed_by_service (409).
 
 | Route | Access and behavior |
 | --- | --- |
-| GET /api/mcp-services | Projection without secrets: id, name, public URL (query removed), transport, enabled, credentialConfigured |
+| GET /api/mcp-services | Global and deployment rows (never personal ones), without secrets: id, name, public URL (query removed), transport, enabled, credentialConfigured, deploymentId, `service` (`{serviceKey, serviceName, environmentKey}` or null), `generated`, `dgate` (official Dgate host) |
 | GET /api/mcp-services/:id/configuration | Admin; private `mcpServers` entry including Authorization header or stdio command/args/env |
-| POST /api/mcp-services | Admin; `{name, transport: "streamable_http"\|"sse"\|"stdio", url, enabled, credentialUpdate}` → 201 projection. HTTP transports need an https URL without user info or fragment; stdio uses `url: ""` |
-| POST /api/mcp-services/import | Admin; standard `{"mcpServers": {...}}` (`type` http/streamable_http/sse or `command` for stdio; only an Authorization header) inserted atomically, never executed → 201 projections |
-| PATCH /api/mcp-services/:id | Admin; same body as POST, or one `mcpServers` entry; unchanged input is a no-op |
-| DELETE /api/mcp-services/:id | Admin; 204 |
-| POST /api/mcp-services/:id/test | Admin; connects, lists tools and closes → `{tools: [{name, readOnly}]}`; failures return stable `mcp_*` codes (502) |
+| POST /api/mcp-services | `{name, transport, url, enabled, credentialUpdate, serviceKey?, environmentKey?}` → 201 projection. With serviceKey and environmentKey (developer) the row binds to that deployment and must be remote (`mcp_stdio_not_allowed`; unknown deployment `service_deployment_not_found`); without them it is a global row (admin; streamable_http, sse or stdio). HTTP transports need an https URL without user info or fragment; stdio uses `url: ""` |
+| POST /api/mcp-services/import | Admin; standard `{"mcpServers": {...}}` (`type` http/streamable_http/sse or `command` for stdio; only an Authorization header) inserted atomically as global rows, never executed → 201 projections |
+| PATCH /api/mcp-services/:id | Admin for global rows, developer for deployment rows; same body as POST (the scope never changes), or one `mcpServers` entry; unchanged input is a no-op |
+| DELETE /api/mcp-services/:id | Same access as PATCH; 204 |
+| POST /api/mcp-services/:id/test | Developer for remote deployment rows, admin for global or stdio rows; connects, lists tools and closes → `{tools: [{name, readOnly}]}` (a Dgate connection lists only its registered tools); failures return stable `mcp_*` codes (502) |
+| GET /api/me/mcp-services | Active current user; their own personal rows, same projection, ordered by name |
+| POST /api/me/mcp-services | Active current user; `{name, transport: "streamable_http"\|"sse", url, enabled, credentialUpdate}` → 201; stdio is `mcp_stdio_not_allowed`. Names are unique per owner (`mcp_name_conflict`) |
+| PATCH / DELETE /api/me/mcp-services/:id | The owner only; another user's row is 404 |
+| POST /api/me/mcp-services/:id/test | The owner only; as the deployment test |
 
-credentialUpdate is `{mode: "replace", values: {authorization}}` or `{mode: "replace", values: {stdio: {command, args?, env?, cwd?}}}`, `{mode: "preserve"}` (same transport and URL) or `{mode: "clear"}`; an enabled stdio row needs a launch configuration. Global rows are never Agent tools, so writes stay inside the configuration scope queue and do not reserve or close Issue sessions; a duplicate name, including a generated DBHub name, returns mcp_name_conflict. Stdio stderr is drained and counted, never retained or published. Operator logs identify the connection and byte count, not child output or launch parameters. Owners: [mcp-routes.ts](../../src/http/mcp-routes.ts), [mcp.ts](../../src/configuration/mcp.ts), [client.ts](../../src/mcp/client.ts).
+credentialUpdate is `{mode: "replace", values: {authorization}}` or `{mode: "replace", values: {stdio: {command, args?, env?, cwd?}}}`, `{mode: "preserve"}` (same transport and URL, else mcp_credentials_target_changed) or `{mode: "clear"}`; an enabled stdio row needs a launch configuration. Writes stay inside the configuration scope queue and never reserve or close Issue sessions; each Issue's next round reads them ([session freshness](CONFIGURATION.md#session-freshness)). A duplicate name, including a generated DBHub name, returns mcp_name_conflict. Stdio stderr is drained and counted, never retained or published. Operator logs identify the connection and byte count, not child output or launch parameters. Owners: [mcp-routes.ts](../../src/http/mcp-routes.ts), [mcp.ts](../../src/configuration/mcp.ts), [client.ts](../../src/mcp/client.ts).
 
 ## Async execution, SSE and paging
 

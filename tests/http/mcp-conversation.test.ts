@@ -33,7 +33,7 @@ test("issue_conversation projects a pasted screenshot instead of failing the pag
     manager.appendCustomEntry("issue-pilot-user", { message: "see screenshot", images: [image] });
     manager.appendCustomEntry("issue-pilot-user", { message: "third" });
     const sessionFile = manager.getSessionFile()!;
-    await database.db.insert(agentSessions).values({ issueId: issue!.id, sessionFile, workspacePath: root });
+    await database.db.insert(agentSessions).values({ issueId: issue!.id, sessionFile });
 
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
     await client.connect(new StreamableHTTPClientTransport(new URL(address + "/mcp")));

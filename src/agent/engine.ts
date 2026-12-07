@@ -1,3 +1,4 @@
+import { isDgateUrl } from "../mcp/dgate.ts";
 import { readIssueMessageReceipt } from "./session-reset.ts";
 import { randomUUID } from "node:crypto";
 import { chmod, unlink } from "node:fs/promises";
@@ -571,8 +572,8 @@ export class AgentEngine implements AgentController {
         deploymentConfig,
         serviceScopes,
         workspaceTool,
-        // Service MCP connections, then the application-owned Dgate connection when this round's inputs offer it.
-        mcpConfigurations: inputs.dgate ? [...mcpConfigurations, inputs.dgate] : mcpConfigurations,
+        // Service MCP connections in scope, then the credential owner's personal connections.
+        mcpConfigurations,
         manager,
         get readRoots() {
           return prepared.readRoots();
@@ -583,7 +584,7 @@ export class AgentEngine implements AgentController {
         systemPrompt: agentSystemPrompt(context, {
           environmentKind,
           mcpTools: mcpConfigurations.length > 0,
-          dgateTools: inputs.dgate !== undefined,
+          dgateTools: mcpConfigurations.some((configuration) => configuration.transport !== "stdio" && isDgateUrl(configuration.url)),
           workMode: issueWorkMode(environmentKind, issue.type),
         }),
         pullInput: async () => (owner ? this.pullInput(issue.id, owner) : []),
@@ -687,7 +688,7 @@ export class AgentEngine implements AgentController {
     if (!sessionFile) throw new Error("failed_to_initialize_agent_session");
     try {
       // No binding existed above; a concurrent binding must fail here rather than be silently replaced.
-      await this.database.insert(agentSessions).values({ issueId: issue.id, sessionFile, workspacePath: workDirectory });
+      await this.database.insert(agentSessions).values({ issueId: issue.id, sessionFile });
     } catch (error) {
       try {
         await unlink(sessionFile);

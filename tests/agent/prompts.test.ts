@@ -36,7 +36,7 @@ test("gates code modification, development review and coding guidelines on the e
   }
   const withTools = agentSystemPrompt({ ...baseContext, capabilities: ["dms"] }, { environmentKind: "prod", mcpTools: true });
   assert.match(withTools, /service_query/);
-  assert.match(withTools, /MCP servers configured for this Issue's entry and included services expose separate mcp__ tools/);
+  assert.match(withTools, /MCP servers configured for this Issue's entry and included services, and the credential owner's personal MCP connections, expose separate mcp__ tools/);
   assert.doesNotMatch(withTools, /global MCP|every Issue environment/);
   // DMS pacing and backoff belong to the service_query tool guidelines, not the system prompt.
   assert.match(withTools, /resume from verified checkpoints/);

@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { migrate } from "drizzle-orm/node-sqlite/migrator";
 import { openDatabase, type DatabaseConnection } from "../../src/db/client.ts";
-import { environments, mcpServices, serviceDeployments, services } from "../../src/db/schema.ts";
+import { environments, serviceDeployments, services } from "../../src/db/schema.ts";
 import { migrateBefore, migrateThrough } from "./migration-fixture.ts";
 
 const target = { host: "db.example.test", port: 3306, username: "reader@example", password: " literal p@ss:/?#% ", database: "orders" };
@@ -36,6 +36,12 @@ async function insertDeployment(database: DatabaseConnection, environment: strin
   database.client.prepare("UPDATE service_deployments SET config = ? WHERE id = ?").run(JSON.stringify(config), environment);
 }
 
+function insertHistoricalConnection(database: DatabaseConnection, row: { id: string; name: string; stdio: unknown }) {
+  database.client
+    .prepare("INSERT INTO mcp_services (id, name, url, transport, stdio, authorization, enabled, deployment_id, created_at, updated_at) VALUES (?, ?, '', 'stdio', ?, '', 1, 'prod', 1, 1)")
+    .run(row.id, row.name, JSON.stringify(row.stdio));
+}
+
 async function state(database: DatabaseConnection) {
   return {
     deployments: database.client.prepare("SELECT * FROM service_deployments ORDER BY id").all(),
@@ -53,13 +59,10 @@ test("DBHub migration preserves target order, literal credentials, unrelated dat
     await insertDeployment(database, "prod", { mysql: targets, redis: { historical: true } });
     await insertDeployment(database, "test", { dbhub: [{ ...target, type: "postgres", port: 5432 }] });
     await insertDeployment(database, "dev", { archivedDevelopment: historical });
-    await database.db.insert(mcpServices).values({
+    // The historical schema predates later columns such as owner_subject, so write the row as that schema had it.
+    insertHistoricalConnection(database, {
       id: "dbhub-existing",
       name: "Existing DBHub",
-      url: "",
-      transport: "stdio",
-      deploymentId: "prod",
-      enabled: true,
       stdio: { command: "/fixture/node", args: ["/fixture/dbhub.js"], env: { DBHUB_DSN: "fixture-connection" } },
     });
     const before = await state(database);
@@ -129,10 +132,7 @@ for (const cause of ["development-target", "historical-command"] as const)
   test(`DBHub migration preserves unsafe ${cause} for owner inspection`, async () => {
     await withOldSchema(async (database) => {
       await insertDeployment(database, cause === "development-target" ? "dev" : "prod", { mysql: [target] });
-      if (cause === "historical-command")
-        await database.db
-          .insert(mcpServices)
-          .values({ id: "mysql-historical", name: "Historical", url: "", transport: "stdio", deploymentId: "prod", enabled: true, stdio: { command: "/unknown/command", args: [], env: {} } });
+      if (cause === "historical-command") insertHistoricalConnection(database, { id: "mysql-historical", name: "Historical", stdio: { command: "/unknown/command", args: [], env: {} } });
       const before = await state(database);
       assert.throws(() => migrate(database.db, migrationOptions));
       assert.deepEqual(await state(database), before);

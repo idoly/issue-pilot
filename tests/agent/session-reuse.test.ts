@@ -14,7 +14,6 @@ import type { ManagedPiSession, PiSessionRuntime, StartPiSessionOptions } from "
 import { loadGlobalAgentConfiguration, loadGlobalAgentRevision, saveGlobalAgentConfiguration } from "../../src/configuration/agent.ts";
 import { applicationParameters, installApplicationParameters } from "../../src/configuration/parameters.ts";
 import { saveSharedCredentialUpdate } from "../../src/configuration/user-credentials.ts";
-import { saveDgateEnabled } from "../../src/configuration/dgate.ts";
 import { DGATE_ENDPOINTS } from "../../src/domain/contracts.ts";
 import { openApplicationDatabase } from "../../src/db/bootstrap.ts";
 import {
@@ -24,6 +23,7 @@ import {
   issueRelations,
   issueRepositories,
   issues,
+  mcpServices,
   issueServiceScopes,
   issueWorkspaces,
   repositories,
@@ -218,23 +218,15 @@ test("an idle development session is reused while its round inputs are unchanged
       ],
       ["capability switch", () => database.db.update(capabilitySwitches).set({ enabled: false, updatedAt: new Date() }).where(eq(capabilitySwitches.key, "sls")), () => {}],
       [
-        "owner's personal Dgate group",
-        () => database.db.update(userCredentials).set({ revision: 3, dgateEndpoint: DGATE_ENDPOINTS[0].url, dgateToken: "fixture-dgate-token" }).where(eq(userCredentials.subject, "owner")),
-        (options) =>
-          assert.equal(
-            options.mcpConfigurations?.some((configuration) => configuration.id === "dgate"),
-            false,
-            "the Dgate switch is still off",
-          ),
-      ],
-      [
-        "Dgate switch",
-        () => saveDgateEnabled(database.db, true),
+        "owner's personal MCP connection",
+        () =>
+          database.db
+            .insert(mcpServices)
+            .values({ ownerSubject: "owner", name: "dgate", url: DGATE_ENDPOINTS[0].url, transport: "streamable_http", authorization: "Bearer fixture-dgate-token", enabled: true }),
         (options) => {
           const dgate = options.mcpConfigurations?.find((configuration) => configuration.id === "dgate");
           assert.equal(dgate?.url, DGATE_ENDPOINTS[0].url);
-          assert.equal(dgate?.toolPolicy, "dgate");
-          assert.match(options.systemPrompt, /mcp__dgate__exec_sql/);
+          assert.match(options.systemPrompt, /Their exec_sql runs one read-only statement/);
         },
       ],
       [
@@ -317,7 +309,18 @@ test("configuration writes during a round succeed without touching it, reach the
         payload: { ...sharedModel, codemode: "only", runtime: {}, apiKey: { mode: "replace", value: "shared-key-2" }, expectedRevision: 0 },
       }),
       app.inject({ method: "PATCH", url: "/api/capabilities/dms", headers, payload: { enabled: false } }),
-      app.inject({ method: "PUT", url: "/api/config/dgate", headers, payload: { enabled: true } }),
+      app.inject({
+        method: "POST",
+        url: "/api/me/mcp-services",
+        headers,
+        payload: {
+          name: "dgate",
+          url: "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate",
+          transport: "streamable_http",
+          enabled: true,
+          credentialUpdate: { mode: "replace", values: { authorization: "Bearer personal" } },
+        },
+      }),
       app.inject({
         method: "PUT",
         url: "/api/me/credentials",
@@ -327,7 +330,7 @@ test("configuration writes during a round succeed without touching it, reach the
       app.inject({ method: "PATCH", url: "/api/users/owner", headers, payload: { expectedRevision: 0, name: "Owner renamed" } }),
       app.inject({ method: "PUT", url: "/api/config/shared-sls-credentials", headers, payload: { mode: "replace", expectedRevision: 0, accessKeyId: "shared-id", accessKeySecret: "shared-secret" } }),
     ];
-    for (const response of await Promise.all(writes)) assert.equal(response.statusCode, 200, response.body);
+    for (const response of await Promise.all(writes)) assert.ok([200, 201].includes(response.statusCode), response.body);
     // The running round keeps the session it started with: nothing waited for it, reserved it or stopped it.
     assert.equal(f.engine.getRunState(f.issue.id), "running");
     assert.equal(f.starts.length, 1);
@@ -344,10 +347,10 @@ test("configuration writes during a round succeed without touching it, reach the
     assert.equal(f.starts.length, 2);
     assert.equal(f.starts[1]!.modelApiKey, "shared-key-2");
     assert.equal(f.starts[1]!.context.codemode, "only");
-    // The switch reached the next round; the owner holds no Dgate group, so there is still no connection.
+    // The personal connection saved during the running round reaches the next one.
     assert.equal(
       f.starts[1]!.mcpConfigurations?.some((configuration) => configuration.id === "dgate"),
-      false,
+      true,
     );
 
     // Parameters are budgets read when an operation starts, not round inputs.

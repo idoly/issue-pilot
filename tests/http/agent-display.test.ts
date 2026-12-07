@@ -71,7 +71,7 @@ test("SSE replay, live results and history pages bound display text without rewr
     const original = await readFile(file, "utf8");
     const database = openDatabase(fixture.databaseFile);
     try {
-      await database.db.insert(agentSessions).values({ issueId, sessionFile: file, workspacePath: work });
+      await database.db.insert(agentSessions).values({ issueId, sessionFile: file });
     } finally {
       await database.close();
     }

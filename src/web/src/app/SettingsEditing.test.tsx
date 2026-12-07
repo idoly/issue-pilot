@@ -303,8 +303,8 @@ test("identity changes clear secret drafts and late credential success cannot mu
   finish();
   await settle();
   expect(screen.queryByText("old-secret")).toBeNull();
-  // Bob's own status: DMS, SLS and Dgate still unset, unaffected by Alice's late SSH save.
-  expect(screen.getAllByRole("button", { name: /^设置我的 / }).map((button) => button.getAttribute("aria-label"))).toEqual(["设置我的 DMS", "设置我的 SLS", "设置我的 Dgate"]);
+  // Bob's own status: DMS and SLS still unset, unaffected by Alice's late SSH save.
+  expect(screen.getAllByRole("button", { name: /^设置我的 / }).map((button) => button.getAttribute("aria-label"))).toEqual(["设置我的 DMS", "设置我的 SLS"]);
 });
 
 // The repository page opens on repositories services use; these fixtures are not used by any service.

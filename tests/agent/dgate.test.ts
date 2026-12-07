@@ -1,7 +1,6 @@
-// Alibaba Cloud Agent Data Gateway (Dgate) is an application-owned MCP connection: off until an administrator enables
-// it, built only from the credential owner's personal group, and restricted by the application to an allowlist of
-// read-only tools whose exec_sql statements are checked before dispatch. The fake server below answers through a
-// mocked fetch at a .test address; production endpoints are accepted only by credential writes (tests/http/dgate.test.ts).
+// Alibaba Cloud Agent Data Gateway (Dgate) is an ordinary MCP connection that a user or a service deployment adds. The
+// application recognises an official Dgate host and restricts any such connection to an allowlist of read-only tools
+// whose exec_sql statements are checked before dispatch. The fake server below answers through a mocked fetch.
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,15 +14,15 @@ import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { createPrivateSessionManager, PiSessionRuntime, type ManagedPiSession, type StartPiSessionOptions } from "../../src/agent/pi-session.ts";
 import { agentSystemPrompt } from "../../src/agent/prompts.ts";
 import { loadRoundInputs } from "../../src/agent/round-inputs.ts";
-import { saveDgateEnabled } from "../../src/configuration/dgate.ts";
 import { openApplicationDatabase } from "../../src/db/bootstrap.ts";
-import { environments, globalAgentConfiguration, issues, serviceDeployments, services, subjects, userCredentials } from "../../src/db/schema.ts";
+import { environments, globalAgentConfiguration, issues, mcpServices, serviceDeployments, services, subjects } from "../../src/db/schema.ts";
 import { DGATE_ENDPOINTS } from "../../src/domain/contracts.ts";
-import { dgateMcpConfiguration } from "../../src/mcp/dgate.ts";
+import { isDgateUrl } from "../../src/mcp/dgate.ts";
 import { waitFor } from "../helpers/async.ts";
 
 const token = "fixture-dgate-token";
-const fakeEndpoint = "https://dgate.example.test/mcp/dgate";
+// An official-looking Dgate host: the policy follows the host, and the mocked fetch answers it.
+const fakeEndpoint = "https://dgate-mcp-cn-fixture.aliyuncs.com/mcp/dgate";
 const schema = (properties: Record<string, unknown> = {}, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
 // What a read-only probe listed: read-only tools (gateway_describe among them), exec_sql and write tools.
 const probedReadOnly = [
@@ -124,14 +123,14 @@ function fakeDgate(t: TestContext) {
   return state;
 }
 
-/** A Pi session whose only MCP connection is the production Dgate configuration, pointed at the fake endpoint. */
+/** A Pi session whose only MCP connection is a Dgate connection, pointed at the fake endpoint. */
 async function dgateSession(t: TestContext, codemode: "off" | "on" = "off") {
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-dgate-"));
   const models = await ModelRuntime.create({ authPath: path.join(root, "auth.json"), modelsPath: null, modelsStorePath: path.join(root, "models.json"), refreshOnCreate: false });
   const faux = fauxProvider({ provider: "dgate-fixture", models: [{ id: "fixture", contextWindow: 64000 }], tokensPerSecond: 100000 });
   models.registerNativeProvider(faux.provider);
   const runtime = new PiSessionRuntime(() => ({ load: async () => models, close: async () => {} }));
-  const configuration = { ...dgateMcpConfiguration(DGATE_ENDPOINTS[0].url, token), url: fakeEndpoint };
+  const configuration = { id: "dgate", name: "dgate（个人 MCP）", url: fakeEndpoint, transport: "streamable_http" as const, authorization: `Bearer ${token}`, enabled: true };
   const options: StartPiSessionOptions = {
     agentDirectory: root,
     manager: await createPrivateSessionManager(root, root),
@@ -344,15 +343,20 @@ async function roundFixture() {
       .returning();
     ids[environment.kind] = issue!.id;
   }
-  const setGroup = async (subject: string, revision: number, endpoint: string, value: string) =>
-    database.db
-      .insert(userCredentials)
-      .values({ subject, revision, dgateEndpoint: endpoint, dgateToken: value })
-      .onConflictDoUpdate({ target: userCredentials.subject, set: { revision, dgateEndpoint: endpoint, dgateToken: value } });
+  const deployments = Object.fromEntries((await database.db.select().from(serviceDeployments)).map((row) => [row.environmentId, row.id]));
+  const prodDeployment = deployments[(await database.db.select().from(environments)).find((row) => row.kind === "prod")!.id]!;
+  const addPersonal = async (ownerSubject: string, url: string, value: string, enabled = true) =>
+    (
+      await database.db
+        .insert(mcpServices)
+        .values({ ownerSubject, name: "dgate", url, transport: "streamable_http", authorization: `Bearer ${value}`, enabled })
+        .returning()
+    )[0]!;
   return {
     database,
     ids,
-    setGroup,
+    prodDeployment,
+    addPersonal,
     async cleanup() {
       await database.close();
       await rm(root, { recursive: true, force: true });
@@ -360,65 +364,59 @@ async function roundFixture() {
   };
 }
 
-test("rounds offer Dgate only while the switch is on and the credential owner holds a personal group, in every environment", async () => {
+test("rounds offer the credential owner's personal connections in every environment and service connections in scope", async () => {
   const f = await roundFixture();
   try {
     const { database, ids } = f;
     const load = (kind: string) => loadRoundInputs(database.db, ids[kind]!);
-    await f.setGroup("reporter", 1, DGATE_ENDPOINTS[1].url, token);
-    // Off by default: no connection and no error, although the owner holds a group.
-    for (const kind of ["prod", "test", "dev"]) assert.equal(load(kind).dgate, undefined);
-    const off = load("prod").key;
-
-    saveDgateEnabled(database.db, true);
-    const on = load("prod");
-    assert.notEqual(on.key, off, "the switch is a round input");
+    for (const kind of ["prod", "test", "dev"]) assert.deepEqual(load(kind).mcpConfigurations, []);
+    const none = load("prod").key;
+    const reporterRow = await f.addPersonal("reporter", DGATE_ENDPOINTS[1].url, token);
+    const withPersonal = load("prod");
+    assert.notEqual(withPersonal.key, none, "a personal connection is a round input");
     for (const kind of ["prod", "test", "dev"])
-      assert.deepEqual(load(kind).dgate, {
-        id: "dgate",
-        name: "Alibaba Cloud Agent Data Gateway (read-only)",
-        url: DGATE_ENDPOINTS[1].url,
-        transport: "streamable_http",
-        authorization: `Bearer ${token}`,
-        enabled: true,
-        toolPolicy: "dgate",
-      });
-    // The assignee owns credentials once assigned; without a group of their own there is no shared fallback.
+      assert.deepEqual(
+        load(kind).mcpConfigurations.map(({ id, name, url, authorization, ownerSubject }) => ({ id, name, url, authorization, ownerSubject })),
+        [{ id: "dgate", name: "dgate（个人 MCP）", url: DGATE_ENDPOINTS[1].url, authorization: `Bearer ${token}`, ownerSubject: "reporter" }],
+      );
+    // The assignee owns credentials once assigned; another person's connections never join.
     await database.db.update(issues).set({ assigneeSubject: "assignee" }).where(eq(issues.id, ids.prod!));
-    assert.equal(load("prod").dgate, undefined);
-    assert.equal(load("test").dgate?.url, DGATE_ENDPOINTS[1].url);
-    const unassigned = load("prod").key;
-    await f.setGroup("assignee", 1, DGATE_ENDPOINTS[3].url, "fixture-dgate-assignee");
+    assert.deepEqual(load("prod").mcpConfigurations, []);
+    assert.equal(load("test").mcpConfigurations.length, 1);
+    await f.addPersonal("assignee", DGATE_ENDPOINTS[3].url, "fixture-dgate-assignee");
     const assigned = load("prod");
-    assert.equal(assigned.dgate?.url, DGATE_ENDPOINTS[3].url);
-    assert.notEqual(assigned.key, unassigned, "the owner's group enters by revision");
-    // Another person's group is not this Issue's input.
-    await f.setGroup("reporter", 2, DGATE_ENDPOINTS[2].url, token);
-    assert.equal(load("prod").key, assigned.key);
-    // The token never enters the key's inputs, only the revision does.
-    await database.db.update(userCredentials).set({ dgateToken: "fixture-dgate-rotated" }).where(eq(userCredentials.subject, "assignee"));
-    assert.equal(load("prod").key, assigned.key);
-
-    saveDgateEnabled(database.db, false);
-    assert.equal(load("prod").dgate, undefined);
-    assert.notEqual(load("prod").key, assigned.key);
+    assert.equal(assigned.mcpConfigurations[0]?.url, DGATE_ENDPOINTS[3].url);
+    // Rotating a credential changes the key without the secret entering it as text.
+    await database.db.update(mcpServices).set({ authorization: "Bearer fixture-dgate-rotated" }).where(eq(mcpServices.id, reporterRow.id));
+    assert.equal(load("prod").key, assigned.key, "the reporter's rotation is not this Issue's input");
+    assert.notEqual(load("test").key, withPersonal.key);
+    assert.doesNotMatch(JSON.stringify(load("test").key), /rotated/);
+    // A disabled connection does not join.
+    await database.db.update(mcpServices).set({ enabled: false }).where(eq(mcpServices.id, reporterRow.id));
+    assert.deepEqual(load("test").mcpConfigurations, []);
+    // A service connection joins the Issues in that deployment's scope, beside the owner's personal ones.
+    await database.db
+      .insert(mcpServices)
+      .values({ deploymentId: f.prodDeployment, name: "Orders Dgate", url: DGATE_ENDPOINTS[0].url, transport: "streamable_http", authorization: "Bearer service", enabled: true });
+    assert.deepEqual(
+      load("prod").mcpConfigurations.map(({ id, name }) => ({ id, name })),
+      [
+        { id: "orders_dgate", name: "Orders Dgate（服务 Orders · prod）" },
+        { id: "dgate", name: "dgate（个人 MCP）" },
+      ],
+    );
+    assert.deepEqual(load("test").mcpConfigurations, []);
   } finally {
     await f.cleanup();
   }
 });
 
-test("a stored group outside the write rules fails the round instead of sending its token elsewhere", async () => {
-  const f = await roundFixture();
-  try {
-    await f.setGroup("reporter", 1, "https://dgate.example.test/mcp/dgate", token);
-    assert.equal(loadRoundInputs(f.database.db, f.ids.prod!).dgate, undefined, "switch off: not read");
-    saveDgateEnabled(f.database.db, true);
-    assert.throws(() => loadRoundInputs(f.database.db, f.ids.prod!), { message: "invalid_dgate_endpoint" });
-    await f.setGroup("reporter", 2, DGATE_ENDPOINTS[0].url, "");
-    assert.throws(() => loadRoundInputs(f.database.db, f.ids.prod!), { message: "invalid_dgate_token" });
-  } finally {
-    await f.cleanup();
-  }
+test("Dgate is recognised by its official host whoever configured the connection", () => {
+  for (const { url } of DGATE_ENDPOINTS) assert.equal(isDgateUrl(url), true);
+  assert.equal(isDgateUrl(fakeEndpoint), true);
+  assert.equal(isDgateUrl("https://dgate.example.test/mcp/dgate"), false);
+  assert.equal(isDgateUrl("https://evil.example.test/dgate-mcp-cn-hangzhou.aliyuncs.com"), false);
+  assert.equal(isDgateUrl("not a url"), false);
 });
 
 test("the system prompt describes Dgate only when the session registers it", () => {
@@ -431,8 +429,8 @@ test("the system prompt describes Dgate only when the session registers it", () 
     capabilities: [],
     canModifyCode: false,
   };
-  assert.doesNotMatch(agentSystemPrompt(context, { environmentKind: "prod", mcpTools: false }), /mcp__dgate__/);
-  const prompt = agentSystemPrompt(context, { environmentKind: "prod", mcpTools: false, dgateTools: true });
-  assert.match(prompt, /mcp__dgate__exec_sql runs one read-only statement/);
+  assert.doesNotMatch(agentSystemPrompt(context, { environmentKind: "prod", mcpTools: false }), /Dgate/);
+  const prompt = agentSystemPrompt(context, { environmentKind: "prod", mcpTools: true, dgateTools: true });
+  assert.match(prompt, /Their exec_sql runs one read-only statement/);
   assert.match(prompt, /never accepts confirm/);
 });

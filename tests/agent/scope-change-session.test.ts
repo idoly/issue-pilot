@@ -74,7 +74,8 @@ test("a workspace scope change retires the live session so removed service MCP t
     };
     internal.piRuntime = {
       async start(options) {
-        const round = starts.push((options.mcpConfigurations ?? []).map((row) => row.name).sort());
+        // Sessions describe each service connection by its name and the deployment it serves.
+        const round = starts.push((options.mcpConfigurations ?? []).map((row) => row.name.replace(/（服务 .*）$/, "")).sort());
         return {
           session: {},
           streaming: false,

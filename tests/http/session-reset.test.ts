@@ -35,7 +35,7 @@ async function fixture() {
   const root = issueRoot(f.root, issue.key),
     manager = await createPrivateSessionManager(root, root);
   manager.appendCustomEntry("issue-pilot-user", { message: "Saved old question" });
-  await db.db.insert(agentSessions).values({ issueId: issue.id, sessionFile: manager.getSessionFile()!, workspacePath: root });
+  await db.db.insert(agentSessions).values({ issueId: issue.id, sessionFile: manager.getSessionFile()! });
   await writeFile(root + "/report.txt", "existing report");
   const editVersions = async () => {
     const detail = await f.app.inject({ url: `/api/issues/${issue.key}` });

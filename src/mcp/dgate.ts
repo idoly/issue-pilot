@@ -1,10 +1,18 @@
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { validateReadOnlySql } from "../capabilities/sql.ts";
-import type { DgateEndpoint } from "../domain/contracts.ts";
-import type { McpConfiguration } from "./client.ts";
 
-/** The application-owned server name; Pi prefixes its tools with mcp__dgate__. */
-export const DGATE_CONNECTION_ID = "dgate";
+/**
+ * Alibaba Cloud Agent Data Gateway (Dgate) is an ordinary MCP connection that a user or a service deployment adds. Its
+ * data reach is bounded by the token's own Dgate ACL, so the application restricts every connection to an official
+ * Dgate host to the read-only tools below, whoever configured it. A connection is recognised by host, not by name.
+ */
+export function isDgateUrl(url: string): boolean {
+  try {
+    return /^dgate-mcp-[a-z0-9-]+\.aliyuncs\.com$/i.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The only Dgate tools a session ever registers: catalogue, metadata, wiki and workflow reads, plus exec_sql, whose
@@ -62,17 +70,4 @@ export function assertDgateRequest(method: string, params: unknown): void {
   if (Object.hasOwn(input, "confirm")) throw new Error("dgate_exec_sql_confirm_not_allowed");
   if (typeof input.statement !== "string") throw new Error("invalid_database_query");
   validateReadOnlySql(input.statement, issuePilotConfig.limits.capability.dms.scriptChars);
-}
-
-/** The connection for a validated personal group. The token travels only in the Authorization header built here. */
-export function dgateMcpConfiguration(endpoint: DgateEndpoint, token: string): McpConfiguration {
-  return {
-    id: DGATE_CONNECTION_ID,
-    name: "Alibaba Cloud Agent Data Gateway (read-only)",
-    url: endpoint,
-    transport: "streamable_http",
-    authorization: `Bearer ${token}`,
-    enabled: true,
-    toolPolicy: "dgate",
-  };
 }

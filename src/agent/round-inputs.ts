@@ -3,8 +3,7 @@ import { eq } from "drizzle-orm";
 
 import { loadGlobalAgentRevision, resolveAgentModel } from "../configuration/agent.ts";
 import { loadEnabledCapabilities } from "../configuration/capability-switches.ts";
-import { dgateConnection, loadDgateEnabled } from "../configuration/dgate.ts";
-import { loadMcpConnections, serviceMcpConnections } from "../configuration/service-mcp.ts";
+import { loadMcpConnections, mcpServerNames, personalMcpConnections, serviceMcpConnections } from "../configuration/service-mcp.ts";
 import { issueCredentialOwner, loadSharedCapabilityCredentials, loadSharedCredentialRevision } from "../configuration/user-credentials.ts";
 import { readSnapshot, type Database } from "../db/client.ts";
 import { environments, issues, services } from "../db/schema.ts";
@@ -52,15 +51,25 @@ export function loadRoundInputs(database: Database, issueId: string) {
     const environmentServices = listEnvironmentServices(reader, issue.environmentId);
     const includedServiceIds = issueServiceIds(reader, issue);
     const included = new Set(includedServiceIds);
-    const mcpConfigurations = serviceMcpConnections(
-      loadMcpConnections(reader),
-      environmentServices.filter((row) => included.has(row.service.id)).map((row) => row.deployment.id),
-    );
+    // Service connections of the entry and included services, then the credential owner's personal connections.
+    const connections = loadMcpConnections(reader);
+    const mcpRows = [
+      ...serviceMcpConnections(
+        connections,
+        environmentServices.filter((row) => included.has(row.service.id)).map((row) => row.deployment.id),
+      ),
+      ...personalMcpConnections(connections, owner.user.subject),
+    ];
+    const serverNames = mcpServerNames(mcpRows);
+    const deploymentNames = new Map(environmentServices.map((row) => [row.deployment.id, `${row.service.name} · ${row.environment.key}`]));
+    // Pi names each server by its session slug and shows the description beside its tools.
+    const mcpConfigurations = mcpRows.map((row) => ({
+      ...row,
+      id: serverNames.get(row.id)!,
+      name: row.deploymentId ? `${row.name}（服务 ${deploymentNames.get(row.deploymentId) ?? ""}）` : `${row.name}（个人 MCP）`,
+    }));
     const sharedCredentials = loadSharedCapabilityCredentials(reader);
     const enabledCapabilities = loadEnabledCapabilities(reader);
-    // Dgate is offered only while the global switch is on and only with the owner's own complete group; no shared group.
-    const dgateEnabled = loadDgateEnabled(reader);
-    const dgate = dgateEnabled ? dgateConnection(owner.credentials) : undefined;
     const version = versionPromptContext(reader, issue);
     const relatedIssues = loadRelatedIssues(reader, issue.id);
     const fingerprint = {
@@ -73,16 +82,30 @@ export function loadRoundInputs(database: Database, issueId: string) {
         role: owner.user.role,
         displayName: owner.user.displayName,
         email: owner.user.email,
-        // Personal model, SSH, DMS, SLS and Dgate groups advance this revision with every saved change.
+        // Personal model, SSH, DMS and SLS groups advance this revision with every saved change.
         credentialsRevision: owner.credentials?.revision ?? null,
       },
       // The shared model, runtime and key share one revision; the shared DMS and SLS groups have their own.
       sharedRevisions: { agent: loadGlobalAgentRevision(reader), dms: loadSharedCredentialRevision(reader, "dms"), sls: loadSharedCredentialRevision(reader, "sls") },
       enabledCapabilities,
-      dgateEnabled,
       // A service revision advances with its metadata, deployments, capability targets, DBHub targets and repository bindings.
       deployments: environmentServices.map(({ service: row, deployment, environment }) => [row.id, row.revision, deployment.id, deployment.updatedAt, environment.id, environment.kind]),
-      mcp: mcpConfigurations.map(({ id, name, enabled, deploymentId, updatedAt }) => [id, name, enabled, deploymentId, updatedAt]).sort(([left], [right]) => String(left).localeCompare(String(right))),
+      // updatedAt has second precision, so the target and a digest of its credentials join it; secrets never enter as text.
+      mcp: mcpRows
+        .map(({ id, name, enabled, deploymentId, ownerSubject, updatedAt, url, transport, authorization, stdio }) => [
+          id,
+          name,
+          enabled,
+          deploymentId,
+          ownerSubject,
+          updatedAt,
+          url,
+          transport,
+          createHash("sha256")
+            .update(JSON.stringify([authorization, stdio]))
+            .digest("base64url"),
+        ])
+        .sort(([left], [right]) => String(left).localeCompare(String(right))),
       // What defines a related Issue's read-only view: its scope, resolution, release marker and recorded repositories.
       related: relatedIssues.map(({ relatedIssueId, related, repositories }) =>
         related
@@ -109,8 +132,6 @@ export function loadRoundInputs(database: Database, issueId: string) {
       mcpConfigurations,
       sharedCredentials,
       enabledCapabilities,
-      /** The owner's application-owned Dgate connection, present only while the switch is on and the owner holds a group. */
-      dgate,
       version,
       key: createHash("sha256").update(JSON.stringify(fingerprint)).digest("base64url"),
     };

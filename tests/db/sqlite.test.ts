@@ -81,6 +81,7 @@ test("preserves issue, CC, and session data when removing unused metadata", asyn
     "0083_redundant_trigger_cleanup",
     "0084_issue_versions",
     "0085_dgate",
+    "0086_personal_mcp",
   ]);
   const database = openDatabase(file);
   const { db, client, close } = database;
@@ -132,10 +133,10 @@ test("preserves issue, CC, and session data when removing unused metadata", asyn
     );
     assert.deepEqual(
       client
-        .prepare("select issue_id, session_file, workspace_path from issue_pilot_sessions")
+        .prepare("select issue_id, session_file from issue_pilot_sessions")
         .all()
         .map((row) => ({ ...row })),
-      [{ issue_id: "issue", session_file: "/sessions/issue.jsonl", workspace_path: "/workspaces/issue" }],
+      [{ issue_id: "issue", session_file: "/sessions/issue.jsonl" }],
     );
     assert.deepEqual(
       client
@@ -617,7 +618,7 @@ test("creates a private SQLite database with JSON, dates, transactions, and fore
     const sessionColumns = client.prepare("pragma table_info('issue_pilot_sessions')").all();
     assert.deepEqual(
       sessionColumns.map((column) => column.name),
-      ["issue_id", "session_file", "workspace_path", "created_at", "updated_at"],
+      ["issue_id", "session_file", "created_at", "updated_at"],
     );
     assert.equal((await stat(file)).mode & 0o777, 0o600);
   } finally {

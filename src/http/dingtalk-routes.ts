@@ -46,11 +46,11 @@ export function registerDingtalkRoutes(context: ApiRouteContext, connect: McpCon
       const user = await requireCurrentUser(database, request),
         preferences = await loadDingtalkUserSettings(database.db, user.subject);
       const name = preferences.source?.mcp ?? "dingtalk";
-      // Imports use only global connections; a deployment-owned row with the same name is a service tool.
+      // Imports use only global connections; a deployment-owned or personal row with the same name is an Agent tool.
       const [server] = await database.db
         .select()
         .from(mcpServices)
-        .where(and(eq(mcpServices.name, name), eq(mcpServices.enabled, true), isNull(mcpServices.deploymentId)))
+        .where(and(eq(mcpServices.name, name), eq(mcpServices.enabled, true), isNull(mcpServices.deploymentId), isNull(mcpServices.ownerSubject)))
         .limit(1);
       return { user, preferences, name, server };
     });

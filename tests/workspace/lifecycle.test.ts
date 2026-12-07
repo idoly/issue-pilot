@@ -1127,7 +1127,7 @@ test("releases clean workspaces while preserving attachments, sessions, and bran
     const sessionFile = path.join(sessionRoot, "session.jsonl");
     await mkdir(sessionRoot, { recursive: true, mode: 0o700 });
     await writeFile(sessionFile, "{}\n", { mode: 0o600 });
-    await database.db.insert(agentSessions).values({ issueId: issue!.id, sessionFile, workspacePath: path.dirname(prepared[0]!.workspacePath) });
+    await database.db.insert(agentSessions).values({ issueId: issue!.id, sessionFile });
 
     const attachmentContent = "preserved evidence\n";
     const attachmentHash = createHash("sha256").update(attachmentContent).digest("hex");
@@ -1604,7 +1604,7 @@ test("converts a ready test analysis to a development defect while preserving Is
     const sessionFile = path.join(sessionRoot, "analysis.jsonl");
     await mkdir(sessionRoot, { recursive: true, mode: 0o700 });
     await writeFile(sessionFile, '{"type":"session"}\n', { mode: 0o600 });
-    await database.db.insert(agentSessions).values({ issueId: issue!.id, sessionFile, workspacePath: runtimeRoot });
+    await database.db.insert(agentSessions).values({ issueId: issue!.id, sessionFile });
     const attachmentRoot = issueRoot(root, issue!.key);
     const attachmentFile = path.join(attachmentRoot, "evidence.txt");
     const attachmentContent = "production evidence\n";
@@ -1702,7 +1702,6 @@ test("converts a ready test analysis to a development defect while preserving Is
     await assert.rejects(access(path.join(runtimeRoot, "npm")), { code: "ENOENT" });
     const [session] = await database.db.select().from(agentSessions).where(eq(agentSessions.issueId, issue!.id));
     assert.equal(session!.sessionFile, sessionFile);
-    assert.equal(session!.workspacePath, issueRoot(root, issue!.key));
     assert.equal(await readFile(sessionFile, "utf8"), '{"type":"session"}\n');
     assert.equal(await readFile(attachmentFile, "utf8"), attachmentContent);
     assert.equal((await stat(attachmentFile)).mode & 0o777, 0o400);

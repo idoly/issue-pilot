@@ -4,7 +4,6 @@ import type { Database, DatabaseReader } from "../db/client.ts";
 import { credentialOwnerSubject, type CapabilityName, type DeploymentConfig, type StoredDeploymentConfig, type DmsCredentials, type SlsCredentials } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
 import { applicationSettings, issues, subjects, userCredentials } from "../db/schema.ts";
-import { dgateCredentialStatus } from "./dgate.ts";
 
 export async function loadIssueCredentialOwner(database: Database, issueId: string) {
   const [issue] = await database.select().from(issues).where(eq(issues.id, issueId)).limit(1);
@@ -166,6 +165,5 @@ export function credentialStatus(credentials?: PersonalCredentials) {
     // Status uses the same completeness rule as selection, so both views cannot drift.
     ...(dms?.ok ? { productionDmsConfigured: true, productionDmsUrl: dms.value.url } : {}),
     ...(sls?.ok ? { productionSlsConfigured: true } : {}),
-    ...dgateCredentialStatus(credentials),
   };
 }

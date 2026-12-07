@@ -96,7 +96,7 @@ async function fixture(variant) {
           timestamp: 1_700_000_000_000 + turn,
         });
       }
-      await database.db.insert(agentSessions).values({ issueId: issue.id, sessionFile: session.getSessionFile(), workspacePath: workspace });
+      await database.db.insert(agentSessions).values({ issueId: issue.id, sessionFile: session.getSessionFile() });
       const item = { ...issue, marker: `Performance end ${index}-${turns - 1}` };
       if (index === 0) result.issue = item;
       else result.longIssue = item;

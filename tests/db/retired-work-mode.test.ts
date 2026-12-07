@@ -43,10 +43,10 @@ test("retired production data Issues and both history directions become investig
     );
     assert.deepEqual(
       database.client
-        .prepare("SELECT session_file,workspace_path FROM issue_pilot_sessions")
+        .prepare("SELECT session_file FROM issue_pilot_sessions")
         .all()
         .map((row) => ({ ...row })),
-      [{ session_file: "/state/session.jsonl", workspace_path: "/state/work" }],
+      [{ session_file: "/state/session.jsonl" }],
     );
     assert.throws(() => database.client.exec("UPDATE issues SET type='data_processing'"), /retired_issue_type|invalid_issue_type/);
     assert.throws(() => database.client.exec("UPDATE issue_scope_transitions SET to_work_mode='production_data'"), /invalid_issue_work_mode/);

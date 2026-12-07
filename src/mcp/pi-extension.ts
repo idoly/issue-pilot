@@ -11,7 +11,7 @@ import { applicationParameters } from "../configuration/parameters.ts";
 import type { AgentCodemodeMode } from "../domain/contracts.ts";
 import { generatedWorkFileSaver } from "../workspace/work-files.ts";
 import { createMcpTransport, type McpConfiguration, type McpTool } from "./client.ts";
-import { assertDgateRequest, isDgateTool } from "./dgate.ts";
+import { assertDgateRequest, isDgateTool, isDgateUrl } from "./dgate.ts";
 
 const limits = issuePilotConfig.limits.capability;
 type Validators = Map<string, ReturnType<typeof compile>>;
@@ -45,8 +45,8 @@ export function createIssueMcpExtension(configurations: McpConfiguration[], code
       const stored = configured.find((configuration) => configuration.id === entry.name);
       if (!stored) throw new Error("mcp_service_not_configured");
       const configuration = stored.stdio ? { ...stored, stdio: { ...stored.stdio, cwd: path.resolve(cwd, stored.stdio.cwd ?? ".") } } : stored;
-      // Application-owned Dgate: Pi only ever sees allowlisted tools, and every request is checked before dispatch.
-      const dgate = stored.toolPolicy === "dgate";
+      // Any connection to an official Dgate host: Pi only ever sees allowlisted tools, and every request is checked before dispatch.
+      const dgate = stored.transport !== "stdio" && isDgateUrl(stored.url);
       const lifetime = new AbortController();
       const transport = createMcpTransport(configuration, lifetime.signal);
       const events = new EventEmitter();

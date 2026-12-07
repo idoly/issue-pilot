@@ -12,7 +12,7 @@ import type { ApplicationParameters } from "../configuration/contracts.ts";
 import { AgentBusyError, type AgentController, type AgentReservation } from "../agent/contracts.ts";
 import { errorChain, isStableErrorCode, stableErrorReason } from "../diagnostics.ts";
 import type { Database } from "../db/client.ts";
-import { agentSessions, environments, issueRelations, issueRepositories, issues, issueWorkspaces } from "../db/schema.ts";
+import { environments, issueRelations, issueRepositories, issues, issueWorkspaces } from "../db/schema.ts";
 import { isIssueActive, isWorkspaceBusy, scopeTransitionRefusal, type IssueScopeState, type IssueStatus, type WorkspaceStatus } from "../domain/contracts.ts";
 import { DomainError, OPERATIONAL_FAILURE_CODES } from "../domain/errors.ts";
 import { SerialQueue } from "../serial.ts";
@@ -534,11 +534,6 @@ export class WorkspaceLifecycleManager {
             }),
             now,
           );
-          transaction
-            .update(agentSessions)
-            .set({ workspacePath: issueRoot(this.stateRoot, issue.key), updatedAt: now })
-            .where(eq(agentSessions.issueId, issue.id))
-            .run();
           const [updatedWorkspace] = transaction
             .update(issueWorkspaces)
             .set({ status: "ready", runtimeReady: true, releasedAt: null, lastError: null, updatedAt: now })
@@ -610,11 +605,6 @@ export class WorkspaceLifecycleManager {
               }),
               now,
             );
-            transaction
-              .update(agentSessions)
-              .set({ workspacePath: issueRoot(this.stateRoot, issue.key), updatedAt: now })
-              .where(eq(agentSessions.issueId, issue.id))
-              .run();
             const [updatedWorkspace] = transaction
               .update(issueWorkspaces)
               .set({ status: "ready", runtimeReady: true, releasedAt: null, lastError: null, updatedAt: now })

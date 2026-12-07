@@ -280,16 +280,6 @@ test("creates initial attachments atomically and rolls back the claimed Issue ro
     );
     assert.equal(detail.attachments[0]!.sha256, createHash("sha256").update("initial evidence").digest("hex"));
     assert.equal("workingFileName" in detail.attachments[0]!, false);
-    const saved = openDatabase(fixture.databaseFile);
-    try {
-      const result = saved.client.prepare("SELECT working_file_name FROM issue_attachments").all();
-      assert.deepEqual(
-        result.map((row) => row.working_file_name),
-        [null],
-      );
-    } finally {
-      await saved.close();
-    }
     const files = await readdir(issueRoot(fixture.root, String(issue.id)));
     assert.equal(files.length, 1);
   } finally {
