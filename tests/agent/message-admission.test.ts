@@ -1,4 +1,4 @@
-import { agentMessageReceipt, pendingAgentMessages } from "../../src/agent/message-delivery.ts";
+import { pendingAgentMessages } from "../../src/agent/message-delivery.ts";
 import { buildApi } from "../../src/http/api.ts";
 import { resetIssueSession } from "../../src/agent/session-reset.ts";
 import { modelCatalog } from "../http/fixture.ts";
@@ -469,7 +469,6 @@ for (const cached of [false, true])
     internal.run = async () => {};
     const directory = issueRoot(root, issue.key),
       preserved = path.join(root, "preserved-issue");
-    let steered = false;
     try {
       await engine.send(issue.id, "accepted before loss");
       const [binding] = await database.db.select().from(agentSessions).where(eq(agentSessions.issueId, issue.id));
@@ -478,20 +477,13 @@ for (const cached of [false, true])
       if (cached)
         agentRecord(internal, issue.id).session = {
           streaming: true,
-          session: {
-            sessionManager: SessionManager.open(binding.sessionFile),
-            getSteeringMessages: () => [],
-            steer: async () => {
-              steered = true;
-            },
-          },
+          session: { sessionManager: SessionManager.open(binding.sessionFile) },
         };
       await rename(directory, preserved);
       for (let attempt = 0; attempt < 2; attempt++) {
         await assert.rejects(engine.send(issue.id, "must not recreate durable state"), { message: "issue_root_missing" });
         await assert.rejects(stat(directory), { code: "ENOENT" });
       }
-      assert.equal(steered, false);
       assert.deepEqual((await database.db.select().from(agentSessions).where(eq(agentSessions.issueId, issue.id)))[0], binding);
       assert.deepEqual(await readFile(path.join(preserved, path.basename(binding.sessionFile))), original);
       agentRecord(internal, issue.id).session = undefined;
@@ -653,7 +645,7 @@ test("a receipt waiting on its Issue's admission lane does not hold the applicat
     release = resolve;
   });
   // Stand in for a slow admission (for example a session still starting) holding this Issue's lane.
-  const held = (engine as unknown as { steerQueue: { run(id: string, operation: () => Promise<void>): Promise<void> } }).steerQueue.run(issue.id, () => gate);
+  const held = (engine as unknown as { admissionQueue: { run(id: string, operation: () => Promise<void>): Promise<void> } }).admissionQueue.run(issue.id, () => gate);
   // Signal once the receipt is waiting inside the engine, so the next request is ordered after it.
   let entered!: () => void;
   const receiptEntered = new Promise<void>((resolve) => {
@@ -687,77 +679,6 @@ test("a receipt waiting on its Issue's admission lane does not hold the applicat
     await rm(root, { recursive: true, force: true });
   }
 });
-
-for (const outcome of ["accepted", "late", "uncertain"] as const)
-  test(`streaming admission is durable before ${outcome} steering and never duplicates its input`, async () => {
-    const { root, database, issue } = await fixture();
-    const directory = issueRoot(root, issue.key);
-    const manager = await createPrivateSessionManager(directory, directory);
-    await database.db.insert(agentSessions).values({ issueId: issue.id, sessionFile: manager.getSessionFile()!, workspacePath: directory });
-    const engine = new AgentEngine(database.db, root);
-    const request = { id: "steering-request", subject: "admit-owner" };
-    let streaming = true,
-      queued = 0,
-      steers = 0,
-      dispatches = 0;
-    const internal = engine as unknown as {
-      promptExisting(): Promise<void>;
-      waitForIdle(): Promise<void>;
-      reconcileSteers(issueId: string, managed: ManagedPiSession): Promise<void>;
-    };
-    internal.promptExisting = async () => {
-      dispatches++;
-    };
-    const managed = {
-      get streaming() {
-        return streaming;
-      },
-      setGitIdentity() {},
-      async stop() {},
-      session: {
-        sessionManager: manager,
-        getSteeringMessages: () => Array.from({ length: queued }, () => "steer"),
-        clearQueue: () => {
-          queued = 0;
-        },
-        async steer() {
-          steers++;
-          const persisted = SessionManager.open(manager.getSessionFile()!);
-          assert.equal(agentMessageReceipt(persisted.getEntries(), request)?.state, "started");
-          assert.equal(sessionTranscript(persisted, issue.id).length, 1);
-          if (outcome === "uncertain") throw new Error("remote_delivery_uncertain");
-          if (outcome === "late") {
-            streaming = false;
-            queued = 1;
-          }
-        },
-      },
-    } as unknown as ManagedPiSession;
-    agentRecord(internal, issue.id).session = managed;
-    try {
-      const sent = engine.send(issue.id, "original steer", undefined, [], undefined, request);
-      if (outcome === "uncertain")
-        await assert.rejects(sent, (error: unknown) => {
-          assert.match((error as Error).message, /^agent_message_outcome_unknown$/);
-          assert.match(String(((error as Error).cause as Error).message), /remote_delivery_uncertain/);
-          return true;
-        });
-      else await sent;
-      // The round ends with the late steer still in Pi's queue; its completion takes it back.
-      if (outcome === "late") await internal.reconcileSteers(issue.id, managed);
-      await internal.waitForIdle();
-      await engine.send(issue.id, "original steer", undefined, [], undefined, request);
-      const persisted = SessionManager.open(manager.getSessionFile()!);
-      assert.equal(steers, 1);
-      assert.equal(dispatches, outcome === "late" ? 1 : 0);
-      assert.equal(sessionTranscript(persisted, issue.id).length, 1);
-      assert.equal(pendingAgentMessages(persisted).length, outcome === "late" ? 1 : 0);
-    } finally {
-      await engine.close();
-      await database.close();
-      await rm(root, { recursive: true, force: true });
-    }
-  });
 
 test("a developer-owner session keeps its personal Git identity when another sender writes", async () => {
   const { root, database, issue } = await fixture();

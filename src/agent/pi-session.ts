@@ -14,6 +14,10 @@ import {
   SettingsManager,
   type AgentSession,
   type AgentSessionEvent,
+  type BoundaryResult,
+  type BoundaryState,
+  type ExtensionAPI,
+  type ExtensionContext,
   type JsonAgentSessionEvent,
   type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
@@ -36,6 +40,13 @@ export interface GitCommitIdentity {
   email: string;
 }
 
+/** Admitted input a running round takes at a turn boundary; its started marker is already durable. */
+export interface PulledInput {
+  entryId: string;
+  /** The model-facing text, shaped like a prompt. */
+  text: string;
+}
+
 export interface StartPiSessionOptions {
   manager: SessionManager;
   context: AgentSessionContext;
@@ -55,6 +66,12 @@ export interface StartPiSessionOptions {
   systemPrompt: string;
   modelResponseIdleMs?: number;
   modelCompactionTimeoutMs?: number;
+  /**
+   * Takes admitted input at each completed turn boundary of a running prompt; Pi receives it as hidden custom
+   * messages before its next provider request. Pi cannot settle, and so cannot abort, while this runs: it must not
+   * wait for work a session stop holds. A rejection fails the prompt.
+   */
+  pullInput?: () => Promise<PulledInput[]>;
   onEvent: (event: JsonAgentSessionEvent) => void;
 }
 
@@ -241,7 +258,7 @@ export async function assertSessionFileComplete(file: string): Promise<void> {
 
 const mcpResourceTools = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"];
 
-const applicationExtensionPaths = new Set(["<inline:issue-pilot-codemode>", "<inline:issue-pilot-mcp>"]);
+const applicationExtensionPaths = new Set(["<inline:issue-pilot-codemode>", "<inline:issue-pilot-mcp>", "<inline:issue-pilot-input>"]);
 const protectedToolNames = ["read", "bash", "powershell", "edit", "write", "grep", "find", "ls", "codemode", "service_query", "workspace", "output"];
 
 /** Operator extensions may add tools but never take application tool names, MCP names or each other's names. */
@@ -298,7 +315,14 @@ export class AgentResponseWatchdog {
     if (event.type === "compaction_start") {
       this.phase = "compaction";
       this.arm(this.compactionMs ?? applicationParameters().modelCompactionTimeoutMs, "model_compaction_timeout");
-    } else if (event.type === "agent_start" || event.type === "message_update" || (event.type === "message_start" && event.message.role === "assistant") || event.type === "tool_execution_end") {
+    } else if (
+      event.type === "agent_start" ||
+      // A turn that continues after a final answer (pulled input) starts no agent_start before its request.
+      event.type === "turn_start" ||
+      event.type === "message_update" ||
+      (event.type === "message_start" && event.message.role === "assistant") ||
+      event.type === "tool_execution_end"
+    ) {
       this.armResponse();
     } else if ((event.type === "message_end" && event.message.role === "assistant") || event.type === "tool_execution_start") this.clear();
     else if (event.type === "agent_end" || event.type === "agent_settled") {
@@ -552,6 +576,40 @@ export class PiSessionRuntime {
         },
       });
     }
+    let activeSession: AgentSession | undefined;
+    let rejectPrompt: ((error: Error) => void) | undefined;
+    /** Whether the running prompt still takes input: false once it ends, aborts or its session stops. */
+    let acceptingInput = false;
+    const { pullInput } = options;
+    // Inline extensions run after Operator extensions, so these entries follow every other boundary entry.
+    const pullBoundaryInput = async (event: BoundaryState, extension: ExtensionContext): Promise<BoundaryResult | undefined> => {
+      // Only a completed boundary of a live prompt takes input; aborted or failed turns leave it queued.
+      if (!pullInput || !acceptingInput || extension.signal?.aborted || event.outcome !== "completed") return undefined;
+      let inputs: PulledInput[];
+      try {
+        inputs = await pullInput();
+      } catch (cause) {
+        // Pi only logs handler errors and keeps running; fail the round through its normal failure path instead.
+        rejectPrompt?.(new Error("agent_input_pull_failed", { cause }));
+        void activeSession?.abort().catch(() => undefined);
+        return undefined;
+      }
+      if (!inputs.length) return undefined;
+      // Pi replaces the boundary's entries with a handler's result, so keep the entries earlier handlers added.
+      return {
+        entries: [
+          ...event.entries,
+          ...inputs.map(({ entryId, text }) => ({
+            type: "custom_message" as const,
+            customType: "issue-pilot-input",
+            content: [{ type: "text" as const, text }],
+            display: false,
+            details: { entryId },
+          })),
+        ],
+        continue: true,
+      };
+    };
     const resourceLoader = new DefaultResourceLoader({
       cwd: agentDirectory,
       agentDir: agentDirectory,
@@ -559,6 +617,17 @@ export class PiSessionRuntime {
       extensionFactories: [
         ...(context.codemode === "off" ? [] : [{ name: "issue-pilot-codemode", factory: createIssueCodemodeExtension(workspaceRoot) }]),
         { name: "issue-pilot-mcp", factory: createIssueMcpExtension(mcpConfigurations, context.codemode, workspaceRoot) },
+        ...(pullInput
+          ? [
+              {
+                name: "issue-pilot-input",
+                factory: (pi: ExtensionAPI) => {
+                  pi.on("turn_end", pullBoundaryInput);
+                  pi.on("agent_before_settle", pullBoundaryInput);
+                },
+              },
+            ]
+          : []),
       ],
       noThemes: true,
       appendSystemPromptOverride: (base) => [...base, options.systemPrompt],
@@ -580,7 +649,6 @@ export class PiSessionRuntime {
         return dmsRound.query(...args);
       },
     };
-    let activeSession: AgentSession | undefined;
     try {
       const requiredTools = [...sessionToolAllowlist(context), ...(options.workspaceTool ? [options.workspaceTool.name] : [])];
       const expectedTools = [
@@ -608,7 +676,6 @@ export class PiSessionRuntime {
       await session.bindExtensions({});
       // Extensions may register tools while binding (for example in session_start); recheck protected names.
       assertExtensionToolNames(resourceLoader.getExtensions().extensions);
-      let rejectPrompt: ((error: Error) => void) | undefined;
       let modelResponseFailed = false;
       const watchdog = new AgentResponseWatchdog(
         options.modelResponseIdleMs ?? (() => applicationParameters().modelResponseIdleMs),
@@ -657,11 +724,13 @@ export class PiSessionRuntime {
           const promptFailure = new Promise<never>((_resolve, reject) => {
             rejectPrompt = reject;
           });
+          signal?.throwIfAborted();
+          acceptingInput = true;
           const abort = () => {
+            acceptingInput = false;
             watchdog.stop();
             void session.abort().catch((error: unknown) => rejectPrompt?.(error instanceof Error ? error : new Error("agent_abort_failed")));
           };
-          signal?.throwIfAborted();
           signal?.addEventListener("abort", abort, { once: true });
           watchdog.start();
           const queries = new DmsQueryRound();
@@ -676,6 +745,7 @@ export class PiSessionRuntime {
             throw error;
           } finally {
             signal?.removeEventListener("abort", abort);
+            acceptingInput = false;
             rejectPrompt = undefined;
             watchdog.stop();
             dmsRound = undefined;
@@ -692,6 +762,8 @@ export class PiSessionRuntime {
             ? Promise.resolve()
             : (stop ??= (async () => {
                 const failures: unknown[] = [];
+                // A stopping session takes no further input; what stays queued goes to a later round.
+                acceptingInput = false;
                 try {
                   try {
                     watchdog.stop();

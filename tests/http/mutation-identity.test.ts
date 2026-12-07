@@ -19,19 +19,23 @@ import { WorkspaceLifecycleManager } from "../../src/workspace/lifecycle.ts";
 import { createApiFixture, createIssue, createService, issueMetadataPayload } from "./fixture.ts";
 import { agentRecord } from "../helpers/engine.ts";
 
-for (const mode of ["queued", "steering", "steering-to-queued"] as const)
+// A live session is idle (queued) or mid-round (streaming); either way input waits in the admission and session queues.
+for (const [mode, wait] of [
+  ["queued", "session"],
+  ["streaming", "admission"],
+  ["streaming", "session"],
+] as const)
   for (const explicit of [false, true])
-    test(`${mode} messages reauthorize the ${explicit ? "explicit" : "default"} sender after admission waits`, { timeout: 5_000 }, async (context) => {
+    test(`${mode} messages reauthorize the ${explicit ? "explicit" : "default"} sender after ${wait} queue waits`, { timeout: 5_000 }, async (context) => {
       const f = await createApiFixture();
       const database = openDatabase(f.databaseFile);
       const engine = new AgentEngine(database.db, f.root);
       const internal = engine as unknown as {
         sessionQueue: KeyedSerialQueue;
-        steerQueue: KeyedSerialQueue;
+        admissionQueue: KeyedSerialQueue;
         run(issueId: string, message?: string): Promise<void>;
       };
       const dispatched: Array<string | undefined> = [];
-      const steered: string[] = [];
       const identities: GitCommitIdentity[] = [];
       let manager = SessionManager.inMemory(f.root);
       internal.run = async (_issueId, message) => {
@@ -55,21 +59,12 @@ for (const mode of ["queued", "steering", "steering-to-queued"] as const)
         const sender = "message-sender@example.test";
         // The sender owns no Issues and is also the deterministic default identity before deactivation.
         await database.db.insert(subjects).values({ subject: sender, role: "product", createdAt: new Date(0) });
-        if (mode !== "queued") {
+        if (mode === "streaming") {
           const root = issueRoot(f.root, String(issue.id));
           manager = await createPrivateSessionManager(root, root);
-          let streaming = true;
           agentRecord(internal, issueId).session = {
-            get streaming() {
-              return streaming;
-            },
-            session: {
-              sessionManager: manager,
-              getSteeringMessages: () => [],
-              async steer(message: string) {
-                steered.push(message);
-              },
-            },
+            streaming: true,
+            session: { sessionManager: manager },
             setGitIdentity(identity: GitCommitIdentity) {
               identities.push(identity);
             },
@@ -78,18 +73,8 @@ for (const mode of ["queued", "steering", "steering-to-queued"] as const)
             },
             async stop() {},
           } as unknown as ManagedPiSession;
-          if (mode === "steering-to-queued") {
-            const steer = internal.steerQueue.run.bind(internal.steerQueue);
-            context.mock.method(internal.steerQueue, "run", <T>(key: string, operation: () => Promise<T>) =>
-              steer(key, async () => {
-                // The round ends after send chooses steering, before it acquires that queue.
-                streaming = false;
-                return operation();
-              }),
-            );
-          }
         }
-        const queue = mode === "steering" ? internal.steerQueue : internal.sessionQueue;
+        const queue = wait === "admission" ? internal.admissionQueue : internal.sessionQueue;
         blocker = queue.run(issueId, () => gate);
         const run = queue.run.bind(queue);
         context.mock.method(queue, "run", <T>(key: string, operation: () => Promise<T>) => {
@@ -118,7 +103,6 @@ for (const mode of ["queued", "steering", "steering-to-queued"] as const)
         assert.equal(denied.statusCode, 400, denied.body);
         assert.equal(denied.json().error, "invalid_current_subject");
         assert.deepEqual(dispatched, []);
-        assert.deepEqual(steered, []);
         assert.deepEqual(identities, []);
         assert.deepEqual(sessionTranscript(manager, issueId), []);
         assert.deepEqual(await database.db.select().from(agentSessions).where(eq(agentSessions.issueId, issueId)), []);
@@ -140,10 +124,8 @@ for (const mode of ["queued", "steering", "steering-to-queued"] as const)
           [{ type: "issue_user", message: "accepted continuation" }],
         );
         if (mode === "queued") assert.deepEqual(dispatched, ["accepted continuation"]);
-        else if (mode === "steering") {
-          assert.equal(steered.length, 1);
-          assert.match(steered[0]!, /accepted continuation/);
-        } else {
+        else {
+          // The live session is reused for the admitted input's round.
           assert.equal(dispatched.length, 1);
           assert.match(dispatched[0]!, /accepted continuation/);
         }

@@ -169,8 +169,6 @@ for (const retireAfterRound of [false, true]) {
       const [issue] = await db.db.select().from(issues);
       const managed = {
         session: {
-          getSteeringMessages: () => [],
-          clearQueue() {},
           async abort() {
             aborted++;
             release();
@@ -209,7 +207,7 @@ for (const retireAfterRound of [false, true]) {
   });
 }
 
-test("a failed steer count is reported but still aborts the running round", async () => {
+test("a failed Pi abort is reported to the caller after the running round still ends", async () => {
   const f = await createApiFixture();
   const db = openDatabase(f.databaseFile);
   const engine = new AgentEngine(db.db, f.root, undefined, () => undefined);
@@ -226,18 +224,15 @@ test("a failed steer count is reported but still aborts the running round", asyn
     internal.roundSignal(id);
   };
   try {
-    await createService(f.app, "Countfailure");
-    await createIssue(f.app, "countfailure", "test");
+    await createService(f.app, "Abortfailure");
+    await createIssue(f.app, "abortfailure", "test");
     const [issue] = await db.db.select().from(issues);
     agentRecord(internal, issue!.id).session = {
       session: {
-        getSteeringMessages: () => {
-          throw new Error("steer_count_unavailable");
-        },
-        clearQueue() {},
         async abort() {
           aborted++;
           release();
+          throw new Error("pi_abort_failed");
         },
       },
       async stop() {},
@@ -245,7 +240,7 @@ test("a failed steer count is reported but still aborts the running round", asyn
     };
     engine.enqueue(issue!.id);
     await waitFor(() => started);
-    await assert.rejects(engine.abort(issue!.id), (error: AggregateError) => error.message === "agent_abort_failed" && /steer_count_unavailable/.test(String(error.errors[0])));
+    await assert.rejects(engine.abort(issue!.id), (error: AggregateError) => error.message === "agent_abort_failed" && /pi_abort_failed/.test(String(error.errors[0])));
     assert.equal(aborted, 1);
     assert.equal(engine.getRunState(issue!.id), "idle");
   } finally {

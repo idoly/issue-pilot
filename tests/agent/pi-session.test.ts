@@ -258,6 +258,14 @@ test("times out only while waiting for model output", (t) => {
   assert.equal(timeouts, 0);
   t.mock.timers.tick(1);
   assert.equal(timeouts, 1);
+  // A final answer clears the timer; a turn that continues for pulled input re-arms it before its request.
+  watchdog.start();
+  watchdog.observe({ type: "message_end", message: { role: "assistant", content: [], api: "openai-responses", provider: "p", model: "m", usage: {} as never, stopReason: "stop", timestamp: 0 } });
+  t.mock.timers.tick(30);
+  assert.equal(timeouts, 1);
+  watchdog.observe({ type: "turn_start" });
+  t.mock.timers.tick(20);
+  assert.equal(timeouts, 2);
   watchdog.stop();
   assert.throws(() => new AgentResponseWatchdog(0, () => undefined), /invalid_model_response_idle_timeout/);
 });

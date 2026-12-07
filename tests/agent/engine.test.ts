@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { waitFor } from "../helpers/async.ts";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -10,8 +10,6 @@ import { createPrivateSessionManager } from "../../src/agent/pi-session.ts";
 import { applicationParameterBounds } from "../../src/configuration/parameters.ts";
 import type { AgentReservation } from "../../src/agent/contracts.ts";
 import { AgentEngine } from "../../src/agent/engine.ts";
-import { pendingAgentMessages } from "../../src/agent/message-delivery.ts";
-import { DomainError } from "../../src/domain/errors.ts";
 import { repositoryPreparationMode } from "../../src/workspace/project.ts";
 import type { RunEvent } from "../../src/agent/events.ts";
 import { agentRecord, peekAgent } from "../helpers/engine.ts";
@@ -44,7 +42,7 @@ const runTransaction =
 
 before(async () => {
   unusedStateRoot = await mkdtemp(join(tmpdir(), "issue-pilot-engine-unused-"));
-  for (const key of [fixtureIssueKey, "ISSUE-20261103-001", "ISSUE-20261103-002", "ISSUE-20261103-003"]) await claimIssueRoot(unusedStateRoot, key);
+  await claimIssueRoot(unusedStateRoot, fixtureIssueKey);
   sharedSessionFile = await fixtureSessionFile(unusedStateRoot);
 });
 after(async () => {
@@ -342,111 +340,7 @@ test("retains an accepted message without dispatching it after the Issue becomes
   );
 });
 
-test("persists streaming admissions before serialized dispatch, including uncertain failures", async () => {
-  const records: string[] = [];
-  const steers: string[] = [];
-  const steeredImages: unknown[] = [];
-  let releaseFirst!: () => void;
-  const firstGate = new Promise<void>((resolve) => {
-    releaseFirst = resolve;
-  });
-  const database = { select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: fixtureIssueKey, status: "in_progress" }] }) }) }) };
-  const reported: Array<{ error: unknown; context: unknown }> = [];
-  const engine = new AgentEngine(database as never, unusedStateRoot, undefined, (error, context) => reported.push({ error, context }));
-  const internal = engine as unknown as {};
-  let call = 0;
-  agentRecord(internal, "issue-1").session = {
-    streaming: true,
-    session: {
-      sessionManager: {
-        getSessionFile: () => sharedSessionFile,
-        getBranch: () => [],
-        appendCustomEntry(_type: string, value: { message: string }) {
-          records.push(value.message);
-        },
-      },
-      getSteeringMessages: () => [],
-      async steer(message: string, images?: unknown[]) {
-        steers.push(message);
-        steeredImages.push(images);
-        call += 1;
-        if (call === 1) await firstGate;
-        if (call === 2) throw new Error("steer_failed");
-      },
-    },
-    async stop() {},
-  };
-
-  const first = engine.send("issue-1", "first", undefined, [{ type: "image", mimeType: "image/png", data: "aW1hZ2U=" }]);
-  const second = engine.send("issue-1", "second");
-  await waitFor(() => steers.length === 1);
-  assert.equal(steers[0]?.includes("first"), true);
-  assert.deepEqual(steeredImages[0], [{ type: "image", mimeType: "image/png", data: "aW1hZ2U=" }]);
-  assert.equal(records.length, 1);
-  releaseFirst();
-  await first;
-  // The admission already reads started and Pi input handlers may have acted: unknown, never "unsent".
-  await assert.rejects(second, (error: unknown) => {
-    assert.ok(error instanceof DomainError);
-    assert.equal(error.code, "agent_message_outcome_unknown");
-    assert.equal(error.statusCode, 409);
-    assert.match(String((error.cause as Error).message), /steer_failed/);
-    return true;
-  });
-  assert.equal(steers[1]?.includes("second"), true);
-  assert.deepEqual(records, ["first", "second"]);
-  assert.deepEqual(
-    reported.map(({ error, context }) => [(error as Error).message, context]),
-    [["steer_failed", { issueId: "issue-1", issueKey: fixtureIssueKey }]],
-  );
-  assert.equal(engine.isRunning("issue-1"), false);
-});
-
-test("does not steer a new message past an earlier message still queued for the next round", async () => {
-  const database = {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: "ISSUE-20261103-001", status: "in_progress", serviceId: "service", environmentId: "environment" }] }) }) }),
-  };
-  const sessionFile = await fixtureSessionFile(unusedStateRoot, "ISSUE-20261103-001");
-  const engine = new AgentEngine(database as never, unusedStateRoot);
-  const internal = engine as unknown as { schedule(issueId: string, operation: () => Promise<void>): void };
-  const steers: string[] = [];
-  const records: string[] = [];
-  const scheduled: Array<() => Promise<void>> = [];
-  internal.schedule = (_issueId, operation) => {
-    scheduled.push(operation);
-  };
-  // A message accepted while the round was preparing waits as a queued entry in the live session.
-  const queued = {
-    type: "custom",
-    customType: "issue-pilot-user",
-    id: "queued-first",
-    data: { message: "first", delivery: { version: 1, state: "queued", serviceId: "service", environmentId: "environment" } },
-  };
-  agentRecord(internal, "issue-1").session = {
-    streaming: true,
-    session: {
-      sessionManager: {
-        getSessionFile: () => sessionFile,
-        getBranch: () => [queued],
-        appendCustomEntry(_type: string, data: { message: string }) {
-          records.push(data.message);
-          return "queued-second";
-        },
-      },
-      getSteeringMessages: () => [],
-      async steer(message: string) {
-        steers.push(message);
-      },
-    },
-    async stop() {},
-  };
-  await engine.send("issue-1", "second");
-  assert.deepEqual(steers, []);
-  assert.deepEqual(records, ["second"]);
-  assert.equal(scheduled.length, 1);
-});
-
-test("read-only streaming sessions persist follow-ups for a freshly prepared round without calling Pi steer", async () => {
+test("input admitted during a retiring read-only round stays queued and its round prepares a fresh session", async () => {
   const database = {
     select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: fixtureIssueKey, status: "in_progress", serviceId: "service", environmentId: "environment" }] }) }) }),
   };
@@ -464,12 +358,7 @@ test("read-only streaming sessions persist follow-ups for a freshly prepared rou
   agentRecord(internal, "issue-1").session = {
     streaming: true,
     retireAfterRound: true,
-    session: {
-      sessionManager: manager,
-      async steer() {
-        assert.fail("Read-only follow-up entered transient Pi queue");
-      },
-    },
+    session: { sessionManager: manager },
     async stop() {},
   };
   await engine.send("issue-1", "follow-up", undefined, [], undefined, { id: "read-only-follow-up", subject: "user" });
@@ -481,223 +370,6 @@ test("read-only streaming sessions persist follow-ups for a freshly prepared rou
   agentRecord(internal, "issue-1").session = undefined;
   await scheduled[0]!();
   assert.deepEqual(dispatched, ["follow-up"]);
-});
-
-test("queues slash commands sent while streaming for the next round instead of steering them", async () => {
-  const database = {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: "ISSUE-20261103-001", status: "in_progress", serviceId: "service", environmentId: "environment" }] }) }) }),
-  };
-  const sessionFile = await fixtureSessionFile(unusedStateRoot, "ISSUE-20261103-001");
-  const engine = new AgentEngine(database as never, unusedStateRoot);
-  const internal = engine as unknown as { schedule(issueId: string, operation: () => Promise<void>): void };
-  const steers: string[] = [];
-  const records: Array<{ message: string; state: string }> = [];
-  const scheduled: Array<() => Promise<void>> = [];
-  internal.schedule = (_issueId, operation) => {
-    scheduled.push(operation);
-  };
-  agentRecord(internal, "issue-1").session = {
-    streaming: true,
-    session: {
-      sessionManager: {
-        getSessionFile: () => sessionFile,
-        getBranch: () => [],
-        appendCustomEntry(_type: string, data: { message: string; delivery: { state: string } }) {
-          records.push({ message: data.message, state: data.delivery.state });
-          return "queued-command";
-        },
-      },
-      getSteeringMessages: () => [],
-      async steer(message: string) {
-        steers.push(message);
-      },
-    },
-    async stop() {},
-  };
-  await engine.send("issue-1", "/compact");
-  assert.deepEqual(steers, []);
-  // Never marked started, so a retry cannot report an unsent command as delivered.
-  assert.deepEqual(records, [{ message: "/compact", state: "queued" }]);
-  assert.equal(scheduled.length, 1);
-});
-
-/** A live session whose prompt runs until released; steers land in a Pi-like queue the test inspects. */
-function lateSteerFixture(engine: AgentEngine, issueKey: string, sessionManager: unknown, steering: string[] = [], outcome: "complete" | "fail" = "complete") {
-  const internal = engine as unknown as {
-    schedule(issueId: string, operation: () => Promise<void>): void;
-    promptRound(issueId: string, managed: unknown, prompt: string, images: unknown[], command: undefined): Promise<void>;
-    finalizeRun(issueId: string): Promise<void>;
-    waitForIdle(): Promise<void>;
-  };
-  internal.finalizeRun = async () => undefined;
-  const state = { streaming: false, steering, cleared: 0 };
-  let finishPrompt!: () => void;
-  const managed = {
-    get streaming() {
-      return state.streaming;
-    },
-    session: {
-      sessionManager,
-      getSteeringMessages: () => state.steering,
-      clearQueue() {
-        state.cleared += 1;
-        state.steering = [];
-        return { steering: [], followUp: [] };
-      },
-      // Pi may expand the text (skills, templates), so the queue holds something other than what was sent.
-      async steer(message: string) {
-        state.steering = [...state.steering, `expanded: ${message}`];
-      },
-      async abort() {},
-    },
-    async prompt() {
-      state.streaming = true;
-      await new Promise<void>((resolve) => {
-        finishPrompt = resolve;
-      });
-      state.streaming = false;
-      // Pi returns on a model error without draining its steering queue.
-      if (outcome === "fail") throw new Error("model_response_failed");
-    },
-    async stop() {},
-  };
-  const agent = agentRecord(internal, "issue-1");
-  agent.session = managed;
-  agent.key = issueKey;
-  // The round runs through the real scheduler, which holds its activity; later rounds are only recorded.
-  // A failing round must reach the scheduler's failure cleanup, so it is not wrapped like a completing one.
-  const round = new Promise<void>((resolve, reject) => {
-    internal.schedule("issue-1", () =>
-      outcome === "fail" ? internal.promptRound("issue-1", managed, "work", [], undefined) : internal.promptRound("issue-1", managed, "work", [], undefined).then(resolve, reject),
-    );
-  });
-  round.catch(() => undefined);
-  const scheduled: Array<() => Promise<void>> = [];
-  internal.schedule = (_issueId, operation) => void scheduled.push(operation);
-  // Pi ends the run without consuming what is still in its steering queue.
-  const finish = async () => {
-    finishPrompt();
-    // A failed round settles in the scheduler's cleanup, after the prompt rejects.
-    if (outcome === "fail") await internal.waitForIdle();
-    else await round;
-  };
-  return { state, scheduled, finish, release: () => finishPrompt(), managed };
-}
-
-test("steers Pi has not consumed when the round ends are taken back in order and queued for the next round", async () => {
-  const database = {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: "ISSUE-20261103-002", status: "in_progress", serviceId: "service", environmentId: "environment" }] }) }) }),
-  };
-  const root = issueRoot(unusedStateRoot, "ISSUE-20261103-002");
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const manager = await createPrivateSessionManager(root, root);
-  const engine = new AgentEngine(database as never, unusedStateRoot);
-  const { state, scheduled, finish } = lateSteerFixture(engine, "ISSUE-20261103-002", manager);
-  await engine.send("issue-1", "first late input");
-  await engine.send("issue-1", "second late input");
-  assert.equal(state.steering.length, 2);
-  await finish();
-  assert.equal(state.cleared, 1);
-  assert.deepEqual(
-    pendingAgentMessages(manager).map((entry) => entry.message),
-    ["first late input", "second late input"],
-  );
-  assert.equal(scheduled.length, 2);
-});
-
-test("a consumed steer stays delivered and only the unconsumed tail returns to the queue", async () => {
-  const database = {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: "ISSUE-20261103-004", status: "in_progress", serviceId: "service", environmentId: "environment" }] }) }) }),
-  };
-  const root = issueRoot(unusedStateRoot, "ISSUE-20261103-004");
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const manager = await createPrivateSessionManager(root, root);
-  const engine = new AgentEngine(database as never, unusedStateRoot);
-  const { state, scheduled, finish } = lateSteerFixture(engine, "ISSUE-20261103-004", manager);
-  await engine.send("issue-1", "consumed input");
-  state.steering = [];
-  await engine.send("issue-1", "late input");
-  await finish();
-  assert.equal(state.cleared, 1);
-  assert.deepEqual(
-    pendingAgentMessages(manager).map((entry) => entry.message),
-    ["late input"],
-  );
-  assert.equal(scheduled.length, 1);
-});
-
-test("steers Pi has not consumed when a round fails are queued for the next round instead of being lost", async () => {
-  const database = {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: "ISSUE-20261103-005", status: "in_progress", serviceId: "service", environmentId: "environment" }] }) }) }),
-    // The failed state write is not under test; the steer must be recovered before the session is stopped.
-    transaction: () => undefined,
-  };
-  const root = issueRoot(unusedStateRoot, "ISSUE-20261103-005");
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const manager = await createPrivateSessionManager(root, root);
-  const engine = new AgentEngine(database as never, unusedStateRoot, undefined, () => undefined);
-  const { state, scheduled, finish } = lateSteerFixture(engine, "ISSUE-20261103-005", manager, [], "fail");
-  await engine.send("issue-1", "late input");
-  assert.equal(state.steering.length, 1);
-  await finish();
-  assert.equal(state.cleared, 1);
-  assert.deepEqual(
-    pendingAgentMessages(manager).map((entry) => entry.message),
-    ["late input"],
-  );
-  assert.equal(scheduled.length, 1);
-});
-
-test("steers an abort clears from Pi's queue end with a cancelled receipt instead of staying started", async () => {
-  const database = {
-    // The abort reopens the Issue's session by id; the live session answers it.
-    select: () => ({
-      from: () => ({ where: () => ({ limit: async () => [{ id: "issue-1", key: "ISSUE-20261103-006", status: "in_progress", serviceId: "service", environmentId: "environment" }] }) }),
-    }),
-    transaction: () => undefined,
-  };
-  const root = issueRoot(unusedStateRoot, "ISSUE-20261103-006");
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const manager = await createPrivateSessionManager(root, root);
-  const engine = new AgentEngine(database as never, unusedStateRoot, undefined, () => undefined);
-  const { state, scheduled, release } = lateSteerFixture(engine, "ISSUE-20261103-006", manager);
-  await engine.send("issue-1", "late input");
-  const aborting = engine.abort("issue-1");
-  // Let the abort cancel the round before Pi's prompt returns, as a real stop does.
-  await new Promise<void>((resolve) => {
-    setImmediate(resolve);
-  });
-  release();
-  await aborting;
-  assert.equal(state.cleared, 1);
-  assert.equal(scheduled.length, 0);
-  assert.deepEqual(pendingAgentMessages(manager), []);
-  const delivery = manager
-    .getBranch()
-    .filter((entry) => entry.type === "custom" && entry.customType === "issue-pilot-user-delivery")
-    .map((entry) => (entry as { data: { entryId: string; state: string; reason?: string } }).data);
-  assert.deepEqual(delivery.at(-1), { version: 1, entryId: delivery.at(-1)?.entryId, state: "rejected", reason: "cancelled" });
-  // The steer was admitted already started (in its own entry); the abort's rejection is the only transition after it.
-  assert.deepEqual(
-    delivery.map((transition) => transition.state),
-    ["rejected"],
-  );
-});
-
-test("does not clear steers this round did not admit when taking back undelivered input", async () => {
-  const database = {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: "ISSUE-20261103-003", status: "in_progress", serviceId: "service", environmentId: "environment" }] }) }) }),
-  };
-  const root = issueRoot(unusedStateRoot, "ISSUE-20261103-003");
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const manager = await createPrivateSessionManager(root, root);
-  const engine = new AgentEngine(database as never, unusedStateRoot);
-  const { state, scheduled, finish } = lateSteerFixture(engine, "ISSUE-20261103-003", manager, ["stranded steer from elsewhere"]);
-  await engine.send("issue-1", "late");
-  await finish();
-  assert.equal(state.cleared, 0);
-  assert.equal(state.steering[0], "stranded steer from elsewhere");
-  assert.equal(scheduled.length, 0);
 });
 
 test("a round whose session was stopped by another failure path is not finalized as complete", async () => {
@@ -733,131 +405,7 @@ test("a round whose session was stopped by another failure path is not finalized
   assert.deepEqual(statusWrites, ["in_progress", "running"]);
 });
 
-test("queues a waiting steering message when the preceding turn becomes idle", { timeout: 5_000 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "issue-pilot-steer-idle-"));
-  await claimIssueRoot(root, fixtureIssueKey);
-  const database = { select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: fixtureIssueKey, status: "in_progress" }] }) }) }) };
-  const sessionFile = await fixtureSessionFile(root);
-  const engine = new AgentEngine(database as never, root);
-  const internal = engine as unknown as {
-    promptExisting(issueId: string, managed: unknown, message: string, images: unknown[]): Promise<void>;
-  };
-  let release!: () => void;
-  let started!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const steering = new Promise<void>((resolve) => {
-    started = resolve;
-  });
-  let streaming = true;
-  const records: string[] = [];
-  const prompts: Array<{ message: string; images: unknown[] }> = [];
-  const images = [{ type: "image" as const, mimeType: "image/png", data: "aW1hZ2U=" }];
-  agentRecord(internal, "issue-1").session = {
-    get streaming() {
-      return streaming;
-    },
-    session: {
-      sessionManager: {
-        getSessionFile: () => sessionFile,
-        getBranch: () => [],
-        appendCustomEntry(_type: string, data: { message: string }) {
-          records.push(data.message);
-        },
-      },
-      getSteeringMessages: () => [],
-      async steer() {
-        started();
-        await gate;
-        streaming = false;
-      },
-    },
-    async stop() {},
-  };
-  internal.promptExisting = async (_issueId, _managed, message, acceptedImages) => {
-    prompts.push({ message, images: acceptedImages });
-  };
-  const first = engine.send("issue-1", "first");
-  await steering;
-  const second = engine.send("issue-1", "second", undefined, images);
-  const accepted = Promise.all([first, second]);
-  let closed = false;
-  const closing = engine.close().then(() => {
-    closed = true;
-  });
-  try {
-    await new Promise<void>((resolve) => {
-      setImmediate(resolve);
-    });
-    assert.equal(closed, false);
-    release();
-    await accepted;
-    await closing;
-    assert.equal(closed, true);
-    assert.deepEqual(records, ["first", "second"]);
-    assert.deepEqual(prompts, [{ message: "second", images }]);
-  } finally {
-    release();
-    await accepted.catch(() => undefined);
-    await engine.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("a steer still in Pi's input handlers when its round fails finishes before cleanup and is queued for the next round", { timeout: 5_000 }, async () => {
-  const database = {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: "ISSUE-20261103-007", status: "in_progress", serviceId: "service", environmentId: "environment" }] }) }) }),
-    transaction: () => undefined,
-  };
-  const root = issueRoot(unusedStateRoot, "ISSUE-20261103-007");
-  await mkdir(root, { recursive: true, mode: 0o700 });
-  const manager = await createPrivateSessionManager(root, root);
-  const engine = new AgentEngine(database as never, unusedStateRoot, undefined, () => undefined);
-  const { state, scheduled, release, managed } = lateSteerFixture(engine, "ISSUE-20261103-007", manager, [], "fail");
-  let stopped = false;
-  managed.stop = async () => {
-    stopped = true;
-  };
-  let entered!: () => void, open!: () => void;
-  const steering = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  const gate = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  const steer = managed.session.steer;
-  managed.session.steer = async (message: string) => {
-    entered();
-    await gate;
-    await steer(message);
-  };
-  const sending = engine.send("issue-1", "in-flight input");
-  try {
-    await steering;
-    release();
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 20);
-    });
-    assert.equal(stopped, false, "failure cleanup waits for the steer lane before stopping the session");
-    open();
-    await sending;
-    await (engine as unknown as { waitForIdle(): Promise<void> }).waitForIdle();
-    assert.equal(stopped, true);
-    assert.equal(state.cleared, 1);
-    assert.deepEqual(
-      pendingAgentMessages(manager).map((entry) => entry.message),
-      ["in-flight input"],
-    );
-    assert.equal(scheduled.length, 1);
-  } finally {
-    open();
-    await sending.catch(() => undefined);
-    await engine.close();
-  }
-});
-
-test("isolates publisher failures after recording a streaming message", async () => {
+test("isolates publisher failures after recording a message for a live session", async () => {
   const reported: unknown[] = [];
   let recorded = 0;
   const database = { select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: fixtureIssueKey, status: "in_progress" }] }) }) }) };
@@ -869,7 +417,11 @@ test("isolates publisher failures after recording a streaming message", async ()
     },
     (error) => reported.push(error),
   );
-  const internal = engine as unknown as {};
+  const internal = engine as unknown as { schedule(issueId: string, operation: () => Promise<void>): void };
+  let scheduled = 0;
+  internal.schedule = () => {
+    scheduled += 1;
+  };
   agentRecord(internal, "issue-1").session = {
     streaming: true,
     session: {
@@ -880,19 +432,18 @@ test("isolates publisher failures after recording a streaming message", async ()
           recorded += 1;
         },
       },
-      getSteeringMessages: () => [],
-      async steer() {},
     },
     async stop() {},
   };
 
   await engine.send("issue-1", "record despite observer failure");
   assert.equal(recorded, 1);
+  assert.equal(scheduled, 1);
   assert.match(String(reported[0]), /publisher_failed/);
   assert.equal(Boolean(peekAgent(internal, "issue-1")?.session), true);
 });
 
-test("refuses steering and closes the session when admission cannot be persisted", async () => {
+test("closes the live session when admission cannot be persisted", async () => {
   let stopped = false;
   const database = { select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: fixtureIssueKey, status: "in_progress" }] }) }) }) };
   const engine = new AgentEngine(database as never, unusedStateRoot);
@@ -907,8 +458,6 @@ test("refuses steering and closes the session when admission cannot be persisted
           throw new Error("record_failed");
         },
       },
-      getSteeringMessages: () => [],
-      async steer() {},
     },
     async stop() {
       stopped = true;

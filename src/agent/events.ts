@@ -275,7 +275,9 @@ export function sessionTranscriptPage(manager: SessionManager, issueId: string, 
     }
     const messages = sessionEntryToContextMessages(entry);
     for (const [index, message] of messages.entries()) {
-      if (message.role === "user" || message.role === "system" || !include()) continue;
+      // Prompts and hidden custom messages (pulled input, command context) are model-facing copies; the visible
+      // input is its issue-pilot-user admission. Skip them before counting so pages hold only shown events.
+      if (message.role === "user" || message.role === "system" || (message.role === "custom" && !message.display) || !include()) continue;
       const createdAt = timestamp(entry.timestamp);
       const id = messages.length === 1 ? entry.id : `${entry.id}:${index}`;
       if (message.role === "toolResult") {

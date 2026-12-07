@@ -453,7 +453,7 @@ test("serializes retries, status transitions and messages with one Issue reserva
 
 // The engine owns the refusal category; operational state damage stays an internal failure.
 for (const [code, status, failure] of [
-  ["agent_message_outcome_unknown", 409, () => new DomainError("agent_message_outcome_unknown", "conflict")],
+  ["agent_message_id_conflict", 409, () => new DomainError("agent_message_id_conflict", "conflict")],
   ["agent_session_file_incomplete", 500, () => new Error("agent_session_file_incomplete")],
   ["agent_session_file_missing", 500, () => new Error("agent_session_file_missing")],
   ["issue_root_missing", 500, () => new Error("issue_root_missing")],

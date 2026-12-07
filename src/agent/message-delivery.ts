@@ -113,23 +113,25 @@ export function appendAgentMessage(
   });
 }
 
+function sameScope(message: PendingAgentMessage, scope: AgentMessageScope): boolean {
+  return message.scope.serviceId === scope.serviceId && message.scope.environmentId === scope.environmentId;
+}
+
 /** Validate the current business scope before selecting the oldest unstarted input. */
 export function selectAgentMessage(manager: SessionManager, scope: AgentMessageScope, requestedId?: string): PendingAgentMessage | undefined {
   const pending = pendingAgentMessages(manager, requestedId);
   if (requestedId && !pending.some((message) => message.id === requestedId)) return undefined;
-  const rejected = pending.filter((message) => message.scope.serviceId !== scope.serviceId || message.scope.environmentId !== scope.environmentId);
+  const rejected = pending.filter((message) => !sameScope(message, scope));
   for (const message of rejected) manager.appendCustomEntry(deliveryType, { version: 1, entryId: message.id, state: "rejected", reason: "scope_changed" });
   if (rejected.length) throw new Error("agent_message_scope_changed");
   return pending[0];
 }
 
 /** Keep visible inputs, but never replay explicitly cancelled queued work on retry. */
-export function cancelPendingAgentMessages(manager: SessionManager, clearedSteers: readonly string[] = []): void {
+export function cancelPendingAgentMessages(manager: SessionManager): void {
   for (const message of pendingAgentMessages(manager)) {
     manager.appendCustomEntry(deliveryType, { version: 1, entryId: message.id, state: "rejected", reason: "cancelled" });
   }
-  // Steers Pi still held when a stop cleared its queue were started but never delivered; their receipts end cancelled.
-  for (const entryId of clearedSteers) manager.appendCustomEntry(deliveryType, { version: 1, entryId, state: "rejected", reason: "cancelled" });
 }
 
 /** A started marker is conservative: a crash immediately afterwards must not replay the input. */
@@ -139,7 +141,16 @@ export function startAgentMessage(manager: SessionManager, id: string, scope: Ag
   manager.appendCustomEntry(deliveryType, { version: 1, entryId: id, state: "started" });
 }
 
-/** Only after Pi confirms its sole queued steer was removed, return that same admission to the queue. */
-export function requeueAgentMessage(manager: SessionManager, id: string): void {
-  manager.appendCustomEntry(deliveryType, { version: 1, entryId: id, state: "queued" });
+/**
+ * Mark the oldest pending inputs started while each has the current scope and `accept` takes it. The first
+ * input that fails stops the run, so it and every later input stay queued in admission order; nothing is rejected.
+ */
+export function startLeadingAgentMessages(manager: SessionManager, scope: AgentMessageScope, accept: (message: PendingAgentMessage) => boolean): PendingAgentMessage[] {
+  const started: PendingAgentMessage[] = [];
+  for (const message of pendingAgentMessages(manager)) {
+    if (!sameScope(message, scope) || !accept(message)) break;
+    manager.appendCustomEntry(deliveryType, { version: 1, entryId: message.id, state: "started" });
+    started.push(message);
+  }
+  return started;
 }

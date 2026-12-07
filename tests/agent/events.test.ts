@@ -365,7 +365,7 @@ test("drops replayed activity when the round leaves running even without a statu
   const event = (id: string, wireEvent: RunEvent["event"]): RunEvent => ({ id, issueId: "issue-1", createdAt: "2026-08-08T00:00:00.000Z", event: wireEvent });
   bus.publish(event("start", { type: "agent_start" }));
   bus.publish(event("tool-start", { type: "tool_execution_start", toolCallId: "call-1", toolName: "bash", args: { command: "npm test" } }));
-  // A steer admitted during the round does not change the run state; activity stays replayable.
+  // Input admitted during the round does not change the run state; activity stays replayable.
   bus.publish(event("still-running", { type: "issue_run_state", state: "running" }));
   assert.deepEqual(
     bus.replayCurrent("issue-1").map(({ id }) => id),
@@ -387,6 +387,8 @@ test("replays the visible transcript from the active Pi session branch", () => {
   const manager = SessionManager.inMemory("/workspace");
   manager.appendCustomEntry("issue-pilot-user", { message: "Inspect the database", images: [{ type: "image", mimeType: "image/png", data: "aW1hZ2U=" }] });
   manager.appendMessage({ role: "user", content: "Internal runtime prompt", timestamp: Date.now() });
+  // A running round's copy of pulled input is model-facing only; the admission entry above is what users see.
+  manager.appendCustomMessageEntry("issue-pilot-input", [{ type: "text", text: "Internal pulled input" }], false, { entryId: "admitted" });
   manager.appendMessage({
     role: "assistant",
     api: "openai-responses",
@@ -421,9 +423,15 @@ test("replays the visible transcript from the active Pi session branch", () => {
   assert.equal(userEvent.message, "Inspect the database");
   assert.deepEqual("images" in userEvent ? userEvent.images : undefined, [{ type: "image", mimeType: "image/png", data: "aW1hZ2U=" }]);
   assert.equal(
-    transcript.some(({ event }) => JSON.stringify(event).includes("Internal runtime prompt")),
+    transcript.some(({ event }) => /Internal (runtime prompt|pulled input)/.test(JSON.stringify(event))),
     false,
   );
+  // Hidden entries are skipped before paging counts, so a page of two holds the input and the answer.
+  const shown = (events: RunEvent[]) => events.map(({ event }) => (event.type === "message_end" ? event.message.role : event.type));
+  assert.deepEqual(shown(sessionTranscriptPage(manager, "issue-1", 0, 2).events), ["issue_user", "assistant"]);
+  // A displayed custom message stays visible.
+  manager.appendCustomMessageEntry("notice", "Shown context", true);
+  assert.deepEqual(shown(sessionTranscript(manager, "issue-1")), ["issue_user", "assistant", "tool_execution_end", "custom"]);
   const assistantEvent = transcript[1]!.event;
   assert.ok("message" in assistantEvent);
   const assistant = assistantEvent.message as { content?: Array<{ type: string; arguments?: unknown }> };

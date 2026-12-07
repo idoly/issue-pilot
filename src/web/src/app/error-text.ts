@@ -133,7 +133,6 @@ const messages: ErrorTexts = {
   configured_model_unavailable: "处理未开始：工单所用的模型当前没有可用的提供方或密钥。请检查「配置 → 用户 → 我的凭证」中的模型和 API Key，然后重试处理。",
   agent_message_too_long: `消息超过 ${sharedConfig.limits.agentMessageChars.toLocaleString()} 字符上限，请分段发送。`,
   invalid_agent_message: "消息内容无效，请输入文字后重新发送。",
-  agent_message_outcome_unknown: "无法确认这条消息是否已执行。请先查看对话和结果，再决定是否重发。",
   agent_session_file_incomplete: "会话文件不完整，消息未接收。请保留草稿并联系管理员检查会话文件。",
   agent_session_file_missing: "会话文件缺失，消息未接收。请保留草稿并联系管理员检查会话绑定。",
   issue_root_missing: "工单目录缺失，消息未接收。请保留草稿并联系管理员恢复原目录。",

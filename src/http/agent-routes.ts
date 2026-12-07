@@ -343,7 +343,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
     const id = request.headers["x-issue-pilot-message-id"] ?? crypto.randomUUID();
     if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new DomainError("invalid_agent_message_id", "bad_request");
     const { message, images } = await readAgentMessage(request);
-    // Reading the body, admission waits and steering can outlive the sender's authorization and role, so the
+    // Reading the body and admission waits can outlive the sender's authorization and role, so the
     // engine's reauthorize callback reloads both the person and the Issue environment before admitting.
     const authorize = async () => {
       const person = await requireCurrentUser(database, request);
