@@ -36,6 +36,8 @@ const personalOnlyNotes: Partial<Record<Group, string>> = {
 
 export function PersonalCredentials() {
   const { currentUser, configuration, configurationLoaded, refreshConfiguration } = useApplicationResources();
+  // Development Git uses only the person's own SSH identity, so the SSH Key row is for developers only.
+  const visibleGroups = () => groups.filter((group) => group.key !== "git" || hasPersonalGitIdentity(currentUser()?.role));
   const [status, setStatus] = createSignal<PersonalCredentialStatus | null>(null);
   const [sharedDms, setSharedDms] = createSignal<SharedDmsCredentialStatus | null>(null);
   const [sharedSls, setSharedSls] = createSignal<SharedSlsCredentialStatus | null>(null);
@@ -51,7 +53,6 @@ export function PersonalCredentials() {
   const [saving, setSaving] = createSignal(false);
   const latest = createLatestTask();
   const isAdmin = () => hasAdministratorAccess(currentUser());
-  const canEditPersonal = (group: Group) => group !== "git" || hasPersonalGitIdentity(currentUser()?.role);
   const configured = (group: Group) =>
     group === "model"
       ? Boolean(status()?.model)
@@ -137,7 +138,7 @@ export function PersonalCredentials() {
     return `${agent.model} · 思考：${thinkingLevelLabel(agent.thinkingLevel)} · Codemode ${agent.codemode === "on" ? "开" : "关"}`;
   };
   const personalCell = (group: (typeof groups)[number]) => (
-    <Show when={canEditPersonal(group.key)} fallback={<span class="credential-note">仅开发者需要</span>}>
+    <>
       <Show when={configured(group.key)} fallback={<span class="credential-note">{sharedGroups.includes(group.key) ? "未配置，使用共享" : "未配置"}</span>}>
         <Tag color="green">已配置</Tag>
       </Show>
@@ -145,7 +146,7 @@ export function PersonalCredentials() {
       <Button type="text" size="small" aria-label={`${configured(group.key) ? "更新" : "设置"}我的 ${group.label}`} disabled={saving()} onClick={() => open(group.key, false)}>
         {configured(group.key) ? "更新" : "设置"}
       </Button>
-    </Show>
+    </>
   );
   const sharedCell = (group: (typeof groups)[number]) => (
     <Show when={sharedGroups.includes(group.key)} fallback={<span class="credential-note">{personalOnlyNotes[group.key]}</span>}>
@@ -312,7 +313,7 @@ export function PersonalCredentials() {
                 </tr>
               </thead>
               <tbody>
-                <For each={groups}>
+                <For each={visibleGroups()}>
                   {(group) => (
                     <tr>
                       <th scope="row">{group.row}</th>

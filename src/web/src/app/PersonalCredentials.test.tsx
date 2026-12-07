@@ -59,10 +59,11 @@ test("ignores a credential response belonging to the previously selected user", 
   setUser({ subject: "bob", name: "Bob" });
   await screen.findByText("模型 API Key");
   finish({ revision: 0, model: { provider: "fixture", model: "model", thinkingLevel: "medium", codemode: "on" }, gitSshConfigured: true });
-  // Bob has no role, so only the four groups anyone may hold offer a personal entry, and none is configured.
+  // Bob has no role, so only the three groups anyone may hold are listed, and none is configured.
   await waitFor(() => expect(screen.getAllByRole("button", { name: /^设置我的 / })).toHaveLength(3));
   expect(screen.queryByRole("button", { name: /^更新我的 / })).toBeNull();
-  expect(screen.getByText("仅开发者需要")).toBeTruthy();
+  // The SSH Key row is for developers only.
+  expect(screen.queryByText("SSH Key")).toBeNull();
 });
 
 test("reports credential status failures without showing false configuration state", async () => {

@@ -192,14 +192,14 @@ test("non-admins see no shared entries and never read shared credential status",
   expect(state.loadSls).not.toHaveBeenCalled();
 });
 
-test("admins without the developer role keep their own API key entry but have no personal SSH entry", async () => {
+test("admins without the developer role keep their own API key entry but have no SSH Key row", async () => {
   state.user = () => ({ ...admin, role: "product" });
   render(() => <PersonalCredentials />);
   await screen.findByText("模型 API Key");
   expect(within(credentials()).getByRole("button", { name: "编辑共享 API Key" })).toBeTruthy();
   expect(within(credentials()).getByRole("button", { name: "更新我的 API Key" })).toHaveProperty("disabled", false);
   expect(within(credentials()).queryByRole("button", { name: /我的 SSH Key$/ })).toBeNull();
-  expect(within(credentials()).getByText("仅开发者需要")).toBeTruthy();
+  expect(within(credentials()).queryByRole("rowheader", { name: "SSH Key" })).toBeNull();
 });
 
 test("a shared key draft never reaches the personal dialog and entries stay disabled during save", async () => {
