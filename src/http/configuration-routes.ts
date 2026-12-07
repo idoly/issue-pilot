@@ -13,6 +13,7 @@ import {
   saveApplicationParameters,
 } from "../configuration/parameters.ts";
 import { inspectAgentResources, parseAgentRuntime } from "../configuration/pi-runtime.ts";
+import { loadDgateEnabled, saveDgateEnabled } from "../configuration/dgate.ts";
 import { applyIssueSandboxNetwork } from "../agent/issue-sandbox.ts";
 import { workspaceLifecyclePolicy } from "../workspace/lifecycle.ts";
 import { loadConfiguration, loadConfigurationCatalog, loadServiceConfigurationDescription } from "../configuration/read.ts";
@@ -148,6 +149,25 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
       return { ...parameters, issueSearch: projectIssueSearchSettings(search.settings) };
     }),
   );
+  // The Dgate switch is a round input of every Issue, like the capability switches: a save neither waits for nor stops
+  // running rounds, and each Issue's next round offers or withdraws the Dgate connection.
+  app.get("/api/config/dgate", (request) =>
+    runScopeExclusive(async () => {
+      await requireAdmin(database, request);
+      return { enabled: loadDgateEnabled(database.db) };
+    }),
+  );
+  app.put("/api/config/dgate", async (request) => {
+    await requireAdmin(database, request);
+    const input = closedRecord(request.body, ["enabled"], "invalid_dgate_switch");
+    if (typeof input.enabled !== "boolean") throw new DomainError("invalid_dgate_switch", "bad_request");
+    const enabled = input.enabled;
+    return runScopeExclusive(async () => {
+      await requireAdmin(database, request);
+      saveDgateEnabled(database.db, enabled);
+      return { enabled };
+    });
+  });
   app.get("/api/config/agent/resources", { logLevel: "silent" }, async (request, _reply) => {
     return runScopeExclusive(async () => {
       await requireDeveloper(database, request);

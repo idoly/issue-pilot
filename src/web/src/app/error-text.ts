@@ -65,6 +65,9 @@ const messages: ErrorTexts = {
   sls_result_too_large_narrow_query: `SLS 查询结果超过 ${Math.floor(sharedConfig.limits.capability.inlineResultBytes / 1024)} KiB 上限，请缩短时间范围、增加过滤条件或在 SQL 分析中使用 LIMIT。`,
   dms_mcp_result_too_large_use_export: `DMS 查询结果超过 ${Math.floor(sharedConfig.limits.capability.inlineResultBytes / 1024)} KiB 上限，请加 LIMIT 或更严格的过滤条件，或改用导出。`,
   dingtalk_mcp_not_configured: "尚未启用钉钉 MCP 连接，请联系管理员在全局 MCP 连接中配置。",
+  invalid_dgate_endpoint: "请选择 Dgate 地域；只支持杭州、上海、北京和深圳四个官方地址。",
+  invalid_dgate_token: "Dgate Token 格式无效：只填 Token 本身，不含 Bearer 和空格。",
+  invalid_dgate_switch: "Dgate 开关请求无效，请刷新页面后重试。",
 
   // Issue lifecycle and editing
   issue_not_found: "工单不存在或已被删除。",

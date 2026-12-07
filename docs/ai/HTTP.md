@@ -52,7 +52,7 @@ Native browser EventSource does not send the page-selected subject header. In "g
 
 Issue comments are retired: there is no comment write route, detail has no comments field and inbound MCP exposes none. [Migration 0081](../../drizzle/20261118000000_0081_drop_issue_comments/migration.sql) dropped the issue_comments table and its rows.
 
-Configuration, users, repositories, MCP, capability switches, pins and statistics have separate owners. Do not infer bodies/permissions or impose one concurrency mechanism on all endpoints. Admin PUT /api/config/agent replaces the shared model, runtime and optional key update; it requires `expectedRevision` from GET /api/config `agent.revision`, checks it inside the configuration scope queue before writing, and returns `{ ok: true, revision }`. A stale draft gets `configuration_changed`; the Web keeps it and offers a reload. Configuration, user, credential, repository and capability writes are not refused while Issues run and do not close their sessions; running rounds keep their inputs and each Issue's next round picks up the change ([session freshness](CONFIGURATION.md#session-freshness)). A development round that was recording a new working branch on a repository such a write unbound fails with `issue_repository_configuration_changed` (409 category, reported as the Workspace error) and can be retried.
+Configuration, users, repositories, MCP, capability switches, the Dgate switch, pins and statistics have separate owners. Do not infer bodies/permissions or impose one concurrency mechanism on all endpoints. Admin PUT /api/config/agent replaces the shared model, runtime and optional key update; it requires `expectedRevision` from GET /api/config `agent.revision`, checks it inside the configuration scope queue before writing, and returns `{ ok: true, revision }`. A stale draft gets `configuration_changed`; the Web keeps it and offers a reload. Configuration, user, credential, repository and capability writes are not refused while Issues run and do not close their sessions; running rounds keep their inputs and each Issue's next round picks up the change ([session freshness](CONFIGURATION.md#session-freshness)). A development round that was recording a new working branch on a repository such a write unbound fails with `issue_repository_configuration_changed` (409 category, reported as the Workspace error) and can be retried.
 
 Failure classification follows owner outcomes first. A constraint nested in AggregateError or SuppressedError cannot make a combined operation/cleanup failure a retryable conflict. The shared diagnostic reader traverses causes, aggregate members and suppressed failures; logging projects the outer error without exposing private nested messages or SQL parameters.
 
@@ -159,6 +159,17 @@ Hash conflict is source_file_changed; read-only is source_read_only. Finalizatio
 ## Service capability configuration
 
 GET /api/config returns each deployment's DBHub target identity (type, host, port, username, database) with passwordConfigured, which is all the service editor needs; it never returns the password. A target keeps its stored password when that identity is unchanged and password is omitted (empty string); a changed identity needs the password again. GET /api/services/:key/configuration-description (developer) renders the description with deployment-owned MCP Authorization but never DBHub passwords, native DMS Authorization or SLS keys. Ordinary configuration GET projects all credentials out.
+
+## Personal credentials and the Dgate switch
+
+| Route | Access and behavior |
+| --- | --- |
+| GET /api/me/credentials | Active current user; status only: model selection without key, gitSshConfigured, DMS/SLS configured flags and the DMS URL, `dgateConfigured`, `dgateEndpoint` when configured, and `revision`. Never a secret |
+| PUT /api/me/credentials | `{expectedRevision, model?, git?, production?, dgate?}`; at least one group. `dgate` is `{mode: "replace", endpoint, token}` or `{mode: "clear"}`; an omitted group keeps its stored values. Every save advances the one personal revision. `git` requires the developer role; the other groups are open to every role |
+| GET /api/config/dgate | Admin; `{enabled}`, false until enabled |
+| PUT /api/config/dgate | Admin; closed body `{enabled: boolean}` → `{enabled}`. No revision; not refused while Issues run, which pick it up at their next round |
+
+Dgate refusals: `invalid_dgate_endpoint` (not exactly one of the four regional endpoints), `invalid_dgate_token` (missing, over 4096 characters, or not visible ASCII without spaces, such as a `Bearer ` prefix), `invalid_credential_update` (unknown mode or fields), all 400; `invalid_dgate_switch` (400) and `admin_role_required` (403) for the switch; a stale personal revision is `configuration_changed` (409). Both PUT routes write nothing on refusal. Rules: [Configuration](CONFIGURATION.md#secret-mutation-and-projection); tool-side codes: [Agent](AGENT.md#dgate). Owners: [user-routes.ts](../../src/http/user-routes.ts), [configuration-routes.ts](../../src/http/configuration-routes.ts).
 
 ## DingTalk import
 

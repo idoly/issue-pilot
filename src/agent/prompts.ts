@@ -84,6 +84,8 @@ export interface AgentPromptScope {
   environmentKind: EnvironmentKind;
   /** The session registers at least one service MCP configuration. */
   mcpTools: boolean;
+  /** The session registers the application-owned Dgate connection (switch on, owner holds a personal group). */
+  dgateTools?: boolean;
   /** Undefined when the stored environment/type pair has no mapped work mode. */
   workMode?: IssueWorkMode | undefined;
 }
@@ -111,6 +113,11 @@ export function agentSystemPrompt(context: AgentSessionContext, scope: AgentProm
     ...(scope.mcpTools
       ? [
           "- MCP servers configured for this Issue's entry and included services expose separate mcp__ tools through Pi, including tools without read-only declarations. Read-only hints are descriptive, not authorization; remote MCP services enforce their own access controls.",
+        ]
+      : []),
+    ...(scope.dgateTools
+      ? [
+          "- mcp__dgate__ tools read Alibaba Cloud Agent Data Gateway (Dgate) with the credential owner's personal token. Dgate's own permissions, not this Issue's service or environment, decide which catalogs, databases and wiki pages they reach. Only read-only tools are registered. mcp__dgate__exec_sql runs one read-only statement without comments (SELECT, SHOW, DESCRIBE or EXPLAIN; backtick-quote identifiers such as `do`, `load`, `lock`, `release` or `handler`). It never accepts confirm: report a NEEDS_CONFIRMATION result to the user instead of retrying.",
         ]
       : []),
     `- Use workspace list to discover code services and workspace include to prepare any needed repositories in THIS Issue, then use the returned managed paths. ${

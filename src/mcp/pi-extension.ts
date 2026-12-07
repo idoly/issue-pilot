@@ -11,6 +11,7 @@ import { applicationParameters } from "../configuration/parameters.ts";
 import type { AgentCodemodeMode } from "../domain/contracts.ts";
 import { generatedWorkFileSaver } from "../workspace/work-files.ts";
 import { createMcpTransport, type McpConfiguration, type McpTool } from "./client.ts";
+import { assertDgateRequest, isDgateTool } from "./dgate.ts";
 
 const limits = issuePilotConfig.limits.capability;
 type Validators = Map<string, ReturnType<typeof compile>>;
@@ -44,6 +45,8 @@ export function createIssueMcpExtension(configurations: McpConfiguration[], code
       const stored = configured.find((configuration) => configuration.id === entry.name);
       if (!stored) throw new Error("mcp_service_not_configured");
       const configuration = stored.stdio ? { ...stored, stdio: { ...stored.stdio, cwd: path.resolve(cwd, stored.stdio.cwd ?? ".") } } : stored;
+      // Application-owned Dgate: Pi only ever sees allowlisted tools, and every request is checked before dispatch.
+      const dgate = stored.toolPolicy === "dgate";
       const lifetime = new AbortController();
       const transport = createMcpTransport(configuration, lifetime.signal);
       const events = new EventEmitter();
@@ -63,6 +66,7 @@ export function createIssueMcpExtension(configurations: McpConfiguration[], code
         }
         const previous = requests.get(message.id);
         requests.delete(message.id);
+        let forwarded = message;
         try {
           if ("error" in message) {
             events.emit("message", { ...message, error: { code: message.error.code, message: "mcp_operation_failed" } });
@@ -72,7 +76,10 @@ export function createIssueMcpExtension(configurations: McpConfiguration[], code
             if (Buffer.byteLength(JSON.stringify(message.result)) > limits.resultBytes) throw new Error("mcp_result_too_large");
             if (previous) {
               const result = message.result as { tools: McpTool[]; nextCursor?: string };
-              for (const tool of result.tools) {
+              // Filter before validation so an unlisted tool can neither register nor break discovery.
+              const tools = dgate ? result.tools.filter((tool) => isDgateTool(tool.name)) : result.tools;
+              if (dgate) forwarded = { ...message, result: { ...result, tools } };
+              for (const tool of tools) {
                 if (previous.has(tool.name)) throw new Error("mcp_duplicate_tool_names");
                 if (tool.inputSchema.type && tool.inputSchema.type !== "object") throw new Error("mcp_invalid_tool_schema");
                 previous.set(tool.name, compile(structuredClone({ ...tool.inputSchema, type: "object", properties: tool.inputSchema.properties ?? {} }), { formats }));
@@ -91,7 +98,7 @@ export function createIssueMcpExtension(configurations: McpConfiguration[], code
               return;
             }
           }
-          events.emit("message", message);
+          events.emit("message", forwarded);
         } catch (error) {
           const reason = error instanceof Error && /^mcp_[a-z_]+$/.test(error.message) ? error.message : "mcp_operation_failed";
           events.emit("message", { jsonrpc: "2.0", id: message.id, error: { code: -32603, message: reason } });
@@ -128,6 +135,7 @@ export function createIssueMcpExtension(configurations: McpConfiguration[], code
         async send(message, options) {
           options?.signal?.throwIfAborted();
           if ("method" in message) {
+            if (dgate && "id" in message) assertDgateRequest(message.method, message.params);
             const input = message.params as { name?: string; arguments?: unknown; cursor?: string } | undefined;
             if (message.method === "tools/list" && "id" in message) requests.set(message.id, new Map(input?.cursor ? pages.get(input.cursor) : undefined));
             if (message.method === "tools/call" && !validators.get(input?.name ?? "")?.check(input?.arguments ?? {})) throw new Error("invalid_mcp_tool_input");

@@ -571,7 +571,8 @@ export class AgentEngine implements AgentController {
         deploymentConfig,
         serviceScopes,
         workspaceTool,
-        mcpConfigurations,
+        // Service MCP connections, then the application-owned Dgate connection when this round's inputs offer it.
+        mcpConfigurations: inputs.dgate ? [...mcpConfigurations, inputs.dgate] : mcpConfigurations,
         manager,
         get readRoots() {
           return prepared.readRoots();
@@ -579,7 +580,12 @@ export class AgentEngine implements AgentController {
         gitIdentity: commitIdentity,
         modelApiKey: model.apiKey,
         workFiles: new IssueWorkFileStore(this.stateRoot, issue.key),
-        systemPrompt: agentSystemPrompt(context, { environmentKind, mcpTools: mcpConfigurations.length > 0, workMode: issueWorkMode(environmentKind, issue.type) }),
+        systemPrompt: agentSystemPrompt(context, {
+          environmentKind,
+          mcpTools: mcpConfigurations.length > 0,
+          dgateTools: inputs.dgate !== undefined,
+          workMode: issueWorkMode(environmentKind, issue.type),
+        }),
         pullInput: async () => (owner ? this.pullInput(issue.id, owner) : []),
         onEvent: (event) => this.publishPiEvent(issue.id, event),
       });

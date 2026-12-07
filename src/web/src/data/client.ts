@@ -97,7 +97,7 @@ export {
   relatedIssueUpdateRefusal,
   versionBranchName,
 };
-export type { AgentConfiguration, AgentModelSelection, AgentRunState, CapabilityName, EnvironmentKind } from "../../../domain/contracts";
+export type { AgentConfiguration, AgentModelSelection, AgentRunState, CapabilityName, DgateEndpoint, EnvironmentKind } from "../../../domain/contracts";
 export type { AgentCostSource, AgentFooterStats, AgentModelOption, IssuePriority, IssueStatus, IssueType, IssueWorkMode };
 export type { ApplicationParameters, ApplicationParameterKey, ApplicationParameterEditorState } from "../../../configuration/contracts";
 export type Config = Configuration;
@@ -119,7 +119,7 @@ import type {
   WorkspaceStatsState,
 } from "../../../http/contracts";
 export type { CurrentUser, IssueDetail, IssueExecutionItem, IssueListItem, IssueScopeTransitionPlan, ManagedRepository, ManagedUser, Person, WorkspaceStats, WorkspaceStatsState };
-import type { UserRole } from "../../../domain/contracts";
+import type { DgateEndpoint, UserRole } from "../../../domain/contracts";
 interface DmsScopeResolution {
   instanceId: string;
   instanceHost: string;
@@ -146,6 +146,8 @@ export interface PersonalCredentialUpdate {
   model?: ({ mode: "replace"; apiKey?: string } & AgentModelSelection) | { mode: "clear" };
   git?: { mode: "replace"; type: "ssh"; privateKey: string } | { mode: "clear" };
   production?: { dms?: { mode: "replace"; url: string; authorization: string } | { mode: "clear" }; sls?: { mode: "replace"; accessKeyId: string; accessKeySecret: string } | { mode: "clear" } };
+  /** Omitted keeps the stored group; a replacement names the endpoint and the token again. */
+  dgate?: { mode: "replace"; endpoint: DgateEndpoint; token: string } | { mode: "clear" };
 }
 export interface SharedDmsCredentialStatus {
   configured: boolean;
@@ -169,9 +171,18 @@ export interface PersonalCredentialStatus {
   productionDmsConfigured?: boolean;
   productionDmsUrl?: string;
   productionSlsConfigured?: boolean;
+  /** The token itself is never returned. */
+  dgateConfigured?: boolean;
+  dgateEndpoint?: string;
 }
 export const loadPersonalCredentials = () => request<PersonalCredentialStatus>("/api/me/credentials");
 export const updatePersonalCredentials = (input: PersonalCredentialUpdate) => jsonRequest<PersonalCredentialStatus>("/api/me/credentials", "PUT", input);
+/** The global Dgate switch; administrators only. */
+export interface DgateSwitch {
+  enabled: boolean;
+}
+export const loadDgateSwitch = (signal?: AbortSignal) => request<DgateSwitch>("/api/config/dgate", signal ? { signal } : undefined);
+export const updateDgateSwitch = (enabled: boolean) => jsonRequest<DgateSwitch>("/api/config/dgate", "PUT", { enabled });
 type AgentConfigurationUpdate = AgentConfiguration & { expectedRevision: number; apiKey?: { mode: "replace"; value: string } | { mode: "clear" } };
 export const updateAgentConfiguration = (input: AgentConfigurationUpdate) => jsonRequest<{ ok: true; revision: number }>("/api/config/agent", "PUT", input);
 export const loadManagedUsers = (signal?: AbortSignal) => request<ManagedUser[]>("/api/users/manage", signal ? { signal } : undefined);

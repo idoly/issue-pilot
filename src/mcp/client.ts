@@ -17,6 +17,8 @@ export interface McpConfiguration {
   authorization: string;
   enabled: boolean;
   stdio?: McpStdioConfiguration | null;
+  /** An application-owned connection whose tools and requests the application restricts (src/mcp/dgate.ts). */
+  toolPolicy?: "dgate";
 }
 export interface McpTool {
   name: string;

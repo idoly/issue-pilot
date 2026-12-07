@@ -65,6 +65,9 @@ export const userCredentials = sqliteTable("user_credentials", {
   productionDmsAuthorization: text("production_dms_authorization").notNull().default(""),
   productionSlsAccessKeyId: text("production_sls_access_key_id").notNull().default(""),
   productionSlsAccessKeySecret: text("production_sls_access_key_secret").notNull().default(""),
+  // Personal Dgate group: one of DGATE_ENDPOINTS and its access token, both or neither (src/configuration/dgate.ts).
+  dgateEndpoint: text("dgate_endpoint").notNull().default(""),
+  dgateToken: text("dgate_token").notNull().default(""),
   gitPrivateKey: text("git_private_key").notNull().default(""),
   updatedAt: date("updated_at")
     .notNull()
@@ -91,6 +94,8 @@ export const applicationSettings = sqliteTable(
     sharedDmsRevision: integer("shared_dms_revision").notNull().default(0),
     sharedSlsCredentials: json<SlsCredentials>("shared_sls_credentials"),
     sharedSlsRevision: integer("shared_sls_revision").notNull().default(0),
+    // Whether rounds may offer Dgate tools at all; off until an administrator enables it (src/configuration/dgate.ts).
+    dgateEnabled: integer("dgate_enabled", { mode: "boolean" }).notNull().default(false),
   },
   (table) => [check("application_settings_singleton", sql`${table.id} = 1`)],
 );

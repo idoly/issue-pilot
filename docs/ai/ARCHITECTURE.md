@@ -12,7 +12,7 @@ Web / HTTP / inbound MCP
 HTTP routes coordinate owners
         ├─ configuration → SQLite
         ├─ AgentEngine → Pi model / tool pipeline
-        │                  ├─ DMS / aliyun SLS / service MCP
+        │                  ├─ DMS / aliyun SLS / service MCP / Dgate MCP
         │                  └─ native tools → SRT Issue boundary
         └─ workspace → Git / originals / work files / JSONL
 JSONL + current Agent events → SSE → Web conversation projection

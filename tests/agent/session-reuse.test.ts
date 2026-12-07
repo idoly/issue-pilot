@@ -14,6 +14,8 @@ import type { ManagedPiSession, PiSessionRuntime, StartPiSessionOptions } from "
 import { loadGlobalAgentConfiguration, loadGlobalAgentRevision, saveGlobalAgentConfiguration } from "../../src/configuration/agent.ts";
 import { applicationParameters, installApplicationParameters } from "../../src/configuration/parameters.ts";
 import { saveSharedCredentialUpdate } from "../../src/configuration/user-credentials.ts";
+import { saveDgateEnabled } from "../../src/configuration/dgate.ts";
+import { DGATE_ENDPOINTS } from "../../src/domain/contracts.ts";
 import { openApplicationDatabase } from "../../src/db/bootstrap.ts";
 import {
   capabilitySwitches,
@@ -216,6 +218,26 @@ test("an idle development session is reused while its round inputs are unchanged
       ],
       ["capability switch", () => database.db.update(capabilitySwitches).set({ enabled: false, updatedAt: new Date() }).where(eq(capabilitySwitches.key, "sls")), () => {}],
       [
+        "owner's personal Dgate group",
+        () => database.db.update(userCredentials).set({ revision: 3, dgateEndpoint: DGATE_ENDPOINTS[0].url, dgateToken: "fixture-dgate-token" }).where(eq(userCredentials.subject, "owner")),
+        (options) =>
+          assert.equal(
+            options.mcpConfigurations?.some((configuration) => configuration.id === "dgate"),
+            false,
+            "the Dgate switch is still off",
+          ),
+      ],
+      [
+        "Dgate switch",
+        () => saveDgateEnabled(database.db, true),
+        (options) => {
+          const dgate = options.mcpConfigurations?.find((configuration) => configuration.id === "dgate");
+          assert.equal(dgate?.url, DGATE_ENDPOINTS[0].url);
+          assert.equal(dgate?.toolPolicy, "dgate");
+          assert.match(options.systemPrompt, /mcp__dgate__exec_sql/);
+        },
+      ],
+      [
         "repository catalog URL",
         async () => {
           await database.db
@@ -295,6 +317,7 @@ test("configuration writes during a round succeed without touching it, reach the
         payload: { ...sharedModel, codemode: "only", runtime: {}, apiKey: { mode: "replace", value: "shared-key-2" }, expectedRevision: 0 },
       }),
       app.inject({ method: "PATCH", url: "/api/capabilities/dms", headers, payload: { enabled: false } }),
+      app.inject({ method: "PUT", url: "/api/config/dgate", headers, payload: { enabled: true } }),
       app.inject({
         method: "PUT",
         url: "/api/me/credentials",
@@ -321,6 +344,11 @@ test("configuration writes during a round succeed without touching it, reach the
     assert.equal(f.starts.length, 2);
     assert.equal(f.starts[1]!.modelApiKey, "shared-key-2");
     assert.equal(f.starts[1]!.context.codemode, "only");
+    // The switch reached the next round; the owner holds no Dgate group, so there is still no connection.
+    assert.equal(
+      f.starts[1]!.mcpConfigurations?.some((configuration) => configuration.id === "dgate"),
+      false,
+    );
 
     // Parameters are budgets read when an operation starts, not round inputs.
     const parameters = await app.inject({

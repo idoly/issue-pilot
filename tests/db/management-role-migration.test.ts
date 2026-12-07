@@ -30,15 +30,15 @@ test("grants global management only to the specified user without changing busin
     assert.equal(users[1]!.is_admin, 1);
     assert.equal(users[1]!.created_at, 11);
     const migrated = db.client.prepare("SELECT * FROM user_credentials ORDER BY subject").all();
-    // Later migrations add an empty personal model group without a global model to derive it from,
-    // and 0082 removes the retired per-provider keys after their offline export.
-    assert.ok(migrated.every((row) => row.model_credentials === null));
+    // Later migrations add an empty personal model group without a global model to derive it from and an empty
+    // personal Dgate group (0085), and 0082 removes the retired per-provider keys after their offline export.
+    assert.ok(migrated.every((row) => row.model_credentials === null && row.dgate_endpoint === "" && row.dgate_token === ""));
     assert.equal(
       migrated.some((row) => "model_api_keys" in row),
       false,
     );
     assert.deepEqual(
-      migrated.map(({ revision: _revision, model_credentials: _model, ...row }) => row),
+      migrated.map(({ revision: _revision, model_credentials: _model, dgate_endpoint: _dgateEndpoint, dgate_token: _dgateToken, ...row }) => row),
       credentials,
     );
     assert.throws(() => db.client.exec("UPDATE subjects SET role='admin'"), /CHECK constraint/);

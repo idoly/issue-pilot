@@ -18,7 +18,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-test("shows exactly four personal credential groups without revealing secret values or account management", async () => {
+test("shows exactly five personal credential groups without revealing secret values or account management", async () => {
   state.user = () => ({ subject: "alice", name: "Alice", role: "developer" });
   state.load.mockResolvedValue({
     revision: 0,
@@ -26,15 +26,19 @@ test("shows exactly four personal credential groups without revealing secret val
     gitSshConfigured: true,
     productionDmsConfigured: true,
     productionSlsConfigured: true,
+    dgateConfigured: true,
+    dgateEndpoint: "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate",
   });
   render(() => <PersonalCredentials />);
   const region = screen.getByRole("region", { name: "我的凭证" });
   await within(region).findByText("模型 API Key");
-  for (const label of ["模型 API Key", "SSH Key", "SLS", "DMS"]) expect(within(region).getByText(label)).toBeTruthy();
-  expect(within(region).getAllByText("已配置")).toHaveLength(4);
+  for (const label of ["模型 API Key", "SSH Key", "SLS", "DMS", "Dgate"]) expect(within(region).getByText(label)).toBeTruthy();
+  expect(within(region).getAllByText("已配置")).toHaveLength(5);
   expect(within(region).queryByText("钉钉")).toBeNull();
   expect(within(region).queryByRole("textbox")).toBeNull();
-  expect(within(region).getAllByRole("button", { name: /^更新我的 / })).toHaveLength(4);
+  expect(within(region).getAllByRole("button", { name: /^更新我的 / })).toHaveLength(5);
+  // Dgate has no shared group; its shared cell explains that the person's own token is used once enabled.
+  expect(within(within(region).getByText("Dgate").closest("tr")!).getByText("不支持共享，只用本人 Token；管理员启用后生效")).toBeTruthy();
   // Without administrator access the shared groups are described, not editable.
   expect(within(region).queryByRole("button", { name: /^编辑共享 / })).toBeNull();
   expect(screen.queryByRole("region", { name: "用户列表" })).toBeNull();
@@ -57,8 +61,8 @@ test("ignores a credential response belonging to the previously selected user", 
   setUser({ subject: "bob", name: "Bob" });
   await screen.findByText("模型 API Key");
   finish({ revision: 0, model: { provider: "fixture", model: "model", thinkingLevel: "medium", codemode: "on" }, gitSshConfigured: true });
-  // Bob has no role, so only the three groups anyone may hold offer a personal entry, and none is configured.
-  await waitFor(() => expect(screen.getAllByRole("button", { name: /^设置我的 / })).toHaveLength(3));
+  // Bob has no role, so only the four groups anyone may hold offer a personal entry, and none is configured.
+  await waitFor(() => expect(screen.getAllByRole("button", { name: /^设置我的 / })).toHaveLength(4));
   expect(screen.queryByRole("button", { name: /^更新我的 / })).toBeNull();
   expect(screen.getByText("仅开发者需要")).toBeTruthy();
 });

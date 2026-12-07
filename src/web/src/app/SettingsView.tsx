@@ -3,6 +3,7 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/solid/tabs";
 import { GitBranch, HardDrives, Plug, SlidersHorizontal, Users } from "../ui/icons";
 import { ApplicationParametersView } from "./ApplicationParameters";
 import { ConfigurationView } from "./ConfigurationView";
+import { DgateSettings } from "./DgateSettings";
 import { useApplicationResources } from "./ApplicationResources";
 import { EndpointConfiguration } from "./EndpointConfiguration";
 import { RepositoryManagement } from "./RepositoryManagement";
@@ -81,6 +82,7 @@ export function SettingsView() {
       <Show when={visitedPanels().includes("parameters")}>
         <TabsPanel class="settings-panel settings-panel-list ip-scrollbar" value="parameters" keepMounted>
           <ApplicationParametersView />
+          <DgateSettings />
         </TabsPanel>
       </Show>
       <Show when={visitedPanels().includes("services")}>

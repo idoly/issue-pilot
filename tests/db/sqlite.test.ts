@@ -80,6 +80,7 @@ test("preserves issue, CC, and session data when removing unused metadata", asyn
     "0082_retire_private_secrets",
     "0083_redundant_trigger_cleanup",
     "0084_issue_versions",
+    "0085_dgate",
   ]);
   const database = openDatabase(file);
   const { db, client, close } = database;
