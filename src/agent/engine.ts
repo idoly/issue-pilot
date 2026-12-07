@@ -142,6 +142,17 @@ export class AgentEngine implements AgentController {
     return this.agents.get(issueId)?.executing ? "running" : this.isRunning(issueId) ? "queued" : "idle";
   }
 
+  activityCounts(): { running: number; queued: number } {
+    let running = 0;
+    let queued = 0;
+    // The same classification as getRunState, counted over every Issue the engine holds.
+    for (const agent of this.agents.values()) {
+      if (agent.executing) running++;
+      else if (agent.activity) queued++;
+    }
+    return { running, queued };
+  }
+
   async runExclusive<T>(issueIds: string[], operation: (reservation: AgentReservation) => Promise<T>): Promise<T> {
     this.assertOpen();
     const reserved = [...new Set(issueIds)].sort();

@@ -112,12 +112,15 @@ test("applies concurrency changes to queued rounds without interrupting running 
       releases.set(id, resolve);
     });
   try {
+    assert.deepEqual(engine.activityCounts(), { running: 0, queued: 0 });
     for (const id of ["a", "b", "c", "d"]) engine.enqueue(id);
     await waitFor(() => started.length === 1);
+    assert.deepEqual(engine.activityCounts(), { running: 1, queued: 3 });
     engine.setMaxConcurrentIssues(3);
     await waitFor(() => started.length === 3);
     assert.deepEqual(started, ["a", "b", "c"]);
     assert.equal(engine.getRunState("d"), "queued");
+    assert.deepEqual(engine.activityCounts(), { running: 3, queued: 1 });
 
     engine.setMaxConcurrentIssues(1);
     assert.deepEqual(
@@ -131,6 +134,8 @@ test("applies concurrency changes to queued rounds without interrupting running 
     releases.get("c")!();
     await waitFor(() => started.length === 4);
     assert.equal(engine.getRunState("d"), "running");
+    await waitFor(() => engine.getRunState("c") === "idle");
+    assert.deepEqual(engine.activityCounts(), { running: 1, queued: 0 });
 
     for (const invalid of [0, 1.5, applicationParameterBounds.numbers.maxConcurrentIssues.maximum + 1]) assert.throws(() => engine.setMaxConcurrentIssues(invalid), /invalid_agent_concurrency/);
   } finally {

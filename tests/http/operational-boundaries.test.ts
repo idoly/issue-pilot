@@ -81,6 +81,32 @@ test("health probes the open database connection and reports 503 once it is clos
   });
 });
 
+test("health activity reports only Agent counts and stays outside gateway identity", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-activity-"));
+  const databaseFile = path.join(root, "issues.db");
+  const engine = new TestAgentController(databaseFile);
+  const app = await buildApi({ stateRoot: root, databaseFile, engine, modelCatalog, logger: false, identity: "gateway" });
+  try {
+    const read = async () => {
+      const response = await app.inject({ method: "GET", url: "/health/activity" });
+      assert.equal(response.statusCode, 200, response.body);
+      assert.equal(response.headers["cache-control"], undefined);
+      return response.json();
+    };
+    assert.deepEqual(await read(), { running: 0, queued: 0 });
+    for (const issueId of ["issue-running", "issue-queued", "issue-other"]) engine.running.add(issueId);
+    engine.queued.add("issue-queued");
+    const counts = await read();
+    assert.deepEqual(counts, { running: 2, queued: 1 });
+    assert.doesNotMatch(JSON.stringify(counts), /issue-/);
+    // The gateway still guards every API route; only the health routes answer without an identity.
+    assert.equal((await app.inject({ method: "GET", url: "/api/issues" })).statusCode, 401);
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("refuses browser-marked cross-site writes while reads and header-less clients stay available", async () => {
   await withApi(async (app) => {
     const blocked = await app.inject({ method: "POST", url: "/api/issues", headers: { ...headers, "sec-fetch-site": "cross-site" }, payload: {} });

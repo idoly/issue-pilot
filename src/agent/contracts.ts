@@ -24,6 +24,8 @@ export interface AgentController {
   send(issueId: string, message: string, gitIdentity?: GitCommitIdentity, images?: ImageContent[], authorize?: () => Promise<unknown>, request?: AgentMessageRequest): Promise<void>;
   isRunning(issueId: string): boolean;
   getRunState(issueId: string): AgentRunState;
+  /** Issues whose round holds an execution slot, and Issues with other admitted or queued work; counts only. */
+  activityCounts(): { running: number; queued: number };
   runExclusive<T>(issueIds: string[], operation: (reservation: AgentReservation) => Promise<T>): Promise<T>;
   abort(issueId: string, authorize?: () => Promise<unknown>): Promise<void>;
   setMaxConcurrentIssues(maxConcurrentIssues: number): void;

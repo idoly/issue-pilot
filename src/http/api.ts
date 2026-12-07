@@ -125,7 +125,7 @@ export function installShutdownHandlers(app: FastifyInstance, target: ShutdownTa
   };
 }
 
-/** API and inbound MCP requests by matched route (unmatched: path without query); Web assets and /health are outside. */
+/** API and inbound MCP requests by matched route (unmatched: path without query); Web assets and /health routes are outside. */
 function identityScoped(request: FastifyRequest): boolean {
   const path = request.routeOptions.url ?? request.url.split("?", 1)[0]!;
   return path === "/mcp" || path.startsWith("/api/");
@@ -283,6 +283,8 @@ export async function buildApi(options: ApiOptions = {}): Promise<FastifyInstanc
         return reply.code(503).send({ ok: false, error: "database_unavailable" });
       }
     });
+    // Counts only, without Issue identifiers, so the host release script can check for work before stopping.
+    app.get("/health/activity", async () => routeContext.engine.activityCounts());
     registerUserRoutes(routeContext, identityMode);
     registerRepositoryRoutes(routeContext);
     registerCapabilityRoutes(routeContext);

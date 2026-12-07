@@ -36,6 +36,9 @@ class StartupEngine implements AgentController {
   getRunState() {
     return "idle" as const;
   }
+  activityCounts() {
+    return { running: 0, queued: 0 };
+  }
   async runExclusive<T>(_issueIds: string[], operation: (reservation: { enqueue(): void; closeSession(): Promise<void> }) => Promise<T>): Promise<T> {
     return operation({ enqueue() {}, async closeSession() {} });
   }

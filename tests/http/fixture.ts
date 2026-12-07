@@ -59,6 +59,11 @@ export class TestAgentController {
     return !this.isRunning(issueId) ? "idle" : this.queued.has(issueId) ? "queued" : "running";
   }
 
+  activityCounts(): { running: number; queued: number } {
+    const queued = [...this.running].filter((issueId) => this.queued.has(issueId)).length;
+    return { running: this.running.size - queued, queued };
+  }
+
   async runExclusive<T>(issueIds: string[], operation: (reservation: { enqueue(issueId: string, message?: string): void; closeSession(issueId: string): Promise<void> }) => Promise<T>): Promise<T> {
     const reserved = [...new Set(issueIds)];
     if (reserved.some((issueId) => this.running.has(issueId) || this.reservations.has(issueId))) throw new AgentBusyError();

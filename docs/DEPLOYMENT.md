@@ -52,7 +52,7 @@ curl -fsS http://127.0.0.1:3000/health
 根配置 `http.identity` 决定页面能否选择账号：
 
 - `"selectable"`（默认）：右上角头像菜单可切换任意启用账号，适合本机或受控内网。
-- `"gateway"`：身份由网关提供。页面隐藏账号切换，不再发送页面选择的 subject 头，并清除浏览器记住的选择。服务端拒绝缺少 `X-Issue-Pilot-Subject` 的 `/api/*` 和 `/mcp` 请求（401 `current_subject_required`），不再默认使用最早的启用账号；`/health` 和网页静态资源不受影响。
+- `"gateway"`：身份由网关提供。页面隐藏账号切换，不再发送页面选择的 subject 头，并清除浏览器记住的选择。服务端拒绝缺少 `X-Issue-Pilot-Subject` 的 `/api/*` 和 `/mcp` 请求（401 `current_subject_required`），不再默认使用最早的启用账号；`/health`、`/health/activity` 和网页静态资源不受影响。
 
 浏览器原生 EventSource 不会带页面设置的身份头，对话流也必须由网关注入身份。修改 `http.identity` 后需重启。
 
