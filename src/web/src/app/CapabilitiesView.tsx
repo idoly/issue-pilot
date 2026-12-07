@@ -447,7 +447,7 @@ export function CapabilitiesView() {
                 <p class="settings-note">
                   {current().preset === "dgate"
                     ? "只填 Token，保存后不回显；地域需与 Token 一致。Agent 只能使用 Dgate 的只读工具，SQL 仅允许单条只读语句，能访问的数据由 Token 的 Dgate 权限决定。"
-                    : "仅支持 HTTPS 远程 MCP；凭证保存后不回显。只读提示仅作说明，实际权限由 MCP 服务自身控制。"}
+                    : "仅支持 HTTPS 远程 MCP；凭证保存后不回显。能给你负责的工单发消息的人都能让 Agent 以此凭证调用工具，请使用只读、最小权限的令牌；只读提示仅作说明，实际权限由 MCP 服务自身控制。"}
                 </p>
               </div>
             )}

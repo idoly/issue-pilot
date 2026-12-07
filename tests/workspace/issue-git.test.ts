@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -78,7 +78,7 @@ test("conversation Git cannot create or switch branches and stages and commits o
     const bash = issueNativeTools({ writeRoot: runtimeRoot, stateRoot: state, readRoots: [path.join(shared, "objects")] }, () => ({ GIT_OPTIONAL_LOCKS: "0" })).find((tool) => tool.name === "bash")!;
     // One sandboxed shell runs every probe in order and reports each exit code. Each probe is an exec'd /bin/sh: under
     // proxychains' proxy_dns a forked bash subshell that never execs occasionally loses its non-zero exit status.
-    const expectSandboxExits = async (probes: ReadonlyArray<readonly [command: string, expected: "success" | "failure" | "any"]>) => {
+    const expectSandboxExits = async (probes: ReadonlyArray<readonly [command: string, expected: "success" | "any"]>) => {
       const script = probes.map(([command], index) => `/bin/sh -c ${shellQuote(command)} </dev/null; printf '\\n@@exit ${index} %s\\n' "$?"`).join("\n");
       const result = await bash.execute("fixture", { command: `${script}\nexit 0` }, undefined, undefined, {} as never);
       assert.equal(exitCode(result), 0, JSON.stringify(result));
@@ -88,23 +88,28 @@ test("conversation Git cannot create or switch branches and stages and commits o
         const code = codes.get(index);
         assert.notEqual(code, undefined, `${command}\n${output}`);
         if (expected === "success") assert.equal(code, 0, `${command}\n${output}`);
-        if (expected === "failure") assert.notEqual(code, 0, `${command}\n${output}`);
       });
     };
     const originalRefs = await git(["-C", own.cachePath, "show-ref", "--heads"]);
     const metadata = path.resolve(own.workspacePath, (await readFile(path.join(own.workspacePath, ".git"), "utf8")).slice(8).trim());
+    const headBefore = await readFile(path.join(metadata, "HEAD"), "utf8");
+    // Refused writes are proven by the host state below. Their exit codes are not asserted: under proxychains with
+    // proxy_dns a failed sandboxed command occasionally reports 0 (docs/ai/AGENT.md, network section).
     await expectSandboxExits([
       [`test "$(git -C repo show HEAD:file.txt)" = before && test ! -r ${shellQuote(path.join(shared, "config"))}`, "success"],
       ['test "$(git -C repo show fixture-existing:file.txt)" = before && git -C repo diff --exit-code HEAD fixture-existing', "success"],
       ...["branch fixture-new", "switch -c fixture-new", "switch fixture-existing", "checkout --detach HEAD", "update-ref refs/heads/fixture-new HEAD", "add file.txt"].map(
-        (command) => [`git -C repo ${command}`, "failure"] as const,
+        (command) => [`git -C repo ${command}`, "any"] as const,
       ),
-      ["mv repo moved-repo", "failure"],
-      [`printf 'ref: refs/heads/fixture-existing\n' > ${shellQuote(path.join(metadata, "HEAD"))}`, "failure"],
+      ["mv repo moved-repo", "any"],
+      [`printf 'ref: refs/heads/fixture-existing\n' > ${shellQuote(path.join(metadata, "HEAD"))}`, "any"],
       ["printf after > repo/file.txt", "success"],
     ]);
     assert.equal(await git(["-C", own.cachePath, "show-ref", "--heads"]), originalRefs);
     assert.equal(await git(["-C", own.workspacePath, "branch", "--show-current"]), own.workingBranch);
+    assert.equal(await readFile(path.join(metadata, "HEAD"), "utf8"), headBefore);
+    assert.equal(await git(["-C", own.workspacePath, "diff", "--cached", "--name-only"]), "");
+    await access(own.workspacePath);
     await assert.rejects(update({ operation: "switch", branch: "fixture-existing" }), /invalid_workspace_input/);
     await assert.rejects(update({ operation: "push", ref: "refs/heads/main" }), /invalid_workspace_input/);
     await assert.rejects(update({ operation: "push" }), /personal_git_ssh_credentials_required/);
@@ -128,13 +133,19 @@ test("conversation Git cannot create or switch branches and stages and commits o
     await assert.rejects(git(["-C", shared, "show-ref", "--exists", `refs/heads/${own.workingBranch}`]), { code: 2 });
     const sharedConfig = path.join(shared, "config");
     const configBefore = await readFile(sharedConfig, "utf8");
-    // The sandbox may create an ephemeral file at a hidden path; it cannot modify the host file.
-    await expectSandboxExits([
-      [`printf compromised >> ${shellQuote(sharedConfig)}`, "any"],
-      ...[path.join(shared, "objects", "unexpected"), path.join(other.cachePath, "config"), path.join(own.cachePath, "config"), path.join(own.cachePath, "hooks", "pre-commit")].map(
-        (file) => [`printf compromised >> ${shellQuote(file)}`, "failure"] as const,
-      ),
-    ]);
+    // The sandbox may create an ephemeral file at a hidden path; it cannot modify the host files. The host state, not
+    // the probes' exit codes (see above), proves each refusal.
+    const protectedFiles = [
+      sharedConfig,
+      path.join(shared, "objects", "unexpected"),
+      path.join(other.cachePath, "config"),
+      path.join(own.cachePath, "config"),
+      path.join(own.cachePath, "hooks", "pre-commit"),
+    ];
+    const hostState = () => Promise.all(protectedFiles.map((file) => readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? null : Promise.reject(error)))));
+    const protectedBefore = await hostState();
+    await expectSandboxExits(protectedFiles.map((file) => [`printf compromised >> ${shellQuote(file)}`, "any"] as const));
+    assert.deepEqual(await hostState(), protectedBefore);
     assert.equal(await readFile(sharedConfig, "utf8"), configBefore);
     assert.equal(await git(["-C", own.workspacePath, "log", "-1", "--format=%an <%ae> %s"]), "Fixture <fixture@example.test> 更新文件");
     const finalCommit = after;

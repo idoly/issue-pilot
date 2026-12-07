@@ -659,7 +659,10 @@ test("does not repeat deltas coalesced while the stream prepares its replay", { 
 async function readStreamUntil(reader: ReadableStreamDefaultReader<Uint8Array>, marker: string): Promise<string> {
   const decoder = new TextDecoder();
   let payload = "";
-  while (!payload.includes(marker)) {
+  // Search only the newly appended text (plus an overlap for a marker split across chunks), not the whole payload.
+  let searched = 0;
+  while (!payload.includes(marker, Math.max(0, searched - marker.length))) {
+    searched = payload.length;
     const { done, value } = await reader.read();
     assert.equal(done, false, "Agent stream ended before the expected marker");
     payload += decoder.decode(value, { stream: true });
