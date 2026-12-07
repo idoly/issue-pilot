@@ -2360,6 +2360,58 @@ textarea {
   }
 }
 
+/* Short screens, such as a phone held sideways: the transcript keeps usable height. The composer becomes one line
+   with its send controls beside it, and the status line drops the thinking level and tightens. */
+@media (max-height: 420px) {
+  .app-content[data-pane]:not(.source-expanded) > .issue-pane-switch {
+    padding-block: 4px;
+  }
+  /* 32px controls instead of the narrow-screen 44px: height is what this screen lacks. */
+  .app-content[data-pane]:not(.source-expanded) > .issue-pane-switch .ui-segmented button {
+    min-height: 30px;
+  }
+  .agent-panel .agent-composer-actions .ui-button {
+    height: 32px;
+    min-height: 32px;
+  }
+  .agent-panel .agent-dock {
+    padding-top: 4px;
+  }
+  .agent-panel .agent-composer {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 8px;
+    padding: 4px 6px 4px 12px;
+  }
+  .agent-panel .agent-composer-images {
+    grid-row: 1;
+    grid-column: 1 / -1;
+  }
+  .agent-panel .agent-composer textarea {
+    grid-row: 2;
+    min-height: 1lh;
+    max-height: 3lh;
+  }
+  .agent-panel .agent-composer-actions {
+    grid-row: 2;
+    grid-column: 2;
+    margin-top: 0;
+  }
+  .agent-panel .agent-composer-actions > span {
+    display: none;
+  }
+  .agent-panel .agent-composer-notice {
+    grid-row: 3;
+    grid-column: 1 / -1;
+  }
+  .agent-panel .agent-status {
+    padding-block: 2px 4px;
+  }
+  .agent-panel .agent-status-run > span:not(.agent-activity) {
+    display: none;
+  }
+}
+
 /* Accessibility: honor the OS motion preference globally, including future transitions. */
 @media (prefers-reduced-motion: reduce) {
   *,
