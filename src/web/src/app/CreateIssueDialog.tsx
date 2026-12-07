@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, Show, untrack } from "solid-js";
 
-import { Input, Modal, Select } from "../ui";
+import { Input, Modal, Segmented, Select } from "../ui";
 import { canUseIssueWorkMode } from "../../../domain/contracts";
 import { createIssue, parseVersionName, type IssueDetail, type IssueExecutionItem, type IssuePriority, type IssueWorkMode } from "../data/client";
 import { useApplicationResources } from "./ApplicationResources";
@@ -15,7 +15,12 @@ import { sharedConfig } from "../../../../issue-pilot.config.ts";
 export type CreateIssuePreset = { kind: "version" } | { kind: "child"; parent: IssueExecutionItem | IssueDetail };
 
 const dialogTitles = { issue: "新建工单", version: "新建版本", child: "新建子工单" } as const;
-const childWorkModes: readonly IssueWorkMode[] = ["development_fix", "development_feature"];
+/** A child is a feature or a defect of its version; the work mode follows. */
+const childTypes = [
+  { value: "development_feature", label: "功能" },
+  { value: "development_fix", label: "缺陷" },
+] as const satisfies ReadonlyArray<{ value: IssueWorkMode; label: string }>;
+const childWorkModes: readonly IssueWorkMode[] = childTypes.map(({ value }) => value);
 
 /** A different preset starts from an empty draft; reopening the same one keeps the unsent draft. */
 const presetKey = (preset: CreateIssuePreset | undefined) => (!preset ? "issue" : preset.kind === "version" ? "version" : `child:${preset.parent.id}`);
@@ -55,6 +60,8 @@ export function CreateIssueDialog(props: {
     return current?.kind === "child" ? current.parent : undefined;
   };
   const versionPreset = () => preset()?.kind === "version";
+  // A child always names who develops it: the owner's SSH key and identity later push its merges.
+  const missingAssignee = () => preset()?.kind === "child" && !assigneeSubject();
   const versionName = () => parseVersionName(versionDraft());
   const versionNameError = () => versionPreset() && versionDraft().trim() !== "" && !versionName();
   // References and dependencies are disjoint sets that share the related-Issue limit.
@@ -133,7 +140,8 @@ export function CreateIssueDialog(props: {
     if (!props.userSubject || saving()) return;
     if (presetKey(next) !== presetKey(preset())) {
       clearCreatedDraft();
-      setWorkMode("production_analysis");
+      // A version plans from production; a child starts as a feature.
+      setWorkMode(next?.kind === "child" ? "development_feature" : "production_analysis");
     }
     setPreset(next);
     setCreateError("");
@@ -152,7 +160,7 @@ export function CreateIssueDialog(props: {
   const submitIssue = async () => {
     const current = preset();
     const version = current?.kind === "version" ? versionName() : null;
-    if (!props.userSubject || receiptProblem() || saving() || !title().trim() || !service() || (current?.kind === "version" && !version)) return;
+    if (!props.userSubject || receiptProblem() || saving() || !title().trim() || !service() || (current?.kind === "version" && !version) || missingAssignee()) return;
     const owner = contextGeneration;
     setSaving(true);
     setCreateError("");
@@ -188,6 +196,115 @@ export function CreateIssueDialog(props: {
       if (owner === contextGeneration) setSaving(false);
     }
   };
+  // Each preset lays out the same fields in its own order; these render one field each.
+  const serviceField = (label: string) => (
+    <label>
+      <span>{label}</span>
+      <Select
+        aria-label="工单服务"
+        value={service()}
+        onChange={(value) => {
+          const selected = selectedChoice(
+            value,
+            availableServices().map((item) => item.key),
+          );
+          if (selected) setService(selected);
+        }}
+        options={availableServices().map((item) => ({ value: item.key, label: item.name }))}
+      />
+    </label>
+  );
+  const priorityField = () => (
+    <label>
+      <span>优先级</span>
+      <Select
+        aria-label="工单优先级"
+        value={priority()}
+        onChange={(value) => {
+          const selected = selectedChoice(
+            value,
+            priorityOptions.map((option) => option.value),
+          );
+          if (selected) setPriority(selected);
+        }}
+        options={priorityOptions}
+      />
+    </label>
+  );
+  const assigneeField = (label: string) => (
+    <label>
+      <span>{label}</span>
+      <Select
+        aria-label="工单处理人"
+        value={assigneeSubject() ?? undefined}
+        allowClear
+        onClear={() => setAssigneeSubject(null)}
+        onChange={(value) => {
+          if (typeof value === "string" && value) setAssigneeSubject(value);
+        }}
+        options={people()
+          .filter((person) => canUseIssueWorkMode(person.role, workMode()))
+          .map((person) => ({ value: person.subject, label: personLabel(person) }))}
+      />
+    </label>
+  );
+  const ccField = () => (
+    <label>
+      <span>抄送人</span>
+      <div class="multi-select-trigger">
+        <Select
+          mode="multiple"
+          aria-label="工单抄送人"
+          value={ccSubjects()}
+          onChange={setCcSubjects}
+          options={people()
+            .filter((person) => person.subject !== assigneeSubject())
+            .map((person) => ({ value: person.subject, label: personLabel(person) }))}
+        />
+      </div>
+    </label>
+  );
+  const relatedField = () => (
+    <label>
+      <span>关联工单（{relatedCandidates().length} 个）</span>
+      <RelatedIssueSelect
+        candidates={relatedCandidates()}
+        value={relatedIssueKeys()}
+        inputLabel="关联工单"
+        onChange={(keys) => {
+          if (!relationLimitExceeded(keys.length, dependencyIssueKeys().length)) setRelatedIssueKeys(keys);
+        }}
+      />
+    </label>
+  );
+  const versionField = () => (
+    <label>
+      <span>版本号</span>
+      <Input
+        aria-label="版本号"
+        placeholder="例如 v8.6.0，版本分支为 dev-<版本号>"
+        aria-invalid={versionNameError() ? "true" : undefined}
+        aria-describedby={versionNameError() ? versionErrorId : undefined}
+        value={versionDraft()}
+        onValueChange={changeVersionName}
+      />
+      <Show when={versionNameError()}>
+        <small id={versionErrorId} class="create-field-error">
+          {errorText("invalid_version_name")}
+        </small>
+      </Show>
+    </label>
+  );
+  const titleField = (label: string) => (
+    <label>
+      <span>{label}</span>
+      <Input aria-label="工单标题" value={title()} onValueChange={changeTitle} />
+    </label>
+  );
+  const descriptionField = (label: string, inputLabel: string) => (
+    <DescriptionField value={description} label={label} inputLabel={inputLabel} expandLabel={`放大${inputLabel}`} onChange={(value) => setDescription(value)} />
+  );
+  const attachmentField = () => <AttachmentPicker files={attachments} inputLabel="选择附件" onFilesChange={(files) => setAttachments(files)} onError={(message) => setCreateError(message)} />;
   return (
     <>
       <Modal
@@ -200,11 +317,76 @@ export function CreateIssueDialog(props: {
         }}
         onCancel={closeCreateIssue}
         confirmLoading={saving()}
-        okButtonProps={{ disabled: !title().trim() || !service() || (versionPreset() && !versionName()) }}
+        okButtonProps={{ disabled: !title().trim() || !service() || (versionPreset() && !versionName()) || missingAssignee() }}
       >
-        <div class="create-issue-form compact-issue-form new-issue-form">
-          {/* A version's main Issue always plans from production, so it offers no choice. */}
-          <Show when={!versionPreset()}>
+        <div class={["create-issue-form", "compact-issue-form", "new-issue-form", { "preset-issue-form": Boolean(preset()) }]}>
+          <Show when={preset()?.kind === "version"}>
+            <div class="create-pair">
+              {versionField()}
+              {serviceField("入口服务")}
+            </div>
+            <div class="create-pair">{assigneeField("处理人")}</div>
+            {descriptionField("说明", "版本说明")}
+            {attachmentField()}
+            <details class="create-more">
+              <summary>更多</summary>
+              <div class="create-more-fields">
+                {titleField("标题")}
+                {priorityField()}
+                {ccField()}
+                {relatedField()}
+              </div>
+            </details>
+          </Show>
+          <Show when={childParent()}>
+            {(parent) => (
+              <>
+                <div class="create-issue-parent">
+                  <span>所属版本</span>
+                  <strong>{parent().versionName ?? parent().title}</strong>
+                  <small class="issue-key">{parent().id}</small>
+                </div>
+                <div class="create-pair">
+                  <div class="create-field">
+                    <span>类型</span>
+                    <Segmented
+                      aria-label="子工单类型"
+                      value={childWorkModes.includes(workMode()) ? workMode() : "development_feature"}
+                      options={childTypes.filter(({ value }) => availableWorkModes().some((mode) => mode.value === value))}
+                      onChange={(value) => setWorkMode(value)}
+                    />
+                  </div>
+                  {serviceField("服务")}
+                </div>
+                {titleField("标题")}
+                {descriptionField("描述", "工单描述")}
+                <div class="create-pair">
+                  {assigneeField("处理人")}
+                  <label>
+                    <span>依赖（同版本子工单，{dependencyCandidates().length} 个可选）</span>
+                    <RelatedIssueSelect
+                      candidates={dependencyCandidates()}
+                      value={dependencyIssueKeys()}
+                      inputLabel="依赖工单"
+                      onChange={(keys) => {
+                        if (!relationLimitExceeded(relatedIssueKeys().length, keys.length)) setDependencyIssueKeys(keys);
+                      }}
+                    />
+                  </label>
+                </div>
+                {attachmentField()}
+                <details class="create-more">
+                  <summary>更多</summary>
+                  <div class="create-more-fields">
+                    {priorityField()}
+                    {ccField()}
+                    {relatedField()}
+                  </div>
+                </details>
+              </>
+            )}
+          </Show>
+          <Show when={!preset()}>
             <label>
               <span>处理方式</span>
               <Select
@@ -220,123 +402,15 @@ export function CreateIssueDialog(props: {
                 options={availableWorkModes()}
               />
             </label>
+            {serviceField("入口服务")}
+            {priorityField()}
+            {assigneeField("处理人")}
+            {ccField()}
+            {relatedField()}
+            {titleField("标题")}
+            {descriptionField("描述", "工单描述")}
+            {attachmentField()}
           </Show>
-          <label>
-            <span>入口服务</span>
-            <Select
-              aria-label="工单服务"
-              value={service()}
-              onChange={(value) => {
-                const selected = selectedChoice(
-                  value,
-                  availableServices().map((item) => item.key),
-                );
-                if (selected) setService(selected);
-              }}
-              options={availableServices().map((item) => ({ value: item.key, label: item.name }))}
-            />
-          </label>
-          <label>
-            <span>优先级</span>
-            <Select
-              aria-label="工单优先级"
-              value={priority()}
-              onChange={(value) => {
-                const selected = selectedChoice(
-                  value,
-                  priorityOptions.map((option) => option.value),
-                );
-                if (selected) setPriority(selected);
-              }}
-              options={priorityOptions}
-            />
-          </label>
-          <label>
-            <span>处理人</span>
-            <Select
-              aria-label="工单处理人"
-              value={assigneeSubject() ?? undefined}
-              allowClear
-              onClear={() => setAssigneeSubject(null)}
-              onChange={(value) => {
-                if (typeof value === "string" && value) setAssigneeSubject(value);
-              }}
-              options={people()
-                .filter((person) => canUseIssueWorkMode(person.role, workMode()))
-                .map((person) => ({ value: person.subject, label: personLabel(person) }))}
-            />
-          </label>
-          <label>
-            <span>抄送人</span>
-            <div class="multi-select-trigger">
-              <Select
-                mode="multiple"
-                aria-label="工单抄送人"
-                value={ccSubjects()}
-                onChange={setCcSubjects}
-                options={people()
-                  .filter((person) => person.subject !== assigneeSubject())
-                  .map((person) => ({ value: person.subject, label: personLabel(person) }))}
-              />
-            </div>
-          </label>
-          <label>
-            <span>关联工单（{relatedCandidates().length} 个）</span>
-            <RelatedIssueSelect
-              candidates={relatedCandidates()}
-              value={relatedIssueKeys()}
-              inputLabel="关联工单"
-              onChange={(keys) => {
-                if (!relationLimitExceeded(keys.length, dependencyIssueKeys().length)) setRelatedIssueKeys(keys);
-              }}
-            />
-          </label>
-          <Show when={versionPreset()}>
-            <label>
-              <span>版本号</span>
-              <Input
-                aria-label="版本号"
-                placeholder="例如 v8.6.0，版本分支为 dev-<版本号>"
-                aria-invalid={versionNameError() ? "true" : undefined}
-                aria-describedby={versionNameError() ? versionErrorId : undefined}
-                value={versionDraft()}
-                onValueChange={changeVersionName}
-              />
-              <Show when={versionNameError()}>
-                <small id={versionErrorId} class="create-field-error">
-                  {errorText("invalid_version_name")}
-                </small>
-              </Show>
-            </label>
-          </Show>
-          <Show when={childParent()}>
-            {(parent) => (
-              <>
-                <div class="create-issue-parent">
-                  <span>所属版本</span>
-                  <strong>{parent().versionName ?? parent().title}</strong>
-                  <small class="issue-key">{parent().id}</small>
-                </div>
-                <label>
-                  <span>依赖（同版本子工单，{dependencyCandidates().length} 个可选）</span>
-                  <RelatedIssueSelect
-                    candidates={dependencyCandidates()}
-                    value={dependencyIssueKeys()}
-                    inputLabel="依赖工单"
-                    onChange={(keys) => {
-                      if (!relationLimitExceeded(relatedIssueKeys().length, keys.length)) setDependencyIssueKeys(keys);
-                    }}
-                  />
-                </label>
-              </>
-            )}
-          </Show>
-          <label>
-            <span>标题</span>
-            <Input aria-label="工单标题" value={title()} onValueChange={changeTitle} />
-          </label>
-          <DescriptionField value={description} inputLabel="工单描述" expandLabel="放大工单描述" onChange={(value) => setDescription(value)} />
-          <AttachmentPicker files={attachments} inputLabel="选择附件" onFilesChange={(files) => setAttachments(files)} onError={(message) => setCreateError(message)} />
           <Show when={createError() || peopleError()}>
             <div class="create-error" role="alert">
               {createError() || peopleError()}

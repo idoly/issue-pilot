@@ -352,7 +352,7 @@ export function IssueEditDialog(props: {
             <label>
               <span>依赖（同版本子工单）</span>
               <RelatedIssueSelect candidates={dependencyCandidates()} value={dependencies()} inputLabel="编辑依赖" onChange={setDependencies} />
-              <small class="edit-issue-hint">依赖只做提示：上游未合入时会标出，保存时不能形成循环。</small>
+              <small class="edit-issue-hint">依赖只做提示：上游未合入版本分支时会标出，不阻止开工或合入；不能形成循环。</small>
             </label>
           </Show>
           <AttachmentPicker

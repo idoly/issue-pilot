@@ -1364,43 +1364,8 @@ textarea {
   color: var(--text-2);
   overflow-wrap: anywhere;
 }
-.version-facts strong {
-  color: var(--text);
-  font-weight: 620;
-}
-.version-branches {
-  display: grid;
-  gap: 2px;
-}
-.version-branch {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-3);
-  font-size: 12px;
-}
-.version-branch code {
-  overflow: hidden;
-  color: var(--text-2);
-  font: 550 12px / 18px var(--mono-font);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.version-branch small {
-  flex: none;
-  padding: 0 6px;
-  border-radius: 5px;
-  background: var(--wait-soft);
-  color: var(--wait);
-  font-size: 11.5px;
-  line-height: 18px;
-}
 .band-title .version-band-action {
   margin-left: auto;
-}
-.version-subtitle {
-  margin-top: 10px;
 }
 .version-issue-list {
   display: grid;
@@ -1442,42 +1407,25 @@ textarea {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.version-approval {
+.version-facts .version-approval {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--sunken);
-  color: var(--text-2);
-  font-size: 12.5px;
-  line-height: 18px;
-}
-.version-approval.pending,
-.version-approval.stale {
-  border-color: color-mix(in oklab, var(--wait) 35%, var(--surface));
-  background: var(--wait-soft);
   color: var(--wait);
 }
-.version-approval.approved {
-  border-color: color-mix(in oklab, var(--ok) 35%, var(--surface));
-  background: var(--ok-soft);
+.version-facts .version-approval.approved {
   color: var(--ok);
 }
-.version-approval > span {
-  flex: 1 1 180px;
+.version-facts .version-approval > span {
+  display: inline-flex;
   min-width: 0;
+  align-items: center;
+  gap: 4px;
 }
 .version-band .workspace-error {
   margin: 6px 0 0;
   padding: 8px 10px;
-}
-.version-parent-link .version-parent-name {
-  flex: none;
-  color: var(--accent-text);
-  font-weight: 620;
 }
 .create-issue-parent {
   display: grid;
@@ -2332,4 +2280,269 @@ textarea {
   align-items: center;
   font-size: 12px;
   color: var(--text-2);
+}
+
+/* Version and child creation: one column of fields with paired short fields; rarely used ones fold under 更多. */
+.new-issue-form.preset-issue-form {
+  grid-template-columns: minmax(0, 1fr);
+}
+.create-pair,
+.create-more-fields {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px 12px;
+}
+.create-more-fields > :last-child {
+  grid-column: 1 / -1;
+}
+.create-field {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.create-more > summary {
+  width: fit-content;
+  padding: 4px 0;
+  color: var(--accent-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.create-more > summary:focus-visible {
+  border-radius: 3px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.create-more[open] > summary {
+  margin-bottom: 8px;
+}
+/* Version branch per repository and the children's single actions. */
+.band-title .version-branch-name {
+  overflow: hidden;
+  color: var(--text-2);
+  font: 550 12px / 18px var(--mono-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.version-branch-list {
+  display: grid;
+  gap: 2px;
+}
+.version-branch-row {
+  display: flex;
+  min-width: 0;
+  min-height: 26px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px;
+  color: var(--text);
+  font-size: 13px;
+}
+.version-branch-row > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.version-branch-row small {
+  flex: none;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.version-branch-row small.created {
+  color: var(--ok);
+}
+.version-issue-row.version-child-row {
+  grid-template-columns: 10px minmax(0, 1fr) auto auto;
+}
+.version-row-action {
+  display: flex;
+  min-width: 48px;
+  justify-content: flex-end;
+}
+.version-more {
+  min-width: 28px;
+  padding: 0;
+}
+.version-folder-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.version-merged {
+  color: var(--text-2);
+}
+.version-add-child {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.version-add-child:hover {
+  background: var(--hover);
+  color: var(--accent-text);
+}
+.version-add-child:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.band-title .version-parent-link {
+  overflow: hidden;
+  color: var(--accent-text);
+  font-size: 12.5px;
+  font-weight: 620;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.band-title .version-parent-link:hover {
+  text-decoration: underline;
+}
+.band-title .version-parent-link:focus-visible {
+  border-radius: 3px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.version-dependency-list,
+.version-merge-list {
+  display: grid;
+  gap: 2px;
+}
+.version-dependency-row,
+.version-merge-row {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+.version-dependency-row .version-issue-link {
+  min-width: 0;
+}
+.version-merge-repository {
+  color: var(--text);
+}
+.version-merge-row code {
+  overflow: hidden;
+  color: var(--text-2);
+  font: 12px / 18px var(--mono-font);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.version-merge-row small {
+  flex: none;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.version-merge-row .version-state.done {
+  color: var(--ok);
+}
+.version-merge-row .version-state.wait {
+  color: var(--wait);
+}
+.version-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.version-actions .muted {
+  font-size: 12px;
+}
+.issue-action-reason {
+  flex: 1 0 100%;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 16px;
+}
+.issue-branch-list {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.issue-branch-entry {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--text);
+  font-size: 12.5px;
+}
+.issue-branch-entry > span {
+  flex: none;
+}
+/* Merge and revert confirmation. */
+.version-push {
+  display: grid;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.version-push p {
+  margin: 0;
+}
+.version-push-target {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+}
+.version-push-target strong {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.version-push-target code,
+.version-push-subject code {
+  color: var(--text-2);
+  font: 12px / 18px var(--mono-font);
+  overflow-wrap: anywhere;
+}
+.version-push-repositories {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--sunken);
+  list-style: none;
+}
+.version-push-repositories li {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-2);
+}
+.version-push-repository {
+  color: var(--text);
+  font-weight: 550;
+}
+.version-push-subject {
+  display: grid;
+  gap: 2px;
+}
+.version-push-subject > span,
+.version-push-note {
+  color: var(--text-2);
+  font-size: 12.5px;
+}
+.version-push .workspace-error {
+  margin: 0;
+}
+.version-push-error {
+  white-space: pre-line;
 }

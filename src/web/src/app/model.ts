@@ -12,6 +12,7 @@ import {
   type IssueType,
   type IssueWorkMode,
   type UserRole,
+  type VersionMergeState,
 } from "../data/client";
 
 export const priorityColor: Record<IssuePriority, string> = { p0: "red", p1: "volcano", p2: "blue", p3: "default" };
@@ -48,29 +49,44 @@ export function executionState(issue: Pick<IssueExecutionItem, "status" | "works
   return { key: issue.status, label: statusLabel[issue.status] };
 }
 
-/** A version child's state: its approval decides until it is resolved, then execution state as elsewhere. */
-export function versionChildState(issue: Pick<IssueExecutionItem, "status" | "workspaceStatus" | "agentRunning" | "approval">): { label: string; tone: "done" | "wait" | "run" | "fail" } {
-  if (issue.status === "resolved") return { label: statusLabel.resolved, tone: "done" };
-  if (issue.approval?.state === "pending") return { label: "待批准", tone: "wait" };
-  if (issue.approval?.state === "stale") return { label: "需重新批准", tone: "wait" };
+/** A version's main Issue is in progress until it is completed; Agent execution state still leads while it runs. */
+export function versionStatus(issue: Pick<IssueExecutionItem, "status" | "workspaceStatus" | "agentRunning">): { key: ExecutionState; label: string } {
+  if (issue.status === "resolved") return { key: "resolved", label: "已完成" };
   const state = executionState(issue);
-  return { label: state.label, tone: state.key === "failed" ? "fail" : "run" };
+  return state.key === "running" || state.key === "preparing" || state.key === "failed" ? state : { key: "in_progress", label: "进行中" };
 }
 
 /**
- * The dependency hint of a version child. Merging is not recorded yet, so a resolved upstream stands in for a
- * merged one; an upstream missing from the list cannot be confirmed and counts as not merged.
+ * A version child's one state label: resolved, then its merge into the version branch, then its approval. Running
+ * state stays the execution badge. Before its merge state is known only the approval shows.
+ */
+export function versionChildState(issue: Pick<IssueExecutionItem, "status" | "approval">, merge: VersionMergeState | undefined): { label: string; tone: "done" | "wait" | "run" } {
+  if (issue.status === "resolved") return { label: statusLabel.resolved, tone: "done" };
+  if (merge === "merged") return { label: "已合入", tone: "done" };
+  if (merge === "outdated") return { label: "有新提交", tone: "wait" };
+  return issue.approval?.state === "approved" ? { label: "已批准", tone: "run" } : { label: "待批准", tone: "wait" };
+}
+
+/** What merging shows for each repository of a child. */
+export const versionMergeLabel: Record<VersionMergeState | "unchanged", string> = { merged: "已合入", outdated: "有新提交", unmerged: "未合入", unchanged: "无改动" };
+
+/**
+ * The dependency hint of a version child: upstream children not fully merged into the version branch. A hint only;
+ * nothing waits on it. Without known merge states it only names the dependencies.
  */
 export function dependencyHint(
   issue: Pick<IssueExecutionItem, "dependsOn">,
-  lookup: (key: string) => Pick<IssueExecutionItem, "title" | "status"> | undefined,
+  lookup: (key: string) => Pick<IssueExecutionItem, "title"> | undefined,
+  merges: Readonly<Record<string, VersionMergeState>> | undefined,
 ): { text: string; waiting: boolean } | undefined {
   if (!issue.dependsOn.length) return undefined;
-  const upstream = issue.dependsOn.map((key) => ({ key, issue: lookup(key) }));
-  const waiting = upstream.filter(({ issue }) => issue?.status !== "resolved");
-  const names = (rows: typeof upstream) => rows.map(({ key, issue }) => issue?.title ?? key).join("、");
-  return waiting.length ? { text: `依赖 ${names(waiting)} · 未合入`, waiting: true } : { text: `依赖 ${names(upstream)}`, waiting: false };
+  const names = (keys: readonly string[]) => keys.map((key) => lookup(key)?.title ?? key).join("、");
+  const waiting = merges ? issue.dependsOn.filter((key) => merges[key] !== "merged") : [];
+  return waiting.length ? { text: `上游未合入：${names(waiting)}`, waiting: true } : { text: `依赖 ${names(issue.dependsOn)}`, waiting: false };
 }
+
+/** A version child's kind in the version's own words. */
+export const versionChildType: Record<IssueType, string> = { feature_development: "功能", defect_fix: "缺陷", smart_analysis: "分析" };
 
 export const typeLabel: Record<IssueType, string> = {
   smart_analysis: "智能分析",

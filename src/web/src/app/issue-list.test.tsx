@@ -2,7 +2,7 @@ import { cleanup, render } from "@solidjs/testing-library";
 import { flush } from "solid-js";
 import { afterEach, expect, it } from "vitest";
 import type { IssueExecutionItem } from "../data/client";
-import { createIssueList, pendingApprovalCount, versionTree, type IssueListResource } from "./issue-list";
+import { createIssueList, mergedChildCount, pendingApprovalCount, versionServices, versionTree, type IssueListResource } from "./issue-list";
 import { fakeStream } from "../test-stream";
 const row = (title: string): IssueExecutionItem => ({
   versionName: null,
@@ -154,4 +154,16 @@ it("counts unresolved children whose current content still needs approval", () =
       { status: "open", approval: null },
     ]),
   ).toBe(2);
+});
+
+it("names a version's services once, main Issue first, and counts children whose work is merged", () => {
+  const service = (key: string) => ({ service: { key, name: key.toUpperCase() } });
+  expect(versionServices(service("srm"), [service("oms"), service("srm"), service("mdm")])).toEqual([
+    { key: "srm", name: "SRM" },
+    { key: "oms", name: "OMS" },
+    { key: "mdm", name: "MDM" },
+  ]);
+  const children = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "d" }];
+  // A child with newer commits not merged yet still has work in the version branch.
+  expect(mergedChildCount(children, { a: "merged", b: "outdated", c: "unmerged" })).toBe(2);
 });

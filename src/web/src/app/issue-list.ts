@@ -1,6 +1,8 @@
-import { createMemo, createSignal, onCleanup } from "solid-js";
-import type { IssueExecutionItem, IssueListItem } from "../data/client";
+import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { loadVersionMerges, type IssueExecutionItem, type IssueListItem, type VersionMergeState } from "../data/client";
+import { createLatestTask } from "../data/latest";
 import type { ApplicationStream } from "./application-stream";
+import { errorText } from "./error-text";
 
 /** Queue scopes relative to the current user. Pins remain assignee-only regardless of scope. */
 export const QUEUE_SCOPES = ["assigned", "reported", "cc", "all"] as const;
@@ -52,6 +54,56 @@ export function versionTree(items: readonly IssueExecutionItem[]): Array<{ main:
   const childrenByParent = new Map<string, IssueExecutionItem[]>();
   for (const item of items) if (item.parentId) childrenByParent.set(item.parentId, [...(childrenByParent.get(item.parentId) ?? []), item]);
   return items.filter((item) => item.versionName).map((main) => ({ main, children: orderVersionChildren(childrenByParent.get(main.id) ?? []) }));
+}
+
+/** A version's services: its main Issue's entry service, then its children's, without repeats. */
+export function versionServices(main: Pick<IssueExecutionItem, "service">, children: ReadonlyArray<Pick<IssueExecutionItem, "service">>): Array<{ key: string; name: string }> {
+  const services = new Map([main, ...children].map(({ service }) => [service.key, service]));
+  return [...services.values()];
+}
+
+/** Children whose work is in the version branch, including those with newer commits not merged yet. */
+export function mergedChildCount(children: ReadonlyArray<Pick<IssueExecutionItem, "id">>, merges: Readonly<Record<string, VersionMergeState>>): number {
+  return children.filter(({ id }) => merges[id] === "merged" || merges[id] === "outdated").length;
+}
+
+/**
+ * The version tree's child merge states. They are not in the summaries, so they are read again whenever a version
+ * member's summary revision changes (a merge or revert advances every member's detail revision). A failed read keeps
+ * the last states and reports the error.
+ */
+export function createVersionMerges(items: () => readonly IssueExecutionItem[], enabled: () => boolean) {
+  const [merges, setMerges] = createSignal<Readonly<Record<string, VersionMergeState>>>();
+  const [error, setError] = createSignal("");
+  const task = createLatestTask();
+  const memberRevisions = createMemo(() =>
+    enabled()
+      ? items()
+          .filter((item) => item.versionName || item.parentId)
+          .map((item) => `${item.id}:${item.revision}`)
+          .join(",")
+      : undefined,
+  );
+  createEffect(memberRevisions, (members) => {
+    if (!members) {
+      task.cancel();
+      if (members === "") setMerges({});
+      return;
+    }
+    const request = task.begin();
+    void loadVersionMerges(request.signal)
+      .then((states) => {
+        if (!request.isCurrent()) return;
+        setMerges(states);
+        setError("");
+      })
+      .catch((failure: unknown) => {
+        if (request.isCurrent()) setError(errorText(failure));
+      })
+      .finally(() => request.finish());
+  });
+  onCleanup(() => task.cancel());
+  return { merges, error };
 }
 
 /** Unresolved children whose current content still needs an approval, never approved or changed since. */

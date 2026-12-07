@@ -13,7 +13,20 @@ import { useApplicationResources } from "./ApplicationResources";
 import { selectedChoice } from "./IssueForm";
 import { dependencyHint, environmentName, executionBadge, executionState, localDateTime, priorityColor, relativeTime, statusLabel, versionChildState } from "./model";
 
-import { inQueueScope, pendingApprovalCount, QUEUE_SCOPES, queueScopeContaining, versionTree, type IssueListResource, type QueueMembership, type QueueScope } from "./issue-list";
+import {
+  createVersionMerges,
+  inQueueScope,
+  mergedChildCount,
+  pendingApprovalCount,
+  QUEUE_SCOPES,
+  queueScopeContaining,
+  versionServices,
+  versionTree,
+  type IssueListResource,
+  type QueueMembership,
+  type QueueScope,
+} from "./issue-list";
+import type { VersionMergeState } from "../data/client";
 
 type QueueStatusFilter = "active" | "pending" | "resolved" | "all";
 
@@ -219,40 +232,45 @@ export function IssueQueue(props: {
   const openCreateVersion = () => openCreate?.({ kind: "version" });
   // Versions and their children are development work: only roles that may develop features create them.
   const mayCreateVersion = () => canUseIssueWorkMode(currentUser()?.role ?? "product", "development_feature");
+  // The tree's merge states are read only while it shows.
+  const versionMerges = createVersionMerges(issues, () => Boolean(props.tree) && !props.hidden);
   const [dingtalkOpen, setDingtalkOpen] = createSignal(false);
   return (
     <aside class="issue-queue" aria-label="工单队列" hidden={props.hidden}>
       <div class="queue-toolbar">
         <Input aria-label="搜索工单" placeholder="搜索工单" allowClear prefix={<Search size={15} />} value={query()} onValueChange={setQuery} />
-        <div class="queue-create" role="group" aria-label="新建">
-          <Show
-            when={props.tree && mayCreateVersion()}
-            fallback={
-              <Button type="primary" icon={<Plus size={15} />} aria-label="新建工单" disabled={!props.userSubject} onClick={openCreateIssue}>
-                新建
+        {/* The version tree creates versions, so only roles that may create them see a create control there. */}
+        <Show when={!props.tree || mayCreateVersion()}>
+          <div class="queue-create" role="group" aria-label="新建">
+            <Show
+              when={props.tree}
+              fallback={
+                <Button type="primary" icon={<Plus size={15} />} aria-label="新建工单" disabled={!props.userSubject} onClick={openCreateIssue}>
+                  新建
+                </Button>
+              }
+            >
+              <Button type="primary" icon={<Plus size={15} />} disabled={!props.userSubject} onClick={openCreateVersion}>
+                新建版本
               </Button>
-            }
-          >
-            <Button type="primary" icon={<Plus size={15} />} disabled={!props.userSubject} onClick={openCreateVersion}>
-              新建版本
-            </Button>
-          </Show>
-          <Menu>
-            <MenuTrigger class="queue-create-more" aria-label="更多新建方式" disabled={!props.userSubject}>
-              <ChevronDown size={14} />
-            </MenuTrigger>
-            <MenuContent class="app-menu" side="bottom" align="end" sideOffset={6}>
-              <MenuItem value="create" onSelect={openCreateIssue}>
-                <Plus size={14} aria-hidden="true" />
-                新建工单
-              </MenuItem>
-              <MenuItem value="dingtalk" onSelect={() => setDingtalkOpen(true)}>
-                <Download size={14} aria-hidden="true" />
-                从钉钉导入
-              </MenuItem>
-            </MenuContent>
-          </Menu>
-        </div>
+            </Show>
+            <Menu>
+              <MenuTrigger class="queue-create-more" aria-label="更多新建方式" disabled={!props.userSubject}>
+                <ChevronDown size={14} />
+              </MenuTrigger>
+              <MenuContent class="app-menu" side="bottom" align="end" sideOffset={6}>
+                <MenuItem value="create" onSelect={openCreateIssue}>
+                  <Plus size={14} aria-hidden="true" />
+                  新建工单
+                </MenuItem>
+                <MenuItem value="dingtalk" onSelect={() => setDingtalkOpen(true)}>
+                  <Download size={14} aria-hidden="true" />
+                  从钉钉导入
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          </div>
+        </Show>
       </div>
       <div class="queue-filter">
         <div class="queue-filter-controls">
@@ -401,6 +419,11 @@ export function IssueQueue(props: {
               </Show>
             </Show>
             <Show when={props.tree}>
+              <Show when={versionMerges.error()}>
+                <div class="queue-action-error" role="alert">
+                  合入状态读取失败：{versionMerges.error()}
+                </div>
+              </Show>
               <Show when={visibleRows().length} fallback={<div class="queue-empty">没有匹配的版本</div>}>
                 <div role="list" aria-label="版本" class="version-tree">
                   <For each={visibleRows()} keyed={(row) => row.issue.id}>
@@ -414,6 +437,7 @@ export function IssueQueue(props: {
                             selected={row().issue.id === props.selectedId}
                             describedBy={openHintId}
                             lookup={props.issueList.summary}
+                            merges={versionMerges.merges()}
                             onSelect={() => props.onSelect(row().issue.id)}
                           />
                         }
@@ -424,6 +448,8 @@ export function IssueQueue(props: {
                           selected={row().issue.id === props.selectedId}
                           collapsed={collapsedVersions().includes(row().issue.id)}
                           describedBy={openHintId}
+                          merges={versionMerges.merges()}
+                          onCreateChild={mayCreateVersion() && row().issue.status !== "resolved" ? () => openCreate?.({ kind: "child", parent: row().issue }) : undefined}
                           onSelect={() => props.onSelect(row().issue.id)}
                           onToggle={() => toggleVersion(row().issue.id)}
                         />
@@ -458,19 +484,21 @@ function openWithKeyboard(event: KeyboardEvent, open: () => void) {
   }
 }
 
-/** A version: its main Issue opens from the row, and the chevron collapses its children. */
+/** A version: its main Issue opens from the row, the chevron collapses its children and the plus creates one. */
 function VersionFolderRow(props: {
   issue: IssueExecutionItem;
   children: IssueExecutionItem[];
   selected: boolean;
   collapsed: boolean;
   describedBy: string;
+  merges: Readonly<Record<string, VersionMergeState>> | undefined;
+  onCreateChild: (() => void) | undefined;
   onSelect: () => void;
   onToggle: () => void;
 }) {
-  // The summary carries only the entry service; the children's services are within the version's.
-  const services = createMemo(() => [...new Set([props.issue.service.name, ...props.children.map((child) => child.service.name)])]);
+  const services = createMemo(() => versionServices(props.issue, props.children));
   const pending = createMemo(() => pendingApprovalCount(props.children));
+  const merged = () => (props.merges ? mergedChildCount(props.children, props.merges) : undefined);
   return (
     <div
       role="listitem"
@@ -496,21 +524,49 @@ function VersionFolderRow(props: {
       <span class="version-folder-name">
         <strong title={props.issue.title}>{props.issue.versionName}</strong>
         <span class="version-folder-meta">
-          <For each={services()}>{(name) => <span class="version-chip">{name}</span>}</For>
-          <span>{props.children.length} 个子工单</span>
+          <For each={services()}>{(service) => <span class="version-chip">{service.name}</span>}</For>
+          <Show when={props.issue.status !== "resolved"} fallback={<span>已完成</span>}>
+            <span class="version-merged">{merged() === undefined ? `${props.children.length} 个子工单` : `${merged()}/${props.children.length} 已合入`}</span>
+          </Show>
         </span>
       </span>
-      <Show when={pending()}>
-        <span class="version-pending">待批准 {pending()}</span>
-      </Show>
+      <span class="version-folder-actions">
+        <Show when={pending()}>
+          <span class="version-pending">待批准 {pending()}</span>
+        </Show>
+        <Show when={props.onCreateChild}>
+          {(create) => (
+            <button
+              type="button"
+              class="version-add-child"
+              aria-label={`新建子工单 ${props.issue.versionName ?? props.issue.id}`}
+              title="新建子工单"
+              onClick={(event) => {
+                event.stopPropagation();
+                create()();
+              }}
+            >
+              <Plus size={14} aria-hidden="true" />
+            </button>
+          )}
+        </Show>
+      </span>
     </div>
   );
 }
 
-/** A version's child Issue with its dependency hint and approval or execution state. */
-function VersionChildRow(props: { issue: IssueExecutionItem; last: boolean; selected: boolean; describedBy: string; lookup: (key: string) => IssueExecutionItem | undefined; onSelect: () => void }) {
-  const state = () => versionChildState(props.issue);
-  const hint = createMemo(() => dependencyHint(props.issue, props.lookup));
+/** A version's child Issue with its dependency hint and one state label; execution state stays the badge. */
+function VersionChildRow(props: {
+  issue: IssueExecutionItem;
+  last: boolean;
+  selected: boolean;
+  describedBy: string;
+  lookup: (key: string) => IssueExecutionItem | undefined;
+  merges: Readonly<Record<string, VersionMergeState>> | undefined;
+  onSelect: () => void;
+}) {
+  const state = () => versionChildState(props.issue, props.merges?.[props.issue.id]);
+  const hint = createMemo(() => dependencyHint(props.issue, props.lookup, props.merges));
   return (
     <div
       role="listitem"

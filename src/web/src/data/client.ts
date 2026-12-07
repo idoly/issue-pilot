@@ -116,13 +116,30 @@ import type {
   IssueExecutionItem,
   IssueListItem,
   IssueScopeTransitionPlan,
+  IssueVersion,
   ManagedRepository,
   ManagedUser,
   Person,
+  VersionMergeState,
+  VersionPushOutcome,
   WorkspaceStats,
   WorkspaceStatsState,
 } from "../../../http/contracts";
-export type { CurrentUser, IssueDetail, IssueExecutionItem, IssueListItem, IssueScopeTransitionPlan, ManagedRepository, ManagedUser, Person, WorkspaceStats, WorkspaceStatsState };
+export type {
+  CurrentUser,
+  IssueDetail,
+  IssueExecutionItem,
+  IssueListItem,
+  IssueScopeTransitionPlan,
+  IssueVersion,
+  ManagedRepository,
+  ManagedUser,
+  Person,
+  VersionMergeState,
+  VersionPushOutcome,
+  WorkspaceStats,
+  WorkspaceStatsState,
+};
 import type { UserRole } from "../../../domain/contracts";
 interface DmsScopeResolution {
   instanceId: string;
@@ -270,19 +287,28 @@ export function setCurrentUserSubject(subject: string | null, remember = true): 
 export class RequestError extends Error {
   readonly outcome?: MutationOutcome;
   readonly status?: number;
-  constructor(code: string, outcome?: MutationOutcome, status?: number) {
+  /** Repositories a refusal names, such as those in conflict with a version branch. */
+  readonly repositories?: string[];
+  constructor(code: string, outcome?: MutationOutcome, status?: number, repositories?: string[]) {
     super(code);
     this.outcome = outcome;
     this.status = status;
+    if (repositories) this.repositories = repositories;
   }
 }
 
 async function requestError(response: Response): Promise<Error> {
-  const body = (await response.json().catch(() => undefined)) as { error?: string; outcome?: unknown } | undefined;
+  const body = (await response.json().catch(() => undefined)) as { error?: string; outcome?: unknown; repositories?: unknown } | undefined;
   const receipt = readCreationReceipt(body);
   if (receipt) return receipt;
   const outcome = body?.outcome;
-  return new RequestError(body?.error ?? `request_failed:${response.status}`, outcome === "committed" || outcome === "not_committed" || outcome === "unknown" ? outcome : undefined, response.status);
+  const repositories = Array.isArray(body?.repositories) && body.repositories.every((name) => typeof name === "string") ? (body.repositories as string[]) : undefined;
+  return new RequestError(
+    body?.error ?? `request_failed:${response.status}`,
+    outcome === "committed" || outcome === "not_committed" || outcome === "unknown" ? outcome : undefined,
+    response.status,
+    repositories,
+  );
 }
 
 function requestHeaders(init?: HeadersInit): Headers {
@@ -599,6 +625,12 @@ export async function updateIssue(
 export const updateIssueStatus = (key: string, status: "open" | "resolved") => jsonRequest<IssueExecutionItem>(issuePath(key, "/status"), "PATCH", { status });
 /** Approves a version's child Issue at the content revision the approver saw. */
 export const approveIssue = (key: string, contentRevision: number) => jsonRequest<IssueExecutionItem>(issuePath(key, "/approval"), "POST", { contentRevision });
+/** Merges an approved version child (at the content revision the user saw) into its version branch; repeating it finishes a partial push. */
+export const mergeVersionChild = (key: string, contentRevision: number) => jsonRequest<VersionPushOutcome>(issuePath(key, "/version-merge"), "POST", { contentRevision });
+/** Reverts every merge of a version child from its version branch. */
+export const revertVersionChild = (key: string) => jsonRequest<VersionPushOutcome>(issuePath(key, "/version-revert"), "POST", {});
+/** Merge state of every child of an unresolved version, by key. */
+export const loadVersionMerges = (signal?: AbortSignal) => request<Record<string, VersionMergeState>>("/api/version-merges", signal ? { signal } : undefined);
 export const planIssueScopeTransition = (key: string, target: { serviceKey: string; workMode: IssueWorkMode }, signal?: AbortSignal) =>
   jsonRequest<IssueScopeTransitionPlan>(issuePath(key, "/scope-transition/plan"), "POST", target, signal);
 export const applyIssueScopeTransition = (key: string, target: { serviceKey: string; workMode: IssueWorkMode }, plan: Pick<IssueScopeTransitionPlan, "expectedIssueUpdatedAt" | "planHash">) =>

@@ -31,6 +31,7 @@ import {
   relativeTime,
   servicesForWorkMode,
   typeLabel,
+  versionStatus,
   workModeLabel,
 } from "./model";
 
@@ -196,6 +197,12 @@ export function IssueWorkspace(props: {
     });
   };
   const branchName = () => props.issue.repositories[0]?.workingBranch ?? props.issue.repositories[0]?.baseBranch ?? "-";
+  // A version's main Issue plans and completes the version; it has no code band and its children carry the branches.
+  const isVersion = () => Boolean(props.issue.versionName);
+  const headerState = () => (isVersion() ? versionStatus(props.issue) : executionState(props.issue));
+  const unresolvedChildren = createMemo(() => props.issueList.items().filter((item) => item.parentId === props.issue.id && item.status !== "resolved").length);
+  // A version that never ran a round starts from the conversation, not from a retry.
+  const offersRetry = () => mayRunAgent() && props.issue.workspace.retryable && !(isVersion() && props.issue.workspace.status === "not_created");
   return (
     <section ref={props.elementRef} class={`issue-workspace ip-scrollbar${props.sourcePanel ? ` source-detail-panel${props.sourcePanelOpen ? " details-open" : ""}` : ""}`} hidden={props.hidden}>
       <header class="issue-header">
@@ -203,8 +210,8 @@ export function IssueWorkspace(props: {
           <div class="issue-heading-meta">
             <span>{props.issue.id}</span>
             <Tag color={priorityColor[props.issue.priority]}>{props.issue.priority.toUpperCase()}</Tag>
-            <Tag>{typeLabel[props.issue.type]}</Tag>
-            <Badge status={executionBadge[executionState(props.issue).key]} text={executionState(props.issue).label} />
+            <Tag>{isVersion() ? "版本" : typeLabel[props.issue.type]}</Tag>
+            <Badge status={executionBadge[headerState().key]} text={headerState().label} />
           </div>
           <h1>{props.issue.title}</h1>
           <Show when={props.issue.description.trim()}>
@@ -233,7 +240,7 @@ export function IssueWorkspace(props: {
           </dl>
         </div>
         <div class="issue-actions">
-          <Show when={props.issue.status === "pending"}>
+          <Show when={props.issue.status === "pending" && !isVersion()}>
             <Button
               class="issue-status-action"
               type="primary"
@@ -246,6 +253,26 @@ export function IssueWorkspace(props: {
             >
               确认解决
             </Button>
+          </Show>
+          <Show when={isVersion() && props.issue.status !== "resolved"}>
+            <Button
+              class="issue-status-action"
+              type="primary"
+              icon={<CheckCircle2 size={15} />}
+              loading={statusSaving()}
+              disabled={props.issue.revision === statusCommittedAt() || unresolvedChildren() > 0}
+              aria-describedby={unresolvedChildren() > 0 ? "version-completion-reason" : undefined}
+              onClick={() => {
+                void changeStatus("resolved");
+              }}
+            >
+              完成版本
+            </Button>
+            <Show when={unresolvedChildren() > 0}>
+              <small id="version-completion-reason" class="issue-action-reason">
+                {unresolvedChildren()} 个子工单未解决
+              </small>
+            </Show>
           </Show>
           <Show when={props.issue.status === "resolved"}>
             <Button
@@ -260,7 +287,7 @@ export function IssueWorkspace(props: {
               重新打开
             </Button>
           </Show>
-          <Show when={mayRunAgent() && props.issue.status !== "resolved" && props.issue.status !== "pending" && props.issue.workspace.retryable}>
+          <Show when={offersRetry() && props.issue.status !== "resolved" && props.issue.status !== "pending"}>
             <Button
               class="issue-status-action"
               icon={<RefreshCw size={15} />}
@@ -295,7 +322,7 @@ export function IssueWorkspace(props: {
                 变更处理范围
               </Button>
             </Show>
-            <Show when={mayRunAgent() && props.issue.status === "pending" && props.issue.workspace.retryable}>
+            <Show when={offersRetry() && props.issue.status === "pending"}>
               <Button
                 icon={<RefreshCw size={15} />}
                 loading={retrying()}
@@ -409,7 +436,7 @@ export function IssueWorkspace(props: {
           </div>
         </section>
       </Show>
-      <Show when={props.issue.collaboratingServices.length}>
+      <Show when={props.issue.collaboratingServices.length && !isVersion()}>
         <section class="repository-band" aria-label="协作服务">
           <div class="band-title">
             <Organization size={16} />
@@ -448,18 +475,34 @@ export function IssueWorkspace(props: {
           </div>
         </section>
       </Show>
-      <section class="repository-band" aria-labelledby="repositories-title">
-        <div class="band-title">
-          <GitBranch size={16} />
-          <h2 id="repositories-title">代码分支</h2>
-        </div>
-        <div class="issue-branch-row">
-          <code title={branchName()}>{branchName()}</code>
-          <Show when={props.issue.workspace.sourceAvailable && !props.sourcePanel}>
-            <Button class="icon-button" type="text" shape="circle" icon={<Code2 size={15} />} title="浏览工单代码" aria-label="浏览工单代码" onClick={() => props.onOpenSource()} />
-          </Show>
-        </div>
-      </section>
+      <Show when={!isVersion()}>
+        <section class="repository-band" aria-labelledby="repositories-title">
+          <div class="band-title">
+            <GitBranch size={16} />
+            <h2 id="repositories-title">代码分支</h2>
+          </div>
+          <div class="issue-branch-row">
+            <Show when={props.issue.parentId && props.issue.repositories.length} fallback={<code title={branchName()}>{branchName()}</code>}>
+              {/* A version child records its baseline per repository: the version branch where origin had it, production elsewhere. */}
+              <span class="issue-branch-list">
+                <For each={props.issue.repositories}>
+                  {(repository) => (
+                    <span class="issue-branch-entry">
+                      <span>{repository.name}</span>
+                      <code title={`${repository.baseBranch} → ${repository.workingBranch ?? repository.baseBranch}`}>
+                        {repository.baseBranch} → {repository.workingBranch ?? repository.baseBranch}
+                      </code>
+                    </span>
+                  )}
+                </For>
+              </span>
+            </Show>
+            <Show when={props.issue.workspace.sourceAvailable && !props.sourcePanel}>
+              <Button class="icon-button" type="text" shape="circle" icon={<Code2 size={15} />} title="浏览工单代码" aria-label="浏览工单代码" onClick={() => props.onOpenSource()} />
+            </Show>
+          </div>
+        </section>
+      </Show>
 
       <Show when={props.issue.workingDirectory}>
         <IssueFiles issue={props.issue} hidden={props.hidden} onOpenRepository={props.issue.workspace.sourceAvailable ? (name) => props.onOpenSource(name) : undefined} />

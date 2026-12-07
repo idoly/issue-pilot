@@ -11,7 +11,7 @@ export function selectedChoice<T extends string>(value: unknown, allowed: readon
   return typeof value === "string" && allowed.includes(value as T) ? (value as T) : undefined;
 }
 
-export function DescriptionField(props: { value: () => string; inputLabel: string; expandLabel: string; onChange: (value: string) => void }) {
+export function DescriptionField(props: { value: () => string; label?: string; inputLabel: string; expandLabel: string; onChange: (value: string) => void }) {
   const [expanded, setExpanded] = createSignal(false);
   const [draft, setDraft] = createSignal("");
   const [mode, setMode] = createSignal<"edit" | "preview">("edit");
@@ -23,7 +23,7 @@ export function DescriptionField(props: { value: () => string; inputLabel: strin
   return (
     <div class="description-field">
       <div class="description-field-header">
-        <span>描述</span>
+        <span>{props.label ?? "描述"}</span>
         <Button class="icon-button" type="text" shape="circle" icon={<Maximize2 size={14} />} title={props.expandLabel} aria-label={props.expandLabel} onClick={open} />
       </div>
       <TextArea aria-label={props.inputLabel} autoSize={{ minRows: 3, maxRows: 5 }} value={props.value()} onValueChange={(value) => props.onChange(value)} />
