@@ -1754,12 +1754,17 @@ textarea {
   padding: 28px;
   background: var(--surface);
 }
+/* The message and its action sit together in the middle of the pane. */
 .issue-empty {
   display: grid;
   min-width: 0;
   min-height: 0;
-  place-items: center;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
   background: var(--surface);
+  text-align: center;
   color: var(--text-3);
   font-size: 13px;
 }

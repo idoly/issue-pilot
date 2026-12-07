@@ -2188,6 +2188,34 @@ describe("issue pilot workspace", () => {
     expect(new URLSearchParams(window.location.search).get("issue")).toBe(first.id);
   });
 
+  test("offers the list instead of a retry for a missing Issue", async () => {
+    const client = await import("../data/client");
+    const original = vi.mocked(client.getIssue).getMockImplementation()!;
+    const missing = "ISSUE-20260810-999";
+    vi.mocked(client.getIssue).mockImplementation(async (key: string) => {
+      if (key === missing) throw new client.RequestError("issue_not_found", undefined, 404);
+      return original(key);
+    });
+    window.history.replaceState(null, "", `/?issue=${missing}`);
+    try {
+      render(() => <App />);
+      await screen.findByText("工单不存在或已被删除。");
+      // The list snapshot can arrive after the failed read; act on the settled page.
+      await settle();
+      const alert = screen.getByRole("alert");
+      expect(within(alert).queryByRole("button", { name: "重试" })).toBeNull();
+      fireEvent.click(within(alert).getByRole("button", { name: "返回列表" }));
+      expect(await screen.findByText("从左侧选择工单")).toBeTruthy();
+      expect(new URLSearchParams(window.location.search).get("issue")).toBeNull();
+      // Leaving the missing Issue selects nothing; the queue stays as it was.
+      await settle();
+      expect(screen.getByLabelText("工单队列").querySelector('[aria-current="true"]')).toBeNull();
+      expect(screen.getByText("从左侧选择工单")).toBeTruthy();
+    } finally {
+      vi.mocked(client.getIssue).mockImplementation(original);
+    }
+  });
+
   test("re-selecting an Issue whose detail failed to load retries the request", async () => {
     const client = await import("../data/client");
     const issue = (await client.getIssue("ISSUE-20260810-041"))!;

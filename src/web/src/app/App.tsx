@@ -129,6 +129,8 @@ function AppWorkspace(props: { initialView?: AppView }) {
   const revisionsMatch = (detail: IssueDetail) => [detail, ...detail.relatedIssues].every((row) => issueList.summary(row.id)?.revision === row.revision);
   const [loading, setLoading] = createSignal(true);
   const [issueError, setIssueError] = createSignal("");
+  // A missing Issue offers the list instead of a retry that can only fail again.
+  const [issueMissing, setIssueMissing] = createSignal(false);
   const [issueReloadToken, setIssueReloadToken] = createSignal(0);
   const [keepExternalSelection, setKeepExternalSelection] = createSignal(Boolean(linkedIssue));
   // Each queue's scope is application UI state: it survives remounting the Issue view within this app session. Until
@@ -231,6 +233,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
       if (!isCurrent()) return;
       if (kind === "selection") setConfirmed((selection) => (selection?.id === id ? undefined : selection));
       setIssueError(error instanceof Error ? errorText(error) : "工单加载失败");
+      setIssueMissing(error instanceof Error && error.message === "issue_not_found");
       throw error;
     } finally {
       const current = isCurrent();
@@ -433,15 +436,32 @@ function AppWorkspace(props: { initialView?: AppView }) {
                     <main class="issue-empty" role={issueError() ? "alert" : undefined}>
                       <strong>{issueError() || (issueMode() === "versions" ? "从左侧选择版本" : "从左侧选择工单")}</strong>
                       <Show when={issueError() && selectedId()}>
-                        <Button
-                          size="small"
-                          onClick={() => {
-                            setIssueError("");
-                            setIssueReloadToken((value) => value + 1);
-                          }}
+                        <Show
+                          when={issueMissing()}
+                          fallback={
+                            <Button
+                              onClick={() => {
+                                setIssueError("");
+                                setIssueReloadToken((value) => value + 1);
+                              }}
+                            >
+                              重试
+                            </Button>
+                          }
                         >
-                          重试
-                        </Button>
+                          <Button
+                            onClick={() => {
+                              // Nothing is selected afterwards, so the queue does not pick another Issue on its own.
+                              setIssueError("");
+                              setKeepExternalSelection(true);
+                              setDashboardTarget("");
+                              setMobilePane("queue");
+                              setSelectedId("");
+                            }}
+                          >
+                            返回列表
+                          </Button>
+                        </Show>
                       </Show>
                     </main>
                   }
