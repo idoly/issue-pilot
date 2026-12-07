@@ -25,7 +25,6 @@ import "monaco-editor/languages/definitions/shell/register.js";
 import "monaco-editor/languages/definitions/yaml/register.js";
 import "monaco-editor/languages/definitions/markdown/register.js";
 import { createTokenizationSupport } from "monaco-editor/languages/features/json/tokenization.js";
-import { sourceIndentation } from "./source-editor-settings";
 import { sourceLanguage } from "./source-language";
 
 declare global {
@@ -72,7 +71,8 @@ export const sourceEditorOptions = {
   unicodeHighlight: { ambiguousCharacters: false },
   stickyScroll: { enabled: false },
   occurrencesHighlight: "off",
-  ...sourceIndentation,
+  tabSize: 4,
+  insertSpaces: true,
 } satisfies monaco.editor.IStandaloneEditorConstructionOptions;
 // Monaco's built-in themes, chosen by the page's light or dark scheme; the application does not restyle the editor.
 const probe = document.createElement("span");

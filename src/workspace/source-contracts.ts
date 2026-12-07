@@ -1,5 +1,5 @@
 export const SOURCE_COMMIT_FILE_STATUSES = ["added", "modified", "deleted", "renamed", "copied"] as const;
-export const SOURCE_WORKSPACE_FILE_VERSIONS = ["head", "index", "working-tree"] as const;
+export const SOURCE_WORKSPACE_FILE_VERSIONS = ["head", "working-tree"] as const;
 
 export interface SourceRepository {
   name: string;

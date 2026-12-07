@@ -150,7 +150,8 @@ Prefix: /api/issues/:key/source/. First GET repositories for name/url/branch/bas
 | POST .../file, .../directory | Dedicated creation, not simulated with PUT |
 | DELETE .../path, POST .../rename | Dedicated transactions and cleanup |
 | GET .../history | nextCursor; subsequent Revision/Offset headers |
-| POST .../stage, .../unstage, .../commit | Current writable dev repository; earlier access=write is not permanent permission |
+| GET .../diff, .../diff-file | Uncommitted changes: HEAD against the working tree (staged or not) plus untracked files; diff-file returns head/working-tree sides |
+| POST .../discard, .../commit | Current writable dev repository; earlier access=write is not permanent permission. commit stages every change (refusing embedded repositories) and commits it in one reservation; partial staging belongs to the Agent's workspace tool |
 
 Headers include X-Issue-Pilot-Repository, X-Issue-Pilot-Path and X-Issue-Pilot-Sha256. Encode Source-specific values with encodeURIComponent; identity/Content-Type follow their own contracts. Reads require an active current user and reauthorize after the shared-checkout wait. Mutations require the developer role before and after the reservation, refuse a resolved Issue with 403 source_read_only, and retain repository/Git checks. A test/prod repository stays read via the repository owner, not this route.
 

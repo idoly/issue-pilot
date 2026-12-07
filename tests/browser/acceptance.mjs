@@ -389,17 +389,13 @@ try {
   await page.getByLabel("文件保存状态", { exact: true }).filter({ hasText: "已保存" }).waitFor();
   assert.match(await readFile(path.join(checkout, "sample.json"), "utf8"), /edited 订单/);
   await page.getByRole("button", { name: "Source Control", exact: true }).click();
-  const historyRow = page.getByRole("button", { name: "Initial fixture, Fixture", exact: true });
-  await historyRow.hover();
-  const commitCard = page.getByRole("group", { name: "提交信息" });
-  await commitCard.getByRole("button", { name: "复制提交号" }).click();
+  await page.getByRole("button", { name: "Initial fixture, Fixture", exact: true }).click();
+  const commitFiles = page.getByRole("group", { name: "Initial fixture 涉及的文件" });
+  await commitFiles.getByRole("button", { name: `复制提交号 ${commit.slice(0, 8)}`, exact: true }).click();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), commit);
-  await page.keyboard.press("Escape");
-  await commitCard.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: "查看差异 sample.json", exact: true }).click();
   await page.getByRole("region", { name: "代码差异", exact: true }).waitFor();
   await page.locator(".source-diff-summary .added").filter({ hasText: "+2" }).waitFor();
-  await page.locator(".source-editor").hover();
   await page.getByRole("button", { name: "并排", exact: true }).click();
   await page.getByRole("button", { name: "行内", exact: true }).click();
   await page.getByRole("button", { name: "关闭差异", exact: true }).click();
@@ -417,7 +413,6 @@ try {
       await page.bringToFront();
       assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected, `${secure ? "localhost" : "HTTP"} ${label}`);
     };
-    await copyPage.locator(".source-editor").hover();
     await copyPage.getByRole("button", { name: "并排", exact: true }).click();
     for (const [side, expected] of [
       ["original", copyBefore],
@@ -429,7 +424,6 @@ try {
         await input.press("Control+c");
       });
     }
-    await copyPage.locator(".source-editor").hover();
     await copyPage.getByRole("button", { name: "行内", exact: true }).click();
     const deletedLines = copyPage.locator(".line-delete-selectable .view-line");
     await deletedLines.first().waitFor();

@@ -120,12 +120,9 @@ export function registerSourceBrowserRoutes(context: Pick<ApiRouteContext, "app"
     if (!Array.isArray(paths) || paths.some((path) => typeof path !== "string")) throw new DomainError("invalid_source_request", "bad_request");
     return paths as string[];
   };
-  for (const [action, operation] of [
-    ["stage", (issue: Issue, request: GitRequest) => sourceBrowser.stage(issue, repository(request), gitPaths(request))],
-    ["unstage", (issue: Issue, request: GitRequest) => sourceBrowser.unstage(issue, repository(request), gitPaths(request))],
-    ["discard", (issue: Issue, request: GitRequest) => sourceBrowser.discard(issue, repository(request), gitPaths(request))],
-  ] as const)
-    app.post<{ Params: { key: string }; Body: { paths?: unknown } }>(`/api/issues/:key/source/${action}`, { logLevel: "silent" }, (request) => mutate(request, (issue) => operation(issue, request)));
+  app.post<{ Params: { key: string }; Body: { paths?: unknown } }>("/api/issues/:key/source/discard", { logLevel: "silent" }, (request) =>
+    mutate(request, (issue) => sourceBrowser.discard(issue, repository(request), gitPaths(request))),
+  );
   app.post<{ Params: { key: string }; Body: { message?: unknown } }>("/api/issues/:key/source/commit", { logLevel: "silent" }, (request) =>
     mutate(request, (issue, person) => sourceBrowser.createCommit(issue, repository(request), typeof request.body?.message === "string" ? request.body.message : "", personGitIdentity(person))),
   );
@@ -147,6 +144,6 @@ export function registerSourceBrowserRoutes(context: Pick<ApiRouteContext, "app"
   register("history", (issue, request, signal) => sourceBrowser.history(issue, repository(request), relativePath(request), historyCursor(request), signal));
   register("commit", (issue, request) => sourceBrowser.commit(issue, repository(request), headerValue(request.headers["x-issue-pilot-revision"], true), relativePath(request)));
   register("commit-file", (issue, request) => sourceBrowser.commitFile(issue, repository(request), headerValue(request.headers["x-issue-pilot-revision"], true), relativePath(request, true)));
-  register("diff", (issue, request) => sourceBrowser.diff(issue, repository(request), relativePath(request), booleanHeader(request.headers["x-issue-pilot-staged"], false)));
-  register("diff-file", (issue, request) => sourceBrowser.diffFile(issue, repository(request), relativePath(request, true), booleanHeader(request.headers["x-issue-pilot-staged"], false)));
+  register("diff", (issue, request) => sourceBrowser.diff(issue, repository(request), relativePath(request)));
+  register("diff-file", (issue, request) => sourceBrowser.diffFile(issue, repository(request), relativePath(request, true)));
 }

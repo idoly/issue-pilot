@@ -67,7 +67,7 @@ for (const explicit of [false, true])
         { method: "POST" as const, url: `${base}/source/directory`, headers: { "x-issue-pilot-path": "c" } },
         { method: "DELETE" as const, url: `${base}/source/path`, headers: { "x-issue-pilot-path": "c" } },
         { method: "POST" as const, url: `${base}/source/rename`, headers: { "x-issue-pilot-path": "a.txt", "x-issue-pilot-destination": "d.txt" } },
-        ...["stage", "unstage", "discard"].map((action) => ({ method: "POST" as const, url: `${base}/source/${action}`, payload: { paths: ["a.txt"] }, headers: {} })),
+        { method: "POST" as const, url: `${base}/source/discard`, payload: { paths: ["a.txt"] }, headers: {} },
         { method: "POST" as const, url: `${base}/source/commit`, payload: { message: "change" }, headers: { "x-issue-pilot-repository": "coderoledev-1" } },
       ]) {
         const response = await app.inject({ ...request, headers: { ...request.headers, ...headers } });

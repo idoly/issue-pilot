@@ -49,8 +49,6 @@ const categories = new Map<string, DomainErrorCategory>([
   ["source_file_changed", "conflict"],
   ["source_path_exists", "conflict"],
   ["source_path_not_empty", "conflict"],
-  ["source_stage_failed", "conflict"],
-  ["source_unstage_failed", "conflict"],
   ["source_discard_failed", "conflict"],
   ["source_commit_failed", "conflict"],
   ["invalid_source_path", "bad_request"],

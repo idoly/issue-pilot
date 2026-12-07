@@ -130,20 +130,19 @@ test("repository-controlled fsmonitor never runs during trusted Git inspection",
     assert.equal((await f.browser.file(issue, "repo", "README.md")).content, "changed\n");
     assert.notEqual((await f.browser.blame(issue, "repo", "file.txt", 2)).commit, null);
     assert.ok((await f.browser.history(issue, "repo")).commits.length >= 1);
-    await f.browser.diff(issue, "repo");
-    assert.ok((await f.browser.diff(issue, "repo", "", true)).files.some(({ path: file }) => file === "README.md"));
-    assert.equal((await f.browser.diffFile(issue, "repo", "README.md", true)).file.path, "README.md");
+    assert.ok((await f.browser.diff(issue, "repo")).files.some(({ path: file }) => file === "README.md"));
+    assert.equal((await f.browser.diffFile(issue, "repo", "README.md")).file.path, "README.md");
     await f.browser.commit(issue, "repo", f.prepared.baseCommit);
     assert.equal(await markerExists(f.marker), false, "source browser Git must not run a nested fsmonitor");
 
-    // The staged embedded repository blocks staging and committing, and is removed from the index.
-    await assert.rejects(f.browser.stage(issue, "repo", ["README.md"]), { message: "embedded_repository_not_allowed" });
+    // Committing everything refuses an embedded repository, whether staged earlier or picked up by the
+    // commit's own staging, and removes it from the index.
+    const commit = () => f.browser.createCommit(issue, "repo", "embedded", { name: "Test", email: "test@example.test" });
+    await assert.rejects(commit(), { message: "embedded_repository_not_allowed" });
     assert.equal(await git(["-C", f.workspacePath, "ls-files", "--", "embedded"]), "");
-    await f.browser.stage(issue, "repo", ["README.md"]);
-    assert.equal(await git(["-C", f.workspacePath, "ls-files", "--", "README.md"]), "README.md");
-    await git(["-C", f.workspacePath, "add", "-A", "--", "embedded"]);
-    await assert.rejects(f.browser.createCommit(issue, "repo", "embedded", { name: "Test", email: "test@example.test" }), { message: "embedded_repository_not_allowed" });
+    await assert.rejects(commit(), { message: "embedded_repository_not_allowed" });
     assert.equal(await git(["-C", f.workspacePath, "ls-files", "--", "embedded"]), "");
+    assert.equal(await git(["-C", f.workspacePath, "rev-parse", "HEAD"]), f.prepared.baseCommit);
     await git(["-C", f.workspacePath, "reset", "-q"]);
     await writeFile(path.join(f.workspacePath, "README.md"), "baseline\n", "utf8");
     assert.equal(await markerExists(f.marker), false, "stage/commit guards must not run a nested fsmonitor");
@@ -212,6 +211,8 @@ for (const entry of ["source", "agent"] as const) {
       await assert.rejects(commit(), { message: "embedded_repository_not_allowed" });
       assert.equal(await git(["-C", f.workspacePath, "ls-files", "--", "embedded"]), "");
       assert.equal(await git(["-C", f.workspacePath, "show", ":README.md"]), "staged work");
+      // The source commit stages every change, so the nested repository must leave the working tree first.
+      if (entry === "source") await rm(path.join(f.workspacePath, "embedded"), { recursive: true, force: true });
       await commit();
       assert.equal(await git(["-C", f.workspacePath, "show", "HEAD:README.md"]), "staged work");
     } finally {

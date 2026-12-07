@@ -16,8 +16,6 @@ const api = vi.hoisted(() => ({
   searchSource: vi.fn<typeof import("../data/client").searchSource>(),
   loadSourceDiff: vi.fn<typeof import("../data/client").loadSourceDiff>(),
   loadSourceDiffFile: vi.fn<typeof import("../data/client").loadSourceDiffFile>(),
-  stageSourcePaths: vi.fn<typeof import("../data/client").stageSourcePaths>(),
-  unstageSourcePaths: vi.fn<typeof import("../data/client").unstageSourcePaths>(),
   discardSourcePaths: vi.fn<typeof import("../data/client").discardSourcePaths>(),
   commitSourceChanges: vi.fn<typeof import("../data/client").commitSourceChanges>(),
   loadSourceHistory: vi.fn<typeof import("../data/client").loadSourceHistory>(),
@@ -56,7 +54,7 @@ describe("native code browser", () => {
     api.loadSourceDiff.mockResolvedValue({ files: [], truncated: false });
     api.loadSourceDiffFile.mockResolvedValue({
       file: changedFile,
-      before: { path: "a.txt", version: "index", content: "before" },
+      before: { path: "a.txt", version: "head", content: "before" },
       after: { path: "a.txt", version: "working-tree", content: "after" },
     });
     api.loadSourceHistory.mockResolvedValue({
@@ -205,10 +203,7 @@ describe("native code browser", () => {
     vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     let modified = false;
     api.loadSourceHistory.mockRejectedValue(new Error("source_history_failed"));
-    api.loadSourceDiff.mockImplementation(async (_key: string, _repo: string, _path?: string, _signal?: AbortSignal, staged = false) => ({
-      files: modified && !staged ? [changedFile] : [],
-      truncated: false,
-    }));
+    api.loadSourceDiff.mockImplementation(async () => ({ files: modified ? [changedFile] : [], truncated: false }));
     const [activity, setActivity] = createSignal(0);
     render(() => (
       <CodeBrowser issueKey="ISSUE-20261017-001" environment="dev" workspaceActivity={activity()} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />
@@ -221,10 +216,7 @@ describe("native code browser", () => {
     setActivity(1);
     await vi.advanceTimersByTimeAsync(0);
     expect(screen.getByRole("button", { name: "查看差异 a.txt" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "历史" }));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(screen.getByText("Source Control")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "查看差异 a.txt" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("读取提交历史失败，请稍后重试。");
   });
 
   it("preserves existing CRLF line endings when saving", async () => {
@@ -321,63 +313,43 @@ describe("native code browser", () => {
     expect(screen.queryByRole("button", { name: /打开搜索结果.*stale/ })).toBeNull();
   });
 
-  it("opens search results as a read-only editor document", async () => {
-    mount();
-    await screen.findByRole("button", { name: /a\.txt/ });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    await fireEvent.input(await screen.findByLabelText("代码搜索文字"), { target: { value: "needle" } });
-    fireEvent.submit(screen.getByLabelText("代码搜索文字").closest("form")!);
-    fireEvent.click(await screen.findByRole("button", { name: "在编辑器中打开" }));
-    const editor = (await screen.findByLabelText("代码内容 搜索结果 needle")) as HTMLTextAreaElement;
-    expect(editor.readOnly).toBe(true);
-    expect(editor.value).toBe("app/b.txt\n  1: needle");
-    fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
-    expect(api.saveSourceFile).not.toHaveBeenCalled();
-  });
-
-  it("shows changes and delegates staging, unstaging and committing", async () => {
-    let staged = false;
-    api.loadSourceDiff.mockImplementation(async (_key: string, _repo: string, _path?: string, _signal?: AbortSignal, index = false) => ({
-      files: index === staged ? [changedFile] : [],
-      truncated: false,
-    }));
-    api.stageSourcePaths.mockImplementation(async () => {
-      staged = true;
-    });
-    api.unstageSourcePaths.mockImplementation(async () => {
-      staged = false;
-    });
+  it("lists uncommitted changes once, compares them with HEAD and commits all of them", async () => {
+    api.loadSourceDiff.mockResolvedValue({ files: [changedFile], truncated: false });
     mount({ environment: "dev" });
-    await waitFor(() => expect(api.loadSourceDiff).toHaveBeenCalledTimes(2));
-    await clickReady("暂存");
-    await waitFor(() => expect(api.stageSourcePaths).toHaveBeenCalledWith("ISSUE-20261017-001", "app", ["a.txt"]));
-    await clickReady("取消暂存");
-    await waitFor(() => expect(api.unstageSourcePaths).toHaveBeenCalledWith("ISSUE-20261017-001", "app", ["a.txt"]));
-    await screen.findByRole("button", { name: "暂存" });
     await clickReady("查看差异 a.txt");
     expect(await screen.findByText("before")).toBeTruthy();
-    expect(screen.getByText("after")).toBeTruthy();
     expect(screen.getByRole("region", { name: "代码差异" }).querySelector('[data-side="original"]')?.textContent).toBe("before");
-    expect(monacoTestState.diffs.at(-1)?.container.dataset.split).toBe("false");
-    await clickReady("并排");
-    await waitFor(() => expect(monacoTestState.diffs.at(-1)?.container.dataset.split).toBe("true"));
-    await clickReady("行内");
-    await waitFor(() => expect(monacoTestState.diffs.at(-1)?.container.dataset.split).toBe("false"));
-    expect(screen.getByText("before")).toBeTruthy();
-    await clickReady("暂存");
-    await screen.findByRole("button", { name: "取消暂存" });
-    await waitFor(() => expect((screen.getByLabelText("提交说明") as HTMLInputElement).disabled).toBe(false));
+    expect(screen.getByText("a.txt · 未提交改动")).toBeTruthy();
+    expect(api.loadSourceDiffFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "a.txt", expect.any(AbortSignal));
     await fireEvent.input(screen.getByLabelText("提交说明"), { target: { value: "update text" } });
-    await clickReady("提交暂存的变更");
+    api.loadSourceDiff.mockResolvedValue({ files: [], truncated: false });
+    await clickReady("提交全部");
     await waitFor(() => expect(api.commitSourceChanges).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "update text"));
+    await waitFor(() => expect(screen.getByText("没有未提交改动")).toBeTruthy());
+    expect((screen.getByLabelText("提交说明") as HTMLInputElement).value).toBe("");
+  });
+
+  it("discards one file after confirmation and refuses Git writes while the Agent runs", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    api.loadSourceDiff.mockResolvedValue({ files: [{ status: "renamed", path: "new.txt", previousPath: "old.txt" }], truncated: false });
+    const [running, setRunning] = createSignal(true);
+    render(() => <CodeBrowser issueKey="ISSUE-20261017-001" environment="dev" agentRunning={running()} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />);
+    await screen.findByRole("button", { name: "查看差异 new.txt" });
+    expect((screen.getByRole("button", { name: "放弃 new.txt" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "提交全部" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Agent 运行中，结束后可提交")).toBeTruthy();
+    setRunning(false);
+    await clickReady("放弃 new.txt");
+    await waitFor(() => expect(api.discardSourcePaths).toHaveBeenCalledWith("ISSUE-20261017-001", "app", ["old.txt", "new.txt"]));
+    expect(screen.queryByRole("button", { name: /暂存/ })).toBeNull();
   });
 
   it("keeps unchanged lines visible in a full-file comparison", async () => {
     const unchanged = Array.from({ length: 20 }, (_, index) => `unchanged line ${index + 1}`).join("\n");
-    api.loadSourceDiff.mockImplementation(async (_key: string, _repo: string, _path?: string, _signal?: AbortSignal, staged = false) => ({ files: staged ? [] : [changedFile], truncated: false }));
+    api.loadSourceDiff.mockResolvedValue({ files: [changedFile], truncated: false });
     api.loadSourceDiffFile.mockResolvedValue({
       file: changedFile,
-      before: { path: "a.txt", version: "index", content: unchanged + "\nold ending\n" },
+      before: { path: "a.txt", version: "head", content: unchanged + "\nold ending\n" },
       after: { path: "a.txt", version: "working-tree", content: unchanged + "\nnew ending\n" },
     });
     mount({ environment: "dev" });
@@ -386,37 +358,12 @@ describe("native code browser", () => {
     expect(monacoTestState.models.at(-2)?.getValue()).toBe(unchanged + "\nold ending\n");
   });
 
-  it("requires a message before committing staged changes", async () => {
-    api.loadSourceDiff.mockImplementation(async (_key: string, _repo: string, _path?: string, _signal?: AbortSignal, staged = false) => ({ files: staged ? [changedFile] : [], truncated: false }));
+  it("requires a message before committing", async () => {
+    api.loadSourceDiff.mockResolvedValue({ files: [changedFile], truncated: false });
     mount({ environment: "dev" });
-    await clickReady("提交暂存的变更");
+    await clickReady("提交全部");
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "请填写提交说明");
     expect(api.commitSourceChanges).not.toHaveBeenCalled();
-  });
-
-  it("compares index and worktree versions separately and includes both rename paths", async () => {
-    const renamed: import("../data/client").SourceCommitFile = { status: "renamed", path: "new.txt", previousPath: "old.txt" };
-    api.loadSourceDiff.mockResolvedValue({ files: [renamed], truncated: false });
-    api.loadSourceDiffFile.mockImplementation(async (_key: string, _repository: string, _path?: string, _signal?: AbortSignal, staged = false) => ({
-      file: renamed,
-      before: { path: "old.txt", version: staged ? "head" : "index", content: staged ? "committed" : "indexed" },
-      after: { path: "new.txt", version: staged ? "index" : "working-tree", content: staged ? "indexed" : "working" },
-    }));
-    mount({ environment: "dev" });
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "查看差异 new.txt" })).toHaveLength(2));
-    const groups = document.querySelectorAll(".source-change-group");
-    await waitFor(() => expect((within(groups[0] as HTMLElement).getByRole("button", { name: "查看差异 new.txt" }) as HTMLButtonElement).disabled).toBe(false));
-    fireEvent.click(within(groups[0] as HTMLElement).getByRole("button", { name: "查看差异 new.txt" }));
-    expect(await screen.findByText("committed")).toBeTruthy();
-    expect(screen.getByText("indexed")).toBeTruthy();
-    fireEvent.click(within(groups[1] as HTMLElement).getByRole("button", { name: "查看差异 new.txt" }));
-    expect(await screen.findByText("working")).toBeTruthy();
-    expect(screen.getByText("indexed")).toBeTruthy();
-    expect(screen.queryByText("committed")).toBeNull();
-    await clickReady("全部暂存");
-    await waitFor(() => expect(api.stageSourcePaths).toHaveBeenCalledWith("ISSUE-20261017-001", "app", ["old.txt", "new.txt"]));
-    await clickReady("全部取消暂存");
-    await waitFor(() => expect(api.unstageSourcePaths).toHaveBeenCalledWith("ISSUE-20261017-001", "app", ["old.txt", "new.txt"]));
   });
 
   it("loads older history from its cursor while keeping expanded commits", async () => {
@@ -497,7 +444,6 @@ describe("native code browser", () => {
     const files = await screen.findByRole("group", { name: "Saved change 涉及的文件" });
     for (const path of ["a.txt", "new.txt", "gone.txt"]) expect(within(files).getByRole("button", { name: `提交文件 ${path}` })).toBeTruthy();
     expect(within(files).getByRole("button", { name: "提交文件 new.txt" }).getAttribute("title")).toContain("old.txt → new.txt");
-    expect(within(files).getByRole("button", { name: "打开文件 gone.txt" })).toHaveProperty("disabled", true);
     expect(api.loadSourceCommitFile).not.toHaveBeenCalled();
     await clickReady("提交文件 new.txt");
     expect(await screen.findByText("before new.txt")).toBeTruthy();
@@ -534,7 +480,7 @@ describe("native code browser", () => {
     api.loadSourceCommit.mockResolvedValue({ files: [], truncated: false });
     mount({ environment: "dev" });
     await clickReady(/Saved change/);
-    expect(await screen.findByRole("group", { name: "Saved change 涉及的文件" })).toHaveProperty("textContent", "");
+    expect((await screen.findByRole("group", { name: "Saved change 涉及的文件" })).textContent).toContain("没有文件改动");
     expect(screen.queryByRole("region", { name: "代码差异" })).toBeNull();
     expect(api.loadSourceCommitFile).not.toHaveBeenCalled();
   });
@@ -544,7 +490,6 @@ describe("native code browser", () => {
     await open();
     await waitFor(() => expect(screen.getByLabelText("当前行归属").textContent).toContain("Fixture"));
     fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
-    await clickReady("历史");
     fireEvent.click(await screen.findByRole("button", { name: /Saved change/ }));
     fireEvent.click(await screen.findByRole("button", { name: "提交文件 a.txt" }));
     expect(await screen.findByText("old revision")).toBeTruthy();
@@ -573,58 +518,22 @@ describe("native code browser", () => {
     finish({ path: "a.txt", line: 1, author: "Stale author", commit: revision, shortCommit: "cccccccc", date: "2026-10-17T00:00:00Z", subject: "Stale line" });
     await settle();
     expect(screen.getByLabelText("当前行归属").textContent).toContain("Second author");
-    expect(screen.getByText("Ln 2, Col 1")).toBeTruthy();
+    expect(screen.getByText("行 2，列 1")).toBeTruthy();
   });
 
-  it("keeps Graph hover details selectable and copies the complete commit hash", async () => {
+  it("shows the short hash of an expanded commit and copies the full one", async () => {
+    vi.mocked(copyText).mockResolvedValue();
     mount({ environment: "dev" });
-    const row = await screen.findByRole("button", { name: /Saved change/ });
-    fireEvent.pointerEnter(row, { pointerType: "mouse" });
-    const hover = await screen.findByRole("group", { name: "提交信息" });
-    expect(hover.textContent).toContain(revision);
-    expect(hover.textContent).toContain("Fixture");
-    fireEvent.click(within(hover).getByRole("button", { name: "复制提交号" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Saved change/ }));
+    const files = await screen.findByRole("group", { name: "Saved change 涉及的文件" });
+    expect(files.textContent).toContain("cccccccc");
+    fireEvent.click(within(files).getByRole("button", { name: "复制提交号 cccccccc" }));
     await waitFor(() => expect(copyText).toHaveBeenCalledWith(revision));
-    expect(await within(hover).findByText("已复制")).toBeTruthy();
+    expect(await within(files).findByText("已复制")).toBeTruthy();
+    const row = screen.getByRole("button", { name: /Saved change/ });
+    expect(row.textContent).toContain("Fixture");
+    expect(row.textContent).toContain("cccccccc");
   });
-
-  for (const outcome of ["success", "failure"] as const)
-    it(`ignores clipboard ${outcome} from a different commit hover`, async () => {
-      const secondHash = "d".repeat(40);
-      api.loadSourceHistory.mockResolvedValue({
-        nextCursor: null,
-        commits: [
-          { hash: revision, shortHash: "cccccccc", parents: [secondHash], author: "Fixture", date: "2026-10-17T00:00:00Z", subject: "First commit" },
-          { hash: secondHash, shortHash: "dddddddd", parents: [], author: "Fixture", date: "2026-10-16T00:00:00Z", subject: "Second commit" },
-        ],
-        truncated: false,
-      });
-      let finish!: () => void;
-      vi.mocked(copyText).mockImplementationOnce(
-        () =>
-          new Promise<void>((resolve, reject) => {
-            finish = outcome === "success" ? resolve : () => reject(new Error("clipboard_failed"));
-          }),
-      );
-      mount({ environment: "dev" });
-      try {
-        fireEvent.pointerEnter(await screen.findByRole("button", { name: /First commit, Fixture/ }), { pointerType: "mouse" });
-        fireEvent.click(within(await screen.findByRole("group", { name: "提交信息" })).getByRole("button", { name: "复制提交号" }));
-        await waitFor(() => expect(finish).toBeTypeOf("function"));
-        fireEvent.pointerEnter(screen.getByRole("button", { name: /Second commit, Fixture/ }), { pointerType: "mouse" });
-        const current = await waitFor(() => {
-          const tooltip = screen.getByRole("group", { name: "提交信息" });
-          expect(tooltip.textContent).toContain(secondHash);
-          return tooltip;
-        });
-        finish();
-        await settle();
-        expect(current.textContent).not.toContain("已复制");
-        expect(current.textContent).not.toContain("复制失败");
-      } finally {
-        finish?.();
-      }
-    });
 
   it("searches every repository and reveals the selected Unicode match", async () => {
     api.loadSourceRepositories.mockResolvedValue(["app", "other"].map((name) => ({ name, url: `https://example.test/${name}.git`, branch: "main", baseCommit: null, access: "write" })));
@@ -643,7 +552,7 @@ describe("native code browser", () => {
     await waitFor(() => expect(editor.value.slice(editor.selectionStart, editor.selectionEnd)).toBe("needle"));
     expect(api.searchSource.mock.calls.map((call) => call[1])).toEqual(["app", "other"]);
     expect(api.loadSourceFile).toHaveBeenLastCalledWith("ISSUE-20261017-001", "other", "result.txt", expect.any(AbortSignal));
-    expect(screen.getByText("Ln 2, Col 10")).toBeTruthy();
+    expect(screen.getByText("行 2，列 10")).toBeTruthy();
   });
 
   it("opens independent roots and single-child chains, preserving expansion after a save", async () => {
@@ -701,31 +610,12 @@ describe("native code browser", () => {
     expect(screen.getByLabelText("代码内容 b.txt")).toHaveProperty("value", "b.txt content");
   });
 
-  it("opens a file using the displayed keyboard shortcut", async () => {
-    mount();
-    await screen.findByRole("button", { name: /a\.txt/ });
-    fireEvent.keyDown(window, { key: "p", ctrlKey: true });
-    const input = await screen.findByLabelText("转到文件路径");
-    await fireEvent.input(input, { target: { value: "b.txt" } });
-    fireEvent.click(screen.getByRole("button", { name: "打开" }));
-    expect(await screen.findByLabelText("代码内容 b.txt")).toHaveProperty("value", "b.txt content");
-  });
-
-  it("leaves Ctrl+P to a focused editor field instead of opening the file picker", async () => {
-    mount();
-    const editor = await open("a.txt");
-    fireEvent.keyDown(editor, { key: "p", ctrlKey: true });
-    await settle();
-    expect(screen.queryByLabelText("转到文件路径")).toBeNull();
-  });
-
   it("a successful file save replaces an older changes refresh", async () => {
     vi.spyOn(document, "hidden", "get").mockReturnValue(false);
     let releaseRefresh!: (value: { files: Array<typeof changedFile>; truncated: boolean }) => void;
     let calls = 0;
     api.loadSourceHistory.mockResolvedValue({ commits: [], nextCursor: null, truncated: false });
-    api.loadSourceDiff.mockImplementation(async (_key, _repo, _path, _signal, staged = false) => {
-      if (staged) return { files: [], truncated: false };
+    api.loadSourceDiff.mockImplementation(async () => {
       calls += 1;
       if (calls === 1) return { files: [], truncated: false };
       if (calls === 2)
@@ -758,12 +648,11 @@ describe("native code browser", () => {
 
   it("lets a write supersede a refresh that started before it", async () => {
     vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     let releaseRefresh!: (value: { files: Array<typeof changedFile>; truncated: boolean }) => void;
     let calls = 0;
     api.loadSourceHistory.mockResolvedValue({ commits: [], nextCursor: null, truncated: false });
-    api.loadSourceDiff.mockImplementation(async (_key: string, _repo: string, _path?: string, _signal?: AbortSignal, staged = false) => {
-      // Only the working-tree half is held: loadChanges awaits both halves.
-      if (staged) return { files: [], truncated: false };
+    api.loadSourceDiff.mockImplementation(async () => {
       calls += 1;
       if (calls === 1) return { files: [changedFile], truncated: false };
       if (calls === 2) {
@@ -773,14 +662,14 @@ describe("native code browser", () => {
       }
       return { files: [], truncated: false };
     });
-    api.stageSourcePaths.mockResolvedValue({ ok: true });
+    api.discardSourcePaths.mockResolvedValue({ ok: true });
     mount({ environment: "dev" });
     await screen.findByRole("button", { name: "查看差异 a.txt" });
     // A focus-driven refresh is now in flight and will answer with pre-write rows.
     fireEvent.focus(window);
     await waitFor(() => expect(calls).toBe(2));
-    fireEvent.click(screen.getByRole("button", { name: "暂存" }));
-    await waitFor(() => expect(api.stageSourcePaths).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "放弃 a.txt" }));
+    await waitFor(() => expect(api.discardSourcePaths).toHaveBeenCalled());
     await waitFor(() => expect(calls).toBeGreaterThanOrEqual(3));
     await waitFor(() => expect(screen.queryByRole("button", { name: "查看差异 a.txt" })).toBeNull());
     releaseRefresh({ files: [changedFile], truncated: false });
@@ -842,7 +731,7 @@ describe("native code browser", () => {
       <CodeBrowser issueKey="ISSUE-20261017-001" environment="dev" codeWriteAllowed={false} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />
     ));
     expect(await screen.findByText(/只有开发角色可以修改开发工单的代码/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "提交暂存的变更" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "提交全部" })).toBeNull();
     changes.unmount();
 
     render(() => <CodeBrowser issueKey="ISSUE-20261017-001" codeWriteAllowed={false} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />);

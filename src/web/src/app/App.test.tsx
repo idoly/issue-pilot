@@ -276,7 +276,7 @@ vi.mock("../data/client", async (importOriginal) => {
     loadSourceDiff: vi.fn<typeof import("../data/client").loadSourceDiff>(async () => ({ files: [{ status: "modified" as const, path: "README.md", previousPath: null }], truncated: false })),
     loadSourceDiffFile: vi.fn<typeof import("../data/client").loadSourceDiffFile>(async () => ({
       file: { status: "modified" as const, path: "README.md", previousPath: null },
-      before: { path: "README.md", version: "index" as const, content: "# Indexed SRM source\n" },
+      before: { path: "README.md", version: "head" as const, content: "# Committed SRM source\n" },
       after: { path: "README.md", version: "working-tree" as const, content: "# SRM source\n" },
     })),
     retryIssue: async (id: string) => {
@@ -708,7 +708,7 @@ describe("issue pilot workspace", () => {
     fireEvent.click(await within(browser).findByRole("button", { name: /README\.md/ }));
     const editor = (await within(browser).findByLabelText("代码内容 README.md")) as HTMLTextAreaElement;
     await fireEvent.input(editor, { target: { value: "preserve draft on browser back" } });
-    await screen.findByText(/README.md · 未保存/);
+    await screen.findByText("● 未保存");
     window.history.back();
     await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
     await waitFor(() => expect(new URLSearchParams(window.location.search).get("issue")).toBe(target.id));
@@ -1017,7 +1017,7 @@ describe("issue pilot workspace", () => {
     fireEvent.click(await within(browser).findByRole("button", { name: /README\.md/ }));
     const editor = (await within(browser).findByLabelText("代码内容 README.md")) as HTMLTextAreaElement;
     await fireEvent.input(editor, { target: { value: "keep unsaved code" } });
-    await screen.findByText(/README.md · 未保存/);
+    await screen.findByText("● 未保存");
     fireEvent.click(screen.getByRole("radio", { name: "配置" }));
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("radio", { name: "工单" }).getAttribute("aria-checked")).toBe("true");

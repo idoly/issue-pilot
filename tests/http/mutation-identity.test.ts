@@ -161,7 +161,7 @@ for (const kind of ["source", "status", "related", "release"] as const)
           ? [
               { method: "PUT", url: `${base}/source/file`, payload: "changed", headers: { "content-type": "text/plain" } },
               { method: "POST", url: `${base}/source/file`, payload: "created", headers: { "content-type": "text/plain" } },
-              ...["directory", "rename", "stage", "unstage", "discard", "commit"].map((action) => ({
+              ...["directory", "rename", "discard", "commit"].map((action) => ({
                 method: "POST",
                 url: `${base}/source/${action}`,
                 payload: { paths: ["file"], message: "change" },

@@ -1,0 +1,401 @@
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { Button, Input } from "../ui";
+import { Codicon } from "../ui/Codicon";
+import { copyText } from "../ui/clipboard";
+import {
+  commitSourceChanges,
+  discardSourcePaths,
+  loadSourceCommit,
+  loadSourceDiff,
+  loadSourceHistory,
+  type SourceCommit,
+  type SourceCommitFile,
+  type SourceHistoryCursor,
+  type SourceRepository,
+} from "../data/client";
+import { createLatestTask } from "../data/latest";
+import { EditorFileIcon } from "./EditorIcons";
+import { errorText } from "./error-text";
+import { relativeTime } from "./model";
+
+/** A comparison the parent loads into the editor area: uncommitted changes or one commit's change. */
+export type CompareTarget = { kind: "working"; repository: string; path: string } | { kind: "commit"; repository: string; path: string; revision: string };
+export const compareKey = (target: CompareTarget) => `${target.kind}\0${target.repository}\0${target.kind === "commit" ? target.revision : ""}\0${target.path}`;
+
+const basename = (path: string) => path.split("/").at(-1) ?? path;
+const directoryName = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+const changeLabel: Record<SourceCommitFile["status"], string> = { added: "新增", modified: "修改", deleted: "删除", renamed: "重命名", copied: "复制" };
+const statusLetter: Record<SourceCommitFile["status"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R", copied: "C" };
+const changedPaths = (files: SourceCommitFile[]) => [...new Set(files.flatMap((file) => (file.previousPath ? [file.previousPath, file.path] : [file.path])))];
+
+/** A short commit hash with a copy button; the full hash is what gets copied. */
+export function CopyHash(props: { hash: string }) {
+  const [notice, setNotice] = createSignal("");
+  let disposed = false;
+  onCleanup(() => {
+    disposed = true;
+  });
+  return (
+    <span class="source-hash">
+      <code title={props.hash}>{props.hash.slice(0, 8)}</code>
+      <Button
+        type="text"
+        size="small"
+        icon={<Codicon name="copy" size={14} />}
+        aria-label={`复制提交号 ${props.hash.slice(0, 8)}`}
+        title="复制完整提交号"
+        onClick={() => {
+          const hash = props.hash;
+          copyText(hash).then(
+            () => {
+              if (!disposed && hash === props.hash) setNotice("已复制");
+            },
+            () => {
+              if (!disposed && hash === props.hash) setNotice("复制失败，请选中后按 Ctrl+C");
+            },
+          );
+        }}
+      />
+      <Show when={notice()}>
+        <span role="status">{notice()}</span>
+      </Show>
+    </span>
+  );
+}
+
+function StatusLetter(props: { file: SourceCommitFile }) {
+  return (
+    <span class={`source-change-status ${props.file.status}`} title={changeLabel[props.file.status]}>
+      <span class="source-git-letter" aria-hidden="true">
+        {statusLetter[props.file.status]}
+      </span>
+    </span>
+  );
+}
+
+/** Source Control for the selected repository: its uncommitted changes, commit-all and commit history. */
+export function SourceControlView(props: {
+  issueKey: string;
+  repositories: SourceRepository[];
+  repository: string;
+  visible: boolean;
+  writable: boolean;
+  /** A non-developer on a code-writable Issue sees the role notice instead of write controls. */
+  roleRestricted: boolean;
+  agentRunning: boolean;
+  /** The editor has unsaved text or a write is in flight; Git writes wait for it. */
+  blocked: boolean;
+  /** Advances on Agent activity, Issue updates, saves and path changes. */
+  refreshVersion: number;
+  comparisonKey: string;
+  onSelectRepository: (name: string) => void;
+  onCompare: (target: CompareTarget) => void;
+  /** Runs a source write through the parent, which serializes it with saves and refreshes these lists and the editor. */
+  mutate: (operation: () => Promise<unknown>, changesFiles: boolean) => Promise<boolean>;
+}) {
+  const [changes, setChanges] = createSignal<SourceCommitFile[]>([], { name: "sourceChanges" });
+  const [changesError, setChangesError] = createSignal("");
+  const [commits, setCommits] = createSignal<SourceCommit[]>([], { name: "sourceCommits" });
+  const [historyCursor, setHistoryCursor] = createSignal<SourceHistoryCursor | null>(null);
+  const [historyError, setHistoryError] = createSignal("");
+  const [historyLoading, setHistoryLoading] = createSignal(false);
+  const [commitFiles, setCommitFiles] = createSignal<Record<string, SourceCommitFile[] | undefined>>({});
+  const [expanded, setExpanded] = createSignal<Record<string, boolean>>({});
+  const [message, setMessage] = createSignal("");
+  const [messageError, setMessageError] = createSignal("");
+  const changesTask = createLatestTask(),
+    historyTask = createLatestTask(),
+    filesTask = createLatestTask();
+  onCleanup(() => {
+    changesTask.cancel();
+    historyTask.cancel();
+    filesTask.cancel();
+  });
+  const writeBlocked = () => props.blocked || props.agentRunning || !props.writable;
+
+  const refreshChanges = async (issueKey: string, repository: string) => {
+    const request = changesTask.begin();
+    try {
+      const result = await loadSourceDiff(issueKey, repository, "", request.signal);
+      if (!request.isCurrent()) return;
+      const current = changes();
+      // Unchanged rows keep their objects so the list does not re-render on every activity.
+      if (
+        current.length !== result.files.length ||
+        result.files.some((file, index) => file.path !== current[index]!.path || file.previousPath !== current[index]!.previousPath || file.status !== current[index]!.status)
+      )
+        setChanges(result.files);
+      setChangesError(result.truncated ? "变更条目超过上限，请缩小范围" : "");
+    } catch (cause) {
+      if (request.isCurrent() && !request.signal.aborted) setChangesError(errorText(cause));
+    } finally {
+      request.finish();
+    }
+  };
+  /** Reads the first history page; it replaces the list only when the branch tip moved. */
+  const refreshHistory = async (issueKey: string, repository: string) => {
+    const request = historyTask.begin();
+    setHistoryLoading(false);
+    try {
+      const page = await loadSourceHistory(issueKey, repository, "", request.signal);
+      if (!request.isCurrent()) return;
+      setHistoryError("");
+      if (commits()[0]?.hash !== page.commits[0]?.hash || !commits().length) {
+        setCommits(page.commits);
+        setHistoryCursor(page.nextCursor);
+      }
+    } catch (cause) {
+      if (request.isCurrent() && !request.signal.aborted) setHistoryError(errorText(cause));
+    } finally {
+      request.finish();
+    }
+  };
+  const loadMoreHistory = async () => {
+    const cursor = historyCursor(),
+      repository = props.repository;
+    if (!cursor || historyLoading()) return;
+    const request = historyTask.begin();
+    setHistoryLoading(true);
+    try {
+      const page = await loadSourceHistory(props.issueKey, repository, "", request.signal, cursor);
+      if (!request.isCurrent()) return;
+      const existing = new Set(commits().map((commit) => commit.hash));
+      const added = page.commits.filter((commit) => !existing.has(commit.hash));
+      if (!added.length && page.truncated) throw new Error("历史列表已变化，请刷新后重试。");
+      setCommits((value) => [...value, ...added]);
+      setHistoryCursor(page.nextCursor);
+    } catch (cause) {
+      if (request.isCurrent() && !request.signal.aborted) setHistoryError(errorText(cause));
+    } finally {
+      if (request.isCurrent()) setHistoryLoading(false);
+      request.finish();
+    }
+  };
+  const toggleCommit = async (commit: SourceCommit) => {
+    const open = !expanded()[commit.hash];
+    setExpanded((value) => ({ ...value, [commit.hash]: open }));
+    if (!open || commitFiles()[commit.hash]) return;
+    const repository = props.repository;
+    const request = filesTask.begin();
+    try {
+      const result = await loadSourceCommit(props.issueKey, repository, commit.hash, "", request.signal);
+      if (!request.isCurrent()) return;
+      setCommitFiles((value) => ({ ...value, [commit.hash]: result.files }));
+      if (result.truncated) setHistoryError("提交文件超过上限，只列出部分文件");
+    } catch (cause) {
+      if (request.isCurrent() && !request.signal.aborted) {
+        setHistoryError(errorText(cause));
+        setExpanded((value) => ({ ...value, [commit.hash]: false }));
+      }
+    } finally {
+      request.finish();
+    }
+  };
+
+  // The selected repository owns every list here; switching it starts over. A hidden view keeps its
+  // lists and reads again once shown.
+  let listedRepository = "";
+  const refreshInput = createMemo(() => ({ issueKey: props.issueKey, repository: props.repository, visible: props.visible, version: props.refreshVersion }), {
+    equals: (left, right) => left.issueKey === right.issueKey && left.repository === right.repository && left.visible === right.visible && left.version === right.version,
+  });
+  createEffect(refreshInput, ({ issueKey, repository, visible }) => {
+    if (listedRepository !== `${issueKey}\0${repository}`) {
+      listedRepository = `${issueKey}\0${repository}`;
+      changesTask.cancel();
+      historyTask.cancel();
+      filesTask.cancel();
+      setChanges([]);
+      setChangesError("");
+      setCommits([]);
+      setHistoryCursor(null);
+      setHistoryError("");
+      setHistoryLoading(false);
+      setCommitFiles({});
+      setExpanded({});
+    }
+    if (!visible || !repository) return;
+    void refreshChanges(issueKey, repository);
+    void refreshHistory(issueKey, repository);
+    // Changes made outside the Agent (another viewer or an operator) appear on return to the tab.
+    const refresh = () => {
+      if (!document.hidden) void refreshChanges(issueKey, repository);
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  });
+
+  const commit = async (event?: Event) => {
+    event?.preventDefault();
+    if (writeBlocked() || !changes().length) return;
+    if (!message().trim()) {
+      setMessageError("请填写提交说明");
+      return;
+    }
+    setMessageError("");
+    const issueKey = props.issueKey,
+      repository = props.repository,
+      text = message();
+    if (await props.mutate(() => commitSourceChanges(issueKey, repository, text), false)) setMessage("");
+  };
+  const discard = async (file: SourceCommitFile) => {
+    if (writeBlocked() || !window.confirm(`放弃 ${file.path} 的未提交改动？`)) return;
+    const issueKey = props.issueKey,
+      repository = props.repository;
+    await props.mutate(() => discardSourcePaths(issueKey, repository, changedPaths([file])), true);
+  };
+  const sortedChanges = createMemo(() => [...changes()].sort((left, right) => left.path.localeCompare(right.path)));
+
+  return (
+    <div class="source-control" hidden={!props.visible}>
+      <div class="source-section-title">Repositories</div>
+      <div class="source-repository-list">
+        <For each={props.repositories}>
+          {(row) => (
+            <button
+              type="button"
+              class={{ selected: row.name === props.repository }}
+              aria-label={`仓库 ${row.name}`}
+              aria-pressed={row.name === props.repository ? "true" : "false"}
+              onClick={() => props.onSelectRepository(row.name)}
+            >
+              <Codicon name="repo" />
+              <span>{row.name}</span>
+              <small>{row.branch}</small>
+            </button>
+          )}
+        </For>
+      </div>
+      <section class="source-git-pane" aria-label="未提交改动">
+        <div class="source-section-title">
+          <span>Source Control</span>
+          <span class="source-change-count">{changes().length}</span>
+        </div>
+        <Show when={props.roleRestricted}>
+          <div class="source-git-notice" role="status">
+            只有开发角色可以修改开发工单的代码或提交。
+          </div>
+        </Show>
+        <Show when={props.writable}>
+          <form class="source-commit-form" onSubmit={(event) => void commit(event)}>
+            <Input
+              aria-label="提交说明"
+              placeholder="提交说明（Ctrl+Enter 提交）"
+              value={message()}
+              onValueChange={setMessage}
+              onKeyDown={(event) => {
+                if ((event.ctrlKey || event.metaKey) && event.key === "Enter") void commit(event);
+              }}
+            />
+            <Button htmlType="submit" type="primary" disabled={writeBlocked() || !changes().length}>
+              提交全部
+            </Button>
+            <Show when={props.agentRunning}>
+              <span class="source-save-hint">Agent 运行中，结束后可提交</span>
+            </Show>
+            <Show when={messageError()}>
+              <span class="source-git-error" role="alert">
+                {messageError()}
+              </span>
+            </Show>
+          </form>
+        </Show>
+        <Show when={changesError()}>
+          <div class="source-git-error" role="alert">
+            {changesError()}
+          </div>
+        </Show>
+        <For each={sortedChanges()} fallback={<p class="source-empty-list">没有未提交改动</p>}>
+          {(file) => (
+            <div class={{ "source-change": true, selected: props.comparisonKey === compareKey({ kind: "working", repository: props.repository, path: file.path }) }}>
+              <button
+                type="button"
+                aria-label={`查看差异 ${file.path}`}
+                title={file.previousPath ? `${file.previousPath} → ${file.path}` : file.path}
+                onClick={() => props.onCompare({ kind: "working", repository: props.repository, path: file.path })}
+              >
+                <EditorFileIcon path={file.path} />
+                <span class="source-change-name">{basename(file.path)}</span>
+                <span class="source-change-directory">{directoryName(file.path)}</span>
+              </button>
+              <Show when={props.writable}>
+                <Button type="text" size="small" aria-label={`放弃 ${file.path}`} title="放弃改动" disabled={writeBlocked()} onClick={() => void discard(file)}>
+                  放弃
+                </Button>
+              </Show>
+              <StatusLetter file={file} />
+            </div>
+          )}
+        </For>
+      </section>
+      <section class="source-history" aria-label="提交历史">
+        <div class="source-section-title">提交历史</div>
+        <Show when={historyError()}>
+          <div class="source-git-error" role="alert">
+            {historyError()}
+          </div>
+        </Show>
+        <div class="source-history-list">
+          <For each={commits()} fallback={<p class="source-empty-list">没有提交记录</p>}>
+            {(commit) => (
+              <div class="source-history-commit">
+                <button
+                  type="button"
+                  class="source-history-row"
+                  aria-label={`${commit.subject}, ${commit.author}`}
+                  aria-expanded={expanded()[commit.hash] ? "true" : "false"}
+                  title={`${commit.subject}\n${commit.author} · ${commit.hash}`}
+                  onClick={() => void toggleCommit(commit)}
+                >
+                  <Codicon name={expanded()[commit.hash] ? "chevron-down" : "chevron-right"} size={14} />
+                  <span class="source-history-subject">{commit.subject}</span>
+                  <small>
+                    {commit.author} · {relativeTime(commit.date)} · {commit.shortHash}
+                  </small>
+                </button>
+                <Show when={expanded()[commit.hash]}>
+                  <div class="source-history-files" role="group" aria-label={`${commit.subject} 涉及的文件`}>
+                    <div class="source-history-meta">
+                      提交 <CopyHash hash={commit.hash} />
+                    </div>
+                    <Show when={commitFiles()[commit.hash]} fallback={<p class="source-empty-list">读取中…</p>}>
+                      {(files) => (
+                        <For each={files()} fallback={<p class="source-empty-list">没有文件改动</p>}>
+                          {(file) => (
+                            <div
+                              class={{ "source-change": true, selected: props.comparisonKey === compareKey({ kind: "commit", repository: props.repository, path: file.path, revision: commit.hash }) }}
+                            >
+                              <button
+                                type="button"
+                                aria-label={`提交文件 ${file.path}`}
+                                title={`${changeLabel[file.status]}：${file.previousPath ? `${file.previousPath} → ` : ""}${file.path}`}
+                                onClick={() => props.onCompare({ kind: "commit", repository: props.repository, path: file.path, revision: commit.hash })}
+                              >
+                                <EditorFileIcon path={file.path} />
+                                <span class="source-change-name">{basename(file.path)}</span>
+                                <span class="source-change-directory">{directoryName(file.path)}</span>
+                              </button>
+                              <StatusLetter file={file} />
+                            </div>
+                          )}
+                        </For>
+                      )}
+                    </Show>
+                  </div>
+                </Show>
+              </div>
+            )}
+          </For>
+          <Show when={historyCursor()}>
+            <Button class="source-history-more" loading={historyLoading()} onClick={() => void loadMoreHistory()}>
+              加载更早提交
+            </Button>
+          </Show>
+        </div>
+      </section>
+    </div>
+  );
+}

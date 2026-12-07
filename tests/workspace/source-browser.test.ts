@@ -88,7 +88,7 @@ test("browses only registered Issue repository content", async (context) => {
         if (args.includes("rev-list")) return { code: 0, stderr: "", killed: false, stdout: `${"b".repeat(40)} ${"a".repeat(40)}\n` };
         if (args.includes("--name-status")) return { code: 0, stderr: "", killed: false, stdout: "M\0src/index.ts\0R100\0README.md\0GUIDE.md\0" };
         if (args.includes("cat-file") && args.includes("blob"))
-          return { code: 0, stderr: "", killed: false, stdout: /^(a|:)/.test(args.at(-1)!) ? "export const ready = false;\n" : "export const ready = true;\n" };
+          return { code: 0, stderr: "", killed: false, stdout: /^(a|HEAD:)/.test(args.at(-1)!) ? "export const ready = false;\n" : "export const ready = true;\n" };
         if (args.includes("ls-files") && !args.includes("--others")) return { code: 0, stderr: "", killed: false, stdout: "src/index.ts\0" };
         return { code: 0, stderr: "", killed: false, stdout: "" };
       },
@@ -201,8 +201,6 @@ test("browses only registered Issue repository content", async (context) => {
     }
     await browser.deletePath(issue!, "application", "generated", true);
     await assert.rejects(readFile(path.join(repository, "generated", "result.ts")), /ENOENT/);
-    await browser.stage(issue!, "application", ["src/index.ts"]);
-    await browser.unstage(issue!, "application", ["src/index.ts"]);
     await browser.discard(issue!, "application", ["src/index.ts"]);
     await browser.createCommit(issue!, "application", "Update source browser", { name: "Test User", email: "test@example.test" });
     assert.deepEqual(await browser.search(issue!, "application", "ready"), {
@@ -294,7 +292,7 @@ test("browses only registered Issue repository content", async (context) => {
     });
     assert.deepEqual(await browser.diffFile(issue!, "application", "src/index.ts"), {
       file: { status: "modified", path: "src/index.ts", previousPath: null },
-      before: { path: "src/index.ts", version: "index", content: "export const ready = false;\n" },
+      before: { path: "src/index.ts", version: "head", content: "export const ready = false;\n" },
       after: { path: "src/index.ts", version: "working-tree", content: "export const ready = true;\n" },
     });
     const searchCommands = commands.filter(({ command }) => command === "rg");
@@ -321,9 +319,10 @@ test("browses only registered Issue repository content", async (context) => {
     const workspaceDiffCommand = commands.find(({ args }) => args.includes("diff") && args.includes("--name-status") && !args.includes("a".repeat(40)))!;
     assert.ok(workspaceDiffCommand.args.includes("--no-ext-diff"));
     assert.ok(workspaceDiffCommand.args.includes("--no-textconv"));
-    assert.ok(commands.some(({ args }) => args.at(-1) === ":0:src/index.ts"));
-    assert.ok(commands.some(({ args }) => args.includes("add") && args.includes("src/index.ts")));
-    assert.ok(commands.some(({ args }) => args.includes("reset") && args.includes("HEAD")));
+    assert.ok(workspaceDiffCommand.args.includes("HEAD"));
+    assert.ok(commands.some(({ args }) => args.at(-1) === "HEAD:src/index.ts"));
+    // A commit stages the whole working tree before committing it.
+    assert.ok(commands.some(({ args }) => args.at(-2) === "add" && args.at(-1) === "-A"));
     assert.ok(commands.some(({ args }) => args.includes("checkout") && args.includes("src/index.ts")));
     assert.ok(commands.some(({ args }) => args.includes("clean") && args.includes("-fd")));
     assert.ok(commands.some(({ args }) => args.includes("commit") && args.includes("Update source browser")));
@@ -373,7 +372,6 @@ test("browses only registered Issue repository content", async (context) => {
     await assert.rejects(browser.writeFile(issue!, "application", "snapshot-link/README.md", "must not replace snapshot\n", snapshot.sha256), /source_path_outside_repository/);
     assert.equal(await readFile(path.join(readOnlyRepository, "README.md"), "utf8"), "# Snapshot\n");
     await assert.rejects(browser.createFile(readOnlyIssue!, "application", "new.txt", "new\n"), /source_read_only/);
-    await assert.rejects(browser.stage(readOnlyIssue!, "application", ["README.md"]), /source_read_only/);
     await assert.rejects(browser.createCommit(readOnlyIssue!, "application", "Not allowed", { name: "Test User", email: "test@example.test" }), /source_read_only/);
     const realBrowser = new SourceBrowser(database.db, root);
     const snapshotTree = await realBrowser.tree(readOnlyIssue!, "application");

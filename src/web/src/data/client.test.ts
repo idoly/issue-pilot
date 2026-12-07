@@ -322,7 +322,7 @@ describe("API client", () => {
         return new Response(
           JSON.stringify({
             file: { status: "modified", path: "src/订单.ts", previousPath: null },
-            before: { path: "src/订单.ts", version: "index", content: "before" },
+            before: { path: "src/订单.ts", version: "head", content: "before" },
             after: { path: "src/订单.ts", version: "working-tree", content: "after" },
           }),
           { status: 200 },
@@ -381,16 +381,18 @@ describe("API client", () => {
     expect(headers.get("X-Issue-Pilot-Sha256")).toBe("a".repeat(64));
   });
 
-  it("accepts HEAD-to-index metadata for staged file comparisons", async () => {
+  it("accepts HEAD-to-working-tree metadata and rejects the retired index version", async () => {
     const response = {
       file: { status: "modified", path: "src/index.ts", previousPath: null },
       before: { path: "src/index.ts", version: "head", content: "head\n" },
-      after: { path: "src/index.ts", version: "index", content: "staged\n" },
+      after: { path: "src/index.ts", version: "working-tree", content: "working\n" },
     };
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(response));
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json(response));
     vi.stubGlobal("fetch", fetch);
-    await expect(loadSourceDiffFile("ISSUE-20260810-001", "orders", "src/index.ts", undefined, true)).resolves.toEqual(response);
-    expect((fetch.mock.calls[0]![1]!.headers as Headers).get("X-Issue-Pilot-Staged")).toBe("true");
+    await expect(loadSourceDiffFile("ISSUE-20260810-001", "orders", "src/index.ts")).resolves.toEqual(response);
+    expect((fetch.mock.calls[0]![1]!.headers as Headers).has("X-Issue-Pilot-Staged")).toBe(false);
+    fetch.mockResolvedValueOnce(Response.json({ ...response, after: { ...response.after, version: "index" } }));
+    await expect(loadSourceDiffFile("ISSUE-20260810-001", "orders", "src/index.ts")).rejects.toThrow("source_diff_file_response_invalid");
   });
 
   it("rejects stale source commit response contracts", async () => {

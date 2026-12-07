@@ -41,7 +41,7 @@
   --ok: light-dark(oklch(0.515 0.11 158), oklch(0.78 0.124 158));
   --ok-soft: light-dark(oklch(0.955 0.03 158), oklch(0.29 0.05 158));
 
-  /* Categorical hues for series that need telling apart (history graph lanes, thinking levels). */
+  /* Categorical hues for series that need telling apart (thinking levels, done states). */
   --cat-1: light-dark(oklch(0.55 0.1 190), oklch(0.78 0.1 190));
   --cat-2: light-dark(oklch(0.53 0.15 250), oklch(0.76 0.11 250));
   --cat-3: light-dark(oklch(0.52 0.17 300), oklch(0.76 0.12 300));

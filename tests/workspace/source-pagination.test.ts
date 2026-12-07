@@ -548,7 +548,7 @@ test("source mutations reject a Git pointer redirected to another Issue's worktr
     const before = await readFile(index);
     await writeFile(path.join(f.repository, "evidence.txt"), "own change");
     await writeFile(path.join(f.repository, ".git"), pointer);
-    await assert.rejects(f.browser.stage(f.issue, "application", ["evidence.txt"]), /source_git_binding_invalid/);
+    await assert.rejects(f.browser.createCommit(f.issue, "application", "redirected", { name: "Test", email: "test@example.test" }), /source_git_binding_invalid/);
     assert.deepEqual(await readFile(index), before);
   } finally {
     await f.close();
@@ -676,16 +676,13 @@ test("rejects source reads through aliases to Git control paths", async () => {
   }
 });
 
-test("treats bracket characters in source paths literally when staging and discarding", async () => {
+test("treats bracket characters in source paths literally when discarding", async () => {
   const f = await fixture();
   try {
     for (const name of ["value[1].txt", "value1.txt"]) await writeFile(path.join(f.repository, name), "original\n");
     await f.git(["add", "."]);
     await f.git(["commit", "-m", "initial"]);
     for (const name of ["value[1].txt", "value1.txt"]) await writeFile(path.join(f.repository, name), "changed\n");
-    await f.browser.stage(f.issue, "application", ["value[1].txt"]);
-    assert.equal(await f.git(["diff", "--cached", "--name-only"]), "value[1].txt");
-    await f.browser.unstage(f.issue, "application", ["value[1].txt"]);
     await f.browser.discard(f.issue, "application", ["value[1].txt"]);
     assert.equal(await readFile(path.join(f.repository, "value[1].txt"), "utf8"), "original\n");
     assert.equal(await readFile(path.join(f.repository, "value1.txt"), "utf8"), "changed\n");
@@ -757,7 +754,7 @@ test("reads history and commit changes for files deleted from the working tree",
   }
 });
 
-test("labels staged and unstaged comparisons with their actual Git versions", async () => {
+test("lists and compares uncommitted changes from HEAD to the working tree, staged or not", async () => {
   const f = await fixture();
   try {
     await writeFile(path.join(f.repository, "versions.txt"), "head contents\n");
@@ -766,11 +763,13 @@ test("labels staged and unstaged comparisons with their actual Git versions", as
     await writeFile(path.join(f.repository, "versions.txt"), "index contents\n");
     await f.git(["add", "versions.txt"]);
     await writeFile(path.join(f.repository, "versions.txt"), "working contents\n");
-    const staged = await f.browser.diffFile(f.issue, "application", "versions.txt", true);
-    assert.deepEqual(staged.before, { path: "versions.txt", version: "head", content: "head contents\n" });
-    assert.deepEqual(staged.after, { path: "versions.txt", version: "index", content: "index contents\n" });
+    await writeFile(path.join(f.repository, "new.txt"), "untracked\n");
+    assert.deepEqual((await f.browser.diff(f.issue, "application")).files, [
+      { status: "modified", path: "versions.txt", previousPath: null },
+      { status: "added", path: "new.txt", previousPath: null },
+    ]);
     const working = await f.browser.diffFile(f.issue, "application", "versions.txt");
-    assert.deepEqual(working.before, { path: "versions.txt", version: "index", content: "index contents\n" });
+    assert.deepEqual(working.before, { path: "versions.txt", version: "head", content: "head contents\n" });
     assert.deepEqual(working.after, { path: "versions.txt", version: "working-tree", content: "working contents\n" });
   } finally {
     await f.close();
@@ -787,13 +786,13 @@ test("reads literal Unicode replacement characters from Git and rejects malforme
     await writeFile(file, "after � text\n");
     await f.git(["add", "unicode.txt"]);
     assert.equal((await f.browser.file(f.issue, "application", "unicode.txt")).content, "after � text\n");
-    const compared = await f.browser.diffFile(f.issue, "application", "unicode.txt", true);
+    const compared = await f.browser.diffFile(f.issue, "application", "unicode.txt");
     assert.equal(compared.before?.content, "before � text\n");
     assert.equal(compared.after?.content, "after � text\n");
     for (const bytes of [Buffer.from([0xff]), Buffer.from([0xe4, 0xb8]), Buffer.from([0])]) {
       await writeFile(file, bytes);
       await f.git(["add", "unicode.txt"]);
-      await assert.rejects(f.browser.diffFile(f.issue, "application", "unicode.txt", true), /source_file_binary/);
+      await assert.rejects(f.browser.diffFile(f.issue, "application", "unicode.txt"), /source_file_binary/);
     }
   } finally {
     await f.close();
@@ -898,15 +897,16 @@ test("a UTF-8 byte order mark survives reading, saving and diffing a working fil
   }
 });
 
-test("the index side of a diff reads a file whose name starts with a digit and colon", async () => {
+test("the HEAD side of a diff reads a file whose name starts with a digit and colon", async () => {
   const f = await fixture();
   try {
     await writeFile(path.join(f.repository, "x.txt"), "other file\n");
-    await writeFile(path.join(f.repository, "0:x.txt"), "staged content\n");
+    await writeFile(path.join(f.repository, "0:x.txt"), "committed content\n");
     await f.git(["add", "--", "x.txt", "0:x.txt"]);
+    await f.git(["commit", "-m", "colon names"]);
     await writeFile(path.join(f.repository, "0:x.txt"), "working content\n");
     const comparison = await f.browser.diffFile(f.issue, "application", "0:x.txt");
-    assert.equal(comparison.before?.content, "staged content\n");
+    assert.equal(comparison.before?.content, "committed content\n");
     assert.equal(comparison.after?.content, "working content\n");
   } finally {
     await f.close();

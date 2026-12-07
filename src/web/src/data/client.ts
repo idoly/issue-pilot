@@ -385,7 +385,7 @@ export async function fetchIssueWorkFile(key: string, path: string, signal?: Abo
 export const loadWorkspaceStats = (signal?: AbortSignal, refresh = false) =>
   request<WorkspaceStatsState>(refresh ? "/api/workspaces/stats/refresh" : "/api/workspaces/stats", { ...(refresh ? { method: "POST" } : {}), ...(signal ? { signal } : {}) });
 
-type SourceHeader = "Path" | "Query" | "Revision" | "Line" | "Sha256" | "Case-Sensitive" | "Word-Match" | "Staged" | "Recursive" | "Destination" | "Overwrite" | "Offset";
+type SourceHeader = "Path" | "Query" | "Revision" | "Line" | "Sha256" | "Case-Sensitive" | "Word-Match" | "Recursive" | "Destination" | "Overwrite" | "Offset";
 
 function sourceResponseRecord(value: unknown, code: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(code);
@@ -442,11 +442,9 @@ export const deleteSourcePath = (key: string, repository: string, path: string, 
   sourceRequest(key, "path", repository, { Path: path, Recursive: String(recursive) }, undefined, { method: "DELETE" });
 export const renameSourcePath = (key: string, repository: string, path: string, destination: string, overwrite: boolean) =>
   sourceRequest(key, "rename", repository, { Path: path, Destination: destination, Overwrite: String(overwrite) }, undefined, { method: "POST" });
-const mutateSourceGit = (key: string, repository: string, action: "stage" | "unstage" | "discard", paths: string[]) =>
-  sourceRequest(key, action, repository, {}, undefined, { method: "POST", body: JSON.stringify({ paths }), headers: { "Content-Type": "application/json" } });
-export const stageSourcePaths = (key: string, repository: string, paths: string[]) => mutateSourceGit(key, repository, "stage", paths);
-export const unstageSourcePaths = (key: string, repository: string, paths: string[]) => mutateSourceGit(key, repository, "unstage", paths);
-export const discardSourcePaths = (key: string, repository: string, paths: string[]) => mutateSourceGit(key, repository, "discard", paths);
+export const discardSourcePaths = (key: string, repository: string, paths: string[]) =>
+  sourceRequest(key, "discard", repository, {}, undefined, { method: "POST", body: JSON.stringify({ paths }), headers: { "Content-Type": "application/json" } });
+/** Commits every change in the repository's working tree. */
 export const commitSourceChanges = (key: string, repository: string, message: string) =>
   sourceRequest(key, "commit", repository, {}, undefined, { method: "POST", body: JSON.stringify({ message }), headers: { "Content-Type": "application/json" } });
 export const searchSource = (key: string, repository: string, query: string, options: { caseSensitive?: boolean; wordMatch?: boolean } = {}, signal?: AbortSignal) =>
@@ -479,15 +477,16 @@ export async function loadSourceCommitFile(key: string, repository: string, revi
   if (!before && !after) throw new Error(code);
   return { file: sourceCommitFile(response.file, code), before, after };
 }
-export async function loadSourceDiff(key: string, repository: string, path = "", signal?: AbortSignal, staged = false): Promise<SourceChanges> {
+/** Uncommitted changes: HEAD compared with the working tree, plus untracked files. */
+export async function loadSourceDiff(key: string, repository: string, path = "", signal?: AbortSignal): Promise<SourceChanges> {
   const code = "source_diff_response_invalid";
-  const response = sourceResponseRecord(await sourceRequest(key, "diff", repository, { Path: path, Staged: String(staged) }, signal), code);
+  const response = sourceResponseRecord(await sourceRequest(key, "diff", repository, { Path: path }, signal), code);
   if (!Array.isArray(response.files) || typeof response.truncated !== "boolean") throw new Error(code);
   return { files: response.files.map((file) => sourceCommitFile(file, code)), truncated: response.truncated };
 }
-export async function loadSourceDiffFile(key: string, repository: string, path: string, signal?: AbortSignal, staged = false): Promise<SourceWorkspaceFileComparison> {
+export async function loadSourceDiffFile(key: string, repository: string, path: string, signal?: AbortSignal): Promise<SourceWorkspaceFileComparison> {
   const code = "source_diff_file_response_invalid";
-  const response = sourceResponseRecord(await sourceRequest(key, "diff-file", repository, { Path: path, Staged: String(staged) }, signal), code);
+  const response = sourceResponseRecord(await sourceRequest(key, "diff-file", repository, { Path: path }, signal), code);
   const before = sourceWorkspaceFile(response.before, code);
   const after = sourceWorkspaceFile(response.after, code);
   if (!before && !after) throw new Error(code);
