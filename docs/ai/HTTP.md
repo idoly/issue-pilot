@@ -59,6 +59,8 @@ Configuration, users, repositories, MCP, capability switches, pins and statistic
 
 Failure classification follows owner outcomes first. A constraint nested in AggregateError or SuppressedError cannot make a combined operation/cleanup failure a retryable conflict. The shared diagnostic reader traverses causes, aggregate members and suppressed failures; logging projects the outer error without exposing private nested messages or SQL parameters.
 
+Request logging is one line per request an operator needs, written by [RequestLogController](../../src/http/request-log.ts) when the response errored, the status is at least 400, the method is not GET/HEAD, or a read not asking for text/event-stream took at least 1000 ms: method, matched route pattern (an unmatched request logs its path without the query), status and response time. Successful reads and SSE streams write nothing, and routes registered with logLevel "silent" (paths or bodies naming files, subjects or credentials) stay silent. The root http.logger switch still turns the application log on or off.
+
 ## Issue vector search
 
 Owner: [issue-search-routes.ts](../../src/http/issue-search-routes.ts) and [issue-index.ts](../../src/search/issue-index.ts). See the [configuration guide](../CONFIGURATION.md#工单语义搜索) for the operator workflow.

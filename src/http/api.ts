@@ -5,7 +5,7 @@ import path from "node:path";
 import { errorChain, errorDiagnostic, hasErrorCode } from "../diagnostics.ts";
 import { constraintFailure } from "../db/constraints.ts";
 import multipart from "@fastify/multipart";
-import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyServerOptions } from "fastify";
 
 import { applicationConfig } from "../config.ts";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
@@ -39,6 +39,7 @@ import { registerRepositoryRoutes } from "./repository-routes.ts";
 import { registerUserRoutes, type IdentityMode } from "./user-routes.ts";
 import { assertWebBuild, registerWebRoutes } from "./web-routes.ts";
 import { assertRuntimeDependencyPatches } from "./dependency-patches.ts";
+import { RequestLogController } from "./request-log.ts";
 import { registerWorkspaceRoutes } from "./workspace-routes.ts";
 
 export type { AgentController } from "../agent/contracts.ts";
@@ -54,7 +55,8 @@ export interface ApiOptions {
   stateRoot?: string;
   engine?: AgentController;
   events?: AgentEventBus;
-  logger?: boolean;
+  /** Defaults to the root http.logger switch; tests pass a stream to read the lines. */
+  logger?: FastifyServerOptions["logger"];
   listenHost?: string;
   modelCatalog?: AgentModelCatalog;
   workspacePolicy?: WorkspaceLifecyclePolicy;
@@ -137,7 +139,7 @@ export async function buildApi(options: ApiOptions = {}): Promise<FastifyInstanc
   // must not fall back to the production database while holding a lease on its temporary directory.
   const databaseFile = options.databaseFile ?? path.resolve(stateRoot, issuePilotConfig.state.databaseFile);
   // Idle keep-alive sockets close at once; in-flight requests finish, and preClose ends long-lived SSE streams.
-  const app = Fastify({ logger: options.logger ?? applicationConfig.http.logger, forceCloseConnections: "idle" });
+  const app = Fastify({ logger: options.logger ?? applicationConfig.http.logger, logController: new RequestLogController(), forceCloseConnections: "idle" });
   app.log.info({ revision: startupRevision() }, "Starting application");
   let connection: DatabaseConnection | undefined;
   let engine: AgentController | undefined;

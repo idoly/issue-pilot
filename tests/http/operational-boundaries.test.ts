@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { mock, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { applicationParameters, installApplicationParameters } from "../../src/configuration/parameters.ts";
 import { buildApi } from "../../src/http/api.ts";
@@ -185,6 +186,37 @@ test("configuration reads queue behind an in-flight scope write, and shutdown wa
     gate.resolve();
     await (stopped ?? app.close());
     installApplicationParameters(original);
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("request logging writes one line only for a failure status, a write or a slow non-stream read", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-request-log-"));
+  const databaseFile = path.join(root, "issues.db");
+  const lines: Array<Record<string, unknown>> = [];
+  const stream = { write: (line: string) => void lines.push(JSON.parse(line) as Record<string, unknown>) };
+  const app = await buildApi({ stateRoot: root, databaseFile, engine: new TestAgentController(databaseFile), modelCatalog, logger: { stream } });
+  app.get("/fixture/slow", async () => {
+    await delay(1000);
+    return { ok: true };
+  });
+  const requestLines = () => lines.filter((line) => line.msg === "request completed" || line.msg === "request errored" || line.msg === "incoming request");
+  try {
+    assert.equal((await app.inject({ url: "/health" })).statusCode, 200);
+    assert.deepEqual(requestLines(), []);
+    assert.equal((await app.inject({ url: "/api/missing?secret=1" })).statusCode, 404);
+    const created = await app.inject({ method: "POST", url: "/api/repositories", headers, payload: { name: "logged", url: "https://example.test/logged.git", group: "other" } });
+    assert.equal(created.statusCode, 201, created.body);
+    // EventSource streams stay open for a page visit; only other slow reads are logged.
+    await Promise.all([app.inject({ url: "/fixture/slow", headers: { accept: "text/event-stream" } }), app.inject({ url: "/fixture/slow" })]);
+    const logged = requestLines().map(({ msg, method, route, statusCode, responseTime }) => ({ msg, method, route, statusCode, slow: typeof responseTime === "number" && responseTime >= 1000 }));
+    assert.deepEqual(logged, [
+      { msg: "request completed", method: "GET", route: "/api/missing", statusCode: 404, slow: false },
+      { msg: "request completed", method: "POST", route: "/api/repositories", statusCode: 201, slow: false },
+      { msg: "request completed", method: "GET", route: "/fixture/slow", statusCode: 200, slow: true },
+    ]);
+  } finally {
+    await app.close();
     await rm(root, { recursive: true, force: true });
   }
 });

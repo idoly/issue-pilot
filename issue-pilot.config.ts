@@ -116,6 +116,7 @@ export const issuePilotConfig = /* @__PURE__ */ deepFreeze({
     identity: "selectable" as "selectable" | "gateway",
     host: "0.0.0.0",
     port: 3000,
+    // Application log; requests get a line only on failure, status >= 400, a write or a slow read (src/http/request-log.ts).
     logger: true,
     sseHeartbeatMs: 15_000,
     sseRecentEventIds: 4_096,
