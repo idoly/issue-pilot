@@ -91,8 +91,11 @@ export function serializeIssueSummary(
             at: issue.approvedAt?.toISOString() ?? null,
           },
   };
+  // Readers only compare it with the token of another read, never store it or send it back as a write precondition,
+  // so 64 bits of the digest suffice; the full one was about half of a compressed list.
   const revision = createHash("sha256")
     .update(JSON.stringify([summary, issue.detailRevision, runState, workspace?.updatedAt ?? null, workspace?.runtimeReady === true, workspace?.releasedAt ?? null, workspace?.lastError ?? null]))
-    .digest("hex");
+    .digest("hex")
+    .slice(0, 16);
   return { ...summary, revision };
 }
