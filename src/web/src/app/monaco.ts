@@ -144,6 +144,8 @@ function applyEditorTheme(): void {
       "diffEditor.removedTextBackground": withAlpha("var(--fail)", 35),
       "diffEditorGutter.insertedLineBackground": withAlpha("var(--ok)", 24),
       "diffEditorGutter.removedLineBackground": withAlpha("var(--fail)", 24),
+      "diffEditorOverview.insertedForeground": withAlpha("var(--ok)", 70),
+      "diffEditorOverview.removedForeground": withAlpha("var(--fail)", 70),
     },
   });
   monaco.editor.setTheme("issue-pilot");

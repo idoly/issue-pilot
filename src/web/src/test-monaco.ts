@@ -137,7 +137,7 @@ function createEditor(container: HTMLElement) {
   monacoTestState.editors.push(api);
   return api;
 }
-function createDiffEditor(container: HTMLElement, options: { renderSideBySide?: boolean }) {
+function createDiffEditor(container: HTMLElement, options: { renderSideBySide?: boolean; hideUnchangedRegions?: { enabled?: boolean } }) {
   const original = document.createElement("pre"),
     modified = document.createElement("pre");
   original.dataset.side = "original";
@@ -148,14 +148,23 @@ function createDiffEditor(container: HTMLElement, options: { renderSideBySide?: 
   const api = {
     container,
     disposed: false,
+    /** Navigation requests in order: "first" for revealFirstDiff, otherwise the goToDiff target. */
+    navigation: [] as string[],
     setModel(value: { original: Model; modified: Model }) {
       models = value;
       original.textContent = value.original.getValue();
       modified.textContent = value.modified.getValue();
       for (const listener of listeners) listener();
     },
-    updateOptions(value: { renderSideBySide?: boolean }) {
+    updateOptions(value: { renderSideBySide?: boolean; hideUnchangedRegions?: { enabled?: boolean } }) {
       if (value.renderSideBySide !== undefined) container.dataset.split = String(value.renderSideBySide);
+      if (value.hideUnchangedRegions?.enabled !== undefined) container.dataset.changesOnly = String(value.hideUnchangedRegions.enabled);
+    },
+    goToDiff(target: "next" | "previous") {
+      api.navigation.push(target);
+    },
+    revealFirstDiff() {
+      api.navigation.push("first");
     },
     getLineChanges() {
       return models?.original.value === models?.modified.value ? [] : [{ originalStartLineNumber: 1, originalEndLineNumber: 1, modifiedStartLineNumber: 1, modifiedEndLineNumber: 1 }];
@@ -178,7 +187,7 @@ function createDiffEditor(container: HTMLElement, options: { renderSideBySide?: 
   monacoTestState.diffs.push(api);
   return api;
 }
-export const monacoTestState: { models: Model[]; editors: { input: HTMLTextAreaElement; disposed: boolean }[]; diffs: { container: HTMLElement; disposed: boolean }[] } = {
+export const monacoTestState: { models: Model[]; editors: { input: HTMLTextAreaElement; disposed: boolean }[]; diffs: { container: HTMLElement; disposed: boolean; navigation: string[] }[] } = {
   models: [],
   editors: [],
   diffs: [],

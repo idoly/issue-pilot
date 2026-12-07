@@ -10,9 +10,14 @@ export function SourceDiff(props: { value: { path: string; before: string; after
   let code: monaco.editor.IStandaloneDiffEditor | undefined, models: monaco.editor.IDiffEditorModel | undefined;
   let current: typeof props.value | undefined, changed: monaco.IDisposable | undefined;
   const [split, setSplit] = createSignal(window.innerWidth > 1550);
-  const [counts, setCounts] = createSignal({ added: 0, removed: 0 });
+  const [counts, setCounts] = createSignal({ added: 0, removed: 0, changes: 0 });
+  // Only changed regions with a few lines of context by default; unchanged runs stay expandable in place.
+  const [changesOnly, setChangesOnly] = createSignal(true);
+  // A newly opened comparison starts at its first change once Monaco has computed the diff.
+  let revealFirst = false;
+  const hiddenRegions = (enabled: boolean) => ({ enabled, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 });
   createEffect(
-    () => ({ value: props.value, split: split() }),
+    () => ({ value: props.value, split: split(), changesOnly: changesOnly() }),
     (state) => {
       if (!code) {
         code = monaco.editor.createDiffEditor(container, {
@@ -21,7 +26,7 @@ export function SourceDiff(props: { value: { path: string; before: string; after
           originalEditable: false,
           renderSideBySide: state.split,
           useInlineViewWhenSpaceIsLimited: false,
-          hideUnchangedRegions: { enabled: false },
+          hideUnchangedRegions: hiddenRegions(state.changesOnly),
           maxComputationTime: sharedConfig.web.sourceDiffMs,
           renderOverviewRuler: true,
           renderMarginRevertIcon: false,
@@ -30,18 +35,24 @@ export function SourceDiff(props: { value: { path: string; before: string; after
         changed = code.onDidUpdateDiff(() => {
           let added = 0,
             removed = 0;
-          for (const change of code!.getLineChanges() ?? []) {
+          const changes = code!.getLineChanges() ?? [];
+          for (const change of changes) {
             if (change.modifiedStartLineNumber) added += change.modifiedEndLineNumber - change.modifiedStartLineNumber + 1;
             if (change.originalStartLineNumber) removed += change.originalEndLineNumber - change.originalStartLineNumber + 1;
           }
-          setCounts({ added, removed });
+          setCounts({ added, removed, changes: changes.length });
+          if (revealFirst && changes.length) {
+            revealFirst = false;
+            code!.revealFirstDiff();
+          }
         });
       }
-      code.updateOptions({ renderSideBySide: state.split });
+      code.updateOptions({ renderSideBySide: state.split, hideUnchangedRegions: hiddenRegions(state.changesOnly) });
       if (current !== state.value) {
         const previous = models;
         models = { original: createSourceModel(state.value.path, state.value.before), modified: createSourceModel(state.value.path, state.value.after) };
         current = state.value;
+        revealFirst = true;
         code.setModel(models);
         previous?.original.dispose();
         previous?.modified.dispose();
@@ -61,6 +72,15 @@ export function SourceDiff(props: { value: { path: string; before: string; after
           <span class="added">+{counts().added}</span>
           <span class="removed">−{counts().removed}</span>
           <div>
+            <Button size="small" type="text" title="上一处改动" disabled={!counts().changes} onClick={() => code?.goToDiff("previous")}>
+              上一处
+            </Button>
+            <Button size="small" type="text" title={`共 ${counts().changes} 处改动`} disabled={!counts().changes} onClick={() => code?.goToDiff("next")}>
+              下一处
+            </Button>
+            <Button size="small" type="text" aria-pressed={changesOnly() ? "true" : "false"} title="折叠未改动的行" onClick={() => setChangesOnly((value) => !value)}>
+              只看改动
+            </Button>
             <Button size="small" type="text" aria-pressed={split() ? "true" : "false"} onClick={() => setSplit(true)}>
               并排
             </Button>
