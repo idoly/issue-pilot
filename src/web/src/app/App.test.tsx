@@ -1847,6 +1847,36 @@ describe("issue pilot workspace", () => {
     expect(screen.getByLabelText("工单队列")).toBe(queue);
   });
 
+  test("opens a linked version child in the 版本 tree and a linked ordinary Issue back in the 工单 list", async () => {
+    const client = await import("../data/client");
+    const ordinary = (await client.getIssue("ISSUE-20260810-038"))!;
+    const main = { ...ordinary, id: "ISSUE-20261201-001", title: "v8.6.0", versionName: "v8.6.0", type: "feature_development" as const, environmentKey: "dev", revision: "main:1" };
+    const child = { ...ordinary, id: "ISSUE-20261201-002", title: "入库单批量审核", parentId: main.id, type: "feature_development" as const, environmentKey: "dev", revision: "child:1" };
+    child.relatedIssues = [{ ...ordinary, workspaceStatus: ordinary.workspace.status, agentRunning: false, resolvedAt: null }];
+    const existing = [...(await client.listIssues()), main, child];
+    const listIssues = vi.mocked(client.listIssues).getMockImplementation()!,
+      getIssue = vi.mocked(client.getIssue).getMockImplementation()!;
+    vi.mocked(client.listIssues).mockImplementation(async () => structuredClone(existing));
+    vi.mocked(client.getIssue).mockImplementation(async (id: string) => structuredClone(id === main.id ? main : id === child.id ? child : await getIssue(id)));
+    window.history.replaceState(null, "", `/?issue=${child.id}`);
+    try {
+      render(() => <App initialView="issues" />);
+      await screen.findByRole("heading", { name: child.title });
+      await waitFor(() => expect(screen.getByRole("radio", { name: "版本" }).getAttribute("aria-checked")).toBe("true"));
+      const tree = await within(screen.getByLabelText("工单队列")).findByRole("list", { name: "版本" });
+      await waitFor(() => expect(within(tree).getByText(child.title).closest('[role="listitem"]')?.getAttribute("aria-current")).toBe("true"));
+      fireEvent.click(await screen.findByRole("link", { name: `打开关联工单 ${ordinary.id}` }));
+      await screen.findByRole("heading", { name: ordinary.title });
+      await waitFor(() => expect(screen.getByRole("radio", { name: "工单" }).getAttribute("aria-checked")).toBe("true"));
+      const list = await within(screen.getByLabelText("工单队列")).findByRole("list", { name: "工单" });
+      expect(within(list).queryByText(child.title)).toBeNull();
+      expect(within(list).queryByText(main.title)).toBeNull();
+    } finally {
+      vi.mocked(client.listIssues).mockImplementation(listIssues);
+      vi.mocked(client.getIssue).mockImplementation(getIssue);
+    }
+  });
+
   test("waits for the current user before selecting an Issue", async () => {
     const client = await import("../data/client");
     const getIssue = vi.mocked(client.getIssue);

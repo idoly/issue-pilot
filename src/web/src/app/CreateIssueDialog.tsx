@@ -114,7 +114,8 @@ export function CreateIssueDialog(props: {
   const availableWorkModes = createMemo(() => {
     const current = preset();
     return workModesFor(currentUser()?.role, catalog().services).filter(({ value }) => {
-      if (current?.kind === "version") return value === "development_feature";
+      // A version's main Issue plans from production; its children make the changes.
+      if (current?.kind === "version") return value === "production_analysis";
       if (current?.kind === "child") return childWorkModes.includes(value) && servicesForPreset(catalog().services, value, current).length > 0;
       return true;
     });
@@ -210,21 +211,24 @@ export function CreateIssueDialog(props: {
         okButtonProps={{ disabled: !title().trim() || !service() || (versionPreset() && !versionName()) }}
       >
         <div class="create-issue-form compact-issue-form new-issue-form">
-          <label>
-            <span>处理方式</span>
-            <Select
-              aria-label="工单处理方式"
-              value={workMode()}
-              onChange={(value) => {
-                const selected = selectedChoice(
-                  value,
-                  availableWorkModes().map((option) => option.value),
-                );
-                if (selected) setWorkMode(selected);
-              }}
-              options={availableWorkModes()}
-            />
-          </label>
+          {/* A version's main Issue always plans from production, so it offers no choice. */}
+          <Show when={!versionPreset()}>
+            <label>
+              <span>处理方式</span>
+              <Select
+                aria-label="工单处理方式"
+                value={workMode()}
+                onChange={(value) => {
+                  const selected = selectedChoice(
+                    value,
+                    availableWorkModes().map((option) => option.value),
+                  );
+                  if (selected) setWorkMode(selected);
+                }}
+                options={availableWorkModes()}
+              />
+            </label>
+          </Show>
           <label>
             <span>入口服务</span>
             <Select
@@ -300,7 +304,7 @@ export function CreateIssueDialog(props: {
               <span>版本号</span>
               <Input
                 aria-label="版本号"
-                placeholder="例如 v8.6.0，用于版本分支 release/<版本号>"
+                placeholder="例如 v8.6.0，版本分支为 dev-<版本号>"
                 aria-invalid={versionNameError() ? "true" : undefined}
                 aria-describedby={versionNameError() ? versionErrorId : undefined}
                 value={versionDraft()}

@@ -80,8 +80,7 @@ export function VersionSections(props: {
   const downstream = createMemo(() => orderVersionChildren(siblings().filter((item) => item.dependsOn.includes(props.issue.id))));
   const parent = createMemo(() => (props.issue.parentId ? props.issueList.summary(props.issue.parentId) : undefined));
   const versionServices = () => [props.issue.service, ...props.issue.collaboratingServices];
-  const releaseBranch = () => versionBranchName(props.issue.versionName ?? "");
-  // Children are development Issues on the version's release branch, which exists once the main Issue is prepared.
+  // Children are development Issues; the main Issue creates no branches, so they can start at once.
   const mayCreateChild = () => props.issue.status !== "resolved" && canUseIssueWorkMode(currentUser()?.role ?? "product", "development_feature");
   const errorBanner = () => (
     <Show when={approveError()}>
@@ -113,25 +112,10 @@ export function VersionSections(props: {
                 </dd>
                 <dt>分支</dt>
                 <dd class="version-branches">
-                  <For
-                    each={props.issue.repositories}
-                    fallback={
-                      <span class="version-branch">
-                        <code>{releaseBranch()}</code>
-                        <small>未准备</small>
-                      </span>
-                    }
-                  >
-                    {(repository) => (
-                      <span class="version-branch" title={repository.url}>
-                        <span>{repository.name}</span>
-                        <code>{repository.workingBranch ?? releaseBranch()}</code>
-                        <Show when={!repository.workingBranch}>
-                          <small>未准备</small>
-                        </Show>
-                      </span>
-                    )}
-                  </For>
+                  <span class="version-branch" title="不预先创建。子工单在远端已有该分支的仓库从它开始，其余仓库从正式分支开始。">
+                    <code>{versionBranchName(versionName())}</code>
+                    <small>按需创建</small>
+                  </span>
                 </dd>
               </dl>
             </section>
@@ -140,21 +124,13 @@ export function VersionSections(props: {
                 <h2 id="version-children-title">子工单</h2>
                 <span>{children().length}</span>
                 <Show when={mayCreateChild()}>
-                  <Button
-                    class="version-band-action"
-                    size="small"
-                    type="text"
-                    icon={<Plus size={14} />}
-                    disabled={!props.issue.repositories.length}
-                    title={props.issue.repositories.length ? undefined : "主工单准备版本分支后才能新建子工单"}
-                    onClick={() => props.onCreateChild()}
-                  >
+                  <Button class="version-band-action" size="small" type="text" icon={<Plus size={14} />} onClick={() => props.onCreateChild()}>
                     新建子工单
                   </Button>
                 </Show>
               </div>
               <div class="version-issue-list">
-                <For each={children()} fallback={<div class="empty-band">{props.issue.repositories.length ? "暂无子工单" : "暂无子工单；主工单准备并推送版本分支后才能新建。"}</div>}>
+                <For each={children()} fallback={<div class="empty-band">暂无子工单</div>}>
                   {(child) => {
                     const hint = createMemo(() => dependencyHint(child, props.issueList.summary));
                     return (
@@ -207,7 +183,7 @@ export function VersionSections(props: {
               <IssueLink class="related-issue-row version-parent-link" issueKey={parentId()} label={`打开所属版本 ${parentId()}`} title={parent()?.title ?? parentId()} onOpenIssue={props.onOpenIssue}>
                 <span class="version-parent-name">{parent()?.versionName ?? "版本"}</span>
                 <strong>{parentId()}</strong>
-                <Show when={parent()?.versionName}>{(name) => <small>基线 {versionBranchName(name())}</small>}</Show>
+                <Show when={parent()?.versionName}>{(name) => <small>版本分支 {versionBranchName(name())}</small>}</Show>
               </IssueLink>
             </section>
             <section class="repository-band version-band" aria-labelledby="version-approval-title">

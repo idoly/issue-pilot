@@ -197,6 +197,11 @@ function AppWorkspace(props: { initialView?: AppView }) {
   window.addEventListener("beforeunload", beforeUnload);
   onCleanup(() => window.removeEventListener("beforeunload", beforeUnload));
   let issueWorkspace: HTMLElement | undefined;
+  // Versions and their children are listed only in the 版本 tree, so revealing an Issue also picks the queue that lists it.
+  const revealInQueue = (key: string, detail: IssueDetail) => {
+    setIssueMode(detail.versionName || detail.parentId ? "versions" : "list");
+    setQueueReveal({ key, subject: currentUser()?.subject ?? "", issue: detail });
+  };
   const detailTask = createLatestTask();
   onCleanup(detailTask.cancel);
   const readDetail = async (id: string, kind: "selection" | "update" | "sample") => {
@@ -213,7 +218,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
       if (!isCurrent()) return;
       read.publish(detail);
       setConfirmed({ id, viewer: reader });
-      if (reveal && revealNavigation === id) setQueueReveal({ key: id, subject: currentUser()?.subject ?? "", issue: detail });
+      if (reveal && revealNavigation === id) revealInQueue(id, detail);
       setIssueError("");
       published = true;
     } catch (error) {
@@ -290,7 +295,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
       if (!current || issueError()) setIssueReloadToken((value) => value + 1);
       else {
         revealNavigation = undefined;
-        setQueueReveal({ key, subject: currentUser()?.subject ?? "", issue: current });
+        revealInQueue(key, current);
       }
       return true;
     }

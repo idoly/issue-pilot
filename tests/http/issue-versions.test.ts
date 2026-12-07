@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import type { FastifyInstance } from "fastify";
 
@@ -16,12 +15,13 @@ const tester = { "x-issue-pilot-subject": "tester@example.test" };
 
 type Summary = { id: string; versionName: string | null; parentId: string | null; dependsOn: string[]; contentRevision: number; approval: { state: string; bySubject: string | null } | null };
 
-async function create(app: FastifyInstance, payload: Record<string, unknown>) {
+/** A version's main Issue plans from production; every other Issue here is a development feature. */
+async function create(app: FastifyInstance, payload: Record<string, unknown>, headers: Record<string, string> = developer) {
   return app.inject({
     method: "POST",
     url: "/api/issues",
-    headers: developer,
-    payload: { ...issueMetadataPayload(String(payload.title ?? "Issue")), serviceKey: "orders", workMode: "development_feature", ...payload },
+    headers,
+    payload: { ...issueMetadataPayload(String(payload.title ?? "Issue")), serviceKey: "orders", workMode: payload.versionName ? "production_analysis" : "development_feature", ...payload },
   });
 }
 
@@ -35,21 +35,6 @@ async function summary(app: FastifyInstance, key: string): Promise<Summary> {
   const response = await app.inject({ url: `/api/issues/${key}` });
   assert.equal(response.statusCode, 200, response.body);
   return response.json();
-}
-
-/** Stand in for the main Issue's first round, which records the prepared release branches. */
-function prepareRelease(databaseFile: string, key: string, version: string) {
-  const database = openDatabase(databaseFile);
-  try {
-    const issue = database.client.prepare("SELECT id FROM issues WHERE key = ?").get(key)!;
-    database.client
-      .prepare(
-        "INSERT INTO issue_repositories (id, issue_id, url, base_branch, working_branch, local_path, workspace_name, commit_before, created_at, updated_at) VALUES (?, ?, 'git@example.test:orders.git', 'main', ?, '/unused', 'orders', 'abc', 1, 1)",
-      )
-      .run(randomUUID(), String(issue.id), `release/${version}`);
-  } finally {
-    database.close();
-  }
 }
 
 function sql(databaseFile: string, statement: string) {
@@ -68,7 +53,7 @@ test("a version's main and child Issues are created with their rules", async () 
     await createService(f.app, "Billing", ["dev"]);
     for (const [payload, code] of [
       [{ versionName: "../v1" }, "invalid_version_name"],
-      [{ versionName: "v1", workMode: "development_fix" }, "version_requires_feature_development"],
+      [{ versionName: "v1", workMode: "development_fix" }, "version_requires_production_analysis"],
       [{ versionName: "v1", parentIssueKey: "ISSUE-20260101-001" }, "invalid_version_input"],
     ] as const) {
       const response = await create(f.app, payload);
@@ -79,8 +64,6 @@ test("a version's main and child Issues are created with their rules", async () 
     assert.equal(main.approval, null);
     assert.equal((await create(f.app, { versionName: "v8.6.0" })).json().error, "version_name_exists");
 
-    assert.equal((await create(f.app, { parentIssueKey: main.id })).json().error, "version_branch_not_prepared");
-    prepareRelease(f.databaseFile, main.id, "v8.6.0");
     const plain = await created(f.app, { title: "Not a version" });
     for (const [payload, code] of [
       [{ parentIssueKey: plain.id }, "version_parent_unavailable"],
@@ -116,8 +99,10 @@ test("approval names the content revision and goes stale only when the content c
   try {
     await createService(f.app, "Orders", ["dev"]);
     sql(f.databaseFile, "INSERT INTO subjects (subject, role, active, created_at, updated_at) VALUES ('product@example.test', 'product', 1, 1, 1), ('tester@example.test', 'test', 1, 1, 1)");
+    // The main Issue only analyses production, yet creating a version still needs the developer role.
+    const refused = await create(f.app, { title: "v1", versionName: "v1" }, product);
+    assert.equal(refused.json().error, "developer_role_required", refused.body);
     const main = await created(f.app, { title: "v1", versionName: "v1" });
-    prepareRelease(f.databaseFile, main.id, "v1");
     const child = await created(f.app, { title: "Requirement", parentIssueKey: main.id });
     f.engine.running.clear();
     const approve = (key: string, contentRevision: number, headers: Record<string, string> = product) =>
@@ -150,7 +135,6 @@ test("dependencies order siblings of one version without cycles", async () => {
   try {
     await createService(f.app, "Orders", ["dev"]);
     const main = await created(f.app, { title: "v1", versionName: "v1" });
-    prepareRelease(f.databaseFile, main.id, "v1");
     const a = await created(f.app, { title: "A", parentIssueKey: main.id });
     // Creating with a dependency reserves the sibling, which must not be running.
     f.engine.running.clear();
@@ -191,13 +175,14 @@ test("the Agent learns the version, its branch and whether the child's content i
   try {
     await createService(f.app, "Orders", ["dev"]);
     const main = await created(f.app, { title: "v1", versionName: "v1" });
-    prepareRelease(f.databaseFile, main.id, "v1");
     const child = await created(f.app, { title: "Requirement", parentIssueKey: main.id });
     const row = async (key: string) => (await database.db.select().from(issues).where(eq(issues.key, key)))[0]!;
     const mainContext = versionPromptContext(database.db, await row(main.id))!;
     assert.match(mainContext, /main Issue of version v1/);
-    assert.match(mainContext, /push release\/v1 with workspace push/);
-    assert.match(versionPromptContext(database.db, await row(child.id))!, /origin\/release\/v1[\s\S]*not approved yet/);
+    // The main Issue changes no code and never creates or pushes the version branch.
+    assert.match(mainContext, /changes no code/);
+    assert.match(mainContext, /dev-v1 exists only in repositories where origin already has it\. Do not create or push it/);
+    assert.match(versionPromptContext(database.db, await row(child.id))!, /origin\/dev-v1 where origin has it and production elsewhere[\s\S]*not approved yet/);
     const approved = await f.app.inject({ method: "POST", url: `/api/issues/${child.id}/approval`, headers: developer, payload: { contentRevision: child.contentRevision } });
     assert.equal(approved.statusCode, 200, approved.body);
     assert.match(versionPromptContext(database.db, await row(child.id))!, /current content is approved/);

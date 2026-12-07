@@ -559,23 +559,24 @@ it("creates a version from the tree with a validated version name that the title
   fireEvent.input(within(dialog).getByLabelText("版本号"), { target: { value: "v8.7.0" } });
   await waitFor(() => expect(within(dialog).getByLabelText("工单标题")).toHaveProperty("value", "v8.7.0"));
   expect(within(dialog).queryByText(/版本号只能包含/)).toBeNull();
-  await waitFor(() => expect(within(dialog).getByLabelText("工单处理方式").textContent).toContain("开发功能开发"));
+  // A version's main Issue always plans from production; the dialog offers no work-mode choice.
+  expect(within(dialog).queryByLabelText("工单处理方式")).toBeNull();
   await waitFor(() => expect(save).toHaveProperty("disabled", false));
   fireEvent.click(save);
   await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
   const [input] = mocks.create.mock.calls[0]!;
-  expect(input).toMatchObject({ versionName: "v8.7.0", title: "v8.7.0", workMode: "development_feature", serviceKey: "orders" });
+  expect(input).toMatchObject({ versionName: "v8.7.0", title: "v8.7.0", workMode: "production_analysis", serviceKey: "orders" });
   expect(input).not.toHaveProperty("parentIssueKey");
   await waitFor(() => expect(selected()).toBe(created.id));
   expect(screen.queryByRole("dialog", { name: "新建版本" })).toBeNull();
 });
 
-it("keeps the flat queue and its create button outside the version tree", async () => {
+it("keeps versions and their children out of the flat queue and its create button outside the version tree", async () => {
   mocks.list.mockResolvedValue(versionRows());
   render(() => <Queue selectedId="" keepExternalSelection userSubject="alice" onSelect={() => {}} />);
   await screen.findByText("ordinary task");
   expect(screen.queryByRole("list", { name: "版本" })).toBeNull();
-  expect(screen.getAllByRole("listitem")).toHaveLength(5);
+  expect(screen.getAllByRole("listitem").map((item) => item.querySelector(".queue-title")?.textContent)).toEqual(["ordinary task"]);
   expect(screen.getByRole("button", { name: "新建工单" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "新建版本" })).toBeNull();
 });

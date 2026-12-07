@@ -89,7 +89,10 @@ export function replaceIssueRepositoryRows(writer: IssueRepositoryWriter, issueI
     .run();
 }
 
-/** A version's main Issue works on release/<version>; other development Issues on a branch named after their key. */
+/**
+ * Development Issues work on a branch named after their key. A version's main Issue now analyses production; one
+ * created before that is a development Issue that keeps its recorded release/<version> branches.
+ */
 export function developmentWorktreeMode(issue: { type: IssueType; versionName?: string | null }): WorktreeMode {
   if (issue.versionName) {
     if (issue.type !== "feature_development") throw new Error("unsupported_dev_issue_type");
@@ -457,7 +460,7 @@ export class IssueProjectManager {
     return this.worktrees.withSignal(signal, () => (gitEnvironment ? this.worktrees.withGitEnvironment(gitEnvironment, prepare) : prepare()));
   }
 
-  private async parentReleaseBranch(parentIssueId: string): Promise<string> {
+  private async parentVersionBranch(parentIssueId: string): Promise<string> {
     const [parent] = await this.database.select({ versionName: issues.versionName }).from(issues).where(eq(issues.id, parentIssueId)).limit(1);
     if (!parent?.versionName) throw new Error("version_parent_unavailable");
     return versionBranchName(parent.versionName);
@@ -551,15 +554,15 @@ export class IssueProjectManager {
       }
       signal?.throwIfAborted();
     } else {
-      // A version's main Issue creates release/<version> from production; its children branch from that release
-      // branch once it is on the remote. Recorded repositories keep their own base either way.
-      const releaseBranch = issue.versionName ? versionBranchName(issue.versionName) : undefined;
-      const childBase = issue.parentIssueId ? await this.parentReleaseBranch(issue.parentIssueId) : undefined;
-      if (childBase)
+      // A version's child branches from the version branch in each repository where origin has it and from
+      // production elsewhere. Recorded repositories keep their own base either way.
+      const versionBranch = issue.parentIssueId ? await this.parentVersionBranch(issue.parentIssueId) : undefined;
+      const versionBases = new Map<string, string>();
+      if (versionBranch)
         for (const { repository } of repositoryRows) {
           if (existingByUrl.has(repository.url)) continue;
           signal?.throwIfAborted();
-          await this.worktrees.assertRemoteBranch(repository.url, childBase);
+          if (await this.worktrees.hasRemoteBranch(repository.url, versionBranch)) versionBases.set(repository.url, versionBranch);
         }
       prepared = await this.worktrees.prepareBatch({
         worktrees: repositoryRows.map(({ repository, baseBranch }) => {
@@ -568,9 +571,9 @@ export class IssueProjectManager {
             issueKey: issue.key,
             workspaceName: names.get(repository.url)!,
             url: repository.url,
-            baseBranch: existing?.baseBranch ?? childBase ?? baseBranch,
+            baseBranch: existing?.baseBranch ?? versionBases.get(repository.url) ?? baseBranch,
             mode,
-            ...(existing?.workingBranch ? { workingBranch: existing.workingBranch } : releaseBranch ? { newBranch: releaseBranch } : {}),
+            ...(existing?.workingBranch ? { workingBranch: existing.workingBranch } : {}),
             ...(existing?.localPath ? { existingWorkspacePath: existing.localPath } : {}),
             ...(existing?.commitBefore ? { existingBaseCommit: existing.commitBefore } : {}),
           };

@@ -104,9 +104,11 @@ export function IssueQueue(props: {
     for (const issue of matching) (pinned.has(issue.id) ? pinnedItems : ordinaryItems).push(issue);
     return pinnedItems.concat(ordinaryItems);
   });
+  // A version's main Issue and its children belong to the 版本 tree only; the flat 工单 list leaves them out.
+  const listedIssues = createMemo(() => filtered().filter((issue) => !issue.versionName && !issue.parentId));
   // The tree filters whole versions: one shows when its main Issue or any child passes the filters, with all its children.
   const visibleRows = createMemo((): QueueRow[] => {
-    if (!props.tree) return filtered().map((issue) => ({ issue, depth: 0 }));
+    if (!props.tree) return listedIssues().map((issue) => ({ issue, depth: 0 }));
     const passing = new Set(filtered().map(({ id }) => id));
     const collapsed = collapsedVersions();
     return versionTree(issues())
@@ -339,9 +341,9 @@ export function IssueQueue(props: {
               </div>
             </Show>
             <Show when={!props.tree}>
-              <Show when={filtered().length} fallback={<div class="queue-empty">没有匹配的工单</div>}>
+              <Show when={listedIssues().length} fallback={<div class="queue-empty">没有匹配的工单</div>}>
                 <div role="list" aria-label="工单">
-                  <For each={filtered()} keyed={(row) => row.id}>
+                  <For each={listedIssues()} keyed={(row) => row.id}>
                     {(issue) => {
                       const pinned = () => pinnedIssueKeys().includes(issue().id);
                       const state = () => executionState(issue());

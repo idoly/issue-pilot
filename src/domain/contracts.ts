@@ -241,7 +241,7 @@ export const ISSUE_RELATION_KINDS = ["reference", "depends_on"] as const;
 export type IssueRelationKind = (typeof ISSUE_RELATION_KINDS)[number];
 
 /**
- * A version name becomes the branch release/<name>, so it is restricted to characters that always form a
+ * A version name becomes the branch dev-<name>, so it is restricted to characters that always form a
  * valid Git branch name: letters, digits, dot, underscore and hyphen, starting with a letter or digit.
  * Returns the name or null.
  */
@@ -252,8 +252,9 @@ export function parseVersionName(value: unknown): string | null {
   return name;
 }
 
+/** A version's branch in one repository. Nothing creates it in advance: children branch from it only where origin already has it. */
 export function versionBranchName(versionName: string): string {
-  return `release/${versionName}`;
+  return `dev-${versionName}`;
 }
 
 /** Approving a version's child Issue is a product or development decision. */

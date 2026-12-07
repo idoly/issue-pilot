@@ -351,13 +351,13 @@ function versionFixture() {
     id: "ISSUE-20261201-001",
     title: "v8.6.0",
     versionName: "v8.6.0",
-    type: "feature_development",
+    type: "smart_analysis",
     status: "open",
-    environmentKey: "dev",
+    environmentKey: "prod",
     service: { key: "srm", name: "SRM" },
     collaboratingServices: [{ key: "oms", name: "OMS" }],
     repositories: [
-      { name: "srm-server", url: "git@example.test:team/srm-server.git", baseBranch: "prod", workingBranch: "release/v8.6.0" },
+      { name: "srm-server", url: "git@example.test:team/srm-server.git", baseBranch: "prod", workingBranch: null },
       { name: "oms-server", url: "git@example.test:team/oms-server.git", baseBranch: "prod", workingBranch: null },
     ],
   };
@@ -368,6 +368,8 @@ function versionFixture() {
     createdAt,
     versionName: null,
     parentId: main.id,
+    type: "feature_development",
+    environmentKey: "dev",
     collaboratingServices: [],
     repositories: [],
     revision: `${id}:1`,
@@ -398,9 +400,8 @@ it("lists a version's branches and children, approves a child and opens the chil
   render(() => <VersionWorkspace issue={main} onOpenSource={() => {}} onUpdated={onUpdated} onCreatedFollowUp={created} />);
   const version = screen.getByRole("region", { name: "版本" });
   expect(version.textContent).toContain("SRM + OMS");
-  // An unprepared repository shows the branch it will get.
-  expect(within(version).getByText("srm-server").closest(".version-branch")?.textContent).toBe("srm-serverrelease/v8.6.0");
-  expect(within(version).getByText("oms-server").closest(".version-branch")?.textContent).toBe("oms-serverrelease/v8.6.0未准备");
+  // The version branch is never created in advance; it names the branch children use where origin has it.
+  expect(within(version).getByText("dev-v8.6.0").closest(".version-branch")?.textContent).toBe("dev-v8.6.0按需创建");
   // A version's scope is fixed.
   expect(screen.queryByRole("button", { name: "变更处理范围" })).toBeNull();
 

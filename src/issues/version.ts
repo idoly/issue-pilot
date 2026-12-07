@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 
 import type { Database, DatabaseReader } from "../db/client.ts";
-import { issueRelations, issueRepositories, issues } from "../db/schema.ts";
+import { issueRelations, issues } from "../db/schema.ts";
 import { canModifyIssueCode, issueScopeForWorkMode, parseIssueKey, parseVersionName, versionBranchName, type IssueWorkMode } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
 import { text } from "../domain/input.ts";
@@ -52,17 +52,23 @@ export function validateDependencies(reader: DatabaseReader, issue: { id: string
 
 const present = (value: unknown) => value !== undefined && value !== null && value !== "";
 
+/** Whether creation input asks for a version's main Issue; creating a version stays a developer decision. */
+export function createsVersion(input: Record<string, unknown>): boolean {
+  return present(input.versionName);
+}
+
 /**
- * Creation input for a version's main Issue (versionName) or one of its children (parentIssueKey). The caller
- * holds the scope queue, so the parent's scope and preparation read here hold until the record is inserted;
- * the insert trigger still refuses a parent that is missing, not a version or already complete.
+ * Creation input for a version's main Issue (versionName) or one of its children (parentIssueKey). A main Issue
+ * analyses production and creates no branches, so a child may be created as soon as its version exists. The
+ * caller holds the scope queue, so the parent's scope read here holds until the record is inserted; the insert
+ * trigger still refuses a parent that is missing, not a version or already complete.
  */
 export function parseVersionInput(db: DatabaseReader, input: Record<string, unknown>, mode: IssueWorkMode, serviceId: string): { versionName: string | null; parentIssueId: string | null } {
   const hasVersion = present(input.versionName);
   const hasParent = present(input.parentIssueKey);
   if (hasVersion && hasParent) throw new DomainError("invalid_version_input", "bad_request");
   if (hasVersion) {
-    if (mode !== "development_feature") throw new DomainError("version_requires_feature_development", "bad_request");
+    if (mode !== "production_analysis") throw new DomainError("version_requires_production_analysis", "bad_request");
     const versionName = parseVersionName(input.versionName);
     if (!versionName) throw new DomainError("invalid_version_name", "bad_request");
     if (db.select({ id: issues.id }).from(issues).where(eq(issues.versionName, versionName)).limit(1).all().length) throw new DomainError("version_name_exists", "conflict");
@@ -74,9 +80,6 @@ export function parseVersionInput(db: DatabaseReader, input: Record<string, unkn
   const [parent] = parentKey ? db.select().from(issues).where(eq(issues.key, parentKey)).limit(1).all() : [];
   if (!parent?.versionName || parent.resolvedAt) throw new DomainError("version_parent_unavailable", "conflict");
   if (!issueServiceIds(db, parent).includes(serviceId)) throw new DomainError("version_service_not_in_parent", "bad_request");
-  // Children branch from the parent's release branch; before the parent has prepared it there is nothing to branch from.
-  if (!db.select({ id: issueRepositories.id }).from(issueRepositories).where(eq(issueRepositories.issueId, parent.id)).limit(1).all().length)
-    throw new DomainError("version_branch_not_prepared", "conflict");
   return { versionName: null, parentIssueId: parent.id };
 }
 
@@ -130,8 +133,8 @@ export function versionPromptContext(
   if (issue.versionName) {
     const branch = versionBranchName(issue.versionName);
     return [
-      `Version: this is the main Issue of version ${issue.versionName}. Its bound branch in every repository is ${branch}, created from production.`,
-      `Child Issues branch from origin/${branch}: push ${branch} with workspace push once it is prepared (the first push creates the remote branch), and push again after changes children need.`,
+      `Version: this is the main Issue of version ${issue.versionName}. It plans the version from production code and evidence and changes no code; child Issues make the changes.`,
+      `The version branch ${branch} exists only in repositories where origin already has it. Do not create or push it; children branch from it there and from production elsewhere.`,
       "Use workspace include for every service the version changes. Help the user plan the version's requirements and their order; the user creates the child Issues.",
     ].join("\n");
   }
@@ -140,7 +143,7 @@ export function versionPromptContext(
   if (!parent?.versionName) return undefined;
   const approved = issue.approvedContentRevision !== null && issue.approvedContentRevision === issue.contentRevision;
   return [
-    `Version: this Issue is a child of version ${parent.versionName} (main Issue ${parent.key}). Its baseline is origin/${versionBranchName(parent.versionName)}, not production; include only services that belong to the version.`,
+    `Version: this Issue is a child of version ${parent.versionName} (main Issue ${parent.key}). Each repository's baseline is origin/${versionBranchName(parent.versionName)} where origin has it and production elsewhere (see the recorded baselines); include only services that belong to the version.`,
     approved
       ? "Approval: the current content is approved. Implement it."
       : "Approval: the current content is not approved yet. Analyze and propose the change only; do not edit code until it is approved.",
