@@ -53,7 +53,7 @@ export interface IssueListItem {
   revision: string;
   createdAt: string;
   updatedAt: string;
-  /** Set on a version's main Issue; its branch is release/<versionName>. */
+  /** Set on a version's main Issue; its branch is dev-<versionName>. */
   versionName: string | null;
   /** The main Issue's key, on a version's child Issue. */
   parentId: string | null;
@@ -68,8 +68,8 @@ export interface IssueListItem {
 export interface IssueApproval {
   /** stale: approved, then the content changed. */
   state: "pending" | "approved" | "stale";
+  /** The approver's display name, or their subject when they have none. */
   by: string | null;
-  bySubject: string | null;
   at: string | null;
 }
 

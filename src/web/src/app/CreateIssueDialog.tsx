@@ -11,20 +11,14 @@ import type { IssueListResource } from "./issue-list";
 import { availableWorkModes as workModesFor, personLabel, priorityOptions, servicesForWorkMode } from "./model";
 import { sharedConfig } from "../../../../issue-pilot.config.ts";
 
-/** What the dialog creates besides an ordinary Issue: a version's main Issue, or a child within the version's services. */
-export type CreateIssuePreset = { kind: "version" } | { kind: "child"; parent: IssueExecutionItem | IssueDetail; serviceKeys: string[] };
+/** What the dialog creates besides an ordinary Issue: a version's main Issue, or one of its children. */
+export type CreateIssuePreset = { kind: "version" } | { kind: "child"; parent: IssueExecutionItem | IssueDetail };
 
 const dialogTitles = { issue: "新建工单", version: "新建版本", child: "新建子工单" } as const;
 const childWorkModes: readonly IssueWorkMode[] = ["development_fix", "development_feature"];
 
 /** A different preset starts from an empty draft; reopening the same one keeps the unsent draft. */
 const presetKey = (preset: CreateIssuePreset | undefined) => (!preset ? "issue" : preset.kind === "version" ? "version" : `child:${preset.parent.id}`);
-
-type DeployedService = { key: string; deployments: ReadonlyArray<{ environmentKey: string }> };
-function servicesForPreset<T extends DeployedService>(services: readonly T[], workMode: IssueWorkMode, preset: CreateIssuePreset | undefined): T[] {
-  const deployed = servicesForWorkMode(services, workMode);
-  return preset?.kind === "child" ? deployed.filter((service) => preset.serviceKeys.includes(service.key)) : deployed;
-}
 
 /**
  * The one Issue creation form. Hosts open it through `register`; an identity or role change closes it and
@@ -116,20 +110,20 @@ export function CreateIssueDialog(props: {
     return workModesFor(currentUser()?.role, catalog().services).filter(({ value }) => {
       // A version's main Issue plans from production; its children make the changes.
       if (current?.kind === "version") return value === "production_analysis";
-      if (current?.kind === "child") return childWorkModes.includes(value) && servicesForPreset(catalog().services, value, current).length > 0;
+      if (current?.kind === "child") return childWorkModes.includes(value);
       return true;
     });
   });
-  const availableServices = createMemo(() => servicesForPreset(catalog().services, workMode(), preset()));
+  const availableServices = createMemo(() => servicesForWorkMode(catalog().services, workMode()));
   createEffect(
-    () => ({ currentMode: workMode(), modes: availableWorkModes(), services: catalog().services, people: people(), preset: preset() }),
-    ({ currentMode, modes, services, people, preset }) => {
+    () => ({ currentMode: workMode(), modes: availableWorkModes(), services: catalog().services, people: people() }),
+    ({ currentMode, modes, services, people }) => {
       const selectedMode = modes.some(({ value }) => value === currentMode) ? currentMode : (modes[0]?.value ?? "production_analysis");
       if (selectedMode !== currentMode) setWorkMode(selectedMode);
       // The assignee list is filtered by work mode; drop a selection the new mode no longer allows.
       const assignee = people.find((person) => person.subject === untrack(assigneeSubject));
       if (assignee && !canUseIssueWorkMode(assignee.role, selectedMode)) setAssigneeSubject(null);
-      const compatibleServices = servicesForPreset(services, selectedMode, preset);
+      const compatibleServices = servicesForWorkMode(services, selectedMode);
       setService((current) => (compatibleServices.some((candidate) => candidate.key === current) ? current : (compatibleServices[0]?.key ?? "")));
     },
   );
@@ -140,7 +134,6 @@ export function CreateIssueDialog(props: {
     if (presetKey(next) !== presetKey(preset())) {
       clearCreatedDraft();
       setWorkMode("production_analysis");
-      if (next?.kind === "child") setService(next.serviceKeys[0] ?? "");
     }
     setPreset(next);
     setCreateError("");

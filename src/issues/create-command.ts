@@ -9,7 +9,7 @@ import { choice, text } from "../domain/input.ts";
 import { IssueCreatedError } from "./creation-receipt.ts";
 import { createIssueRecord, type DingtalkImportClaim } from "./create.ts";
 import { assertRelationSets, parseDependencyIssueKeys, parseIssueMetadataInput, parseRelatedIssueKeys, requireDevelopmentOwner, validateRelatedIssues } from "./form-input.ts";
-import { createsVersion, parseVersionInput, validateDependencies } from "./version.ts";
+import { parseVersionInput, validateDependencies } from "./version.ts";
 import { removePendingAttachments, type PendingAttachment } from "../workspace/attachments.ts";
 
 export async function resolveCreationScope(db: DatabaseReader, workMode: IssueWorkMode, serviceKey: string) {
@@ -43,8 +43,9 @@ export async function createIssue(
   const failures: unknown[] = [];
   try {
     const mode = choice(input.workMode, "work_mode", ISSUE_WORK_MODES);
-    // A version's main Issue only analyses production, but creating a version needs the developer role.
-    const authorizedMode: IssueWorkMode = createsVersion(input) ? "development_feature" : mode;
+    // A version's main Issue only analyses production, but creating a version needs the developer role. A falsy
+    // versionName that is not absent never creates a version: parseVersionInput refuses it.
+    const authorizedMode: IssueWorkMode = input.versionName ? "development_feature" : mode;
     const reporterSubject = await options.authorize(authorizedMode);
     return await context.runScopeExclusive(async () => {
       await options.authorize(authorizedMode);
@@ -63,7 +64,7 @@ export async function createIssue(
       const metadata = await parseIssueMetadataInput(db, input);
       const { environment, type, serviceId } = await resolveCreationScope(db, mode, text(input.serviceKey, "service_key", 100));
       if (requiresDeveloperOwner(environment.kind)) await requireDevelopmentOwner(db, credentialOwnerSubject({ assigneeSubject: metadata.assigneeSubject, reporterSubject }));
-      const version = parseVersionInput(db, input, mode, serviceId);
+      const version = parseVersionInput(db, input, mode);
       const relatedKeys = parseRelatedIssueKeys(input);
       const dependencyKeys = parseDependencyIssueKeys(input);
       assertRelationSets(relatedKeys, dependencyKeys);
@@ -85,9 +86,10 @@ export async function createIssue(
           now: options.now?.() ?? new Date(),
           ...(source ? { dingtalk: source } : {}),
         });
-        // Once the record returns, neither scheduling nor assembling a response can undo creation.
+        // Once the record returns, neither scheduling nor assembling a response can undo creation. A version number
+        // is not a task: its main Issue waits for the user's first message.
         try {
-          if (options.startAgent !== false) reservation.enqueue(issue.id);
+          if (options.startAgent !== false && !version.versionName) reservation.enqueue(issue.id);
         } catch (cause) {
           throw new IssueCreatedError("issue_created_enqueue_unconfirmed", issue.key, { cause });
         }

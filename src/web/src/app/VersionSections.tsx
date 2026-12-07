@@ -13,7 +13,7 @@ import { dependencyHint, executionBadge, executionState, localDate, versionChild
 type ApprovalTarget = Pick<IssueExecutionItem, "id" | "status" | "contentRevision" | "approval">;
 
 const needsApproval = (issue: ApprovalTarget) => issue.status !== "resolved" && (issue.approval?.state === "pending" || issue.approval?.state === "stale");
-const approverText = (approval: NonNullable<IssueExecutionItem["approval"]>) => `${approval.by ?? approval.bySubject ?? "未知用户"}${approval.at ? ` ${localDate(approval.at)}` : ""}`;
+const approverText = (approval: NonNullable<IssueExecutionItem["approval"]>) => `${approval.by ?? "未知用户"}${approval.at ? ` ${localDate(approval.at)}` : ""}`;
 
 /** Opens another Issue in place for an unmodified primary click and leaves other clicks to the browser. */
 function IssueLink(props: { issueKey: string; label: string; title: string; class: string; onOpenIssue: ((issueKey: string) => void) | undefined; children: JSX.Element }) {

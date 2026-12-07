@@ -84,11 +84,10 @@ export function serializeIssueSummary(
     approval: !parentKey
       ? null
       : issue.approvedContentRevision === null
-        ? { state: "pending" as const, by: null, bySubject: null, at: null }
+        ? { state: "pending" as const, by: null, at: null }
         : {
             state: issue.approvedContentRevision === issue.contentRevision ? ("approved" as const) : ("stale" as const),
             by: approver ?? issue.approvedBySubject,
-            bySubject: issue.approvedBySubject,
             at: issue.approvedAt?.toISOString() ?? null,
           },
   };

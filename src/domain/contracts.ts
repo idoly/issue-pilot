@@ -369,7 +369,7 @@ export function scopeTransitionRefusal(
  * Active work conflicts with the transition's reservation.
  */
 export function canChangeIssueScope(issue: Omit<IssueScopeState, "issueType"> & { agentRunning: boolean; inVersion?: boolean }): boolean {
-  // A version's main and child Issues keep their scope: their branches are bound to the version.
+  // A version's main and child Issues keep their scope: membership is immutable and children merge into the version branch.
   if (issue.inVersion || isIssueActive(issue)) return false;
   return !canModifyIssueCode(issue.environmentKind) || (CODE_TRANSITION_STATUSES.includes(issue.status) && issue.workspaceStatus === "ready");
 }

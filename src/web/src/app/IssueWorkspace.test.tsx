@@ -344,7 +344,6 @@ function versionFixture() {
   const approval = (state: "pending" | "approved" | "stale") => ({
     state,
     by: state === "pending" ? null : "李娜",
-    bySubject: state === "pending" ? null : "lina",
     at: state === "pending" ? null : "2026-12-04T00:00:00Z",
   });
   const main: IssueDetail = {
@@ -437,7 +436,7 @@ it("lists a version's branches and children, approves a child and opens the chil
     within(services)
       .getAllByRole("option")
       .map((option) => option.textContent),
-  ).toEqual(["SRM", "OMS"]);
+  ).toEqual(["SRM", "OMS", "MDM"]);
   fireEvent.click(within(services).getByRole("option", { name: "OMS" }));
   fireEvent.click(within(dialog).getByLabelText("工单处理方式"));
   const modes = await screen.findByRole("listbox");
@@ -485,7 +484,7 @@ for (const { approval, text, approvable } of [
     const subject: IssueDetail = {
       ...upstream,
       contentRevision: 7,
-      approval: approval === "pending" ? { state: "pending", by: null, bySubject: null, at: null } : { state: approval, by: "李娜", bySubject: "lina", at: "2026-12-04T00:00:00Z" },
+      approval: approval === "pending" ? { state: "pending", by: null, at: null } : { state: approval, by: "李娜", at: "2026-12-04T00:00:00Z" },
     };
     state.approve.mockImplementation(async () => upstream);
     const onUpdated = vi.fn<() => Promise<void>>(async () => {});

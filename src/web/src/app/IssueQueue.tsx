@@ -217,7 +217,7 @@ export function IssueQueue(props: {
   let openCreate: ((preset?: CreateIssuePreset) => void) | undefined;
   const openCreateIssue = () => openCreate?.();
   const openCreateVersion = () => openCreate?.({ kind: "version" });
-  // A version is a feature-development Issue, so only roles that may use that work mode create one.
+  // Versions and their children are development work: only roles that may develop features create them.
   const mayCreateVersion = () => canUseIssueWorkMode(currentUser()?.role ?? "product", "development_feature");
   const [dingtalkOpen, setDingtalkOpen] = createSignal(false);
   return (

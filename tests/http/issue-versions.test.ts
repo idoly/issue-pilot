@@ -13,7 +13,7 @@ const developer = { "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subj
 const product = { "x-issue-pilot-subject": "product@example.test" };
 const tester = { "x-issue-pilot-subject": "tester@example.test" };
 
-type Summary = { id: string; versionName: string | null; parentId: string | null; dependsOn: string[]; contentRevision: number; approval: { state: string; bySubject: string | null } | null };
+type Summary = { id: string; versionName: string | null; parentId: string | null; dependsOn: string[]; contentRevision: number; approval: { state: string; by: string | null } | null };
 
 /** A version's main Issue plans from production; every other Issue here is a development feature. */
 async function create(app: FastifyInstance, payload: Record<string, unknown>, headers: Record<string, string> = developer) {
@@ -62,22 +62,26 @@ test("a version's main and child Issues are created with their rules", async () 
     const main = await created(f.app, { title: "v8.6.0", versionName: "v8.6.0" });
     assert.equal(main.versionName, "v8.6.0");
     assert.equal(main.approval, null);
+    // A version number is not a task: creating a version starts no Agent round.
+    assert.deepEqual(f.engine.enqueued, []);
     assert.equal((await create(f.app, { versionName: "v8.6.0" })).json().error, "version_name_exists");
 
     const plain = await created(f.app, { title: "Not a version" });
     for (const [payload, code] of [
       [{ parentIssueKey: plain.id }, "version_parent_unavailable"],
       [{ parentIssueKey: "ISSUE-20260101-001" }, "version_parent_unavailable"],
-      [{ parentIssueKey: main.id, serviceKey: "billing" }, "version_service_not_in_parent"],
     ] as const) {
       const response = await create(f.app, payload);
       assert.equal(response.json().error, code, response.body);
     }
     const child = await created(f.app, { title: "Batch audit", parentIssueKey: main.id, workMode: "development_fix" });
     assert.deepEqual([child.parentId, child.versionName, child.approval?.state], [main.id, null, "pending"]);
+    // A child may work in any development service; the version's services are its children's.
+    const billing = await created(f.app, { title: "Statements", parentIssueKey: main.id, serviceKey: "billing" });
+    assert.equal(billing.parentId, main.id);
 
     // A completed version accepts no children, and completing it waits for its children.
-    sql(f.databaseFile, `UPDATE issues SET status = 'pending' WHERE key IN ('${main.id}', '${child.id}')`);
+    sql(f.databaseFile, `UPDATE issues SET status = 'pending' WHERE key IN ('${main.id}', '${child.id}', '${billing.id}')`);
     f.engine.running.clear();
     const early = await f.app.inject({ method: "PATCH", url: `/api/issues/${main.id}/status`, headers: developer, payload: { status: "resolved" } });
     assert.equal(early.statusCode, 409, early.body);
@@ -86,9 +90,16 @@ test("a version's main and child Issues are created with their rules", async () 
     assert.equal(removal.json().error, "version_has_children", removal.body);
     const move = await f.app.inject({ method: "POST", url: `/api/issues/${child.id}/scope-transition/plan`, headers: developer, payload: { serviceKey: "billing", workMode: "development_fix" } });
     assert.equal(move.json().error, "version_issue_scope_fixed", move.body);
-    assert.equal((await f.app.inject({ method: "PATCH", url: `/api/issues/${child.id}/status`, headers: developer, payload: { status: "resolved" } })).statusCode, 200);
+    for (const key of [child.id, billing.id])
+      assert.equal((await f.app.inject({ method: "PATCH", url: `/api/issues/${key}/status`, headers: developer, payload: { status: "resolved" } })).statusCode, 200);
     assert.equal((await f.app.inject({ method: "PATCH", url: `/api/issues/${main.id}/status`, headers: developer, payload: { status: "resolved" } })).statusCode, 200);
     assert.equal((await create(f.app, { parentIssueKey: main.id })).json().error, "version_parent_unavailable");
+
+    // A version that never ran a round completes from open once it has no unresolved child.
+    const empty = await created(f.app, { title: "v8.7.0", versionName: "v8.7.0" });
+    const completed = await f.app.inject({ method: "PATCH", url: `/api/issues/${empty.id}/status`, headers: developer, payload: { status: "resolved" } });
+    assert.equal(completed.statusCode, 200, completed.body);
+    assert.equal(completed.json().status, "resolved");
   } finally {
     await f.cleanup();
   }
@@ -112,7 +123,7 @@ test("approval names the content revision and goes stale only when the content c
     assert.equal((await approve(main.id, main.contentRevision)).json().error, "version_approval_not_allowed");
     const approved = await approve(child.id, child.contentRevision);
     assert.equal(approved.statusCode, 200, approved.body);
-    assert.deepEqual([approved.json().approval.state, approved.json().approval.bySubject], ["approved", "product@example.test"]);
+    assert.deepEqual([approved.json().approval.state, approved.json().approval.by], ["approved", "product@example.test"]);
     assert.equal((await approve(child.id, child.contentRevision, developer)).statusCode, 200, "approving again is accepted");
 
     // Assignment is not content; the approval stays valid.
@@ -181,7 +192,7 @@ test("the Agent learns the version, its branch and whether the child's content i
     assert.match(mainContext, /main Issue of version v1/);
     // The main Issue changes no code and never creates or pushes the version branch.
     assert.match(mainContext, /changes no code/);
-    assert.match(mainContext, /dev-v1 exists only in repositories where origin already has it\. Do not create or push it/);
+    assert.match(mainContext, /dev-v1 is created in a repository when the first child is merged there[\s\S]*Do not create or push it/);
     assert.match(versionPromptContext(database.db, await row(child.id))!, /origin\/dev-v1 where origin has it and production elsewhere[\s\S]*not approved yet/);
     const approved = await f.app.inject({ method: "POST", url: `/api/issues/${child.id}/approval`, headers: developer, payload: { contentRevision: child.contentRevision } });
     assert.equal(approved.statusCode, 200, approved.body);

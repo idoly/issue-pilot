@@ -475,7 +475,6 @@ function versionRows(): IssueExecutionItem[] {
   const approval = (state: "pending" | "approved" | "stale") => ({
     state,
     by: state === "pending" ? null : "李娜",
-    bySubject: state === "pending" ? null : "lina",
     at: state === "pending" ? null : "2026-12-04T00:00:00Z",
   });
   const main: IssueExecutionItem = { ...base, id: "ISSUE-20261201-001", title: "v8.6.0 版本", versionName: "v8.6.0", environmentKey: "dev", type: "feature_development", revision: "main:1" };

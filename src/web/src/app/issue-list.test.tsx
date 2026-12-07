@@ -144,7 +144,7 @@ it("orders each version's children upstream first, ties by creation time, and ke
 });
 
 it("counts unresolved children whose current content still needs approval", () => {
-  const approval = (state: "pending" | "approved" | "stale") => ({ state, by: null, bySubject: null, at: null });
+  const approval = (state: "pending" | "approved" | "stale") => ({ state, by: null, at: null });
   expect(
     pendingApprovalCount([
       { status: "open", approval: approval("pending") },

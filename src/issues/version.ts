@@ -5,7 +5,6 @@ import { issueRelations, issues } from "../db/schema.ts";
 import { canModifyIssueCode, issueScopeForWorkMode, parseIssueKey, parseVersionName, versionBranchName, type IssueWorkMode } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
 import { text } from "../domain/input.ts";
-import { issueServiceIds } from "../workspace/issue-services.ts";
 
 /**
  * Version owner: a main Issue carries the version name, its children point at it, and dependencies order
@@ -52,18 +51,12 @@ export function validateDependencies(reader: DatabaseReader, issue: { id: string
 
 const present = (value: unknown) => value !== undefined && value !== null && value !== "";
 
-/** Whether creation input asks for a version's main Issue; creating a version stays a developer decision. */
-export function createsVersion(input: Record<string, unknown>): boolean {
-  return present(input.versionName);
-}
-
 /**
  * Creation input for a version's main Issue (versionName) or one of its children (parentIssueKey). A main Issue
- * analyses production and creates no branches, so a child may be created as soon as its version exists. The
- * caller holds the scope queue, so the parent's scope read here holds until the record is inserted; the insert
- * trigger still refuses a parent that is missing, not a version or already complete.
+ * analyses production and creates no branches, so a child may be created as soon as its version exists, in any
+ * development service. The insert trigger still refuses a parent that is missing, not a version or already complete.
  */
-export function parseVersionInput(db: DatabaseReader, input: Record<string, unknown>, mode: IssueWorkMode, serviceId: string): { versionName: string | null; parentIssueId: string | null } {
+export function parseVersionInput(db: DatabaseReader, input: Record<string, unknown>, mode: IssueWorkMode): { versionName: string | null; parentIssueId: string | null } {
   const hasVersion = present(input.versionName);
   const hasParent = present(input.parentIssueKey);
   if (hasVersion && hasParent) throw new DomainError("invalid_version_input", "bad_request");
@@ -79,7 +72,6 @@ export function parseVersionInput(db: DatabaseReader, input: Record<string, unkn
   const parentKey = parseIssueKey(text(input.parentIssueKey, "parent_issue_key", 64).trim());
   const [parent] = parentKey ? db.select().from(issues).where(eq(issues.key, parentKey)).limit(1).all() : [];
   if (!parent?.versionName || parent.resolvedAt) throw new DomainError("version_parent_unavailable", "conflict");
-  if (!issueServiceIds(db, parent).includes(serviceId)) throw new DomainError("version_service_not_in_parent", "bad_request");
   return { versionName: null, parentIssueId: parent.id };
 }
 
@@ -100,31 +92,6 @@ export function approveVersionChild(db: Database, issueId: string, approverSubje
   throw new DomainError("issue_content_changed", "conflict");
 }
 
-/**
- * Agent workspace scope changes on version Issues: a child includes only services of its version, and the
- * main Issue keeps every service an unresolved child still works in. Returns the refusal code or null.
- */
-export function versionScopeRefusal(
-  db: DatabaseReader,
-  issue: { id: string; versionName: string | null; parentIssueId: string | null },
-  serviceId: string,
-  operation: "include" | "remove",
-): "version_service_not_in_parent" | "version_service_used_by_child" | null {
-  if (operation === "include" && issue.parentIssueId) {
-    const [parent] = db.select().from(issues).where(eq(issues.id, issue.parentIssueId)).limit(1).all();
-    if (!parent || !issueServiceIds(db, parent).includes(serviceId)) return "version_service_not_in_parent";
-  }
-  if (operation === "remove" && issue.versionName) {
-    const children = db
-      .select()
-      .from(issues)
-      .where(and(eq(issues.parentIssueId, issue.id), isNull(issues.resolvedAt)))
-      .all();
-    if (children.some((child) => issueServiceIds(db, child).includes(serviceId))) return "version_service_used_by_child";
-  }
-  return null;
-}
-
 /** The version facts an Agent round needs; undefined for Issues outside a version. */
 export function versionPromptContext(
   reader: DatabaseReader,
@@ -134,8 +101,8 @@ export function versionPromptContext(
     const branch = versionBranchName(issue.versionName);
     return [
       `Version: this is the main Issue of version ${issue.versionName}. It plans the version from production code and evidence and changes no code; child Issues make the changes.`,
-      `The version branch ${branch} exists only in repositories where origin already has it. Do not create or push it; children branch from it there and from production elsewhere.`,
-      "Use workspace include for every service the version changes. Help the user plan the version's requirements and their order; the user creates the child Issues.",
+      `The version branch ${branch} is created in a repository when the first child is merged there; children branch from it where origin has it and from production elsewhere. Do not create or push it.`,
+      "Help the user plan the version's requirements and their order; the user creates the child Issues and merges them.",
     ].join("\n");
   }
   if (!issue.parentIssueId) return undefined;
@@ -143,7 +110,7 @@ export function versionPromptContext(
   if (!parent?.versionName) return undefined;
   const approved = issue.approvedContentRevision !== null && issue.approvedContentRevision === issue.contentRevision;
   return [
-    `Version: this Issue is a child of version ${parent.versionName} (main Issue ${parent.key}). Each repository's baseline is origin/${versionBranchName(parent.versionName)} where origin has it and production elsewhere (see the recorded baselines); include only services that belong to the version.`,
+    `Version: this Issue is a child of version ${parent.versionName} (main Issue ${parent.key}). Each repository's baseline is origin/${versionBranchName(parent.versionName)} where origin has it and production elsewhere (see the recorded baselines).`,
     approved
       ? "Approval: the current content is approved. Implement it."
       : "Approval: the current content is not approved yet. Analyze and propose the change only; do not edit code until it is approved.",

@@ -369,7 +369,7 @@ export function IssueWorkspace(props: {
           issueList={props.issueList}
           onOpenIssue={props.onOpenIssue}
           onUpdated={props.onUpdated}
-          onCreateChild={() => openCreate?.({ kind: "child", parent: props.issue, serviceKeys: [props.issue.service.key, ...props.issue.collaboratingServices.map((service) => service.key)] })}
+          onCreateChild={() => openCreate?.({ kind: "child", parent: props.issue })}
         />
       </Show>
       <Show when={canEditRelatedIssues() || props.issue.relatedIssues.length}>

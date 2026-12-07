@@ -6,7 +6,7 @@ import { applyIssueEdit, issueEditVersion, parseIssueEdit, relationEdit, session
 import { currentRelations, relationToken } from "../issues/relations.ts";
 import { transitionIssue } from "../issues/status.ts";
 import { approveVersionChild } from "../issues/version.ts";
-import { canApproveVersionChild } from "../domain/contracts.ts";
+import { canApproveVersionChild, type IssueStatus } from "../domain/contracts.ts";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
 
@@ -189,9 +189,11 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
     return runIssueExclusive(engine, [issue.id], async (reservation) => {
       await ensureCurrentSubject(database, request);
       const currentIssue = requireIssue(database, issue.key);
-      if (currentIssue.status !== "pending") throw new DomainError("invalid_issue_status_transition", "conflict");
+      // Completing a version needs no Agent conclusion: its main Issue may never have run a round.
+      const from: IssueStatus[] = currentIssue.versionName ? ["open", "pending"] : ["pending"];
+      if (!from.includes(currentIssue.status)) throw new DomainError("invalid_issue_status_transition", "conflict");
       await reservation.closeSession(issue.id);
-      const updatedIssue = transitionIssue(database.db, issue.id, { from: ["pending"], to: "resolved", resolvedAt: new Date() });
+      const updatedIssue = transitionIssue(database.db, issue.id, { from, to: "resolved", resolvedAt: new Date() });
       if (!updatedIssue) throw new DomainError("invalid_issue_status_transition", "conflict");
       return readIssueSummary(updatedIssue.id);
     });

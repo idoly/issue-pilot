@@ -257,7 +257,7 @@ export const issues = sqliteTable(
     ...timestamps,
     /** Advances with committed details that are not already in the Issue summary. */
     detailRevision: integer("detail_revision").notNull().default(0),
-    /** Set on a version's main Issue; its bound branch is release/<versionName>. Immutable (trigger). */
+    /** Set on a version's main Issue; its children merge into dev-<versionName>. Immutable (trigger). */
     versionName: text("version_name"),
     /** A version's child Issue; the parent must be an unresolved main Issue at insert. Immutable (trigger). */
     parentIssueId: text("parent_issue_id").references((): AnySQLiteColumn => issues.id),
