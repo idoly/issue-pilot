@@ -52,6 +52,17 @@ function issueFixture(fields: Omit<Partial<IssueDetail>, "workspace"> & { worksp
   };
 }
 
+/** The status line's usage details as "label：value" lines; presses the summary to open them when they are closed. */
+function usageDetails(): string {
+  const panel = document.querySelector(".agent-usage-panel");
+  if (!panel) {
+    const trigger = screen.getByRole("group", { name: "会话用量" }).querySelector("button");
+    if (trigger) fireEvent.click(trigger);
+    return "";
+  }
+  return [...panel.querySelectorAll("dl > div")].map((line) => `${line.querySelector("dt")!.textContent}：${line.querySelector("dd")!.textContent}`).join("\n");
+}
+
 const emptyFooter: AgentFooterStats = {
   input: 0,
   output: 0,
@@ -865,7 +876,10 @@ describe("Agent conversation state", () => {
     const usageGroup = () => screen.getByRole("group", { name: "会话用量" });
     await waitFor(() => expect(usageGroup().textContent?.trim()).toBe("上下文 10% · ↑100 ↓10 · $0.10"));
     expect(view.container.querySelector(".agent-status-run")?.textContent).toContain("model· 思考：中");
-    expect(usageGroup().title).toContain("缓存读取 Token（会话累计）：900");
+    // The summary is a button, so keyboard and touch open the same details a pointer sees.
+    await waitFor(() => expect(usageDetails()).toContain("缓存读取 Token（会话累计）：900"));
+    expect(screen.getByRole("dialog", { name: "会话用量" })).toBeTruthy();
+    expect(usageGroup().querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
     const editor = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
     fireEvent.input(editor, { target: { value: "draft survives usage updates" } });
     for (const [index, kind] of ["cache_warm", "native_auxiliary"].entries())
@@ -888,9 +902,9 @@ describe("Agent conversation state", () => {
           `auxiliary-${index}`,
         ),
       );
-    await waitFor(() => expect(usageGroup().title).toContain("缓存读取 Token（会话累计）：1.1k"));
-    expect(usageGroup().textContent?.trim()).toBe("上下文 10% · ↑100 ↓10 · $0.14");
-    expect(usageGroup().title).toBe(
+    await waitFor(() => expect(usageDetails()).toContain("缓存读取 Token（会话累计）：1.1k"));
+    expect(usageGroup().querySelector("button")?.textContent?.trim()).toBe("上下文 10% · ↑100 ↓10 · $0.14");
+    expect(usageDetails()).toBe(
       [
         "输入 Token（会话累计）：100",
         "输出 Token（会话累计）：10",
@@ -931,7 +945,7 @@ describe("Agent conversation state", () => {
         workspace: { status: "ready", sourceAvailable: false },
       });
       const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
-      const usageTitle = () => screen.getByRole("group", { name: "会话用量" }).title;
+      const usageTitle = usageDetails;
       try {
         const source = EventSourceMock.instances[0]!;
         source.emit(
@@ -1015,7 +1029,7 @@ describe("Agent conversation state", () => {
         workspace: { status: "ready", sourceAvailable: false },
       });
       const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
-      const cost = (text: string) => waitFor(() => expect(screen.getByRole("group", { name: "会话用量" }).title).toContain(`会话累计费用，记录来源不等于最终账单：${text}`));
+      const cost = (text: string) => waitFor(() => expect(usageDetails()).toContain(`会话累计费用，记录来源不等于最终账单：${text}`));
       try {
         const source = EventSourceMock.instances[0]!;
         const footer = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0.1, costSource, latestCacheHitRate: null, contextPercent: null, contextWindow: 0, autoCompact: true };
@@ -1052,7 +1066,7 @@ describe("Agent conversation state", () => {
         resumed.emit("message", mixed);
         resumed.emit("snapshot_ready", snapshot({ footer: { ...footer, cost: 0.7, costSource: "mixed" }, runState: "idle", issueStatus: "pending" }));
         await cost("$0.700（混合来源）");
-        expect(screen.getByRole("group", { name: "会话用量" }).title).not.toContain("$0.800");
+        expect(usageDetails()).not.toContain("$0.800");
       } finally {
         view.unmount();
       }

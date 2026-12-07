@@ -210,6 +210,61 @@ textarea {
   color: var(--text);
   box-shadow: var(--shadow-md);
 }
+/* The status line's usage summary opens every metric; negative margins keep the line's height. */
+.agent-usage-trigger {
+  margin: -3px -6px;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.agent-usage-trigger:hover,
+.agent-usage-trigger[aria-expanded="true"] {
+  background: var(--hover);
+  color: var(--text-2);
+}
+.agent-usage-panel {
+  z-index: 50;
+  width: min(320px, calc(100vw - 24px));
+  max-height: var(--available-height, 80vh);
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+  line-height: 18px;
+}
+.agent-usage-panel h2 {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.agent-usage-panel dl {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.agent-usage-panel dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.agent-usage-panel dt {
+  color: var(--text-3);
+}
+.agent-usage-panel dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
 .account-who {
   display: grid;
   padding: 6px 8px 10px;

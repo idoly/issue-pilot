@@ -574,12 +574,16 @@ try {
   assert.match(selected, /Browser SSE evidence/);
   assert.match(selected, /Second paragraph 订单/);
   await page.evaluate(() => window.getSelection().removeAllRanges());
-  // The status line keeps context, tokens and cost; every metric with its meaning is in the tooltip.
+  // The status line keeps context, tokens and cost; pressing it opens every metric with its meaning.
   const usageGroup = page.getByRole("group", { name: "会话用量", exact: true });
   await usageGroup.getByText(/\$5\.77/).waitFor();
-  const usageDetails = await usageGroup.getAttribute("title");
-  assert.match(usageDetails, /会话累计费用，记录来源不等于最终账单：\$5\.767（估算）/);
-  assert.match(usageDetails, /最近一次主模型请求的缓存命中率：46\.9%/);
+  await usageGroup.getByRole("button").click();
+  const usagePanel = page.getByRole("dialog", { name: "会话用量", exact: true });
+  const usageDetails = await usagePanel.innerText();
+  assert.match(usageDetails, /会话累计费用，记录来源不等于最终账单\s*\$5\.767（估算）/);
+  assert.match(usageDetails, /最近一次主模型请求的缓存命中率\s*46\.9%/);
+  await page.keyboard.press("Escape");
+  await usagePanel.waitFor({ state: "hidden" });
   for (const width of [1680, 1200, 980, 520, 390]) {
     await setWidth(page, width, 900, "对话");
     const fits = await usageGroup.evaluate((element) => {

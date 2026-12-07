@@ -1,5 +1,6 @@
 import { Button } from "../ui";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid/collapsible";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/solid/popover";
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from "solid-js";
 
 import { sharedConfig } from "../../../../issue-pilot.config.ts";
@@ -249,12 +250,12 @@ function footerAfterEvent(current: AgentFooterStats, event: RunEvent["event"]): 
 
 const costSourceLabels: Record<AgentCostSource, string> = { provider: "供应商报告", estimated: "估算", unknown: "来源未标明", mixed: "混合来源" };
 
-/** The status line keeps context share, tokens and cost; every metric and what it means is in its tooltip. */
-function footerUsage(footer: AgentFooterStats): { summary: string; details: string } {
+/** The status line keeps context share, tokens and cost; every metric and what it means is in its popover. */
+function footerUsage(footer: AgentFooterStats): { summary: string; details: Array<{ label: string; value: string }> } {
   const contextPercent = footer.contextPercent === null ? "?" : `${footer.contextPercent.toFixed(1)}%`;
   const tokens = [footer.input ? `↑${formatTokens(footer.input)}` : "", footer.output ? `↓${formatTokens(footer.output)}` : ""].filter(Boolean).join(" ");
   const summary = [footer.contextWindow > 0 ? `上下文 ${footer.contextPercent === null ? "?" : `${Math.round(footer.contextPercent)}%`}` : "", tokens, footer.cost ? `$${footer.cost.toFixed(2)}` : ""];
-  const details = [
+  const details: Array<[label: string, value: string]> = [
     ["输入 Token（会话累计）", footer.input ? formatTokens(footer.input) : ""],
     ["输出 Token（会话累计）", footer.output ? formatTokens(footer.output) : ""],
     ["缓存读取 Token（会话累计）", footer.cacheRead ? formatTokens(footer.cacheRead) : ""],
@@ -265,10 +266,7 @@ function footerUsage(footer: AgentFooterStats): { summary: string; details: stri
   ];
   return {
     summary: summary.filter(Boolean).join(" · "),
-    details: details
-      .filter(([, value]) => value)
-      .map(([title, value]) => `${title}：${value}`)
-      .join("\n"),
+    details: details.filter(([, value]) => value).map(([label, value]) => ({ label, value })),
   };
 }
 
@@ -873,8 +871,26 @@ export function AgentPanel(props: {
               <span class={["agent-activity", activity()?.tone ?? "info"]}>{activity()?.text ?? "处理中…"}</span>
             </Show>
           </div>
-          <div class="agent-status-usage" role="group" aria-label="会话用量" title={usage().details}>
-            {usage().summary}
+          {/* Hovering opens every metric as the tooltip did; pressing the summary opens it for keyboard and touch. */}
+          <div class="agent-status-usage" role="group" aria-label="会话用量">
+            <Show when={usage().details.length}>
+              <Popover openOnHover>
+                <PopoverTrigger class="agent-usage-trigger">{usage().summary}</PopoverTrigger>
+                <PopoverContent class="agent-usage-panel" side="top" align="end" sideOffset={6}>
+                  <PopoverTitle>会话用量</PopoverTitle>
+                  <dl>
+                    <For each={usage().details}>
+                      {(line) => (
+                        <div>
+                          <dt>{line.label}</dt>
+                          <dd>{line.value}</dd>
+                        </div>
+                      )}
+                    </For>
+                  </dl>
+                </PopoverContent>
+              </Popover>
+            </Show>
           </div>
         </footer>
       </div>
