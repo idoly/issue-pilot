@@ -137,10 +137,13 @@ function applyEditorTheme(): void {
       "editorWidget.background": surface,
       "editorWidget.border": resolve("var(--border)", "#dfe6eb"),
       focusBorder: resolve("var(--accent)", "#0f6283"),
-      "diffEditor.insertedLineBackground": resolve("var(--ok-soft)", "#e6f5ec"),
-      "diffEditor.removedLineBackground": resolve("var(--fail-soft)", "#fbeae7"),
-      "diffEditor.insertedTextBackground": withAlpha("var(--ok)", 25),
-      "diffEditor.removedTextBackground": withAlpha("var(--fail)", 25),
+      // Changed lines must stand out from the surface in both schemes: the soft tokens alone were nearly invisible.
+      "diffEditor.insertedLineBackground": withAlpha("var(--ok)", 16),
+      "diffEditor.removedLineBackground": withAlpha("var(--fail)", 16),
+      "diffEditor.insertedTextBackground": withAlpha("var(--ok)", 35),
+      "diffEditor.removedTextBackground": withAlpha("var(--fail)", 35),
+      "diffEditorGutter.insertedLineBackground": withAlpha("var(--ok)", 24),
+      "diffEditorGutter.removedLineBackground": withAlpha("var(--fail)", 24),
     },
   });
   monaco.editor.setTheme("issue-pilot");
