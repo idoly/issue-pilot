@@ -73,7 +73,7 @@ function StatusLetter(props: { file: SourceCommitFile }) {
   );
 }
 
-/** Source Control for the selected repository: its uncommitted changes, commit-all and commit history. */
+/** 源代码管理 for the selected repository: its uncommitted changes, commit-all and commit history. */
 export function SourceControlView(props: {
   issueKey: string;
   repositories: SourceRepository[];
@@ -275,7 +275,7 @@ export function SourceControlView(props: {
 
   return (
     <div class="source-control" hidden={!props.visible}>
-      <div class="source-section-title">Repositories</div>
+      <div class="source-section-title">仓库</div>
       <div class="source-repository-list">
         <For each={props.repositories}>
           {(row) => (
@@ -295,7 +295,7 @@ export function SourceControlView(props: {
       </div>
       <section class="source-git-pane" aria-label="未提交改动">
         <div class="source-section-title">
-          <span>Source Control</span>
+          <span>源代码管理</span>
           <span class="source-change-count">{changes().length}</span>
         </div>
         <Show when={props.roleRestricted}>

@@ -151,7 +151,7 @@ export default function CodeBrowser(props: {
   agentRunning?: boolean;
   /** Mirrors the server role gate: a code-writable Issue's source belongs to developers. */
   codeWriteAllowed?: boolean;
-  /** Each new object reveals that repository in Explorer (from the 工作目录 list). */
+  /** Each new object reveals that repository in 资源管理器 (from the 工作目录 list). */
   revealRepository?: { repository: string };
   agentOpen: boolean;
   detailsOpen: boolean;
@@ -162,7 +162,7 @@ export default function CodeBrowser(props: {
   onResize?: (panel: SourcePanel, size: number) => void;
 }) {
   const [repositories, setRepositories] = createSignal<SourceRepository[]>([], { name: "sourceRepositories" });
-  // The repository Source Control shows and new paths default to; opening a file selects its repository.
+  // The repository 源代码管理 shows and new paths default to; opening a file selects its repository.
   const [repository, setRepository] = createSignal("", { name: "sourceRepository" });
   const [view, setView] = createSignal<View>(untrack(() => props.environment) === "dev" ? "changes" : "files", { name: "sourceView" });
   const [selected, setSelected] = createSignal<{ repository: string; path: string; directory: boolean }>({ repository: "", path: "", directory: true });
@@ -183,7 +183,7 @@ export default function CodeBrowser(props: {
   const [panelLoading, setPanelLoading] = createSignal(false);
   const [mutating, setMutating] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
-  // treeVersion re-reads expanded directories; changesVersion re-reads Source Control's lists.
+  // treeVersion re-reads expanded directories; changesVersion re-reads 源代码管理's lists.
   const [treeVersion, setTreeVersion] = createSignal(0, { name: "sourceTreeVersion" });
   const [changesVersion, setChangesVersion] = createSignal(0, { name: "sourceChangesVersion" });
   const [cursor, setCursor] = createSignal({ line: 1, column: 1 });
@@ -469,7 +469,7 @@ export default function CodeBrowser(props: {
       const saved = await saveSourceFile(props.issueKey, name, current.path, current.content.includes("\r\n") ? content.replace(/\n/g, "\r\n") : content, sha256);
       // A comparison leaves this file open, so the saved content still owns the buffer.
       if (owner !== scope || file() !== current) return;
-      // Saving an existing file changes no directory listing; only Source Control re-reads.
+      // Saving an existing file changes no directory listing; only 源代码管理 re-reads.
       setFile(saved);
       setConflict(null);
       setChangesVersion((value) => value + 1);
@@ -678,9 +678,9 @@ export default function CodeBrowser(props: {
     else if (affectsFile && current.kind === "delete") resetFile();
   };
   const views = [
-    { value: "files" as const, label: "Explorer", icon: File },
-    { value: "search" as const, label: "Search", icon: Search },
-    { value: "changes" as const, label: "Source Control", icon: GitBranch },
+    { value: "files" as const, label: "资源管理器", icon: File },
+    { value: "search" as const, label: "搜索", icon: Search },
+    { value: "changes" as const, label: "源代码管理", icon: GitBranch },
   ];
   const activePath = () => comparison()?.path ?? file()?.path ?? unavailable()?.path ?? "";
   const closeFile = () => {
