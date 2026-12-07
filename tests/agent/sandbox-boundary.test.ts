@@ -147,7 +147,8 @@ test("SRT blocks direct and proxy access to host HTTP and visible Unix sockets t
         .join("\n");
     };
     assert.match(await run(`curl --fail --max-time 2 --noproxy '*' -X POST http://127.0.0.1:${port}`), /exited with code [1-9]/);
-    assert.equal(await run(`curl --silent --max-time 2 --output /dev/null --write-out '%{http_code}' --noproxy '' --proxy "$HTTP_PROXY" -X POST http://127.0.0.1:${port}`), "403");
+    // The proxy's refusal can take longer than a direct failure on a loaded host; stderr explains any other outcome.
+    assert.equal(await run(`curl --silent --show-error --max-time 10 --output /dev/null --write-out '%{http_code}' --noproxy '' --proxy "$HTTP_PROXY" -X POST http://127.0.0.1:${port}`), "403");
     const connect = `const s=require('node:net').connect(${JSON.stringify(socketPath)});s.on('error',()=>process.exit(17));`;
     assert.match(await run(`${shellQuote(process.execPath)} -e ${shellQuote(connect)}`), /exited with code [1-9]/);
     assert.equal(requests, 0);

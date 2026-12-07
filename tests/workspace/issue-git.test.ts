@@ -76,9 +76,10 @@ test("conversation Git cannot create or switch branches and stages and commits o
     }
     const update = (input: Record<string, unknown>, signal?: AbortSignal) => tool.execute("fixture", { repository: "repo", ...input } as never, signal, undefined, {} as never);
     const bash = issueNativeTools({ writeRoot: runtimeRoot, stateRoot: state, readRoots: [path.join(shared, "objects")] }, () => ({ GIT_OPTIONAL_LOCKS: "0" })).find((tool) => tool.name === "bash")!;
-    // One sandboxed shell runs every probe in order; each probe gets its own subshell and reports its own exit code.
+    // One sandboxed shell runs every probe in order and reports each exit code. Each probe is an exec'd /bin/sh: under
+    // proxychains' proxy_dns a forked bash subshell that never execs occasionally loses its non-zero exit status.
     const expectSandboxExits = async (probes: ReadonlyArray<readonly [command: string, expected: "success" | "failure" | "any"]>) => {
-      const script = probes.map(([command], index) => `( ${command} ) </dev/null; printf '\\n@@exit ${index} %s\\n' "$?"`).join("\n");
+      const script = probes.map(([command], index) => `/bin/sh -c ${shellQuote(command)} </dev/null; printf '\\n@@exit ${index} %s\\n' "$?"`).join("\n");
       const result = await bash.execute("fixture", { command: `${script}\nexit 0` }, undefined, undefined, {} as never);
       assert.equal(exitCode(result), 0, JSON.stringify(result));
       const output = String((result.structuredContent as { output?: unknown }).output);
