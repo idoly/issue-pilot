@@ -27,7 +27,7 @@ const web = deepFreeze({
   sourceSearchConcurrency: 3,
   sourceSearchPageMatches: 100,
   sourceSearchDebounceMs: 200,
-  sourceDiffMs: 200,
+  sourceDiffMs: 2_000,
   sourceHighlightCharacters: 200_000,
   markdownCacheEntries: 512,
   markdownCacheCharacters: 4 * 1024 * 1024,

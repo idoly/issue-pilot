@@ -9,7 +9,6 @@ export function SourceDiff(props: { value: { path: string; before: string; after
   let container!: HTMLDivElement;
   let code: monaco.editor.IStandaloneDiffEditor | undefined, models: monaco.editor.IDiffEditorModel | undefined;
   let current: typeof props.value | undefined, changed: monaco.IDisposable | undefined;
-  const [split, setSplit] = createSignal(window.innerWidth > 1550);
   const [counts, setCounts] = createSignal({ added: 0, removed: 0, changes: 0 });
   // Only changed regions with a few lines of context by default; unchanged runs stay expandable in place.
   const [changesOnly, setChangesOnly] = createSignal(true);
@@ -17,15 +16,16 @@ export function SourceDiff(props: { value: { path: string; before: string; after
   let revealFirst = false;
   const hiddenRegions = (enabled: boolean) => ({ enabled, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 });
   createEffect(
-    () => ({ value: props.value, split: split(), changesOnly: changesOnly() }),
+    () => ({ value: props.value, changesOnly: changesOnly() }),
     (state) => {
       if (!code) {
         code = monaco.editor.createDiffEditor(container, {
           ...sourceEditorOptions,
           readOnly: true,
           originalEditable: false,
-          renderSideBySide: state.split,
-          useInlineViewWhenSpaceIsLimited: false,
+          // Side by side where it fits; Monaco switches to the inline view on narrow screens.
+          renderSideBySide: true,
+          useInlineViewWhenSpaceIsLimited: true,
           hideUnchangedRegions: hiddenRegions(state.changesOnly),
           maxComputationTime: sharedConfig.web.sourceDiffMs,
           renderOverviewRuler: true,
@@ -47,7 +47,7 @@ export function SourceDiff(props: { value: { path: string; before: string; after
           }
         });
       }
-      code.updateOptions({ renderSideBySide: state.split, hideUnchangedRegions: hiddenRegions(state.changesOnly) });
+      code.updateOptions({ hideUnchangedRegions: hiddenRegions(state.changesOnly) });
       if (current !== state.value) {
         const previous = models;
         models = { original: createSourceModel(state.value.path, state.value.before), modified: createSourceModel(state.value.path, state.value.after) };
@@ -80,12 +80,6 @@ export function SourceDiff(props: { value: { path: string; before: string; after
             </Button>
             <Button size="small" type="text" aria-pressed={changesOnly() ? "true" : "false"} title="折叠未改动的行" onClick={() => setChangesOnly((value) => !value)}>
               只看改动
-            </Button>
-            <Button size="small" type="text" aria-pressed={split() ? "true" : "false"} onClick={() => setSplit(true)}>
-              并排
-            </Button>
-            <Button size="small" type="text" aria-pressed={split() ? "false" : "true"} onClick={() => setSplit(false)}>
-              行内
             </Button>
             <Button size="small" type="text" disabled={props.disabled} onClick={props.onOpen}>
               打开文件

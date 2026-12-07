@@ -624,6 +624,42 @@ describe("native code browser", () => {
     expect(screen.getByRole("button", { name: "code" }).getAttribute("aria-expanded")).toBe("true");
   });
 
+  it("keeps listed entries while a directory refreshes", async () => {
+    mount();
+    await screen.findByRole("button", { name: "a.txt" });
+    let finish!: (value: Awaited<ReturnType<typeof api.loadSourceTree>>) => void;
+    api.loadSourceTree.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "刷新代码" }));
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
+    expect(screen.getByRole("button", { name: "a.txt" })).toBeTruthy();
+    expect(screen.queryByText("加载中…")).toBeNull();
+    finish({ path: "", entries: [{ name: "c.txt", path: "c.txt", type: "file", size: 1 }], truncated: false });
+    expect(await screen.findByRole("button", { name: "c.txt" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "a.txt" })).toBeNull();
+  });
+
+  it("uses the navigation as a drawer on narrow screens, toggled from the active view", async () => {
+    const matchMedia = window.matchMedia;
+    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => Object.assign(matchMedia(query), { matches: query === "(max-width: 700px)" }));
+    mount();
+    const navigation = screen.getByRole("navigation", { name: "代码导航" });
+    expect(navigation.hasAttribute("data-open")).toBe(true);
+    await open();
+    // Opening a file hands the screen to the editor.
+    await waitFor(() => expect(navigation.hasAttribute("data-open")).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Explorer" }));
+    await waitFor(() => expect(navigation.hasAttribute("data-open")).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Explorer" }));
+    await waitFor(() => expect(navigation.hasAttribute("data-open")).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(navigation.hasAttribute("data-open")).toBe(true));
+  });
+
   it("ignores a file response superseded by a later selection", async () => {
     let finish!: (value: ReturnType<typeof file>) => void;
     api.loadSourceFile.mockImplementation((_key: string, _repo: string, path: string) =>

@@ -66,11 +66,11 @@
 .source-browser .ui-button {
   min-height: 0;
   height: 32px;
-  padding: 4px 8px;
+  padding: 4px 10px;
   border-color: var(--border);
   background: var(--surface);
   color: var(--text);
-  font: 12px / 16px var(--app-font);
+  font: 13px / 20px var(--app-font);
 }
 .source-browser .ui-button-circle {
   width: 32px;
@@ -289,7 +289,8 @@
 .source-path-menu .source-delete-action {
   color: var(--fail);
 }
-.source-editor {
+/* The editor column takes Monaco's own background (vs or vs-dark) so no differently tinted block frames the code. */
+.source-browser .source-editor {
   position: relative;
   display: flex;
   grid-column: 2;
@@ -297,7 +298,8 @@
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  background: var(--surface);
+  background: var(--vscode-editor-background, var(--surface));
+  font-family: var(--app-font);
 }
 .source-file-bar {
   display: flex;
@@ -309,7 +311,6 @@
   overflow: hidden;
   padding: 0 4px 0 12px;
   border-bottom: 1px solid var(--border);
-  background: var(--surface);
 }
 .source-file-bar[hidden] {
   display: none;
@@ -951,6 +952,28 @@
 }
 @media (max-width: 699px) {
   .source-resize-details {
+    display: none;
+  }
+}
+/* Narrow screens: the navigation is a drawer over the editor, opened and closed from the active view icon. */
+@media (max-width: 700px) {
+  .agent-workspace.source-open {
+    --source-navigation-width: 0px;
+  }
+  .source-navigation {
+    position: absolute;
+    z-index: 5;
+    top: 44px;
+    bottom: 22px;
+    left: 0;
+    width: min(320px, 85vw);
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+  }
+  .source-navigation:not([data-open]) {
+    display: none;
+  }
+  .source-resize-navigation {
     display: none;
   }
 }

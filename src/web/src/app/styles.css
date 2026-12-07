@@ -383,7 +383,7 @@ textarea {
   display: block;
   --source-details-width: clamp(240px, var(--source-details-user-width, round(nearest, clamp(280px, 24vw, 380px), 1px)), max(240px, calc(100vw - 390px)));
   --source-navigation-width: clamp(120px, var(--source-navigation-user-width, 300px), max(120px, calc(100vw - var(--source-details-width) - 220px)));
-  --source-agent-height: clamp(120px, var(--source-agent-user-height, calc(round(nearest, max(220px, (100dvh - 96px) * 0.36), 1px) - 1px)), max(120px, calc(100dvh - 268px)));
+  --source-agent-height: clamp(120px, var(--source-agent-user-height, calc(round(nearest, max(220px, (100dvh - 96px) * 0.3), 1px) - 1px)), max(120px, calc(100dvh - 268px)));
 }
 .app-content.source-expanded.details-hidden {
   --source-details-width: 0px;

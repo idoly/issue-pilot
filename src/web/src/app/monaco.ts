@@ -52,24 +52,26 @@ monaco.languages.setLanguageConfiguration("json", {
 let modelId = 0;
 export const createSourceModel = (path: string, text: string) =>
   monaco.editor.createModel(text, sourceLanguage(path, text), monaco.Uri.from({ scheme: "inmemory", path: `/issue-pilot/${++modelId}/${path}` }));
+// The editor uses the application's monospace stack, so code reads the same as in the rest of the page.
+const monoFont = getComputedStyle(document.documentElement).getPropertyValue("--mono-font").trim() || "monospace";
 // The occurrence highlighter leaves a cancelled delay unhandled when this version replaces a model.
 export const sourceEditorOptions = {
   automaticLayout: true,
-  fontFamily: 'Consolas, "Droid Sans Mono", monospace',
-  fontSize: 14,
-  lineHeight: 19,
+  fontFamily: monoFont,
+  fontSize: 13,
+  lineHeight: 20,
   minimap: { enabled: false },
   lineNumbersMinChars: 3,
   scrollBeyondLastLine: false,
-  padding: { top: 0, bottom: 0 },
+  padding: { top: 8, bottom: 0 },
   scrollbar: { verticalScrollbarSize: 14, horizontalScrollbarSize: 14, useShadows: false },
-  renderLineHighlight: "all",
+  renderLineHighlight: "line",
   renderWhitespace: "none",
   wordWrap: "off",
-  glyphMargin: true,
+  glyphMargin: false,
   editContext: false,
   unicodeHighlight: { ambiguousCharacters: false },
-  stickyScroll: { enabled: false },
+  stickyScroll: { enabled: true, maxLineCount: 3 },
   occurrencesHighlight: "off",
   tabSize: 4,
   insertSpaces: true,
@@ -81,6 +83,11 @@ probe.style.color = "light-dark(rgb(0 0 0), rgb(255 255 255))";
 document.body.append(probe);
 const applyEditorTheme = () => monaco.editor.setTheme(getComputedStyle(probe).color === "rgb(255, 255, 255)" ? "vs-dark" : "vs");
 applyEditorTheme();
+// Monaco measures glyphs once; a web font that finishes loading later would leave the cursor misplaced.
+void document.fonts
+  .load(`13px ${monoFont}`)
+  .then(() => document.fonts.ready)
+  .then(() => monaco.editor.remeasureFonts());
 new MutationObserver(applyEditorTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-color-scheme"] });
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyEditorTheme);
 export { monaco };

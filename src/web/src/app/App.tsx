@@ -466,8 +466,10 @@ function AppWorkspace(props: { initialView?: AppView }) {
                         sourcePanel={sourceExpanded()}
                         sourcePanelOpen={sourceDetailsOpen()}
                         onOpenSource={() => {
-                          setSourceAgentOpen(true);
-                          setSourceDetailsOpen(typeof window.matchMedia !== "function" || !window.matchMedia("(max-width: 699px)").matches);
+                          // Narrow screens open the code alone; the Agent and details panels stay one toggle away.
+                          const wide = typeof window.matchMedia !== "function" || !window.matchMedia("(max-width: 699px)").matches;
+                          setSourceAgentOpen(wide);
+                          setSourceDetailsOpen(wide);
                           setSourceExpanded(true);
                         }}
                         onOpenIssue={openIssueLink}

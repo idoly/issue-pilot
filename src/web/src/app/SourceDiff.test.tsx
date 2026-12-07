@@ -9,17 +9,16 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 describe("Monaco comparison adapter", () => {
-  it("changes split mode without replacing its models", async () => {
+  it("shows side by side, leaves narrow screens to Monaco's inline view and disposes its models", async () => {
     const toolbar = document.createElement("div");
     document.body.append(toolbar);
     const view = render(() => <SourceDiff value={{ path: "main.ts", before: "original\n", after: "modified\n" }} toolbar={toolbar} disabled onOpen={() => {}} />);
     await screen.findByText("original");
     expect(monacoTestState.models).toHaveLength(2);
-    fireEvent.click(screen.getByRole("button", { name: "并排" }));
-    await waitFor(() => expect(monacoTestState.diffs[0]?.container.dataset.split).toBe("true"));
-    fireEvent.click(screen.getByRole("button", { name: "行内" }));
-    await waitFor(() => expect(monacoTestState.diffs[0]?.container.dataset.split).toBe("false"));
-    expect(monacoTestState.models).toHaveLength(2);
+    expect(monacoTestState.diffs[0]?.container.dataset.split).toBe("true");
+    expect(monacoTestState.diffs[0]?.container.dataset.inlineWhenNarrow).toBe("true");
+    expect(screen.queryByRole("button", { name: "并排" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "行内" })).toBeNull();
     expect(screen.getByRole("button", { name: "打开文件" })).toHaveProperty("disabled", true);
     view.unmount();
     expect(monacoTestState.models.every((model) => model.disposed)).toBe(true);

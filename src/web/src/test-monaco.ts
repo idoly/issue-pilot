@@ -143,7 +143,7 @@ function createEditor(container: HTMLElement) {
   monacoTestState.editors.push(api);
   return api;
 }
-function createDiffEditor(container: HTMLElement, options: { renderSideBySide?: boolean; hideUnchangedRegions?: { enabled?: boolean } }) {
+function createDiffEditor(container: HTMLElement, options: { renderSideBySide?: boolean; useInlineViewWhenSpaceIsLimited?: boolean; hideUnchangedRegions?: { enabled?: boolean } }) {
   const original = document.createElement("pre"),
     modified = document.createElement("pre");
   original.dataset.side = "original";
@@ -190,6 +190,7 @@ function createDiffEditor(container: HTMLElement, options: { renderSideBySide?: 
     },
   };
   api.updateOptions(options);
+  container.dataset.inlineWhenNarrow = String(options.useInlineViewWhenSpaceIsLimited);
   monacoTestState.diffs.push(api);
   return api;
 }

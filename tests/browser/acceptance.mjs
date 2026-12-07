@@ -396,8 +396,6 @@ try {
   await page.getByRole("button", { name: "查看差异 sample.json", exact: true }).click();
   await page.getByRole("region", { name: "代码差异", exact: true }).waitFor();
   await page.locator(".source-diff-summary .added").filter({ hasText: "+2" }).waitFor();
-  await page.getByRole("button", { name: "并排", exact: true }).click();
-  await page.getByRole("button", { name: "行内", exact: true }).click();
   await page.getByRole("button", { name: "关闭差异", exact: true }).click();
   const verifyDiffCopy = async (copyPage, secure) => {
     assert.equal(await copyPage.evaluate(() => isSecureContext), secure);
@@ -413,7 +411,8 @@ try {
       await page.bringToFront();
       assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected, `${secure ? "localhost" : "HTTP"} ${label}`);
     };
-    await copyPage.getByRole("button", { name: "并排", exact: true }).click();
+    // A wide page shows the comparison side by side.
+    await copyPage.locator(".monaco-diff-editor .editor.original").waitFor();
     for (const [side, expected] of [
       ["original", copyBefore],
       ["modified", copyAfter],
@@ -424,7 +423,9 @@ try {
         await input.press("Control+c");
       });
     }
-    await copyPage.getByRole("button", { name: "行内", exact: true }).click();
+    // Monaco switches to the inline view once the comparison is narrow.
+    const viewport = copyPage.viewportSize();
+    await copyPage.setViewportSize({ width: 820, height: viewport.height });
     const deletedLines = copyPage.locator(".line-delete-selectable .view-line");
     await deletedLines.first().waitFor();
     for (const method of ["keyboard", "copy event"]) {
@@ -453,6 +454,7 @@ try {
         assert.equal(await copyPage.evaluate(() => window.getSelection()?.toString()), selected, "copy preserves the native selection");
       });
     }
+    await copyPage.setViewportSize(viewport);
     await copyPage.getByRole("button", { name: "关闭差异", exact: true }).click();
   };
   await verifyDiffCopy(page, true);

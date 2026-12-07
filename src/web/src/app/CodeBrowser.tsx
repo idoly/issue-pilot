@@ -43,7 +43,8 @@ const SourceDiff = lazy(async () => ({ default: (await import("./SourceDiff")).S
 function Directory(props: { issueKey: string; repository: string; path: string; version: number; selected: string; recursive?: boolean; onSelect: (entry: SourceTreeEntry) => void }) {
   const [entries, setEntries] = createSignal<SourceTreeEntry[]>([]);
   const [error, setError] = createSignal("");
-  const [loading, setLoading] = createSignal(true);
+  // Only the first read shows a placeholder; a refresh keeps the listed entries until the new ones land.
+  const [loaded, setLoaded] = createSignal(false);
   let controller: AbortController | undefined;
   // A memo keeps the effect from re-running when a parent re-render publishes identical props; an effect
   // that returned early would already have run its cleanup and abort the in-flight request.
@@ -57,25 +58,23 @@ function Directory(props: { issueKey: string; repository: string; path: string; 
     controller?.abort();
     const request = new AbortController();
     controller = request;
-    setLoading(true);
-    setError("");
     void loadSourceTree(value.issueKey, value.repository, value.path, request.signal)
       .then((tree) => {
         if (request.signal.aborted) return;
         setEntries(tree.entries);
-        if (tree.truncated) setError("目录条目超过上限，请进入子目录查看");
+        setError(tree.truncated ? "目录条目超过上限，请进入子目录查看" : "");
       })
       .catch((cause) => {
         if (!request.signal.aborted) setError(errorText(cause));
       })
       .finally(() => {
-        if (!request.signal.aborted) setLoading(false);
+        if (!request.signal.aborted) setLoaded(true);
       });
   });
   onCleanup(() => controller?.abort());
   return (
     <ul class="source-tree" aria-label={props.path || "仓库文件"}>
-      <Show when={loading()}>
+      <Show when={!loaded()}>
         <li class="muted">加载中…</li>
       </Show>
       <Show when={error()}>
@@ -180,6 +179,9 @@ export default function CodeBrowser(props: {
   const [reveal, setReveal] = createSignal<Reveal>({ line: 1, column: 1, length: 0, focus: false });
   const [action, setAction] = createSignal<PathAction | null>(null);
   const [pathDraft, setPathDraft] = createSignal("");
+  // Narrow screens show the navigation as a drawer over the editor; tapping the active view toggles it.
+  const [navigationOpen, setNavigationOpen] = createSignal(true);
+  const narrowScreen = () => typeof window.matchMedia === "function" && window.matchMedia("(max-width: 700px)").matches;
   const busy = () => mutating() || saving();
   // Independent lanes: the repository list, the open file, a comparison, and the open file's disk check.
   const repositoryTask = createLatestTask(),
@@ -329,6 +331,7 @@ export default function CodeBrowser(props: {
       setDraft(normalizedText(loaded.content));
       setConflict(null);
       setBlame(null);
+      if (narrowScreen()) setNavigationOpen(false);
       setCursor({ line: target.line ?? 1, column: target.column ?? 1 });
       setReveal({ line: target.line ?? 1, column: target.column ?? 1, length: target.length ?? 0, focus: target.focus ?? false });
       return loaded;
@@ -366,6 +369,7 @@ export default function CodeBrowser(props: {
         label = "未提交改动";
       }
       if (!request.isCurrent()) return;
+      if (narrowScreen()) setNavigationOpen(false);
       setComparison({
         key: compareKey(target),
         title: `${basename(target.path)} · ${label}`,
@@ -662,7 +666,13 @@ export default function CodeBrowser(props: {
                 aria-label={item.label}
                 title={item.label}
                 aria-pressed={view() === item.value ? "true" : "false"}
-                onClick={() => setView(item.value)}
+                onClick={() => {
+                  if (view() === item.value) setNavigationOpen((open) => !open);
+                  else {
+                    setView(item.value);
+                    setNavigationOpen(true);
+                  }
+                }}
               >
                 <item.icon size={16} />
               </ToolbarButton>
@@ -692,7 +702,7 @@ export default function CodeBrowser(props: {
         </div>
       </Show>
       <div class="source-body">
-        <nav class={`source-navigation source-nav-${view()}`} aria-label="代码导航">
+        <nav class={`source-navigation source-nav-${view()}`} data-open={navigationOpen() ? "" : undefined} aria-label="代码导航">
           <div class="source-explorer" hidden={view() !== "files"}>
             <div class="source-view-actions">
               <Menu>
@@ -784,7 +794,7 @@ export default function CodeBrowser(props: {
             mutate={(operation, changesFiles) => mutate(operation, repository(), changesFiles)}
           />
         </nav>
-        <div class="source-editor">
+        <div class="source-editor monaco-component">
           <div class="source-file-bar" hidden={!activePath()}>
             <EditorFileIcon path={activePath()} />
             <span class="source-file-title" title={`${comparison()?.repository ?? fileRepository()}/${activePath()}`}>
