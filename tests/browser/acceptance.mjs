@@ -423,9 +423,13 @@ try {
         await input.press("Control+c");
       });
     }
-    // Monaco switches to the inline view once the comparison is narrow.
+    // Monaco switches to the inline view once the comparison is narrower than its 900px breakpoint. The details panel
+    // closes so the code keeps a readable width.
     const viewport = copyPage.viewportSize();
-    await copyPage.setViewportSize({ width: 820, height: viewport.height });
+    const details = copyPage.getByRole("button", { name: "工单详情", exact: true });
+    const detailsOpen = (await details.getAttribute("aria-pressed")) === "true";
+    if (detailsOpen) await details.click();
+    await copyPage.setViewportSize({ width: 1000, height: viewport.height });
     const deletedLines = copyPage.locator(".line-delete-selectable .view-line");
     await deletedLines.first().waitFor();
     for (const method of ["keyboard", "copy event"]) {
@@ -455,6 +459,7 @@ try {
       });
     }
     await copyPage.setViewportSize(viewport);
+    if (detailsOpen) await details.click();
     await copyPage.getByRole("button", { name: "关闭差异", exact: true }).click();
   };
   await verifyDiffCopy(page, true);
@@ -569,27 +574,30 @@ try {
   assert.match(selected, /Browser SSE evidence/);
   assert.match(selected, /Second paragraph 订单/);
   await page.evaluate(() => window.getSelection().removeAllRanges());
+  // The status line keeps context, tokens and cost; every metric with its meaning is in the tooltip.
   const usageGroup = page.getByRole("group", { name: "会话用量", exact: true });
-  await usageGroup.getByText("$5.767 (估算)", { exact: true }).waitFor();
-  assert.equal(await usageGroup.getByText("CH46.9%", { exact: true }).getAttribute("title"), "最近一次主模型请求的缓存命中率");
+  await usageGroup.getByText(/\$5\.77/).waitFor();
+  const usageDetails = await usageGroup.getAttribute("title");
+  assert.match(usageDetails, /会话累计费用，记录来源不等于最终账单：\$5\.767（估算）/);
+  assert.match(usageDetails, /最近一次主模型请求的缓存命中率：46\.9%/);
   for (const width of [1680, 1200, 980, 520, 390]) {
     await setWidth(page, width, 900, "对话");
-    const layout = await usageGroup.evaluate((element) => {
+    const fits = await usageGroup.evaluate((element) => {
       const footer = element.closest("footer").getBoundingClientRect();
-      return [...element.children].map((metric) => {
-        const bounds = metric.getBoundingClientRect();
-        return { text: metric.textContent, visible: bounds.left >= footer.left && bounds.right <= footer.right && metric.scrollWidth <= metric.clientWidth };
-      });
+      const bounds = element.getBoundingClientRect();
+      return bounds.left >= footer.left - 1 && bounds.right <= footer.right + 1;
     });
-    assert.ok(layout.length === 7 && layout.every((metric) => metric.visible), `Usage metrics are clipped at ${width}px: ${JSON.stringify(layout)}`);
+    assert.ok(fits, `The usage summary leaves the status line at ${width}px`);
   }
   await page.setViewportSize({ width: 1680, height: 1050 });
   await page.locator(".agent-scroll").evaluate((element) => {
     element.scrollTop = element.scrollHeight;
   });
-  const reasoning = page.getByText("Browser reasoning evidence", { exact: true });
-  await reasoning.waitFor();
-  assert.equal(await message.locator(".agent-thinking details, .agent-thinking summary").count(), 0);
+  // Finished thinking folds to one line and opens on request.
+  const thinking = message.locator("details.agent-thinking");
+  assert.match(await thinking.locator("summary").innerText(), /^思考 · \d+ 字$/);
+  await thinking.locator("summary").click();
+  await page.getByText("Browser reasoning evidence", { exact: true }).waitFor();
   await page.setViewportSize({ width: 1920, height: 1050 });
   const transcriptWidth = await page.locator(".agent-scroll").evaluate((element) => element.clientWidth);
   const conversationWidth = await page.locator(".agent-conversation").evaluate((element) => element.getBoundingClientRect().width);
@@ -626,7 +634,7 @@ try {
     isError: false,
     result: { content: [{ type: "text", text: queryText }], details: { provider: "aliyun-sls-cli", ...queryMetadata } },
   });
-  const queryCard = page.locator("details.agent-tool", { has: page.getByLabel("工具 sls test/browser", { exact: true }) });
+  const queryCard = page.locator("details.agent-tool", { has: page.getByLabel("工具 SLS test/browser", { exact: true }) });
   await queryCard.waitFor();
   assert.equal(await queryCard.locator("table, pre").count(), 0, "query results remain lazy while collapsed");
   await queryCard.locator("summary").click();
@@ -1541,13 +1549,14 @@ try {
     result: { content: [{ type: "text", text: completeText }], details: { provider: "aliyun-sls-cli", environment: "test", service: "browser" } },
   });
   events.publish({ id: randomUUID(), issueId: evidenceId, createdAt: new Date().toISOString(), event: nestedQuery });
-  const savedCard = page.locator("details.agent-tool", { has: page.getByLabel("工具 sls test/browser", { exact: true }) });
+  const savedCard = page.locator("details.agent-tool", { has: page.getByLabel("工具 SLS test/browser", { exact: true }) });
   const fullReads = [];
   page.on("request", (request) => {
     if (request.url().includes("/query-results/")) fullReads.push(request.url());
   });
   await savedCard.waitFor();
-  assert.equal(await savedCard.getByText("子查询", { exact: true }).count(), 1);
+  // Without its script's row on the page, a saved nested query stands alone as one row.
+  assert.equal(await savedCard.count(), 1);
   await savedCard.locator("summary").click();
   assert.equal(fullReads.length, 0);
   await savedCard.getByRole("button", { name: "查看完整结果", exact: true }).click();
@@ -1570,7 +1579,7 @@ try {
     details: { provider: "aliyun-dms-mcp", environment: "test", service: "browser", schema: "orders" },
   });
   events.publish({ id: randomUUID(), issueId: evidenceId, createdAt: new Date().toISOString(), event: savedQueryCompletion(evidenceSession.getSessionId(), evidenceSession.getEntry(dmsEntry)) });
-  const dmsCard = page.locator("details.agent-tool", { has: page.getByLabel("工具 dms test/browser", { exact: true }) });
+  const dmsCard = page.locator("details.agent-tool", { has: page.getByLabel("工具 DMS test/browser", { exact: true }) });
   await dmsCard.locator("summary").click();
   await dmsCard.getByRole("cell", { name: "ready", exact: true }).waitFor();
   await page.reload();

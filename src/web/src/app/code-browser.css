@@ -32,7 +32,7 @@
   display: grid;
   min-height: 44px;
   flex: 0 0 44px;
-  grid-template-columns: minmax(0, 1fr) auto 32px 32px 32px;
+  grid-template-columns: minmax(0, 1fr) auto repeat(4, 32px);
   align-items: center;
   gap: 10px;
   padding: 5px 8px 5px 12px;

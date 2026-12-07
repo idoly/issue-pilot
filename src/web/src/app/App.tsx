@@ -473,10 +473,11 @@ function AppWorkspace(props: { initialView?: AppView }) {
                         onOpenSource={(repository) => {
                           setSourceTarget(repository ? { repository } : undefined);
                           if (sourceExpanded()) return;
-                          // Narrow screens open the code alone; the Agent and details panels stay one toggle away.
-                          const wide = typeof window.matchMedia !== "function" || !window.matchMedia("(max-width: 699px)").matches;
-                          setSourceAgentOpen(wide);
-                          setSourceDetailsOpen(wide);
+                          // Narrow screens open the code alone; below 1200px the details panel would squeeze the code, so it
+                          // starts closed. Both panels stay one toggle away.
+                          const width = (query: string) => typeof window.matchMedia === "function" && window.matchMedia(query).matches;
+                          setSourceAgentOpen(!width("(max-width: 699px)"));
+                          setSourceDetailsOpen(!width("(max-width: 1199px)"));
                           setSourceExpanded(true);
                         }}
                         onOpenIssue={openIssueLink}
