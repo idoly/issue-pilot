@@ -721,6 +721,37 @@ describe("native code browser", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "仓库 other" }).getAttribute("aria-pressed")).toBe("true"));
   });
 
+  it("returns to a file's last cursor when it is opened again", async () => {
+    api.loadSourceFile.mockImplementation(async (_key: string, _repo: string, path: string) => file(path, "first\nsecond\nthird\n"));
+    mount();
+    const editor = await open();
+    editor.setSelectionRange(8, 8);
+    fireEvent.click(editor);
+    await screen.findByText("行 2，列 3");
+    await open("b.txt");
+    await screen.findByText("行 1，列 1");
+    await open("a.txt");
+    await screen.findByText("行 2，列 3");
+    expect((screen.getByLabelText("代码内容 a.txt") as HTMLTextAreaElement).selectionStart).toBe(8);
+  });
+
+  it("moves focus into the editor only when a search result is clicked", async () => {
+    mount();
+    await screen.findByRole("button", { name: /a\.txt/ });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await fireEvent.input(await screen.findByLabelText("代码搜索文字"), { target: { value: "needle" } });
+    fireEvent.submit(screen.getByLabelText("代码搜索文字").closest("form")!);
+    const result = await screen.findByRole("button", { name: "打开搜索结果 app/b.txt:1" });
+    result.focus();
+    // Keyboard activation reports no click count and keeps the results focused.
+    fireEvent.click(result, { detail: 0 });
+    const editor = await screen.findByLabelText("代码内容 b.txt");
+    await settle();
+    expect(document.activeElement).toBe(result);
+    fireEvent.click(result, { detail: 1 });
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+  });
+
   it("keeps listed entries while a directory refreshes", async () => {
     mount();
     await screen.findByRole("button", { name: "a.txt" });

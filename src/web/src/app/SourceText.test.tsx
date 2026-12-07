@@ -56,11 +56,11 @@ describe("Monaco source adapter", () => {
 
   it("reports the new default cursor even when Monaco does not emit another selection event", async () => {
     const position = vi.fn<NonNullable<Parameters<typeof import("./SourceText").SourceText>[0]["onPosition"]>>();
-    const [file, setFile] = createSignal({ path: "large.txt", value: "one\ntwo\nthree", reveal: { line: 3, column: 1, length: 0 } });
+    const [file, setFile] = createSignal({ path: "large.txt", value: "one\ntwo\nthree", reveal: { line: 3, column: 1, length: 0, focus: false } });
     render(() => <SourceText path={file().path} value={file().value} reveal={file().reveal} readonly={false} onInput={() => {}} onSave={() => {}} onPosition={position} />);
     await screen.findByLabelText("代码内容 large.txt");
     expect(position).toHaveBeenLastCalledWith(3, 1);
-    setFile({ path: "small.txt", value: "one", reveal: { line: 1, column: 1, length: 0 } });
+    setFile({ path: "small.txt", value: "one", reveal: { line: 1, column: 1, length: 0, focus: false } });
     await screen.findByLabelText("代码内容 small.txt");
     expect(position).toHaveBeenLastCalledWith(1, 1);
   });
@@ -68,7 +68,15 @@ describe("Monaco source adapter", () => {
   it("reveals Unicode matches and updates read-only mode on the existing editor", async () => {
     const [readonly, setReadonly] = createSignal(true);
     render(() => (
-      <SourceText path="notes.txt" value={"header\n订单 needle\n"} readonly={readonly()} reveal={{ line: 2, column: 4, length: 6 }} onInput={() => {}} onSave={() => {}} onPosition={() => {}} />
+      <SourceText
+        path="notes.txt"
+        value={"header\n订单 needle\n"}
+        readonly={readonly()}
+        reveal={{ line: 2, column: 4, length: 6, focus: true }}
+        onInput={() => {}}
+        onSave={() => {}}
+        onPosition={() => {}}
+      />
     ));
     const input = (await screen.findByLabelText("代码内容 notes.txt")) as HTMLTextAreaElement;
     expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe("needle");

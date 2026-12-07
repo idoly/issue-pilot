@@ -125,6 +125,9 @@ function createEditor(container: HTMLElement) {
       if (changed) report();
     },
     revealPositionInCenterIfOutsideViewport(_value: Position) {},
+    getPosition() {
+      return model ? model.getPositionAt(input.selectionEnd) : null;
+    },
     saveViewState() {
       return { selectionStart: input.selectionStart, selectionEnd: input.selectionEnd };
     },

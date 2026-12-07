@@ -35,6 +35,7 @@ import {
 } from "../data/client";
 import { createLatestTask } from "../data/latest";
 import type { EnvironmentKind } from "../../../domain/contracts";
+import type { SourceReveal } from "./SourceText";
 import { errorText } from "./error-text";
 
 const SourceText = lazy(async () => ({ default: (await import("./SourceText")).SourceText }));
@@ -121,7 +122,6 @@ export type SourcePanel = "navigation" | "details" | "agent";
 type View = "files" | "search" | "changes";
 type PathAction = { kind: "file" | "directory" | "rename" | "delete"; repository: string; path: string; directory: boolean };
 type Comparison = { key: string; title: string; repository: string; path: string; canOpen: boolean; before: string; after: string };
-type Reveal = { line: number; column: number; length: number; focus: boolean };
 const normalizedText = (value: string) => value.replace(/\r\n/g, "\n");
 // The editor works in LF and saves back uniformly; files with mixed or bare-CR endings stay read-only rather than rewritten.
 const lineEndings = (value: string): "LF" | "CRLF" | "mixed" => {
@@ -180,7 +180,9 @@ export default function CodeBrowser(props: {
   const [treeVersion, setTreeVersion] = createSignal(0, { name: "sourceTreeVersion" });
   const [changesVersion, setChangesVersion] = createSignal(0, { name: "sourceChangesVersion" });
   const [cursor, setCursor] = createSignal({ line: 1, column: 1 });
-  const [reveal, setReveal] = createSignal<Reveal>({ line: 1, column: 1, length: 0, focus: false });
+  const [reveal, setReveal] = createSignal<SourceReveal>({ focus: false });
+  // Each file's cursor and scroll for this session; reopening a file returns to them.
+  const viewStates = new Map<string, unknown>();
   const [action, setAction] = createSignal<PathAction | null>(null);
   const [pathDraft, setPathDraft] = createSignal("");
   // Narrow screens show the navigation as a drawer over the editor; tapping the active view toggles it.
@@ -275,6 +277,7 @@ export default function CodeBrowser(props: {
       setError("");
       if (loadedIssue !== value.issueKey) {
         resetFile();
+        viewStates.clear();
         setRepositories([]);
         setRepository("");
         loadedIssue = value.issueKey;
@@ -354,8 +357,8 @@ export default function CodeBrowser(props: {
       setUnavailable(null);
       setBlame(null);
       if (narrowScreen()) setNavigationOpen(false);
-      setCursor({ line: target.line ?? 1, column: target.column ?? 1 });
-      setReveal({ line: target.line ?? 1, column: target.column ?? 1, length: target.length ?? 0, focus: target.focus ?? false });
+      // A search result names its position; any other opening returns to where the file was left.
+      setReveal(target.line === undefined ? { focus: target.focus ?? false } : { line: target.line, column: target.column ?? 1, length: target.length ?? 0, focus: target.focus ?? false });
       return loaded;
     } catch (cause) {
       if (!request.isCurrent() || request.signal.aborted) return;
@@ -952,6 +955,8 @@ export default function CodeBrowser(props: {
               <AsyncBoundary label="编辑器">
                 <SourceText
                   path={file()!.path}
+                  viewKey={`${fileRepository()}/${file()!.path}`}
+                  viewStates={viewStates}
                   value={draft()}
                   reveal={reveal()}
                   readonly={!editable() || mutating() || fileLoading()}
