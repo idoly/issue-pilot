@@ -690,6 +690,37 @@ describe("native code browser", () => {
     await waitFor(() => expect(api.loadSourceBlame).toHaveBeenCalledTimes(3));
   });
 
+  it("offers binary and oversized files as downloads instead of opening them", async () => {
+    api.loadSourceFile.mockImplementation(async (_key: string, _repo: string, path: string) => {
+      if (path === "b.txt") throw new Error("source_file_binary");
+      return file(path);
+    });
+    mount();
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: "b.txt" }));
+    const placeholder = await screen.findByText("二进制文件，无法在编辑器中显示，可下载查看。");
+    const link = within(placeholder.parentElement!).getByRole("link", { name: "下载 b.txt" });
+    expect(link.getAttribute("href")).toBe("/api/issues/ISSUE-20261017-001/files/download?path=app%2Fb.txt");
+    // The file bar offers the same download.
+    expect(screen.getAllByRole("link", { name: "下载 b.txt" })).toHaveLength(2);
+    expect(screen.queryByLabelText(/代码内容/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("reveals the repository chosen in the work directory list", async () => {
+    api.loadSourceRepositories.mockResolvedValue(["app", "other"].map((name) => ({ name, url: `https://example.test/${name}.git`, branch: "main", baseCommit: null, access: "write" as const })));
+    const [target, setTarget] = createSignal<{ repository: string } | undefined>(undefined);
+    render(() => (
+      <CodeBrowser issueKey="ISSUE-20261017-001" environment="dev" revealRepository={target()} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />
+    ));
+    expect((await screen.findByRole("button", { name: "Source Control" })).getAttribute("aria-pressed")).toBe("true");
+    setTarget({ repository: "other" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Explorer" }).getAttribute("aria-pressed")).toBe("true"));
+    expect(await screen.findByRole("button", { name: "仓库 other" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "仓库 other" }).getAttribute("aria-pressed")).toBe("true"));
+  });
+
   it("keeps listed entries while a directory refreshes", async () => {
     mount();
     await screen.findByRole("button", { name: "a.txt" });

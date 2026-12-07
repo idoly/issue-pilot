@@ -8,7 +8,12 @@ import { errorText } from "./error-text";
 import { attachmentPreviewKind, workingFileMediaType } from "./file-preview";
 import { useApplicationResources } from "./ApplicationResources";
 
-export function IssueFiles(props: { issue: IssueDetail; hidden?: boolean }) {
+export function IssueFiles(props: {
+  issue: IssueDetail;
+  hidden?: boolean;
+  /** Opens one of the Issue's repositories in the code browser instead of listing it here. */
+  onOpenRepository?: (name: string) => void;
+}) {
   const { currentUser } = useApplicationResources();
   const originalAttachment = (file: IssueWorkFile) => props.issue.attachments.find((attachment) => attachment.storedFileName === file.path);
   const fileName = (file: IssueWorkFile) => originalAttachment(file)?.fileName ?? file.name;
@@ -134,7 +139,15 @@ export function IssueFiles(props: { issue: IssueDetail; hidden?: boolean }) {
                     </Show>
                   }
                 >
-                  <button type="button" class="attachment-preview-trigger" aria-label={`打开目录 ${file.name}`} onClick={() => setDirectory(file.path)}>
+                  <button
+                    type="button"
+                    class="attachment-preview-trigger"
+                    aria-label={repositoryDirectory(file) && props.onOpenRepository ? `在代码浏览器中打开 ${file.name}` : `打开目录 ${file.name}`}
+                    onClick={() => {
+                      if (repositoryDirectory(file) && props.onOpenRepository) props.onOpenRepository(file.path);
+                      else setDirectory(file.path);
+                    }}
+                  >
                     <span class="attachment-file-info">
                       <strong>{file.name}</strong>
                     </span>

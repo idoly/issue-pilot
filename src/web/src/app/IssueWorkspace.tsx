@@ -77,7 +77,8 @@ export function IssueWorkspace(props: {
   hidden?: boolean;
   sourcePanel?: boolean;
   sourcePanelOpen?: boolean;
-  onOpenSource: () => void;
+  /** Opens the code browser, at one repository when given. */
+  onOpenSource: (repository?: string) => void;
   onUpdated: () => Promise<void>;
   onOpenIssue?: (issueKey: string) => void;
   /** Opens an Issue created from this one, a production follow-up or a version child. */
@@ -455,13 +456,13 @@ export function IssueWorkspace(props: {
         <div class="issue-branch-row">
           <code title={branchName()}>{branchName()}</code>
           <Show when={props.issue.workspace.sourceAvailable && !props.sourcePanel}>
-            <Button class="icon-button" type="text" shape="circle" icon={<Code2 size={15} />} title="浏览工单代码" aria-label="浏览工单代码" onClick={props.onOpenSource} />
+            <Button class="icon-button" type="text" shape="circle" icon={<Code2 size={15} />} title="浏览工单代码" aria-label="浏览工单代码" onClick={() => props.onOpenSource()} />
           </Show>
         </div>
       </section>
 
       <Show when={props.issue.workingDirectory}>
-        <IssueFiles issue={props.issue} hidden={props.hidden} />
+        <IssueFiles issue={props.issue} hidden={props.hidden} onOpenRepository={props.issue.workspace.sourceAvailable ? (name) => props.onOpenSource(name) : undefined} />
       </Show>
       <AttachmentPreview issueKey={props.issue.id} attachment={previewAttachment()} onClose={() => setPreviewAttachment(null)} />
       <Show keyed when={dialogContext()}>

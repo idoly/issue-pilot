@@ -44,6 +44,16 @@ it("lists working files and repository folders and provides real downloads", asy
   await screen.findByText("source.java");
   expect(state.list.mock.calls[1]?.slice(0, 2)).toEqual([issue.id, "repository"]);
 });
+it("opens an Issue repository in the code browser when one is available", async () => {
+  state.list.mockResolvedValue([file("repository", "directory"), file("folder", "directory")]);
+  const openRepository = vi.fn<(name: string) => void>();
+  render(() => <IssueFiles issue={issue} onOpenRepository={openRepository} />);
+  fireEvent.click(await screen.findByRole("button", { name: "在代码浏览器中打开 repository" }));
+  expect(openRepository).toHaveBeenCalledWith("repository");
+  expect(state.list).toHaveBeenCalledTimes(1);
+  // Ordinary directories still open in the list.
+  expect(screen.getByRole("button", { name: "打开目录 folder" })).toBeTruthy();
+});
 it("previews supported working files only after a click and keeps binary files download-only", async () => {
   state.list.mockResolvedValue([file("note.txt"), file("report.xlsx")]);
   state.read.mockImplementation(async () => new Response("working preview").blob());

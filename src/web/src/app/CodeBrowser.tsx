@@ -144,6 +144,8 @@ export default function CodeBrowser(props: {
   agentRunning?: boolean;
   /** Mirrors the server role gate: a code-writable Issue's source belongs to developers. */
   codeWriteAllowed?: boolean;
+  /** Each new object reveals that repository in Explorer (from the 工作目录 list). */
+  revealRepository?: { repository: string };
   agentOpen: boolean;
   detailsOpen: boolean;
   onClose: () => void;
@@ -163,6 +165,8 @@ export default function CodeBrowser(props: {
   const [draft, setDraft] = createSignal("", { name: "sourceDraft" });
   /** The disk version that differs from the open file while the draft is dirty. */
   const [conflict, setConflict] = createSignal<SourceFile | null>(null);
+  /** A selected file the editor cannot show (binary or over the size limit); it stays downloadable. */
+  const [unavailable, setUnavailable] = createSignal<{ repository: string; path: string; message: string } | null>(null);
   const [comparison, setComparison] = createSignal<Comparison | null>(null, { name: "sourceComparison" });
   const [blame, setBlame] = createSignal<SourceBlame | null>(null);
   const [blameStatus, setBlameStatus] = createSignal("");
@@ -246,6 +250,7 @@ export default function CodeBrowser(props: {
     savingRequest = undefined;
     setSaving(false);
     setConflict(null);
+    setUnavailable(null);
     setFile(null);
     setFileRepository("");
     setDraft("");
@@ -297,6 +302,19 @@ export default function CodeBrowser(props: {
         });
     },
   );
+  createEffect(
+    () => props.revealRepository,
+    (target) => {
+      if (!target) return;
+      setView("files");
+      setNavigationOpen(true);
+      setRepository(target.repository);
+      setSelected({ repository: target.repository, path: "", directory: true });
+      queueMicrotask(() =>
+        [...(rootElement?.querySelectorAll(".source-repository-root") ?? [])].find((root) => root.getAttribute("aria-label") === `仓库 ${target.repository}`)?.scrollIntoView({ block: "start" }),
+      );
+    },
+  );
   onCleanup(() => {
     scope++;
     repositoryTask.cancel();
@@ -333,13 +351,25 @@ export default function CodeBrowser(props: {
       setFile(loaded);
       setDraft(normalizedText(loaded.content));
       setConflict(null);
+      setUnavailable(null);
       setBlame(null);
       if (narrowScreen()) setNavigationOpen(false);
       setCursor({ line: target.line ?? 1, column: target.column ?? 1 });
       setReveal({ line: target.line ?? 1, column: target.column ?? 1, length: target.length ?? 0, focus: target.focus ?? false });
       return loaded;
     } catch (cause) {
-      if (request.isCurrent() && !request.signal.aborted) report(cause);
+      if (!request.isCurrent() || request.signal.aborted) return;
+      const code = errorMessage(cause);
+      if (code !== "source_file_binary" && code !== "source_file_too_large") return report(cause);
+      // The user already chose to leave the previous file; this one is offered as a download instead.
+      diskTask.cancel();
+      setRepository(name);
+      setFile(null);
+      setDraft("");
+      setConflict(null);
+      setFileRepository(name);
+      setUnavailable({ repository: name, path, message: errorText(cause) });
+      if (narrowScreen()) setNavigationOpen(false);
     } finally {
       if (request.isCurrent()) setFileLoading(false);
       request.finish();
@@ -642,7 +672,7 @@ export default function CodeBrowser(props: {
     { value: "search" as const, label: "Search", icon: Search },
     { value: "changes" as const, label: "Source Control", icon: GitBranch },
   ];
-  const activePath = () => comparison()?.path ?? file()?.path ?? "";
+  const activePath = () => comparison()?.path ?? file()?.path ?? unavailable()?.path ?? "";
   const closeFile = () => {
     if (comparison()) {
       panelTask.cancel();
@@ -851,12 +881,14 @@ export default function CodeBrowser(props: {
                   保存
                 </Button>
               </Show>
+            </Show>
+            <Show when={!comparison() && activePath()}>
               <a
                 class="source-file-download ui-button ui-button-small"
                 data-variant="text"
-                href={issueWorkFileUrl(props.issueKey, `${fileRepository()}/${file()!.path}`)}
-                download={basename(file()!.path)}
-                aria-label={`下载 ${file()!.path}`}
+                href={issueWorkFileUrl(props.issueKey, `${fileRepository()}/${activePath()}`)}
+                download={basename(activePath())}
+                aria-label={`下载 ${activePath()}`}
                 title="下载文件"
               >
                 <Download size={15} />
@@ -902,7 +934,21 @@ export default function CodeBrowser(props: {
             )}
           </Show>
           <Show when={!comparison()}>
-            <Show when={file()} fallback={<div class="source-empty">从左侧选择文件</div>}>
+            <Show
+              when={file()}
+              fallback={
+                <Show when={unavailable()} fallback={<div class="source-empty">从左侧选择文件</div>}>
+                  {(value) => (
+                    <div class="source-empty source-unavailable" role="status">
+                      <p>{value().message}</p>
+                      <a href={issueWorkFileUrl(props.issueKey, `${value().repository}/${value().path}`)} download={basename(value().path)}>
+                        下载 {basename(value().path)}
+                      </a>
+                    </div>
+                  )}
+                </Show>
+              }
+            >
               <AsyncBoundary label="编辑器">
                 <SourceText
                   path={file()!.path}

@@ -373,6 +373,17 @@
   place-items: center;
   color: var(--text-3);
 }
+.source-unavailable {
+  align-content: center;
+  gap: 8px;
+  text-align: center;
+}
+.source-unavailable > p {
+  margin: 0;
+}
+.source-unavailable > a {
+  color: var(--accent-text);
+}
 .source-error {
   display: flex;
   min-height: 32px;

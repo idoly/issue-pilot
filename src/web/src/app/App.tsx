@@ -38,6 +38,7 @@ function AgentWorkspace(props: {
   sourceAgentOpen: boolean;
   sourceExpanded: boolean;
   sourceDetailsOpen: boolean;
+  sourceTarget?: { repository: string };
   onCloseSource: () => void;
   onToggleAgent: () => void;
   onToggleDetails: () => void;
@@ -77,6 +78,7 @@ function AgentWorkspace(props: {
             resolved={props.issue.status === "resolved"}
             agentRunning={props.issue.agentRunning}
             codeWriteAllowed={codeWriteAllowed()}
+            revealRepository={props.sourceTarget}
             agentOpen={props.sourceAgentOpen}
             detailsOpen={props.sourceDetailsOpen}
             onClose={props.onCloseSource}
@@ -151,6 +153,8 @@ function AppWorkspace(props: { initialView?: AppView }) {
   const [sourceDirty, setSourceDirty] = createSignal(false);
   const [issueEditDirty, setIssueEditDirty] = createSignal(false);
   const [sourceSizes, setSourceSizes] = createSignal<Partial<Record<SourcePanel, number>>>({});
+  // A fresh object per request, so opening the same repository again reveals it again.
+  const [sourceTarget, setSourceTarget] = createSignal<{ repository: string } | undefined>(undefined);
   const mayNavigate = () => {
     const dirty = (sourceExpanded() && sourceDirty()) || issueEditDirty();
     return !dirty || window.confirm("有未保存的修改，是否放弃这些修改？");
@@ -447,6 +451,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
                         sourceAgentOpen={sourceAgentOpen()}
                         sourceExpanded={sourceExpanded()}
                         sourceDetailsOpen={sourceDetailsOpen()}
+                        sourceTarget={sourceTarget()}
                         onCloseSource={() => {
                           setSourceExpanded(false);
                           setSourceDirty(false);
@@ -465,7 +470,9 @@ function AppWorkspace(props: { initialView?: AppView }) {
                         }}
                         sourcePanel={sourceExpanded()}
                         sourcePanelOpen={sourceDetailsOpen()}
-                        onOpenSource={() => {
+                        onOpenSource={(repository) => {
+                          setSourceTarget(repository ? { repository } : undefined);
+                          if (sourceExpanded()) return;
                           // Narrow screens open the code alone; the Agent and details panels stay one toggle away.
                           const wide = typeof window.matchMedia !== "function" || !window.matchMedia("(max-width: 699px)").matches;
                           setSourceAgentOpen(wide);
