@@ -19,6 +19,7 @@ import { DomainError } from "../domain/errors.ts";
 import { record, text } from "../domain/input.ts";
 import { issueSummaryQuery, serializeIssueSummary } from "./issue-summary.ts";
 import { issueEnvironmentKind, requireCurrentUser, requireDeveloper, requireIssue, runIssueExclusive, type ApiRouteContext } from "./route-context.ts";
+import { openEventStream } from "./compression.ts";
 import { createOrderedSseWriter } from "./sse.ts";
 
 const agentImageMediaTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -245,12 +246,10 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
       stopWatchingReset = undefined;
       reply.hijack();
       hijacked = true;
-      reply.raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" });
-      stopStream = () => {
-        if (!reply.raw.destroyed) reply.raw.end();
-      };
+      const stream = openEventStream(request, reply.raw);
+      stopStream = () => stream.end();
       activeStreams.add(stopStream);
-      const writer = createOrderedSseWriter(reply.raw, (error) => {
+      const writer = createOrderedSseWriter(stream, (error) => {
         try {
           app.log.error(error);
         } finally {

@@ -6,6 +6,7 @@ import type { IssueExecutionItem } from "./contracts.ts";
 import { issues } from "../db/schema.ts";
 import { issueSummaryQuery, serializeIssueSummary } from "./issue-summary.ts";
 import type { ApiRouteContext } from "./route-context.ts";
+import { openEventStream } from "./compression.ts";
 import { createOrderedSseWriter } from "./sse.ts";
 
 /**
@@ -111,20 +112,18 @@ export function registerApplicationEvents({ app, database, engine, events, works
     // From this read until the page is registered below nothing awaits, so no comparison can run in between.
     const snapshot = read();
     reply.hijack();
-    reply.raw.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", connection: "keep-alive", "x-accel-buffering": "no" });
+    const stream = openEventStream(request, reply.raw);
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     const client = {
       send: (frame: string) => writer.write(frame),
-      end: () => {
-        if (!reply.raw.destroyed) reply.raw.end();
-      },
+      end: () => stream.end(),
     };
     const cleanup = () => {
       clients.delete(client);
       if (heartbeat) clearInterval(heartbeat);
       if (!clients.size) sent = undefined;
     };
-    const writer = createOrderedSseWriter(reply.raw, (error) => {
+    const writer = createOrderedSseWriter(stream, (error) => {
       request.log.error(error, "application_event_write_failed");
       cleanup();
       reply.raw.destroy();

@@ -319,12 +319,13 @@ test("keeps SDK completions and merged deltas produced during snapshot preparati
     reader = response.body!.getReader();
     const decoder = new TextDecoder();
     let payload = "";
-    while (
-      !payload
+    // Frames may arrive in separate reads (a gzip stream flushes each one), so wait for both markers.
+    const complete = (prefix: string) =>
+      payload
         .split("\n\n")
         .slice(0, -1)
-        .some((block) => block.startsWith("id: snapshot-barrier\n"))
-    ) {
+        .some((block) => block.startsWith(prefix));
+    while (!complete("id: snapshot-barrier\n") || !complete("event: snapshot_ready\n")) {
       const { done, value } = await reader.read();
       assert.equal(done, false);
       payload += decoder.decode(value, { stream: true });
@@ -783,7 +784,8 @@ test("deduplicates the entire buffered replay before applying the smaller live I
       return accepted;
     });
     const address = await fixture.app.listen({ host: "127.0.0.1", port: 0 });
-    const response = await fetch(`${address}/api/issues/${issue.id}/agent-stream`, { signal: context.signal });
+    // The injection watches uncompressed frames on the response.
+    const response = await fetch(`${address}/api/issues/${issue.id}/agent-stream`, { signal: context.signal, headers: { "accept-encoding": "identity" } });
     reader = response.body!.getReader();
     let payload = await readStreamUntil(reader, "event: snapshot_ready\n");
     publish("replay-window-finished", { type: "issue_status", status: "complete" });

@@ -29,6 +29,7 @@ import { DomainError, OPERATIONAL_FAILURE_CODES } from "../domain/errors.ts";
 import { registerDingtalkRoutes } from "./dingtalk-routes.ts";
 import type { McpConnector } from "../mcp/client.ts";
 import { registerApplicationEvents } from "./application-events.ts";
+import { registerCompression } from "./compression.ts";
 import { registerIssueRoutes } from "./issue-routes.ts";
 import { registerIssueSearchRoutes } from "./issue-search-routes.ts";
 import { registerSourceBrowserRoutes } from "./source-browser-routes.ts";
@@ -272,6 +273,7 @@ export async function buildApi(options: ApiOptions = {}): Promise<FastifyInstanc
         return reply.code(403).send({ error: "cross_site_request_refused" });
     });
 
+    registerCompression(app);
     const sourceBrowser = new SourceBrowser(database.db, stateRoot);
     const scopeTransitions = new IssueScopeTransitionManager(database.db, engine, workspaces);
     const routeContext = { app, database, engine, stateRoot, modelCatalog, events, workspaces, scopeTransitions, sourceBrowser, runScopeExclusive };
