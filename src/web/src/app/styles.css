@@ -230,7 +230,7 @@ textarea {
 }
 .agent-usage-panel {
   z-index: 50;
-  width: min(320px, calc(100vw - 24px));
+  width: min(360px, calc(100vw - 24px));
   max-height: var(--available-height, 80vh);
   overflow: auto;
   padding: 10px 12px;
@@ -241,21 +241,24 @@ textarea {
   box-shadow: var(--shadow-md);
   font-size: 12px;
   line-height: 18px;
+  /* The panel renders inside the status line; do not inherit its single-line text. */
+  white-space: normal;
+  cursor: auto;
 }
 .agent-usage-panel h2 {
   margin: 0 0 6px;
   font-size: 12px;
   font-weight: 600;
 }
+/* Labels wrap in the first column; values keep one line in the second. */
 .agent-usage-panel dl {
   display: grid;
-  gap: 4px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
   margin: 0;
 }
 .agent-usage-panel dl > div {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
+  display: contents;
 }
 .agent-usage-panel dt {
   color: var(--text-3);
@@ -264,6 +267,7 @@ textarea {
   margin: 0;
   font-variant-numeric: tabular-nums;
   text-align: right;
+  white-space: nowrap;
 }
 .account-who {
   display: grid;
