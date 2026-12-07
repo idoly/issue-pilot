@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -70,31 +70,49 @@ async function liveListener() {
   };
 }
 
-test("release validates artifacts and activity before stopping, then switches source and Web only after stop", async () => {
-  const sandbox = await mkdtemp(path.join(tmpdir(), "issue-pilot-host-release-test-"));
+/** A dependency tree whose marker names its generation; the fixture server, patch check and runner read it. */
+async function dependencyTree(checkout: string, marker: string) {
+  const dependency = path.join(checkout, "node_modules/fixture-dependency");
+  await fixtureFile(dependency, "package.json", '{"name":"fixture-dependency","type":"module","main":"index.js"}');
+  await fixtureFile(dependency, "index.js", "export {};\n");
+  await fixtureFile(dependency, "patched", "");
+  await fixtureFile(dependency, "marker", marker);
+}
+
+/**
+ * A live checkout and a candidate worktree whose commit changes the given files, a stub runner that records the
+ * source, page and dependency tree it sees at every action, and stub curl, mv, node and npm on PATH.
+ */
+async function releaseFixture(sandbox: string, listenerUrl: string, candidateChanges: Record<string, string>) {
   const live = path.join(sandbox, "live");
   const candidate = path.join(sandbox, "candidate");
   const trace = path.join(sandbox, "release-trace");
   const lock = path.join(sandbox, "operation.lock");
-  const listener = await liveListener();
-  const env = { ...process.env, NODE: process.execPath, PYTHON: "/usr/bin/python3", PATH: `${sandbox}:${process.env.PATH}`, TEST_BASE_URL: listener.url };
-  try {
-    await git(["init", "-b", "main", live]);
-    await fixtureFile(live, ".gitignore", "/node_modules/\n/src/web/dist/\n/data/\n");
-    await fixtureFile(live, "package.json", '{"type":"module"}');
-    await fixtureFile(live, "drizzle/20260101000000_0000_fixture/migration.sql", "SELECT 1;\n");
-    await fixtureFile(live, "src/http/dependency-patches.ts", "export async function verifyRuntimeDependencyPatches() {}");
-    await fixtureFile(live, "release-revision.txt", "old");
-    await fixtureFile(
-      live,
-      "scripts/prune-web-assets.ts",
-      `import { spawnSync } from "node:child_process"; process.exit(spawnSync(process.execPath, [${JSON.stringify(checker)}, ...process.argv.slice(2)], { stdio: "inherit" }).status ?? 1);`,
-    );
-    // This runner has no access to real processes. It records the on-disk source/page visible at every action.
-    await fixtureFile(
-      live,
-      "scripts/host/runner.py",
-      `
+  const bin = path.join(sandbox, "bin");
+  await git(["init", "-b", "main", live]);
+  // Like the repository, ignore node_modules even as a symlink, so the release's own tree checks see one.
+  await fixtureFile(live, ".gitignore", "node_modules\n/src/web/dist/\n/data/\n");
+  await fixtureFile(live, "package.json", '{"type":"module"}');
+  await fixtureFile(live, "drizzle/20260101000000_0000_fixture/migration.sql", "SELECT 1;\n");
+  // Like the real check, the patch check reads the tree under the checkout URL it is given.
+  await fixtureFile(
+    live,
+    "src/http/dependency-patches.ts",
+    'import { access } from "node:fs/promises";\nexport async function verifyRuntimeDependencyPatches(root) { await access(new URL("node_modules/fixture-dependency/patched", root)); }\n',
+  );
+  // The release smoke-imports the candidate server, which loads its dependencies.
+  await fixtureFile(live, "src/http/api.ts", 'import "fixture-dependency";\n');
+  await fixtureFile(live, "release-revision.txt", "old");
+  await fixtureFile(
+    live,
+    "scripts/prune-web-assets.ts",
+    `import { spawnSync } from "node:child_process"; process.exit(spawnSync(process.execPath, [${JSON.stringify(checker)}, ...process.argv.slice(2)], { stdio: "inherit" }).status ?? 1);`,
+  );
+  // This runner has no access to real processes. It records the on-disk source/page/dependencies visible at every action.
+  await fixtureFile(
+    live,
+    "scripts/host/runner.py",
+    `
 import argparse, fcntl, json, os, pathlib, subprocess
 p = argparse.ArgumentParser()
 p.add_argument("--root", type=pathlib.Path, required=True)
@@ -117,13 +135,15 @@ else:
     fcntl.flock(a.lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     revision = (root / "release-revision.txt").read_text()
     page = web.joinpath("index.html").read_text()
+    marker = root / "node_modules/fixture-dependency/marker"
     with open(${JSON.stringify(trace)}, "a") as events:
         runner_revision = (pathlib.Path(__file__).resolve().parents[2] / "release-revision.txt").read_text()
-        print(a.action, revision, "new" if "newABCDE" in page else "old", "runner=" + runner_revision, file=events)
+        print(a.action, revision, "new" if "newABCDE" in page else "old", "runner=" + runner_revision,
+              "deps=" + (marker.read_text() if marker.exists() else "none"), file=events)
     mode = os.environ["TEST_RELEASE_MODE"]
     if a.action == "stop" and (mode == "stop-fails" or (mode == "start-fails" and revision == "new")):
         raise SystemExit(1)
-    if a.action == "stop" and mode == "ff-fails":
+    if a.action == "stop" and mode in ("ff-fails", "reverse-fails"):
         # Another Git operation holds the index: the fast-forward fails before changing HEAD or files.
         (root / ".git/index.lock").touch()
     if a.action == "start" and mode == "start-fails":
@@ -131,30 +151,64 @@ else:
     if a.action == "start" and a.revision != subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip():
         raise SystemExit("start revision does not match the checkout")
 `,
-    );
-    await fixtureFile(sandbox, "curl", "#!/bin/sh\nprintf '%s\\n' '{\"ok\":true}'\n", 0o755);
-    await git(["-C", live, "add", "."]);
-    await git(["-C", live, "commit", "-m", "fixture base"]);
-    const previous = await git(["-C", live, "rev-parse", "HEAD"]);
-    await git(["-C", live, "worktree", "add", "--detach", candidate, "HEAD"]);
-    await fixtureFile(candidate, "release-revision.txt", "new");
-    await git(["-C", candidate, "commit", "-am", "fixture candidate"]);
-    const head = await git(["-C", candidate, "rev-parse", "HEAD"]);
-    await mkdir(path.join(live, "data"));
-    const db = new DatabaseSync(path.join(live, "data/db.sqlite"));
-    db.exec(
-      "CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash TEXT, created_at NUMERIC, name TEXT, applied_at TEXT); INSERT INTO __drizzle_migrations (hash, created_at, name) VALUES ('h', 1, '20260101000000_0000_fixture');",
-    );
-    db.close();
-    for (const checkout of [live, candidate]) await mkdir(path.join(checkout, "node_modules"));
-    await generation(live, "old");
-    await generation(candidate, "new");
-    const run = (mode: string, options: { running?: boolean; allowDrain?: boolean } = {}) =>
-      exec("bash", [release, "--root", live, "--candidate", candidate, "--revision", head, ...(options.allowDrain ? ["--allow-drain"] : [])], {
-        env: { ...env, TEST_RELEASE_MODE: mode, TMPDIR: sandbox, TEST_SERVICE_RUNNING: options.running ? "1" : "0" },
-      });
+  );
+  await fixtureFile(sandbox, "curl", "#!/bin/sh\nprintf '%s\\n' '{\"ok\":true}'\n", 0o755);
+  // Moving a tree back into the candidate fails in reverse-fails mode; every other move is real.
+  await fixtureFile(
+    sandbox,
+    "mv",
+    `#!/bin/sh\nif [ "$TEST_RELEASE_MODE" = reverse-fails ] && [ "$3" = ${JSON.stringify(path.join(candidate, "node_modules"))} ]; then echo "mv: fixture refusal" >&2; exit 1; fi\nexec /usr/bin/mv "$@"\n`,
+    0o755,
+  );
+  // The release runs npm from the runtime Node's directory, so the stubs live beside a Node wrapper.
+  await fixtureFile(bin, "node", `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`, 0o755);
+  await fixtureFile(
+    bin,
+    "npm",
+    `#!/bin/sh
+case "$*" in
+  "ls --all") [ "$TEST_RELEASE_MODE" != npm-ls-fails ] || { echo "npm error missing: fixture-dependency" >&2; exit 1; } ;;
+  "audit --omit=dev --audit-level=high") [ "$TEST_RELEASE_MODE" != audit-fails ] || { echo "npm error audit endpoint unreachable" >&2; exit 1; } ;;
+  *) echo "unexpected npm $*" >&2; exit 2 ;;
+esac
+`,
+    0o755,
+  );
+  await git(["-C", live, "add", "."]);
+  await git(["-C", live, "commit", "-m", "fixture base"]);
+  const previous = await git(["-C", live, "rev-parse", "HEAD"]);
+  await git(["-C", live, "worktree", "add", "--detach", candidate, "HEAD"]);
+  for (const [name, text] of Object.entries(candidateChanges)) await fixtureFile(candidate, name, text);
+  await git(["-C", candidate, "add", "."]);
+  await git(["-C", candidate, "commit", "-m", "fixture candidate"]);
+  const head = await git(["-C", candidate, "rev-parse", "HEAD"]);
+  await mkdir(path.join(live, "data"));
+  const db = new DatabaseSync(path.join(live, "data/db.sqlite"));
+  db.exec(
+    "CREATE TABLE __drizzle_migrations (id INTEGER PRIMARY KEY, hash TEXT, created_at NUMERIC, name TEXT, applied_at TEXT); INSERT INTO __drizzle_migrations (hash, created_at, name) VALUES ('h', 1, '20260101000000_0000_fixture');",
+  );
+  db.close();
+  await dependencyTree(live, "old");
+  await dependencyTree(candidate, "new");
+  await generation(live, "old");
+  await generation(candidate, "new");
+  const env = { ...process.env, NODE: path.join(bin, "node"), PYTHON: "/usr/bin/python3", PATH: `${sandbox}:${process.env.PATH}`, TEST_BASE_URL: listenerUrl, TMPDIR: sandbox };
+  const run = (mode: string, options: { running?: boolean; allowDrain?: boolean; dependencies?: boolean } = {}) =>
+    exec("bash", [release, "--root", live, "--candidate", candidate, "--revision", head, ...(options.allowDrain ? ["--allow-drain"] : []), ...(options.dependencies ? ["--dependencies"] : [])], {
+      env: { ...env, TEST_RELEASE_MODE: mode, TEST_SERVICE_RUNNING: options.running ? "1" : "0" },
+    });
+  return { live, candidate, trace, previous, head, run };
+}
+
+test("release validates artifacts and activity before stopping, then switches source and Web only after stop", async () => {
+  const sandbox = await mkdtemp(path.join(tmpdir(), "issue-pilot-host-release-test-"));
+  const listener = await liveListener();
+  try {
+    const { live, candidate, trace, previous, head, run } = await releaseFixture(sandbox, listener.url, { "release-revision.txt": "new" });
     const releaseWork = async () => (await readdir(sandbox)).filter((name) => name.startsWith("issue-pilot-release."));
 
+    // Without --dependencies the live tree stays; the flag alone, with no install input changed, is refused.
+    await assert.rejects(run("ok", { dependencies: true }), /--dependencies given, but no install input changed/);
     await assert.rejects(run("lock-changed"), /Candidate changes the host operation lock/);
     // Records written before drizzle 1.0 hold only the SQL hash; the migrator then upgrades its table, a schema change.
     const legacy = new DatabaseSync(path.join(live, "data/db.sqlite"));
@@ -205,13 +259,13 @@ else:
       run("stop-fails", { running: true, allowDrain: true }),
       (error) => /Stop requested: \d{4}-\d\d-\d\dT[\d:.]+Z/.test(output(error)) && /stop did not finish/.test(output(error)),
     );
-    assert.equal(await readFile(trace, "utf8"), "stop old old runner=old\n");
+    assert.equal(await readFile(trace, "utf8"), "stop old old runner=old deps=old\n");
     assert.equal(await readFile(path.join(live, "release-revision.txt"), "utf8"), "old");
 
     // A failure after the stop but before the fast-forward starts the previous revision again, unchanged.
     await assert.rejects(run("ff-fails"), (error) => new RegExp(`starting the previous revision ${previous} again[\\s\\S]*Downtime: \\d+\\.\\d s`).test(output(error)));
     await unlink(path.join(live, ".git/index.lock"));
-    assert.equal(await readFile(trace, "utf8"), "stop old old runner=old\nstop old old runner=old\nstart old old runner=old\n");
+    assert.equal(await readFile(trace, "utf8"), "stop old old runner=old deps=old\nstop old old runner=old deps=old\nstart old old runner=old deps=old\n");
     assert.equal(await git(["-C", live, "rev-parse", "HEAD"]), previous);
 
     await assert.rejects(run("start-fails"), (error) => {
@@ -225,7 +279,7 @@ else:
     });
     assert.equal(
       await readFile(trace, "utf8"),
-      "stop old old runner=old\nstop old old runner=old\nstart old old runner=old\nstop old old runner=old\nstart new new runner=new\nstop new new runner=new\n",
+      "stop old old runner=old deps=old\nstop old old runner=old deps=old\nstart old old runner=old deps=old\nstop old old runner=old deps=old\nstart new new runner=new deps=old\nstop new new runner=new deps=old\n",
     );
     assert.match(await readFile(path.join(live, "src/web/dist/index.html"), "utf8"), /newABCDE/);
     const retiredBundle = path.join(live, "src/web/dist/assets/index-oldABCDE.js");
@@ -240,14 +294,119 @@ else:
     const recordFile = path.join(sandbox, "last-release.json");
     assert.equal((await stat(recordFile)).mode & 0o777, 0o600);
     const record = JSON.parse(await readFile(recordFile, "utf8"));
-    assert.deepEqual(Object.keys(record), ["previous", "revision", "stopRequestedAt", "stoppedAt", "startedAt", "healthyAt", "downtimeSeconds", "migrations", "checkpoint"]);
-    assert.deepEqual([record.previous, record.revision, record.migrations, record.checkpoint], [head, head, [], null]);
+    assert.deepEqual(Object.keys(record), ["previous", "revision", "stopRequestedAt", "stoppedAt", "startedAt", "healthyAt", "downtimeSeconds", "migrations", "checkpoint", "dependencies"]);
+    assert.deepEqual([record.previous, record.revision, record.migrations, record.checkpoint, record.dependencies], [head, head, [], null, { changed: false, node: process.version }]);
     const times = [record.stopRequestedAt, record.stoppedAt, record.startedAt, record.healthyAt].map((value: string) => Date.parse(value));
     assert.deepEqual(times, times.toSorted());
     assert.ok(Math.abs(record.downtimeSeconds - (times[3]! - times[0]!) / 1000) <= 0.051, `downtime ${record.downtimeSeconds}`);
     await assert.rejects(readFile(retiredBundle), { code: "ENOENT" });
     assert.equal(await readFile(path.join(live, "src/web/dist/assets/index-newABCDE.js"), "utf8"), "new");
     assert.match((await run("ok")).stdout, /Would remove 0 files/);
+  } finally {
+    await listener.close();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+const dependencyRelease = { "release-revision.txt": "new", "package-lock.json": '{"lockfileVersion":3}\n' };
+const marker = (checkout: string) => readFile(path.join(checkout, "node_modules/fixture-dependency/marker"), "utf8");
+
+test("a dependency release proves the candidate tree before stopping and swaps whole trees only while stopped", async () => {
+  const sandbox = await mkdtemp(path.join(tmpdir(), "issue-pilot-host-release-test-"));
+  const listener = await liveListener();
+  try {
+    const { live, candidate, trace, previous, head, run } = await releaseFixture(sandbox, listener.url, dependencyRelease);
+    const parked = path.join(sandbox, "dependencies", `node_modules.${previous}`);
+    const refusedBeforeStop = async (mode: string, expected: RegExp, dependencies = true) => {
+      await assert.rejects(run(mode, { dependencies }), (error) => expected.test(output(error)));
+      await assert.rejects(readFile(trace), { code: "ENOENT" });
+    };
+
+    // Changed install inputs need the flag; without it nothing stops.
+    await refusedBeforeStop("ok", /Install inputs changed; release the candidate's verified dependencies with --dependencies/, false);
+    // The candidate tree must be its own real directory: no symlink, no files shared with another tree.
+    const elsewhere = path.join(sandbox, "elsewhere-node_modules");
+    await rename(path.join(candidate, "node_modules"), elsewhere);
+    await symlink(elsewhere, path.join(candidate, "node_modules"));
+    await refusedBeforeStop("ok", /Dependency trees must be real directories owned by .*, not symlinks: .*candidate\/node_modules/);
+    await unlink(path.join(candidate, "node_modules"));
+    await rename(elsewhere, path.join(candidate, "node_modules"));
+    const shared = path.join(sandbox, "shared-index.js");
+    await link(path.join(candidate, "node_modules/fixture-dependency/index.js"), shared);
+    await refusedBeforeStop("ok", /share files with another tree; install them with a fresh npm ci, never cp -al/);
+    await unlink(shared);
+    // npm checks, the candidate's patches and loading the candidate server each refuse before the stop.
+    await refusedBeforeStop("npm-ls-fails", /npm error missing[\s\S]*npm ls --all found an incomplete or invalid candidate dependency tree/);
+    await refusedBeforeStop("audit-fails", /audit endpoint unreachable[\s\S]*npm audit --omit=dev --audit-level=high failed or could not reach the registry/);
+    const patched = path.join(candidate, "node_modules/fixture-dependency/patched");
+    await unlink(patched);
+    await refusedBeforeStop("ok", new RegExp(`dependencies installed in ${candidate} failed patch verification`));
+    await writeFile(patched, "");
+    const entry = path.join(candidate, "node_modules/fixture-dependency/index.js");
+    await unlink(entry);
+    await refusedBeforeStop("ok", /ERR_MODULE_NOT_FOUND[\s\S]*candidate server failed to load/);
+    await writeFile(entry, "export {};\n");
+    // An earlier parked tree must be gone first.
+    await mkdir(path.join(sandbox, "dependencies/node_modules.earlier"), { recursive: true });
+    await refusedBeforeStop("ok", /A parked dependency tree is still in/);
+    await rm(path.join(sandbox, "dependencies/node_modules.earlier"), { recursive: true });
+
+    // The fast-forward fails after the swap: both trees move back and the previous revision starts on its own tree.
+    await assert.rejects(run("ff-fails", { dependencies: true }), (error) => /Dependency swap reversed[\s\S]*starting the previous revision/.test(output(error)));
+    await unlink(path.join(live, ".git/index.lock"));
+    assert.equal(await readFile(trace, "utf8"), "stop old old runner=old deps=old\nstart old old runner=old deps=old\n");
+    assert.deepEqual([await marker(live), await marker(candidate), await readdir(path.join(sandbox, "dependencies"))], ["old", "new", []]);
+    await rm(trace);
+
+    // When a tree cannot move back, nothing starts and the exact moves are printed.
+    const toCandidate = `mv -T ${live}/node_modules ${candidate}/node_modules`;
+    const toLive = `mv -T ${parked} ${live}/node_modules`;
+    await assert.rejects(run("reverse-fails", { dependencies: true }), (error) => {
+      const text = output(error);
+      return (
+        /Reversing the dependency swap failed; the previous revision was not started/.test(text) && text.includes(`  ${toCandidate}\n  ${toLive}\n`) && !/starting the previous revision/.test(text)
+      );
+    });
+    assert.equal(await readFile(trace, "utf8"), "stop old old runner=old deps=old\n");
+    for (const command of [toCandidate, toLive]) await exec("/usr/bin/mv", command.split(" ").slice(1));
+    await unlink(path.join(live, ".git/index.lock"));
+    assert.deepEqual([await marker(live), await marker(candidate)], ["old", "new"]);
+    await rm(trace);
+
+    const released = (await run("ok", { dependencies: true })).stdout;
+    assert.match(released, /release complete/);
+    assert.ok(released.includes(`Deleted the previous dependency tree ${parked}.`), released);
+    assert.equal(await readFile(trace, "utf8"), "stop old old runner=old deps=old\nstart new new runner=new deps=new\n");
+    await assert.rejects(stat(path.join(candidate, "node_modules")), { code: "ENOENT" });
+    assert.deepEqual(await readdir(path.join(sandbox, "dependencies")), []);
+    const record = JSON.parse(await readFile(path.join(sandbox, "last-release.json"), "utf8"));
+    assert.deepEqual([record.previous, record.revision, record.dependencies], [previous, head, { changed: true, node: process.version }]);
+  } finally {
+    await listener.close();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("a dependency release that fails after the fast-forward keeps the new tree and reports the parked one", async () => {
+  const sandbox = await mkdtemp(path.join(tmpdir(), "issue-pilot-host-release-test-"));
+  const listener = await liveListener();
+  try {
+    const { live, candidate, trace, previous, head, run } = await releaseFixture(sandbox, listener.url, dependencyRelease);
+    const parked = path.join(sandbox, "dependencies", `node_modules.${previous}`);
+    await assert.rejects(run("start-fails", { dependencies: true }), (error) => {
+      const text = output(error);
+      return (
+        text.includes(`Release ${previous} -> ${head} failed after the stop`) &&
+        text.includes(`deps:       the candidate tree; the previous tree is parked at ${parked}`) &&
+        // Rerunning needs a candidate tree again; a revert releases the parked tree back with --dependencies.
+        text.includes(`cp -al ${live}/node_modules ${candidate}/node_modules`) &&
+        text.includes(`mv -T ${parked} ${candidate}/node_modules`) &&
+        new RegExp(`--revision "\\$\\(git -C ${candidate} rev-parse HEAD\\)" --dependencies`).test(text)
+      );
+    });
+    assert.equal(await readFile(trace, "utf8"), "stop old old runner=old deps=old\nstart new new runner=new deps=new\nstop new new runner=new deps=new\n");
+    assert.deepEqual([await marker(live), await readFile(path.join(parked, "fixture-dependency/marker"), "utf8")], ["new", "old"]);
+    await assert.rejects(stat(path.join(candidate, "node_modules")), { code: "ENOENT" });
   } finally {
     await listener.close();
     await rm(sandbox, { recursive: true, force: true });

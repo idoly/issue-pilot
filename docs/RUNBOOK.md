@@ -71,16 +71,18 @@ HTTP 200 只说明 SSE 连接已建立。先看当前连接有没有收到 `snap
 ## 恢复与回退
 
 - **旧进程未停稳**：保留运行文件，不切版本，发布脚本也不会重启它。
-- **快进前失败**：发布脚本自动启动上一版本，核对 status 和 `/health` 即可；失败材料见脚本输出。
-- **快进后失败**：新版本启动失败时，发布脚本会尝试停止新进程；源码与 Web 保持同版，不单独回退页面或依赖。按脚本输出的现场和命令修复后重跑同一发布，或按下面的步骤回退。
+- **快进前失败**：发布脚本自动启动上一版本（依赖发布先把两套依赖移回原处），核对 status 和 `/health` 即可；失败材料见脚本输出。依赖移不回时脚本不启动，按输出的两条 `mv` 命令移回后再启动。
+- **快进后失败**：新版本启动失败时，发布脚本会尝试停止新进程；源码、依赖与 Web 保持同版，不单独回退页面或依赖。依赖发布的旧依赖留在脚本输出的暂存路径，回退时可移入回退目录代替 `npm ci`。按脚本输出的现场和命令修复后重跑同一发布，或按下面的步骤回退。
 - **失败材料**：`/tmp/issue-pilot-release.*`（0700）可能含 0600 数据库副本，确认不再需要后删除；`/tmp` 是内存盘。
 - **状态缺失或不匹配**：保留数据库、未知目录、脏工作树、隔离暂存和失败材料。不补建空工单根，不改绑会话，不猜测 Git 分支或从远端覆盖。迁移、存储／Git 修复或异常恢复后，按影响范围核对数据库完整性与外键、文件权限、refs 与工作树。
 
 ### 回退
 
-回退同样要停机，先核对[停机上限](DEPLOYMENT.md#停机上限30-秒)。版本和检查点取自 `~/.local/state/issue-pilot-host/last-release.json`（`previous`、`revision`、`migrations`、`checkpoint`），发布失败时取脚本输出。旧机器或检查点都不含之后的写入。
+回退同样要停机，先核对[停机上限](DEPLOYMENT.md#停机上限30-秒)。版本和检查点取自 `~/.local/state/issue-pilot-host/last-release.json`（`previous`、`revision`、`migrations`、`checkpoint`、`dependencies`），发布失败时取脚本输出。旧机器或检查点都不含之后的写入。
 
-**没有执行迁移**：在发布用的候选 worktree 提交回退，按常规发布。回退后的树与上一版本完全相同，沿用其已通过的验证；之后的候选必须基于这个回退提交，否则无法快进。
+两种回退都发布一个回退提交：树与上一版本完全相同，沿用其已通过的验证；之后的候选必须基于这个回退提交，否则无法快进。若要回退的是[依赖发布](DEPLOYMENT.md#依赖发布)（安装输入在两个版本间不同，`dependencies.changed` 为 true），回退会改回安装输入：回退目录执行自己的 `npm ci` 安装上一版本的依赖（依赖发布后候选目录已没有依赖），发布加 `--dependencies`，脚本在停机后换回这套依赖。
+
+**没有执行迁移**：在发布用的候选 worktree 提交回退，按常规发布。
 
 ```bash
 root=/home/idoly/issue-pilot
@@ -88,20 +90,31 @@ candidate=/absolute/path/to/release-checkout   # HEAD 为已发布的版本
 previous=<上一版本>; revision=<已发布版本>
 git -C "$candidate" revert --no-edit "$previous..$revision"
 git -C "$candidate" diff --quiet "$previous" HEAD
+deps=()
+if ! git -C "$candidate" diff --quiet "$previous" "$revision" -- package.json package-lock.json patches/ scripts/apply-pi-sdk-patch.mjs; then
+  (cd "$candidate" && npm ci); deps=(--dependencies)
+fi
 (cd "$candidate" && npm run build)
-"$candidate/scripts/host/release.sh" --root "$root" --candidate "$candidate" --revision "$(git -C "$candidate" rev-parse HEAD)"
+"$candidate/scripts/host/release.sh" --root "$root" --candidate "$candidate" --revision "$(git -C "$candidate" rev-parse HEAD)" "${deps[@]}"
 ```
 
 **已执行迁移**：新版本不会降级数据库，只能换回迁移前的检查点并启动上一版本，检查点之后的写入全部丢失，须先取得授权（[恢复检查点](ai/STORAGE.md#restoring-a-checkpoint)）。依次执行，任一步失败就停止并保留现场：
 
 ```bash
 root=/home/idoly/issue-pilot
-previous=<上一版本>; checkpoint=<检查点目录>   # 目录内有 database.sqlite
+previous=<上一版本>; revision=<已发布版本>; checkpoint=<检查点目录>   # 目录内有 database.sqlite
 db=$(python3 "$root/scripts/host/runner.py" --root "$root" config | python3 -c 'import json, sys; print(json.load(sys.stdin)["databaseFile"])')
-# 1. 停机前在独立 worktree 构建上一版本的 Web；依赖输入未变，硬链接复用运行目录的依赖
+# 1. 停机前在独立 worktree 提交回退并构建 Web。安装输入未变时硬链接复用运行目录的依赖，变了就安装上一版本的依赖
 rollback=$(mktemp -d /home/idoly/issue-pilot-rollback.XXXXXXXX)
-git -C "$root" worktree add --detach "$rollback" "$previous"
-cp -al "$root/node_modules" "$rollback/node_modules"
+git -C "$root" worktree add --detach "$rollback" "$revision"
+git -C "$rollback" revert --no-edit "$previous..$revision"
+git -C "$rollback" diff --quiet "$previous" HEAD
+deps=()
+if git -C "$root" diff --quiet "$previous" "$revision" -- package.json package-lock.json patches/ scripts/apply-pi-sdk-patch.mjs; then
+  cp -al "$root/node_modules" "$rollback/node_modules"
+else
+  (cd "$rollback" && npm ci); deps=(--dependencies)
+fi
 (cd "$rollback" && npm run build)
 # 2. 停止服务
 python3 "$root/scripts/host/runner.py" --root "$root" stop
@@ -109,12 +122,11 @@ python3 "$root/scripts/host/runner.py" --root "$root" stop
 evidence=$(mktemp -d /home/idoly/.local/state/issue-pilot-host/failed-database.XXXXXXXX)
 for file in "$db" "$db-wal" "$db-shm"; do if [[ -e $file ]]; then mv "$file" "$evidence/"; fi; done
 install -m 600 "$checkpoint/database.sqlite" "$db"
-# 4. 检出上一版本，由发布脚本切换 Web 并启动；快进为空操作，待执行迁移应为 0
-git -C "$root" checkout --detach "$previous"
-"$rollback/scripts/host/release.sh" --root "$root" --candidate "$rollback" --revision "$previous"
+# 4. 由发布脚本快进到回退提交、切换 Web（和依赖）并启动；待执行迁移应为 0
+"$rollback/scripts/host/release.sh" --root "$root" --candidate "$rollback" --revision "$(git -C "$rollback" rev-parse HEAD)" "${deps[@]}"
 ```
 
-完成后运行目录停在上一版本的分离 HEAD，下一次发布照常快进。附件、对话、工作文件和 Git 不随检查点回退，按影响范围核对数据库完整性与外键、refs 和工作树。
+带 `--dependencies` 时，第 4 步的依赖预检（含联网 audit）在停机期间执行，停机更长。完成后运行目录停在回退提交。附件、对话、工作文件和 Git 不随检查点回退，按影响范围核对数据库完整性与外键、refs 和工作树。
 
 ## 工单状态审计
 

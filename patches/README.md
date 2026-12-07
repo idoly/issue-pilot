@@ -50,4 +50,4 @@ The patch does not grant write access or change selection/menu behavior. Verify 
 - DOMPurify override keeps Monaco and application sanitization on the selected application version.
 - Do not reintroduce superseded transitive-dependency patches or falsify audit versions.
 - Verify fresh install/postinstall, behavior/security tests, build, production audit and affected deployment health in independent local checkouts.
-- Never reverse patches or install experimental dependencies in live node_modules. Update code, dependencies and artifacts as one authorized release.
+- Never reverse patches or install experimental dependencies in live node_modules. Update code, dependencies and artifacts as one authorized release: `scripts/host/release.sh --dependencies` verifies the candidate's own installed tree and renames it into place while the service is stopped ([Deployment](../docs/DEPLOYMENT.md#依赖发布)).

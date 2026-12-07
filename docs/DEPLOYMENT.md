@@ -105,7 +105,7 @@ node src/http/production.ts
 | 仅文档、测试或开发工具 | 做相应检查，不部署、不重启。 |
 | 可热更新的参数 | 通过应用配置保存，核对新值和受影响行为，不重启。 |
 | 仅 Web 或其构建依赖 | 与当前 API、SSE、MCP 兼容时[在线切换](#在线更新兼容的-web)；不能确认兼容就协调发布。 |
-| 原版本重启；后端、运行脚本、启动配置、生产依赖或 Node 变化 | 核对根配置和产物，按下面的停机上限排空。原版本复用原产物；有变化时[协调发布](#协调发布后端与-web)。 |
+| 原版本重启；后端、运行脚本、启动配置、生产依赖或 Node 变化 | 核对根配置和产物，按下面的停机上限排空。原版本复用原产物；有变化时[协调发布](#协调发布后端与-web)，安装输入变化时按[依赖发布](#依赖发布)。 |
 | 数据库迁移、存储／Git 修复或异常恢复 | 先验证相应流程，按风险准备[恢复材料](RUNBOOK.md#当前备份策略)，另做相关的数据检查。 |
 
 **常规验收：同一提交、同一份已验证产物，不重跑合并前已通过的测试或浏览器验收，也不逐文件比对静态资源及其 `.br`、`.gz` 版本。** 切换后核对运行版本和 `/health`，确认首页加载新入口，只检查受影响的接口或页面。产物或构建条件变化、检查失败时，才针对变化或异常项加验。清理旧资源前仍须校验当前构建清单。
@@ -139,7 +139,7 @@ node scripts/prune-web-assets.ts "$target" --apply
 
 ### 协调发布（后端与 Web）
 
-先确认符合[停机上限](#停机上限30-秒)，再从已验证的独立 worktree 运行发布脚本。两个 checkout 必须干净，候选提交能快进运行目录，安装输入、状态路径、操作锁和监听地址不变。脚本核对运行版本、依赖补丁和 Web 清单；运行进程与 checkout 版本不一致时，先查明差异，不跳过预检。
+先确认符合[停机上限](#停机上限30-秒)，再从已验证的独立 worktree 运行发布脚本。两个 checkout 必须干净，候选提交能快进运行目录，状态路径、操作锁和监听地址不变；安装输入变化时按[依赖发布](#依赖发布)加 `--dependencies`。脚本核对运行版本、依赖补丁和 Web 清单；运行进程与 checkout 版本不一致时，先查明差异，不跳过预检。
 
 ```bash
 candidate=/absolute/path/to/release-checkout
@@ -155,18 +155,18 @@ candidate=/absolute/path/to/release-checkout
 脚本持同一把宿主操作锁停止旧进程，确认退出后才快进源码、切换 Web、按候选提交启动；健康检查通过后按当前清单清理旧资源。
 
 - **工单活动检查**：停止前读取 `/health/activity`（只有执行中、排队中的工单数，不含工单信息），不为 0 就拒绝停机；预检之后、发出停止前再读一次。旧版本没有该接口（404）时改为统计 `/api/issues` 中的 `agentRunning`，只在 `selectable` 身份模式可读；都读不到同样拒绝。确需等待排空时加 `--allow-drain`：停止会等到这些工单结束，没有时限，等待计入停机。服务未运行时不检查。
-- **停机记录**：输出发出停止、停止完成、发出启动、健康通过的 UTC 时间和停机秒数（从发出停止到健康通过）。成功后写入 `~/.local/state/issue-pilot-host/last-release.json`（0600），字段为 `previous`、`revision`、`stopRequestedAt`、`stoppedAt`、`startedAt`、`healthyAt`、`downtimeSeconds`、`migrations`、`checkpoint`。
-- **停止后、快进前失败**（检查点、HEAD 复核、快进）：源码和 Web 都未改动，脚本用 runner `start --revision <上一版本>` 立即启动上一版本并报告停机秒数。检出版本已变或有未提交改动时不启动，只报告现场。停止本身失败（如排空超时）时旧进程可能仍在排空，不重启。
-- **快进后失败**（Web 复制、启动、健康检查）：不自动回退。脚本输出当前检出版本、Web 与服务状态、迁移是否已执行、检查点位置，以及完成本次发布或[回退](RUNBOOK.md#回退)的具体命令。
+- **停机记录**：输出发出停止、停止完成、发出启动、健康通过的 UTC 时间和停机秒数（从发出停止到健康通过）。成功后写入 `~/.local/state/issue-pilot-host/last-release.json`（0600），字段为 `previous`、`revision`、`stopRequestedAt`、`stoppedAt`、`startedAt`、`healthyAt`、`downtimeSeconds`、`migrations`、`checkpoint` 和 `dependencies`（`changed` 表示本次是否更换依赖，`node` 为运行时 Node 版本）。
+- **停止后、快进前失败**（检查点、HEAD 复核、依赖切换、快进）：源码和 Web 都未改动；已切换的依赖先整体移回，脚本再用 runner `start --revision <上一版本>` 立即启动上一版本并报告停机秒数。依赖移不回时不启动，输出两条需手工执行的 `mv` 命令。检出版本已变或有未提交改动时不启动，只报告现场。停止本身失败（如排空超时）时旧进程可能仍在排空，不重启。
+- **快进后失败**（Web 复制、启动、健康检查）：不自动回退，依赖也不移回。脚本输出当前检出版本、Web、依赖（含旧依赖的暂存路径）与服务状态、迁移是否已执行、检查点位置，以及完成本次发布或[回退](RUNBOOK.md#回退)的具体命令。
 - 失败时 `/tmp/issue-pilot-release.*`（0700）保留预检材料，有迁移时含 0600 数据库副本；`/tmp` 是内存盘，检查后删除。活动检查拒绝或成功发布不保留。
 
-**依赖输入变化时**：`release.sh` 在预检发现 `package.json`（含 postinstall）、`package-lock.json`、`patches/` 或 `scripts/apply-pi-sdk-patch.mjs` 与运行版本不同，会在停机前拒绝。此时手工协调，任一步失败都停止并保留现场：
+### 依赖发布
 
-1. 在独立副本准备依赖和 Web 产物（`npm ci`、补丁校验、`npm run build`），完成受影响验证和生产依赖审计。仅当锁定的安装树、脚本、补丁、Node、平台及 npm 安装选项一致时，才可复用匹配的依赖。
-2. 确认 `curl -fsS http://127.0.0.1:3000/health/activity` 的 `running`、`queued` 都是 0，再停止旧进程并等待排空：`./restart.sh stop`。
-3. 只有候选迁移日志显示待执行迁移时，才在旧进程停止后从数据库创建并验证检查点（父目录要求同上）。
-4. 确认进程退出且无其他发布操作，再快进源码、切换已核验的依赖和 Web。保留 `data/`、启停脚本、Pi 配置和 SSH 身份；不制作依赖回退副本，不随应用发布升级宿主共享工具。
-5. 启动新进程：`./restart.sh start --revision <候选提交>`；快进后运行目录的 runner 已是候选版本。
-6. 健康检查通过且页面正常后，用 `./restart.sh status` 核对。清理本次切换暂存且已确认不再使用的旧依赖目录，只留正在使用的一套。
+`package.json`（含 postinstall）、`package-lock.json`、`patches/` 或 `scripts/apply-pi-sdk-patch.mjs` 与运行版本不同时，不加 `--dependencies` 的发布在停机前拒绝；加了却没有这类变化同样拒绝。不在运行目录安装依赖，也不手工替换 `node_modules`。
+
+1. 候选必须是与运行目录**同一文件系统**的全新 checkout（例如 `/home/idoly` 下，不能在内存盘 `/tmp`），在其中执行自己的 `npm ci` 和 `npm run build`，完成受影响验证。不要用 `cp -al` 复用其他目录的依赖。
+2. 按上文命令运行发布脚本并加 `--dependencies`。停机前（服务仍在线，任一项失败即拒绝、不停机）脚本确认：两份 `node_modules` 是当前用户的真实目录而非符号链接；候选依赖与运行目录同一设备，且没有与其他目录共享的硬链接文件；用运行时 Node 的 npm 执行 `npm ls --all`（含开发依赖，运行目录的依赖也是回退时的构建工具）和 `npm audit --omit=dev --audit-level=high`（连不上 registry 也拒绝）；候选依赖通过补丁校验，候选能加载 `src/http/api.ts`；暂存目录 `~/.local/state/issue-pilot-host/dependencies/` 中没有遗留的旧依赖。
+3. 停机并完成检查点和 HEAD 复核后、快进前，脚本把运行中的依赖整体移到 `dependencies/node_modules.<上一版本>`，再把候选的 `node_modules` 移入运行目录（同一文件系统内重命名，不复制）。之后候选目录没有依赖；要再从它发布，先按脚本输出处理。
+4. 健康检查通过后记录 `dependencies.changed: true`，确认没有进程仍在使用旧依赖再删除它；无法确认或删除失败只给出警告和路径，不影响发布结果，下一次依赖发布前须先删除。
 
 停机或启动失败，停止后续清理，按[恢复与回退](RUNBOOK.md#恢复与回退)处理。
