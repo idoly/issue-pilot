@@ -143,7 +143,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
   const [queueStatus, setQueueStatus] = createSignal<QueueStatusFilter>();
   const [dashboardTarget, setDashboardTarget] = createSignal(linkedIssue);
   const [sourceExpanded, setSourceExpanded] = createSignal(false);
-  // Narrow screens show one Issue pane at a time; opening an Issue starts on its details.
+  // Narrow screens show one Issue pane at a time; opening an Issue starts on its details, entering 工单 or 版本 on the list.
   const [mobilePane, setMobilePane] = createSignal<"queue" | "conversation" | "details">("details");
   // Medium widths, including zoomed desktops, keep the queue and switch the other pane between conversation and details.
   const mediumQuery = typeof window.matchMedia === "function" ? window.matchMedia("(min-width: 961px) and (max-width: 1099px)") : undefined;
@@ -194,6 +194,8 @@ function AppWorkspace(props: { initialView?: AppView }) {
     restoringHistory = true;
     window.history.back();
   };
+  /** The header navigation's value: 版本 is the Issue view showing the version tree. */
+  const navigation = (): NavigationValue => (view() === "issues" && issueMode() === "versions" ? "versions" : view());
   const maySwitchUser = (subject: string) => subject === currentUser()?.subject || !agentDrafts.hasPending() || window.confirm("切换用户会清除当前用户的 Agent 草稿和未确认的发送记录。是否切换？");
   const initialNavigationIndex: unknown = window.history.state?.issuePilotNavigationIndex;
   let navigationIndex = typeof initialNavigationIndex === "number" && Number.isSafeInteger(initialNavigationIndex) ? initialNavigationIndex : 0;
@@ -422,17 +424,21 @@ function AppWorkspace(props: { initialView?: AppView }) {
           <div class="header-context">
             <Segmented
               aria-label="工作台视图"
-              value={view() === "issues" && issueMode() === "versions" ? "versions" : view()}
+              value={navigation()}
               options={viewOptions}
               onChange={(value) => {
                 const nextView: AppView = value === "versions" ? "issues" : value;
+                const entering = value !== navigation();
                 if (nextView !== view()) {
                   if (!mayNavigate()) return;
                   setSourceDirty(false);
                   setView(nextView);
                 }
+                if (nextView !== "issues") return;
                 // Switching between 工单 and 版本 keeps the Issue view mounted; the queue changes its rows only.
-                if (nextView === "issues") setIssueMode(value === "versions" ? "versions" : "list");
+                setIssueMode(value === "versions" ? "versions" : "list");
+                // A narrow screen enters on the list rather than on the Issue the queue picks; medium widths always show it.
+                if (entering && !mediumScreen()) setMobilePane("queue");
               }}
             />
           </div>

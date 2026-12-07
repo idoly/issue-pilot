@@ -2178,6 +2178,26 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(content.dataset.pane).toBeUndefined());
   });
 
+  test("enters 工单 and 版本 from the navigation on the narrow-screen list and opens a linked Issue on its details", async () => {
+    render(() => <App />);
+    const content = document.getElementById("app-content")!;
+    fireEvent.click(await screen.findByRole("radio", { name: "工单" }));
+    // The queue picks an Issue, but the narrow screen stays on the list it entered.
+    await screen.findByRole("heading", { name: "结算页提交后订单状态未刷新" });
+    expect(content.dataset.pane).toBe("queue");
+    fireEvent.click(within(screen.getByLabelText("工单队列")).getByText("ISSUE-20260810-041"));
+    await waitFor(() => expect(content.dataset.pane).toBe("details"));
+    fireEvent.click(screen.getByRole("radio", { name: "版本" }));
+    await waitFor(() => expect(content.dataset.pane).toBe("queue"));
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "工单视图" })).getByRole("radio", { name: "详情" }));
+    await waitFor(() => expect(content.dataset.pane).toBe("details"));
+    fireEvent.click(screen.getByRole("radio", { name: "首页" }));
+    const attention = await screen.findByRole("region", { name: "未解决工单" });
+    fireEvent.click((await within(attention).findByText("批量审批偶发超时")).closest("button")!);
+    await screen.findByRole("heading", { name: "批量审批偶发超时" });
+    expect(content.dataset.pane).toBe("details");
+  });
+
   test("combines environment and service Issue queue filters", async () => {
     const client = await import("../data/client");
     const stableIssues = await issueFeed.summaries();
