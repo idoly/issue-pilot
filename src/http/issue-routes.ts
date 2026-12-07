@@ -42,14 +42,6 @@ function contentRevisionInput(body: unknown): number {
   return contentRevision;
 }
 
-/** Merging needs a child whose current content, the revision the user saw, is approved; reverting only a child. */
-function assertVersionPushable(issue: { parentIssueId: string | null; contentRevision: number; approvedContentRevision: number | null }, contentRevision?: number): void {
-  if (!issue.parentIssueId) throw new DomainError("version_merge_not_allowed", "conflict");
-  if (contentRevision === undefined) return;
-  if (issue.contentRevision !== contentRevision) throw new DomainError("issue_content_changed", "conflict");
-  if (issue.approvedContentRevision !== issue.contentRevision) throw new DomainError("version_merge_requires_approval", "conflict");
-}
-
 async function readIssueInput(stateRoot: string, request: FastifyRequest): Promise<{ input: Record<string, unknown>; attachments: PendingAttachment[] }> {
   if (!request.isMultipart()) return { input: record(request.body), attachments: [] };
   const attachments: PendingAttachment[] = [];
@@ -229,13 +221,11 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
   for (const operation of ["merge", "revert"] as const)
     app.post<{ Params: { key: string } }>(`/api/issues/:key/version-${operation}`, async (request, reply) => {
       await requireDeveloperUser(database, request);
-      const contentRevision = operation === "merge" ? contentRevisionInput(request.body) : undefined;
+      const push = operation === "merge" ? { operation, contentRevision: contentRevisionInput(request.body) } : { operation };
       const issue = requireIssue(database, request.params.key);
-      assertVersionPushable(issue, contentRevision);
       const outcome = await runIssueExclusive(engine, [issue.id], async () => {
         await requireDeveloperUser(database, request);
-        assertVersionPushable(requireIssue(database, issue.key), contentRevision);
-        return pushVersionChild(database.db, stateRoot, issue.id, operation, (error) => request.log.error({ issueKey: issue.key, code: errorCode(error) }, "version_push_failed"));
+        return pushVersionChild(database.db, stateRoot, issue.id, push, (error) => request.log.error({ issueKey: issue.key, code: errorCode(error) }, "version_push_failed"));
       });
       if ("conflicts" in outcome) return reply.code(409).send({ error: "version_merge_conflict", repositories: outcome.conflicts });
       return outcome satisfies VersionPushOutcome;

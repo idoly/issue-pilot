@@ -310,23 +310,29 @@ function publicFailure(error: unknown): unknown {
 const pushFailures = new Set(["version_branch_moved", "version_push_failed", "version_mirror_update_failed"]);
 
 /**
- * Merge a child into its version branch, or revert its merges, in every repository it changed. One squash commit per
- * repository is built in the child's private store from the fetched version branch; any conflict refuses the whole
- * request before anything is pushed. Each repository is then pushed without force under the child's credential
- * owner's own SSH key and Git identity. Trailers name the child and the tip it merged (or the commits it reverts), so
- * repeating a request after a partial failure skips what already landed. The caller holds the child's reservation
- * and has reauthorized a developer.
+ * Merge a child into its version branch, or revert its merges, in every repository it changed. A merge names the
+ * content revision the user saw, which must be the child's current and approved one; a revert needs only a child. One
+ * squash commit per repository is built in the child's private store from the fetched version branch; any conflict
+ * refuses the whole request before anything is pushed. Each repository is then pushed without force under the child's
+ * credential owner's own SSH key and Git identity. Trailers name the child and the tip it merged (or the commits it
+ * reverts), so repeating a request after a partial failure skips what already landed. The caller holds the child's
+ * reservation and has reauthorized a developer.
  */
 export async function pushVersionChild(
   database: Database,
   stateRoot: string,
   issueId: string,
-  operation: "merge" | "revert",
+  request: { operation: "merge"; contentRevision: number } | { operation: "revert" },
   onFailure: (error: unknown) => void,
 ): Promise<{ conflicts: string[] } | VersionPushOutcome> {
+  const { operation } = request;
   const facts = readSnapshot(database, (reader) => {
     const [child] = reader.select().from(issues).where(eq(issues.id, issueId)).limit(1).all();
     if (!child?.parentIssueId) throw new DomainError("version_merge_not_allowed", "conflict");
+    if (request.operation === "merge") {
+      if (child.contentRevision !== request.contentRevision) throw new DomainError("issue_content_changed", "conflict");
+      if (child.approvedContentRevision !== child.contentRevision) throw new DomainError("version_merge_requires_approval", "conflict");
+    }
     const rows = loadVersionRows(reader, child.parentIssueId);
     if (!rows) throw new DomainError("version_merge_not_allowed", "conflict");
     const repositoryRows = reader.select().from(issueRepositories).where(eq(issueRepositories.issueId, child.id)).all();
