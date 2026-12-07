@@ -26,6 +26,7 @@ import {
   assistantNotice,
   conversationRows,
   duration,
+  reasonText,
   type AgentActivity,
   type AssistantEntry,
   type ConversationEntry,
@@ -176,20 +177,21 @@ export function ConversationItem(props: { issue: IssueDetail; entry: Conversatio
   );
 }
 
+/** A round's end as plain text, so assistive technology reads it as it reads; the model's own reason is the label's title. */
 function RoundEnd(props: { marker: RoundMarker }) {
   const label = () => {
     const marker = props.marker;
-    const cause = marker.errorCode ? `：${errorText(marker.errorCode)}` : marker.reason ? `：${marker.reason}` : "";
+    const cause = marker.errorCode ? errorText(marker.errorCode) : reasonText(marker.reason);
     // A failed attempt that the work went on from (an automatic retry or a continuation) did not fail the round.
-    if (marker.outcome === "error" && marker.continued) return `出错${cause}，随后继续`;
-    if (marker.outcome === "error") return `✕ 失败${cause}`;
-    if (marker.outcome === "aborted") return marker.reason ? `已中止：${marker.reason}` : "已中止";
+    if (marker.outcome === "error" && marker.continued) return `出错${cause ? `：${cause.replace(/。$/, "")}` : ""}，随后继续`;
+    if (marker.outcome === "error") return `✕ 失败${cause ? `：${cause}` : ""}`;
+    if (marker.outcome === "aborted") return `已停止${cause ? `：${cause}` : ""}`;
     return "本轮结束";
   };
   const facts = () => [duration(props.marker.durationMs), clockTime(props.marker.at)].filter(Boolean);
   return (
-    <div class={["agent-round-end", props.marker.outcome, props.marker.continued && "continued"]} role="separator" aria-label={[label(), ...facts()].join(" · ")}>
-      <span>{label()}</span>
+    <div class={["agent-round-end", props.marker.outcome, props.marker.continued && "continued"]}>
+      <span title={props.marker.reason}>{label()}</span>
       <For each={facts()}>{(fact) => <span>{fact}</span>}</For>
     </div>
   );
@@ -867,11 +869,11 @@ export function AgentPanel(props: {
               <span class="agent-composer-hints">
                 Enter 发送 · Shift+Enter 换行
                 <Show when={processing()}>
-                  <span title="中断当前处理并取消后续排队，保留未发送草稿"> · Esc 中断</span>
+                  <span title="停止当前处理并取消后续排队，保留未发送草稿"> · Esc 停止</span>
                 </Show>
               </span>
               <Show when={processing()}>
-                <Button size="small" danger aria-label="中止处理" onClick={interrupt}>
+                <Button size="small" danger onClick={interrupt}>
                   停止
                 </Button>
               </Show>

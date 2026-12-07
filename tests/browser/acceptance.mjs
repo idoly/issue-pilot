@@ -692,7 +692,7 @@ try {
   page.on("request", trackAbort);
   engine.running.add(issue.id);
   publish({ type: "issue_run_state", state: "running" });
-  await page.getByTitle("中断当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor();
+  await page.getByTitle("停止当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   assert.deepEqual(abortRequests, [], "Escape in a record dialog must not abort the active Agent");
   await recordDialog.waitFor({ state: "hidden" });
@@ -700,7 +700,7 @@ try {
   page.off("request", trackAbort);
   engine.running.delete(issue.id);
   publish({ type: "issue_run_state", state: "idle" });
-  await page.getByTitle("中断当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor({ state: "hidden" });
+  await page.getByTitle("停止当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor({ state: "hidden" });
   for (const width of [1680, 980, 390]) {
     await setWidth(page, width, 900, "对话");
     const bounds = await queryCard.evaluate((element) => {
@@ -1268,19 +1268,19 @@ try {
     await page.getByText("正在加载对话…", { exact: true }).waitFor({ state: "hidden" });
     engine.running.add(issue.id);
     publish({ type: "issue_run_state", state: "running" });
-    await page.getByTitle("中断当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor();
+    await page.getByTitle("停止当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor();
     // An active Issue cannot be edited; the header shows the execution state instead.
     await page.waitForFunction((button) => button.disabled, await page.getByRole("button", { name: "编辑工单", exact: true }).elementHandle());
     const edit = page.getByRole("dialog", { name: "编辑工单", exact: true });
     publish({ type: "issue_status", status: "complete" });
     // Business completion still leaves cleanup activity in the authoritative execution state.
-    await page.getByTitle("中断当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor();
+    await page.getByTitle("停止当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor();
     const synchronizedTitle = "Synchronized browser Issue";
     await synchronization.db.update(issues).set({ title: synchronizedTitle, updatedAt: new Date() }).where(eq(issues.id, issue.id));
     app.issueSummariesChanged();
     engine.running.delete(issue.id);
     publish({ type: "issue_run_state", state: "idle" });
-    await page.getByTitle("中断当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor({ state: "hidden" });
+    await page.getByTitle("停止当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor({ state: "hidden" });
     await page.getByRole("heading", { name: synchronizedTitle, exact: true }).waitFor();
     await page.getByLabel("工单队列", { exact: true }).getByText(synchronizedTitle, { exact: true }).waitFor();
     await page.getByRole("button", { name: "编辑工单", exact: true }).click();

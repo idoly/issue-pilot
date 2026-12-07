@@ -254,8 +254,11 @@ export interface AgentActivity {
   tone: "info" | "warning" | "error";
 }
 
-/** Why Pi retries: a stable code reads as its text, a provider message as its first line, bounded for the status line. */
-function retryReason(message: string | undefined): string {
+/**
+ * A model or Pi reason for display, as the retry notice and the round markers show it: a stable code reads as its
+ * text, a provider message as its first line, bounded.
+ */
+export function reasonText(message: string | undefined): string {
   const line = message?.trim().split("\n", 1)[0] ?? "";
   if (/^[a-z][a-z0-9_]*$/.test(line)) return errorText(line);
   return line.length > 120 ? `${line.slice(0, 120)}…` : line;
@@ -266,7 +269,7 @@ export function activityForEvent(event: RunEvent["event"]): AgentActivity | null
   if (event.type === "agent_start" || event.type === "compaction_end" || event.type === "summarization_retry_finished") return null;
   if (event.type === "compaction_start") return { text: "正在压缩上下文…", tone: "info" };
   if (event.type === "auto_retry_start") {
-    const reason = retryReason(event.errorMessage);
+    const reason = reasonText(event.errorMessage);
     return { text: `第 ${event.attempt}/${event.maxAttempts} 次重试${reason ? `（${reason}）` : ""}，${duration(event.delayMs)}后进行…`, tone: "warning" };
   }
   if (event.type === "auto_retry_end") return event.success ? null : { text: "重试失败", tone: "error" };

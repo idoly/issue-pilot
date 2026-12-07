@@ -140,17 +140,17 @@ it("finishes cleanup in both the conversation and details even when the business
   current.agentRunning = true;
   current.resetVersion = "b".repeat(64); // This conversation stays bound after cleanup.
   const stream = await open();
-  expect(screen.getByTitle("中断当前处理并取消后续排队，保留未发送草稿")).toBeTruthy();
+  expect(screen.getByTitle("停止当前处理并取消后续排队，保留未发送草稿")).toBeTruthy();
   stream.emit("message", { id: "complete", event: { type: "issue_status", status: "complete" } });
   await settle();
-  expect(screen.getByTitle("中断当前处理并取消后续排队，保留未发送草稿")).toBeTruthy();
+  expect(screen.getByTitle("停止当前处理并取消后续排队，保留未发送草稿")).toBeTruthy();
   current.agentRunning = false;
   stream.emit("message", { id: "idle", event: { type: "issue_run_state", state: "idle" } });
   // The details follow the pushed summary, not the conversation's events.
   expect(api.detail).toHaveBeenCalledOnce();
   await push([summary()]);
   await waitFor(() => expect(api.detail).toHaveBeenCalledTimes(2));
-  await waitFor(() => expect(screen.queryByText(/Esc 中断/)).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/Esc 停止/)).toBeNull());
   await waitFor(() => expect(screen.getByRole("button", { name: "编辑工单" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: "编辑工单" }));
   expect(await screen.findByRole("button", { name: "重置" })).toHaveProperty("disabled", false);

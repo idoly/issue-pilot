@@ -267,6 +267,11 @@
 .agent-round-end span {
   overflow-wrap: anywhere;
 }
+/* Only the reason wraps; a duration or time never breaks mid-token on a phone. */
+.agent-round-end span + span {
+  flex: none;
+  white-space: nowrap;
+}
 .agent-round-end span + span::before {
   margin-right: 8px;
   content: "·";

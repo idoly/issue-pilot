@@ -7,7 +7,7 @@ import { marked } from "marked";
 import { issuePilotConfig } from "../../../../issue-pilot.config";
 import type { AgentFooterStats, AgentRunState, IssueDetail, IssueStatus, RunEvent } from "../data/client";
 import { EventSourceMock } from "../test-setup";
-import { AgentPanel, ConversationItem } from "./AgentPanel";
+import { AgentPanel, Conversation, ConversationItem } from "./AgentPanel";
 import { AgentDraftStore } from "./agent-drafts";
 import { activityForEvent, ConversationProjection, conversationRows, resultText, type ConversationEntry, type ToolEntry } from "./conversation";
 import { describeTool } from "./tool-view";
@@ -1139,28 +1139,28 @@ describe("Agent conversation state", () => {
     const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
     try {
       const source = EventSourceMock.instances[0]!;
-      expect(screen.queryByText(/Esc 中断/)).toBeNull();
+      expect(screen.queryByText(/Esc 停止/)).toBeNull();
       source.emit("message", event({ type: "auto_retry_end", success: false, attempt: 3 }));
       source.emit("snapshot_ready", snapshot({ runState: "queued", issueStatus: "pending" }));
       await screen.findByText("排队中，等待执行名额…");
-      expect(screen.getByTitle("中断当前处理并取消后续排队，保留未发送草稿").textContent).toContain("Esc 中断");
+      expect(screen.getByTitle("停止当前处理并取消后续排队，保留未发送草稿").textContent).toContain("Esc 停止");
       expect(screen.queryByText("处理中…")).toBeNull();
       expect(screen.queryByText("重试失败")).toBeNull();
       source.emit("message", event({ type: "issue_run_state", state: "running" }));
       await screen.findByText("处理中…");
-      expect(screen.getByText(/Esc 中断/)).toBeTruthy();
+      expect(screen.getByText(/Esc 停止/)).toBeTruthy();
       expect(screen.queryByText("排队中，等待执行名额…")).toBeNull();
       source.emit("message", event({ type: "issue_status", status: "complete" }));
       source.emit("message", event({ type: "agent_settled", aborted: false }));
       await settle();
       expect(screen.getByText("处理中…")).toBeTruthy();
-      expect(screen.getByText(/Esc 中断/)).toBeTruthy();
+      expect(screen.getByText(/Esc 停止/)).toBeTruthy();
       source.emit("message", event({ type: "issue_run_state", state: "queued" }));
       await screen.findByText("排队中，等待执行名额…");
       source.emit("message", event({ type: "issue_run_state", state: "idle" }));
       await waitFor(() => expect(screen.queryByText("排队中，等待执行名额…")).toBeNull());
       expect(screen.queryByText("处理中…")).toBeNull();
-      expect(screen.queryByText(/Esc 中断/)).toBeNull();
+      expect(screen.queryByText(/Esc 停止/)).toBeNull();
     } finally {
       view.unmount();
     }
@@ -1252,7 +1252,7 @@ describe("Agent conversation state", () => {
     await waitFor(() => expect(EventSourceMock.instances).toHaveLength(2));
     expect(source.closed).toBe(true);
     expect((screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement).value).toBe("draft survives replay");
-    expect(screen.queryByLabelText("中止处理")).toBeNull();
+    expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
     expect(screen.queryByLabelText("放大 Agent")).toBeNull();
     view.unmount();
     expect(source.closed).toBe(true);
@@ -2058,6 +2058,32 @@ describe("Conversation rows", () => {
     expect(kinds(conversationRows(project([...round.slice(0, 3), queued]), { running: true }))).toEqual(["user", "tools", "user"]);
   });
 
+  it("words round markers as the retry notice does and keeps the model's own reason in the title", () => {
+    const longReason = `Provider returned 500: ${"upstream overloaded ".repeat(10)}\n{"error":"details"}`;
+    const failure = (reason: string, id: string, seconds: number) => envelope({ type: "message_end", message: { ...assistant([], "error"), errorMessage: reason } }, id, seconds);
+    const entries = project([
+      ...round.slice(0, 3),
+      failure(longReason, "provider", 20),
+      done("c", 30),
+      failure("model_response_idle_timeout", "timeout", 40),
+      done("d", 50),
+      envelope({ type: "message_end", message: { ...assistant([{ type: "text", text: "Stopping" }], "aborted"), errorMessage: "Request was aborted" } }, "abort", 60),
+    ]);
+    const view = render(() => Conversation({ issue: issueFixture(), entries }));
+    try {
+      const markers = [...view.container.querySelectorAll(".agent-round-end")];
+      const labels = markers.map((marker) => marker.querySelector("span")!);
+      expect(labels.map((label) => label.textContent)).toEqual([
+        `出错：${longReason.split("\n", 1)[0]!.slice(0, 120)}…，随后继续`,
+        "出错：等待模型输出超时，本轮已停止。请先核对已完成的操作，再决定是否重试，随后继续",
+        "已停止",
+      ]);
+      expect(labels.map((label) => label.getAttribute("title"))).toEqual([longReason, "model_response_idle_timeout", null]);
+    } finally {
+      view.unmount();
+    }
+  });
+
   it("reuses unchanged rows so a streaming delta re-renders only what it changed", () => {
     const streaming = new ConversationProjection(project(round.slice(0, 5)));
     const first = conversationRows(streaming.snapshot(), { running: true });
@@ -2122,15 +2148,24 @@ describe("Conversation rows", () => {
       expect(view.container.querySelectorAll(".agent-tools .agent-tool")).toHaveLength(2);
       expect(view.container.querySelector(".agent-message.user time")?.getAttribute("datetime")).toBe(at(0));
       expect(view.container.querySelector(".agent-round-end")).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "中止处理" }));
+      // The visible text is the accessible name (WCAG 2.5.3).
+      const stop = screen.getByRole("button", { name: "停止" });
+      expect(stop.hasAttribute("aria-label")).toBe(false);
+      fireEvent.click(stop);
       expect(fetchRequest).toHaveBeenCalledOnce();
       expect(fetchRequest.mock.calls[0]?.[0]).toBe("/api/issues/ISSUE-20260810-001/abort");
       source.emit("message", round[5]!);
       source.emit("message", event({ type: "issue_run_state", state: "idle" }));
-      const marker = await screen.findByRole("separator");
+      const marker = await waitFor(() => {
+        const found = view.container.querySelector(".agent-round-end");
+        expect(found).toBeTruthy();
+        return found!;
+      });
+      // Plain text that reads as shown, not a separator whose label may go unread.
+      expect(marker.hasAttribute("role")).toBe(false);
       expect(marker.textContent).toContain("本轮结束");
       expect(marker.textContent).toContain("2m14s");
-      expect(screen.queryByRole("button", { name: "中止处理" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
     } finally {
       view.unmount();
       fetchRequest.mockRestore();
