@@ -1852,6 +1852,17 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(queueScope().textContent).toContain("全部"));
   });
 
+  test("opens the details pane again when the selected Issue is tapped in the narrow-screen list", async () => {
+    render(() => <App initialView="issues" />);
+    await screen.findByRole("heading", { name: "结算页提交后订单状态未刷新" });
+    const content = document.getElementById("app-content")!;
+    expect(content.dataset.pane).toBe("details");
+    fireEvent.click(within(screen.getByRole("radiogroup", { name: "工单视图" })).getByRole("radio", { name: "列表" }));
+    await waitFor(() => expect(content.dataset.pane).toBe("queue"));
+    fireEvent.click(within(screen.getByLabelText("工单队列")).getByText("ISSUE-20260810-042"));
+    await waitFor(() => expect(content.dataset.pane).toBe("details"));
+  });
+
   test("starts product users on the Issues they reported and keeps each queue's own scope", async () => {
     const client = await import("../data/client");
     vi.mocked(client.loadCurrentUser).mockResolvedValueOnce({ subject: "fixture-user", name: "严欣", email: "owner@example.test", role: "product", identityLocked: false });

@@ -405,6 +405,8 @@ function AppWorkspace(props: { initialView?: AppView }) {
                 onSelect={(issueKey) => {
                   if (!untrack(mayNavigate)) return;
                   if (issueKey === untrack(selectedId)) {
+                    // On narrow screens the tap still opens the Issue's pane, as a new selection does.
+                    setMobilePane("details");
                     // Re-selecting a failed Issue retries its detail load.
                     if (!untrack(issue) || untrack(issueError)) setIssueReloadToken((value) => value + 1);
                     return;
