@@ -1126,8 +1126,10 @@ textarea {
   position: relative;
   overflow: hidden;
 }
+/* Six 20px lines; the last ones fade out, so a cut through a line or a block's margin never shows. */
 .issue-description.collapsible:not(.expanded) .issue-description-content {
-  max-height: 132px;
+  max-height: 120px;
+  mask-image: linear-gradient(to bottom, black calc(100% - 40px), transparent);
 }
 .issue-description .markdown {
   max-width: none;
