@@ -29,10 +29,14 @@ async function writeAtomicGitFile(file: string, content: string): Promise<void> 
   }
 }
 
-/** Git runs outside SRT only after model-controlled metadata has been checked. */
-export async function validateIssueGitStore(store: string, expectedUrl?: string): Promise<void> {
+/**
+ * Git runs outside SRT only after model-controlled metadata has been checked. `readOnly` is for display reads that run
+ * only read-only plumbing (show-ref, rev-list): they keep the path, configuration and hook checks that stop planted
+ * code, and skip the walk over every file for links, which costs a full directory scan per read. Writes keep it.
+ */
+export async function validateIssueGitStore(store: string, expectedUrl?: string, { readOnly = false } = {}): Promise<void> {
   if ((await realpath(store)) !== store || !(await lstat(store)).isDirectory()) throw new Error("workspace_git_store_invalid");
-  await validateGitFiles(store);
+  if (!readOnly) await validateGitFiles(store);
   await validateGitConfiguration(store, expectedUrl);
   const hooks = await readdir(path.join(store, "hooks")).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return [];

@@ -1,4 +1,5 @@
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import pMap from "p-map";
 
 import { issueCredentialOwner } from "../configuration/user-credentials.ts";
 import { readSnapshot, type Database, type DatabaseReader } from "../db/client.ts";
@@ -204,7 +205,7 @@ function childMergeState(states: readonly RepositoryMergeState[]): VersionMergeS
 /** A child's branch tip for display; a store that fails validation leaves the tip unknown rather than failing the page. */
 async function readDisplayTip(stateRoot: string, childKey: string, row: RepositoryRow): Promise<{ store: string; tip: string } | null> {
   try {
-    const store = await developmentRepositoryStorePath(stateRoot, childKey, row.url);
+    const store = await developmentRepositoryStorePath(stateRoot, childKey, row.url, { readOnly: true });
     return { store, tip: await readIssueBranchCommit(store, row.workingBranch!) };
   } catch {
     return null;
@@ -229,41 +230,44 @@ export async function readVersionMerges(stateRoot: string, rows: VersionRows, su
   const urls = [...new Set(rows.children.flatMap(({ repositories: rowsOfChild }) => rowsOfChild.map(({ url }) => url)))];
   const histories = new Map<string, { tip: string; commits: VersionBranchCommit[] } | null>();
   for (const url of urls) histories.set(url, await worktrees.versionBranchHistory(url, rows.branch, historyBounds(rows, url)));
-  const children: Record<string, VersionMergeState> = {};
-  let merge: IssueVersion["merge"];
-  for (const child of rows.children) {
-    const states: RepositoryMergeState[] = [];
-    const details: NonNullable<IssueVersion["merge"]>["repositories"] = [];
-    for (const row of child.repositories) {
-      const history = histories.get(row.url) ?? null;
-      const merges = history ? unrevertedMerges(history.commits, child.key) : [];
-      const read = await readDisplayTip(stateRoot, child.key, row);
-      const included = Boolean(read && history && (await includedInVersion(read.store, read.tip, history.tip, merges)));
-      const state = repositoryMergeState(merges, row, read?.tip ?? null, included);
-      states.push(state);
-      if (child.key === subject?.key)
-        details.push({
-          repository: rows.names.get(row.url) ?? row.url,
-          baseBranch: row.baseBranch,
-          baseCommit: row.commitBefore,
-          // Commits the child took in from the version branch are the version's, not its own.
-          commits: read && row.commitBefore ? await countIssueCommits(read.store, read.tip, [row.commitBefore, ...(history ? [history.tip] : [])]) : null,
-          state,
-          createsBranch: history === null,
-        });
-    }
-    children[child.key] = childMergeState(states);
-    if (child.key === subject?.key) merge = { subject: subject.commitSubject, pushAs: subject.pushAs, repositories: details };
-  }
+  // Children are independent Git reads; a few at a time bounds the processes one page starts. pMap keeps their order.
+  const reads = await pMap(
+    rows.children,
+    async (child) => {
+      const states: RepositoryMergeState[] = [];
+      const details: NonNullable<IssueVersion["merge"]>["repositories"] = [];
+      for (const row of child.repositories) {
+        const history = histories.get(row.url) ?? null;
+        const merges = history ? unrevertedMerges(history.commits, child.key) : [];
+        const read = await readDisplayTip(stateRoot, child.key, row);
+        const included = Boolean(read && history && (await includedInVersion(read.store, read.tip, history.tip, merges)));
+        const state = repositoryMergeState(merges, row, read?.tip ?? null, included);
+        states.push(state);
+        if (child.key === subject?.key)
+          details.push({
+            repository: rows.names.get(row.url) ?? row.url,
+            baseBranch: row.baseBranch,
+            baseCommit: row.commitBefore,
+            // Commits the child took in from the version branch are the version's, not its own.
+            commits: read && row.commitBefore ? await countIssueCommits(read.store, read.tip, [row.commitBefore, ...(history ? [history.tip] : [])]) : null,
+            state,
+            createsBranch: history === null,
+          });
+      }
+      return { key: child.key, state: childMergeState(states), details };
+    },
+    { concurrency: 4 },
+  );
+  const merged = subject && reads.find(({ key }) => key === subject.key);
   const childKeys = rows.children.map(({ key }) => key);
   return {
     branch: rows.branch,
-    children,
+    children: Object.fromEntries(reads.map(({ key, state }) => [key, state])),
     branches: urls.map((url) => {
       const history = histories.get(url) ?? null;
       return { repository: rows.names.get(url) ?? url, created: history !== null, merges: history ? childKeys.reduce((count, key) => count + unrevertedMerges(history.commits, key).length, 0) : 0 };
     }),
-    ...(merge ? { merge } : {}),
+    ...(merged ? { merge: { subject: subject.commitSubject, pushAs: subject.pushAs, repositories: merged.details } } : {}),
   };
 }
 
@@ -287,7 +291,7 @@ export function versionChildSubject(reader: DatabaseReader, child: IssueRow): { 
 }
 
 /** Each unresolved version's children by key, for the version tree. */
-export async function readOpenVersionMerges(database: Database, stateRoot: string): Promise<Record<string, VersionMergeState>> {
+async function readOpenVersionMerges(database: Database, stateRoot: string): Promise<Record<string, VersionMergeState>> {
   const versions = readSnapshot(database, (reader) =>
     reader
       .select({ id: issues.id })
@@ -300,6 +304,35 @@ export async function readOpenVersionMerges(database: Database, stateRoot: strin
   const states: Record<string, VersionMergeState> = {};
   for (const rows of versions) Object.assign(states, (await readVersionMerges(stateRoot, rows)).children);
   return states;
+}
+
+/**
+ * The version tree's reader. It walks every open child's Git state, so concurrent callers share computations: at most
+ * one runs and one waits. A caller arriving while one runs joins the waiting one, which starts only after the running
+ * one ends and so reflects every change made before the caller arrived.
+ */
+export function openVersionMergesReader(database: Database, stateRoot: string): () => Promise<Record<string, VersionMergeState>> {
+  let running: Promise<Record<string, VersionMergeState>> | undefined;
+  let waiting: Promise<Record<string, VersionMergeState>> | undefined;
+  const start = () => {
+    const current = readOpenVersionMerges(database, stateRoot).finally(() => {
+      if (running === current) running = undefined;
+    });
+    running = current;
+    return current;
+  };
+  return () => {
+    if (waiting) return waiting;
+    if (!running) return start();
+    // Whatever the running one returns or throws, the waiting one starts after it.
+    waiting = running
+      .catch(() => undefined)
+      .then(() => {
+        waiting = undefined;
+        return start();
+      });
+    return waiting;
+  };
 }
 
 /**

@@ -149,6 +149,7 @@ test("conversation Git cannot create or switch branches and stages and commits o
     assert.equal(await git(["-C", restored.workspacePath, "rev-parse", "--abbrev-ref", "@{upstream}"]), `origin/${own.workingBranch}`);
     await git(["-C", own.cachePath, "config", "core.fsmonitor", "fixture-unsafe-command"]);
     await assert.rejects(validateIssueGitStore(own.cachePath, source), /workspace_git_configuration_invalid/);
+    await assert.rejects(validateIssueGitStore(own.cachePath, source, { readOnly: true }), /workspace_git_configuration_invalid/);
     await git(["-C", own.cachePath, "config", "--unset", "core.fsmonitor"]);
     const pointerFile = path.join(restored.workspacePath, ".git"),
       pointer = await readFile(pointerFile, "utf8");
@@ -163,6 +164,10 @@ test("conversation Git cannot create or switch branches and stages and commits o
     await writeFile(pointerFile, pointer);
     await symlink(shared, path.join(own.cachePath, "untrusted-link"));
     await assert.rejects(validateIssueGitStore(own.cachePath), /workspace_git_store_invalid/);
+    // Display reads run read-only Git only: they skip the link walk and keep the configuration and hook checks.
+    await validateIssueGitStore(own.cachePath, source, { readOnly: true });
+    await writeFile(path.join(own.cachePath, "hooks", "reference-transaction"), "#!/bin/sh\n");
+    await assert.rejects(validateIssueGitStore(own.cachePath, source, { readOnly: true }), /workspace_git_hooks_require_inspection/);
   } finally {
     await database?.close();
     await rm(root, { recursive: true, force: true });

@@ -5,7 +5,7 @@ import { IssueCreatedError } from "../issues/creation-receipt.ts";
 import { applyIssueEdit, issueEditVersion, parseIssueEdit, relationEdit, sessionBindingVersion } from "../issues/edit-command.ts";
 import { currentRelations, relationToken } from "../issues/relations.ts";
 import { transitionIssue } from "../issues/status.ts";
-import { approveVersionChild, loadVersionRows, pushVersionChild, readOpenVersionMerges, readVersionMerges, versionChildSubject } from "../issues/version.ts";
+import { approveVersionChild, loadVersionRows, openVersionMergesReader, pushVersionChild, readVersionMerges, versionChildSubject } from "../issues/version.ts";
 import { canApproveVersionChild, type IssueStatus } from "../domain/contracts.ts";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
@@ -231,8 +231,9 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
       return outcome satisfies VersionPushOutcome;
     });
 
-  // The version tree's child states; like the summaries it carries no per-identity data.
-  app.get("/api/version-merges", async () => readOpenVersionMerges(database.db, stateRoot));
+  // The version tree's child states; like the summaries it carries no per-identity data, so readers share them.
+  const readOpenVersionMerges = openVersionMergesReader(database.db, stateRoot);
+  app.get("/api/version-merges", async () => readOpenVersionMerges());
 
   app.get<{ Params: { key: string } }>("/api/issues/:key", async (request, _reply) => {
     const {

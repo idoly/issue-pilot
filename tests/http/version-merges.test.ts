@@ -12,7 +12,8 @@ import { openDatabase, type DatabaseConnection } from "../../src/db/client.ts";
 import { issueRepositories, issues, repositories } from "../../src/db/schema.ts";
 import type { IssueDetail, VersionPushOutcome } from "../../src/http/contracts.ts";
 import { executeLocalCommand } from "../../src/process.ts";
-import { issueRepositoryStorePath } from "../../src/workspace/git.ts";
+import { openVersionMergesReader } from "../../src/issues/version.ts";
+import { issueRepositoryStorePath, WorktreeManager } from "../../src/workspace/git.ts";
 import { trustedGitArgs, trustedGitEnvironment } from "../../src/workspace/git-command.ts";
 import { IssueProjectManager } from "../../src/workspace/project.ts";
 import { createApiFixture, createService, editIssue, issueMetadataPayload, type ApiFixture } from "./fixture.ts";
@@ -441,6 +442,42 @@ test("a child that only fast-forwarded to the version branch has nothing to merg
       childDetail.version?.merge?.repositories.map(({ state, commits }) => ({ state, commits })),
       [{ state: "unchanged", commits: 0 }],
     );
+  } finally {
+    await close(fixture);
+  }
+});
+
+test("concurrent version tree reads share one running and one waiting computation", async (t) => {
+  const fixture = await versionFixture();
+  const { f, db, main, create } = fixture;
+  try {
+    const a = await create({ title: "Child", parentIssueKey: main });
+    await prepare(fixture, a);
+    // Each computation reads the version branch history once (one version, one repository); the first one waits on a gate.
+    const history = WorktreeManager.prototype.versionBranchHistory;
+    let computations = 0;
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    t.mock.method(WorktreeManager.prototype, "versionBranchHistory", async function (this: WorktreeManager, ...args: Parameters<typeof history>) {
+      if (++computations === 1) await gate;
+      return history.apply(this, args);
+    });
+    const read = openVersionMergesReader(db.db, f.root);
+    const running = read();
+    assert.equal(computations, 1);
+    // Callers arriving while it runs share one computation that starts after it, so none sees a result from before it asked.
+    const waiting = [read(), read(), read()];
+    assert.equal(new Set(waiting).size, 1);
+    assert.notEqual(waiting[0], running);
+    open();
+    assert.deepEqual(await running, { [a]: "unmerged" });
+    assert.deepEqual(await Promise.all(waiting), [{ [a]: "unmerged" }, { [a]: "unmerged" }, { [a]: "unmerged" }]);
+    assert.equal(computations, 2);
+    // Once idle, the next caller starts a fresh computation.
+    await read();
+    assert.equal(computations, 3);
   } finally {
     await close(fixture);
   }

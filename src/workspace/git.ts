@@ -145,13 +145,14 @@ export function issueRepositoryStorePath(stateRoot: string, issueKey: string, ur
   return resolve(issueRoot(stateRoot, normalizeIssueKey(issueKey)), ".issue-git", repositoryHash(url, 20));
 }
 
-export async function developmentRepositoryStorePath(stateRoot: string, issueKey: string, url: string): Promise<string> {
+/** An Issue's validated private store; `readOnly` callers run only read-only Git there (see validateIssueGitStore). */
+export async function developmentRepositoryStorePath(stateRoot: string, issueKey: string, url: string, options: { readOnly?: boolean } = {}): Promise<string> {
   const isolated = issueRepositoryStorePath(stateRoot, issueKey, url);
   await lstat(isolated).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") throw new Error("workspace_git_store_missing", { cause: error });
     throw error;
   });
-  await validateIssueGitStore(isolated, url);
+  await validateIssueGitStore(isolated, url, options);
   return isolated;
 }
 
