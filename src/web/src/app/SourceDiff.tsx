@@ -28,7 +28,8 @@ export function SourceDiff(props: { value: { path: string; before: string; after
           useInlineViewWhenSpaceIsLimited: true,
           hideUnchangedRegions: hiddenRegions(state.changesOnly),
           maxComputationTime: sharedConfig.web.sourceDiffMs,
-          renderOverviewRuler: true,
+          // The change counts and 上一处/下一处 locate changes; the ruler only added a grey band.
+          renderOverviewRuler: false,
           renderMarginRevertIcon: false,
           ariaLabel: "代码差异",
         });

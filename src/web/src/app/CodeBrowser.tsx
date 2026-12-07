@@ -38,8 +38,17 @@ import type { EnvironmentKind } from "../../../domain/contracts";
 import type { SourceReveal } from "./SourceText";
 import { errorText } from "./error-text";
 
-const SourceText = lazy(async () => ({ default: (await import("./SourceText")).SourceText }));
-const SourceDiff = lazy(async () => ({ default: (await import("./SourceDiff")).SourceDiff }));
+// Monaco's supported localization is its zh-cn message table, which must run before any Monaco module. The bundler does
+// not keep a side-effect import ahead of the modules sharing its chunk, so the editors load only after the table.
+const editorMessages = () => import("monaco-editor/nls/lang/zh-cn.js");
+const SourceText = lazy(async () => {
+  await editorMessages();
+  return { default: (await import("./SourceText")).SourceText };
+});
+const SourceDiff = lazy(async () => {
+  await editorMessages();
+  return { default: (await import("./SourceDiff")).SourceDiff };
+});
 
 function Directory(props: { issueKey: string; repository: string; path: string; version: number; selected: string; recursive?: boolean; onSelect: (entry: SourceTreeEntry) => void }) {
   const [entries, setEntries] = createSignal<SourceTreeEntry[]>([]);

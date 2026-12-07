@@ -371,7 +371,7 @@ try {
   await page.waitForFunction(() => Array.from(document.querySelectorAll(".editor-file-icon")).every((image) => image.complete && image.naturalWidth > 0));
   await editor.press("Control+Home");
   await editor.press("Control+f");
-  await page.getByRole("textbox", { name: "Find", exact: true }).fill("original");
+  await page.getByRole("textbox", { name: "查找", exact: true }).fill("original");
   await page.keyboard.press("Escape");
   await editor.press("Control+Home");
   await editor.press("Control+a");
