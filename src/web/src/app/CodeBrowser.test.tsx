@@ -272,8 +272,45 @@ describe("native code browser", () => {
     await fireEvent.input(await screen.findByLabelText("代码搜索文字"), { target: { value: "needle" } });
     fireEvent.submit(screen.getByLabelText("代码搜索文字").closest("form")!);
     fireEvent.click(await screen.findByRole("button", { name: "打开搜索结果 app/b.txt:1" }));
-    expect(await screen.findByLabelText("代码内容 b.txt")).toHaveProperty("value", "b.txt content");
+    const editor = (await screen.findByLabelText("代码内容 b.txt")) as HTMLTextAreaElement;
+    expect(editor.value).toBe("b.txt content");
     expect(api.searchSource).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "needle", { caseSensitive: false, wordMatch: false }, expect.any(AbortSignal));
+    // A save neither clears nor repeats the visible search.
+    await fireEvent.input(editor, { target: { value: "needle edited" } });
+    fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+    await waitFor(() => expect(api.saveSourceFile).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存"));
+    await settle();
+    expect(api.searchSource).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "打开搜索结果 app/b.txt:1" })).toBeTruthy();
+  });
+
+  it("re-runs a visible search when the tree changes, keeping the old results meanwhile", async () => {
+    const [contentVersion, setContentVersion] = createSignal("first");
+    render(() => <CodeBrowser issueKey="ISSUE-20261017-001" contentVersion={contentVersion()} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />);
+    await screen.findByRole("button", { name: /a\.txt/ });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await fireEvent.input(await screen.findByLabelText("代码搜索文字"), { target: { value: "needle" } });
+    fireEvent.submit(screen.getByLabelText("代码搜索文字").closest("form")!);
+    await screen.findByRole("button", { name: "打开搜索结果 app/b.txt:1" });
+    let finish!: (value: Awaited<ReturnType<typeof api.searchSource>>) => void;
+    api.searchSource.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    setContentVersion("Agent updated");
+    await waitFor(() => expect(api.searchSource).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("button", { name: "打开搜索结果 app/b.txt:1" })).toBeTruthy();
+    finish({ matches: [{ path: "c.txt", line: 3, column: 1, preview: "needle" }], truncated: false });
+    expect(await screen.findByRole("button", { name: "打开搜索结果 app/c.txt:3" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "打开搜索结果 app/b.txt:1" })).toBeNull();
+    // A hidden search keeps its results and does not search on tree changes.
+    fireEvent.click(screen.getByRole("button", { name: "Explorer" }));
+    setContentVersion("Agent updated again");
+    await settle();
+    expect(api.searchSource).toHaveBeenCalledTimes(2);
   });
 
   it("keeps a broad AI search bounded and reveals more results without rerunning it", async () => {
@@ -618,10 +655,39 @@ describe("native code browser", () => {
     expect(screen.getByRole("button", { name: "仓库 app" }).getAttribute("aria-expanded")).toBe("true");
     const reads = api.loadSourceTree.mock.calls.length;
     await clickReady("保存");
-    await waitFor(() => expect(api.loadSourceTree.mock.calls.length).toBeGreaterThan(reads));
-    await waitFor(() => expect(screen.getByRole("button", { name: "value.ts" })).toBeTruthy());
+    await waitFor(() => expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存"));
+    // Saving an existing file changes no directory listing, so the tree is not read again.
+    await settle();
+    expect(api.loadSourceTree.mock.calls.length).toBe(reads);
+    expect(screen.getByRole("button", { name: "value.ts" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "main" }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("button", { name: "code" }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("reads each line's blame once per file version", async () => {
+    api.loadSourceFile.mockResolvedValue(file("a.txt", "first\nsecond\nthird\n"));
+    mount();
+    const editor = await open();
+    await waitFor(() => expect(api.loadSourceBlame).toHaveBeenCalledTimes(1));
+    const moveTo = async (offset: number, line: number) => {
+      editor.setSelectionRange(offset, offset);
+      fireEvent.click(editor);
+      await screen.findByText(`行 ${line}，列 1`);
+    };
+    await moveTo(6, 2);
+    await waitFor(() => expect(api.loadSourceBlame).toHaveBeenCalledTimes(2));
+    await moveTo(0, 1);
+    await moveTo(6, 2);
+    // Longer than the blame debounce: a cached line sends nothing.
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, issuePilotConfig.web.sourceBlameDebounceMs + 100);
+    });
+    expect(api.loadSourceBlame.mock.calls.map((call) => call[3])).toEqual([1, 2]);
+    expect(screen.getByLabelText("当前行归属").textContent).toContain("Fixture");
+    // A saved version is a new file version: its lines are read again.
+    await fireEvent.input(editor, { target: { value: "first\nsecond changed\nthird\n" } });
+    fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+    await waitFor(() => expect(api.loadSourceBlame).toHaveBeenCalledTimes(3));
   });
 
   it("keeps listed entries while a directory refreshes", async () => {

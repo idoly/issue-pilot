@@ -193,6 +193,9 @@ export default function CodeBrowser(props: {
     loadedIssue = "";
   let savingRequest: { owner: number } | undefined;
   let diskTimer: ReturnType<typeof setTimeout> | undefined;
+  // Blame per line of the open file version; Git writes and Agent activity can move lines into commits, so they clear it.
+  const blameCache = new Map<number, SourceBlame>();
+  let blameCacheFile = "";
   // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.
   let comparisonToolbar!: HTMLDivElement;
   // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.
@@ -395,6 +398,7 @@ export default function CodeBrowser(props: {
     try {
       await operation();
       if (owner !== scope) return false;
+      blameCache.clear();
       setChangesVersion((value) => value + 1);
       if (changesFiles) {
         setTreeVersion((value) => value + 1);
@@ -425,9 +429,9 @@ export default function CodeBrowser(props: {
       const saved = await saveSourceFile(props.issueKey, name, current.path, current.content.includes("\r\n") ? content.replace(/\n/g, "\r\n") : content, sha256);
       // A comparison leaves this file open, so the saved content still owns the buffer.
       if (owner !== scope || file() !== current) return;
+      // Saving an existing file changes no directory listing; only Source Control re-reads.
       setFile(saved);
       setConflict(null);
-      setTreeVersion((value) => value + 1);
       setChangesVersion((value) => value + 1);
     } catch (cause) {
       if (owner !== scope || file() !== current) return;
@@ -525,6 +529,7 @@ export default function CodeBrowser(props: {
     () => props.workspaceActivity,
     (value, previous) => {
       if (value === previous) return;
+      blameCache.clear();
       setChangesVersion((current) => current + 1);
       scheduleDiskCheck();
     },
@@ -533,6 +538,7 @@ export default function CodeBrowser(props: {
     () => props.contentVersion,
     (value, previous) => {
       if (value === previous) return;
+      blameCache.clear();
       setTreeVersion((current) => current + 1);
       setChangesVersion((current) => current + 1);
       scheduleDiskCheck();
@@ -555,12 +561,24 @@ export default function CodeBrowser(props: {
       setBlameStatus("未保存的更改");
       return;
     }
+    const fileKey = JSON.stringify([value.issueKey, value.repository, value.file.path, value.file.sha256]);
+    if (fileKey !== blameCacheFile) {
+      blameCache.clear();
+      blameCacheFile = fileKey;
+    }
+    const cached = blameCache.get(value.line);
+    if (cached) {
+      setBlame(cached);
+      return;
+    }
     setBlameStatus("读取行信息…");
     const request = new AbortController();
     const timer = setTimeout(() => {
       void loadSourceBlame(value.issueKey, value.repository, value.file!.path, value.line, request.signal)
         .then((result) => {
-          if (!request.signal.aborted) setBlame(result);
+          if (request.signal.aborted) return;
+          blameCache.set(value.line, result);
+          setBlame(result);
         })
         .catch(() => {
           if (!request.signal.aborted) setBlameStatus("暂无行信息");
