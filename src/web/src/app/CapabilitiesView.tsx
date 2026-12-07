@@ -143,7 +143,10 @@ export function CapabilitiesView() {
     if (!current || saving()) return;
     const name = current.name.trim();
     const url = current.url.trim();
-    if (!name || !url) return setSaveError("请填写名称和地址");
+    // Name only the fields the chosen type shows: Dgate takes its address from the region.
+    const custom = current.preset === "custom";
+    if (!name) return setSaveError(custom && !url ? "请填写名称和地址" : "请填写名称");
+    if (!url) return setSaveError(custom ? "请填写地址" : "请选择地域");
     if (!current.scope.personal && !current.scope.serviceKey) return setSaveError("请选择服务和环境");
     const targetChanged = current.id !== null && (url !== current.storedUrl || current.transport !== current.storedTransport);
     const secret = current.secret.trim();
