@@ -166,29 +166,72 @@ function AppWorkspace(props: { initialView?: AppView }) {
     const dirty = (sourceExpanded() && sourceDirty()) || issueEditDirty() || (view() === "configuration" && configurationDirty());
     return !dirty || window.confirm("有未保存的修改，是否放弃这些修改？");
   };
+  /**
+   * Opens the code browser as its own history entry, so Back (on a phone, the only way out) closes it instead of
+   * leaving the Issue. Reopening from history does not push again.
+   */
+  const openSource = (repository?: string, pushHistory = true) => {
+    setSourceTarget(repository ? { repository } : undefined);
+    if (sourceExpanded()) return;
+    // Narrow screens open the code alone; below 1200px the details panel would squeeze the code, so it
+    // starts closed. Both panels stay one toggle away.
+    const width = (query: string) => typeof window.matchMedia === "function" && window.matchMedia(query).matches;
+    setSourceAgentOpen(!width("(max-width: 699px)"));
+    setSourceDetailsOpen(!width("(max-width: 1199px)"));
+    setSourceExpanded(true);
+    if (!pushHistory) return;
+    navigationIndex += 1;
+    window.history.pushState(historyState("issues", true), "", window.location.href);
+  };
+  /** Closing the code browser in the page also leaves its history entry, so Back goes where the Issue was opened from. */
+  const closeSource = () => {
+    const open = sourceExpanded();
+    setSourceExpanded(false);
+    setSourceDirty(false);
+    if (!open || window.history.state?.issuePilotSource !== true) return;
+    restoringHistory = true;
+    window.history.back();
+  };
   const maySwitchUser = (subject: string) => subject === currentUser()?.subject || !agentDrafts.hasPending() || window.confirm("切换用户会清除当前用户的 Agent 草稿和未确认的发送记录。是否切换？");
   const initialNavigationIndex: unknown = window.history.state?.issuePilotNavigationIndex;
   let navigationIndex = typeof initialNavigationIndex === "number" && Number.isSafeInteger(initialNavigationIndex) ? initialNavigationIndex : 0;
   let acceptedUrl = window.location.href;
+  // Set before this application moves through history itself; the resulting popstate only records the index.
   let restoringHistory = false;
+  /**
+   * This application's history state: the navigation index, the view, and whether the entry is an Issue's code
+   * browser. Only opening the code browser pushes an entry marked as one.
+   */
+  const historyState = (issuePilotView: AppView, issuePilotSource = false) => ({ ...window.history.state, issuePilotNavigationIndex: navigationIndex, issuePilotView, issuePilotSource });
   // Navigation from outside the queue (link, history, home, search, related Issue) reveals the Issue in a
   // queue scope that contains it. It never changes identity.
   let revealNavigation: string | undefined = linkedIssue || undefined;
   const onHistoryNavigation = (event: PopStateEvent) => {
+    const nextIndex: unknown = event.state?.issuePilotNavigationIndex;
+    const indexed = typeof nextIndex === "number" && Number.isSafeInteger(nextIndex);
     if (restoringHistory) {
       restoringHistory = false;
+      if (indexed) navigationIndex = nextIndex;
       return;
     }
-    const nextIndex: unknown = event.state?.issuePilotNavigationIndex;
     if (!mayNavigate()) {
-      if (typeof nextIndex === "number" && Number.isSafeInteger(nextIndex) && nextIndex !== navigationIndex) {
+      if (indexed && nextIndex !== navigationIndex) {
         restoringHistory = true;
         window.history.go(navigationIndex - nextIndex);
-      } else window.history.pushState({ ...window.history.state, issuePilotNavigationIndex: navigationIndex }, "", acceptedUrl);
+      } else window.history.pushState(historyState(view(), sourceExpanded()), "", acceptedUrl);
       return;
     }
-    if (typeof nextIndex === "number" && Number.isSafeInteger(nextIndex)) navigationIndex = nextIndex;
+    if (indexed) navigationIndex = nextIndex;
     const key = linkedIssueFromUrl();
+    // Moving between an Issue and its code browser entry only closes or reopens the browser.
+    if (key && key === selectedId() && view() === "issues") {
+      if (event.state?.issuePilotSource === true) openSource(undefined, false);
+      else {
+        setSourceExpanded(false);
+        setSourceDirty(false);
+      }
+      return;
+    }
     revealNavigation = key || undefined;
     setSourceExpanded(false);
     setSourceDirty(false);
@@ -284,7 +327,8 @@ function AppWorkspace(props: { initialView?: AppView }) {
       url.pathname = "/";
       if (currentView === "issues" && id) url.searchParams.set("issue", id);
       else url.searchParams.delete("issue");
-      window.history.replaceState({ ...window.history.state, issuePilotNavigationIndex: navigationIndex, issuePilotView: currentView }, "", url);
+      // Selection and view changes close the code browser, so the entry no longer shows it.
+      window.history.replaceState(historyState(currentView), "", url);
       acceptedUrl = url.href;
     },
   );
@@ -312,7 +356,8 @@ function AppWorkspace(props: { initialView?: AppView }) {
       return true;
     }
     const url = new URL(`/?issue=${encodeURIComponent(key)}`, window.location.origin);
-    window.history.pushState({ ...window.history.state, issuePilotNavigationIndex: ++navigationIndex, issuePilotView: "issues" }, "", url);
+    navigationIndex += 1;
+    window.history.pushState(historyState("issues"), "", url);
     setSourceDirty(false);
     setIssueEditDirty(false);
     setKeepExternalSelection(true);
@@ -363,8 +408,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
               if (!mayNavigate() || !maySwitchUser(subject)) return;
               revealNavigation = undefined;
               setQueueReveal(undefined);
-              setSourceExpanded(false);
-              setSourceDirty(false);
+              closeSource();
               selectCurrentUser(subject);
             }}
           />
@@ -414,7 +458,8 @@ function AppWorkspace(props: { initialView?: AppView }) {
                     return;
                   }
                   const url = new URL(`/?issue=${encodeURIComponent(issueKey)}`, window.location.origin);
-                  window.history.pushState({ ...window.history.state, issuePilotNavigationIndex: ++navigationIndex, issuePilotView: "issues" }, "", url);
+                  navigationIndex += 1;
+                  window.history.pushState(historyState("issues"), "", url);
                   setSourceDirty(false);
                   setIssueEditDirty(false);
                   setDashboardTarget("");
@@ -479,10 +524,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
                         sourceExpanded={sourceExpanded()}
                         sourceDetailsOpen={sourceDetailsOpen()}
                         sourceTarget={sourceTarget()}
-                        onCloseSource={() => {
-                          setSourceExpanded(false);
-                          setSourceDirty(false);
-                        }}
+                        onCloseSource={closeSource}
                         onDirtyChange={setSourceDirty}
                         onResize={(panel, size) => setSourceSizes((current) => ({ ...current, [panel]: size }))}
                         onToggleAgent={() => setSourceAgentOpen((open) => !open)}
@@ -497,16 +539,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
                         }}
                         sourcePanel={sourceExpanded()}
                         sourcePanelOpen={sourceDetailsOpen()}
-                        onOpenSource={(repository) => {
-                          setSourceTarget(repository ? { repository } : undefined);
-                          if (sourceExpanded()) return;
-                          // Narrow screens open the code alone; below 1200px the details panel would squeeze the code, so it
-                          // starts closed. Both panels stay one toggle away.
-                          const width = (query: string) => typeof window.matchMedia === "function" && window.matchMedia(query).matches;
-                          setSourceAgentOpen(!width("(max-width: 699px)"));
-                          setSourceDetailsOpen(!width("(max-width: 1199px)"));
-                          setSourceExpanded(true);
-                        }}
+                        onOpenSource={(repository) => openSource(repository)}
                         onOpenIssue={openIssueLink}
                         onUpdated={async () => {
                           await refreshIssue(current().id);

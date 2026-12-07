@@ -715,9 +715,39 @@ describe("issue pilot workspace", () => {
     expect(browser.isConnected).toBe(true);
     expect(editor.value).toBe("preserve draft on browser back");
     confirm.mockReturnValue(true);
+    // The code browser is its own entry: Back closes it first and keeps the Issue.
+    window.history.back();
+    await waitFor(() => expect(browser.isConnected).toBe(false));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(new URLSearchParams(window.location.search).get("issue")).toBe(target.id);
+    expect(screen.getByRole("heading", { name: target.title })).toBeTruthy();
     window.history.back();
     await screen.findByRole("heading", { name: source.title });
     expect(new URLSearchParams(window.location.search).get("issue")).toBe(source.id);
+  });
+
+  test("opens the code browser as a history entry that Back closes, Forward reopens and its close button leaves", async () => {
+    render(() => <App initialView="issues" />);
+    await screen.findByRole("heading", { name: "结算页提交后订单状态未刷新" });
+    const browserName = "ISSUE-20260810-042 代码浏览器";
+    const entries = window.history.length;
+    fireEvent.click(screen.getByRole("button", { name: "浏览工单代码" }));
+    await screen.findByRole("region", { name: browserName });
+    expect(window.history.length).toBe(entries + 1);
+    expect(window.history.state?.issuePilotSource).toBe(true);
+    window.history.back();
+    await waitFor(() => expect(screen.queryByRole("region", { name: browserName })).toBeNull());
+    expect(new URLSearchParams(window.location.search).get("issue")).toBe("ISSUE-20260810-042");
+    window.history.forward();
+    await screen.findByRole("region", { name: browserName });
+    // The browser's own close button also leaves its entry, so the next open pushes it again.
+    fireEvent.click(within(screen.getByRole("region", { name: browserName })).getByRole("button", { name: "关闭代码浏览器" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: browserName })).toBeNull());
+    await waitFor(() => expect(window.history.state?.issuePilotSource).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: "浏览工单代码" }));
+    await screen.findByRole("region", { name: browserName });
+    expect(window.history.length).toBe(entries + 1);
+    expect(screen.getByRole("heading", { name: "结算页提交后订单状态未刷新" })).toBeTruthy();
   });
 
   test("shows operational attention and workload on the home dashboard and opens an Issue", async () => {
