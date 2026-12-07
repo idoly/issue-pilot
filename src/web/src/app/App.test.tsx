@@ -1164,7 +1164,8 @@ describe("issue pilot workspace", () => {
 
     const issueActions = document.querySelector(".issue-actions");
     expect(issueActions).toBeTruthy();
-    expect([...issueActions!.querySelectorAll("button")].map((element) => element.textContent)).toEqual(["确认解决", "变更处理范围", "编辑工单", "查看历史"]);
+    // The fixture does not answer the session check; a failed check still offers the history.
+    await waitFor(() => expect([...issueActions!.querySelectorAll("button")].map((element) => element.textContent)).toEqual(["确认解决", "变更处理范围", "编辑工单", "历史会话"]));
     fireEvent.click(screen.getByRole("button", { name: "变更处理范围" }));
     const scopeDialog = await waitFor(() => screen.getByRole("dialog", { name: "变更处理范围" }));
     fireEvent.click(within(scopeDialog).getByLabelText("目标处理方式"));
@@ -1181,7 +1182,7 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(clientAfterConversion.applyIssueScopeTransition).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "变更处理范围" })).toBeNull());
     expect(screen.getByRole("button", { name: "变更处理范围" })).toBeTruthy();
-    expect([...issueActions!.querySelectorAll("button")].map((element) => element.textContent)).toEqual(["确认解决", "创建正式跟进", "变更处理范围", "编辑工单", "查看历史"]);
+    expect([...issueActions!.querySelectorAll("button")].map((element) => element.textContent)).toEqual(["确认解决", "创建正式跟进", "变更处理范围", "编辑工单", "历史会话"]);
     fireEvent.click(screen.getByRole("button", { name: "创建正式跟进" }));
     const followUpDialog = await waitFor(() => screen.getByRole("dialog", { name: "创建正式跟进工单" }));
     expect((within(followUpDialog).getByLabelText("正式跟进标题") as HTMLInputElement).value).toBe("【正式跟进】客户导出的 CSV 缺少时区信息");

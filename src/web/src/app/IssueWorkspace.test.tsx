@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
 vi.mock("../data/client", async (original) => ({
   ...(await original<typeof import("../data/client")>()),
   listIssueWorkFiles: vi.fn<typeof import("../data/client").listIssueWorkFiles>(async () => []),
+  listIssueSessions: vi.fn<typeof import("../data/client").listIssueSessions>(async () => []),
   planIssueScopeTransition: state.plan,
   applyIssueScopeTransition: state.apply,
   createIssue: state.create,

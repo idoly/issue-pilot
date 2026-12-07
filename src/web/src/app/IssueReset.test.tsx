@@ -11,6 +11,11 @@ vi.mock("../data/client", async (original) => ({
   ...(await original<typeof import("../data/client")>()),
   updateIssue: state.update,
   getIssue: state.read,
+  // A reset Issue has an earlier session, so its header offers the history.
+  listIssueSessions: vi.fn<typeof import("../data/client").listIssueSessions>(async () => [
+    { sessionId: "current", createdAt: "2026-10-30T00:00:00Z", current: true },
+    { sessionId: "earlier", createdAt: "2026-10-29T00:00:00Z", current: false },
+  ]),
 }));
 vi.mock("./ApplicationResources", () => ({
   useApplicationResources: () => ({ currentUser: () => state.user(), people: () => [], peopleError: () => "", catalog: () => ({ environments: [], services: [] }) }),
@@ -228,15 +233,15 @@ it("saves normally without reading or resetting the session", async () => {
   await waitFor(() => expect(updated).toHaveBeenCalledOnce());
   expect(state.update.mock.calls[0]!.at(-1)).toBeUndefined();
 });
-it("disables editing while an Agent round is queued or running and keeps history reachable", () => {
+it("disables editing while an Agent round is queued or running and keeps history reachable", async () => {
   render(() => <Workspace issue={{ ...issue, agentRunning: true }} onOpenSource={() => {}} onUpdated={async () => {}} onCreatedFollowUp={() => {}} />);
   expect(screen.getByRole("button", { name: "编辑工单" })).toHaveProperty("disabled", true);
-  expect(screen.getByRole("button", { name: "查看历史" })).toHaveProperty("disabled", false);
+  expect(await screen.findByRole("button", { name: "历史会话" })).toHaveProperty("disabled", false);
 });
-it("keeps session history reachable after resolution without the edit dialog", () => {
+it("keeps session history reachable after resolution without the edit dialog", async () => {
   render(() => <Workspace issue={{ ...issue, status: "resolved", resolvedAt: "2026-10-19T00:00:00Z" }} onOpenSource={() => {}} onUpdated={async () => {}} onCreatedFollowUp={() => {}} />);
   expect(screen.queryByRole("button", { name: "编辑工单" })).toBeNull();
-  expect(screen.getByRole("button", { name: "查看历史" })).toHaveProperty("disabled", false);
+  expect(await screen.findByRole("button", { name: "历史会话" })).toHaveProperty("disabled", false);
 });
 it("disables reset when work starts while the editor is open", async () => {
   const [current, setCurrent] = createSignal(issue);

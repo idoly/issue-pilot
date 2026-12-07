@@ -1488,22 +1488,19 @@ try {
   engine.running.delete(preparing.id);
   publishPreparing({ type: "issue_run_state", state: "idle" });
   await assertExecutionLabel("待处理", ["环境准备中", "执行中"]);
-  // Resolved Issues keep read-only session history in the header; editing is unavailable.
+  // Resolved Issues offer no editing; with only its current session the header offers no 历史会话 either.
+  const sessionCheck = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/issues/${issue.key}/sessions`);
   await page.goto(`${origin}/?issue=${issue.key}`);
   const resolvedHeader = page.locator(".issue-header");
   await resolvedHeader.getByText("已解决", { exact: true }).waitFor();
   assert.equal(await resolvedHeader.getByRole("button", { name: "编辑工单", exact: true }).count(), 0);
-  await resolvedHeader.getByRole("button", { name: "查看历史", exact: true }).click();
+  assert.ok((await (await sessionCheck).json()).every((session) => session.current));
+  assert.equal(await resolvedHeader.getByRole("button", { name: "历史会话", exact: true }).count(), 0);
   const historyDialog = page.getByRole("dialog", { name: "历史会话", exact: true });
-  await historyDialog.waitFor();
-  await historyDialog.getByRole("button", { name: "关闭", exact: true }).first().click();
-  await historyDialog.waitFor({ state: "hidden" });
   for (const width of [1680, 390]) {
     await page.setViewportSize({ width, height: 844 });
     const headerBox = await resolvedHeader.boundingBox();
     assert.ok(headerBox.x >= 0 && headerBox.x + headerBox.width <= width + 0.5, `Issue header ${headerBox.x}+${headerBox.width} exceeds ${width}px`);
-    const history = await resolvedHeader.getByRole("button", { name: "查看历史", exact: true }).boundingBox();
-    assert.ok(history && history.x >= 0 && history.x + history.width <= width + 0.5, `查看历史 clipped at ${width}px`);
     if (process.env.ISSUE_PILOT_BROWSER_ARTIFACTS) {
       await mkdir(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, { recursive: true });
       await resolvedHeader.screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, `issue-header-${width}.png`) });
@@ -1641,7 +1638,7 @@ try {
   await resetEditor.waitFor({ state: "hidden" });
   const verifyHistory = async (label) => {
     const header = page.locator(".issue-header");
-    await header.getByRole("button", { name: "查看历史", exact: true }).click();
+    await header.getByRole("button", { name: "历史会话", exact: true }).click();
     await historyDialog.waitFor();
     const transcriptRegion = historyDialog.getByRole("region", { name: "历史对话", exact: true });
     await transcriptRegion.getByText("History round two answer", { exact: true }).waitFor();
@@ -1860,7 +1857,7 @@ try {
           "background filter exclusion preserves the selected Issue, editor and Agent draft without navigation prompts",
           "queue scopes filter by the current identity; opening another person's Issue from the homepage widens the scope without changing identity",
           "failed rounds show the 执行失败 badge in the queue and header with the unified error text",
-          "resolved Issues show 查看历史 in the header without an edit action, desktop and 390px",
+          "resolved Issues offer no edit action and, with only their current session, no 历史会话; the header fits desktop and 390px",
           "at 390px the account trigger collapses to an avatar whose name and tooltip identify the current user, unchanged after opening another person's Issue; the account panel lists identities and fits 390px",
           "dark scheme and a brand chosen in the account panel apply to <html> at once and survive a reload; choosing 跟随系统 and 海青 restores the defaults",
           "Workspace preparation and an active round show 环境准备中/执行中 in the queue and header, then return to the business status",

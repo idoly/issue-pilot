@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
 import { Button, Modal, Select } from "../ui";
 import { listIssueSessions, readIssueSession, type IssueDetail, type IssueSessionSummary } from "../data/client";
 import { MessageSquare } from "../ui/icons";
@@ -12,7 +12,10 @@ import { localDateTime } from "./model";
 /** History reads override the admission-oriented message: an unreadable archived file is not a lost input. */
 const historyErrors: ErrorTexts = { agent_session_file_incomplete: "该历史会话文件不完整，无法显示对话。" };
 
-/** Read-only session history stays available in every Issue status; resetting belongs to the edit dialog. */
+/**
+ * Read-only session history stays available in every Issue status once an earlier session exists; resetting belongs
+ * to the edit dialog, where it is saved together with the edit.
+ */
 export function IssueSessionControls(props: { issue: IssueDetail }) {
   const { currentUser } = useApplicationResources();
   const [historyOpen, setHistoryOpen] = createSignal(false);
@@ -23,6 +26,28 @@ export function IssueSessionControls(props: { issue: IssueDetail }) {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   const latest = createLatestTask();
+  // Earlier sessions exist only after a reset or a scope change, which also changes the bound session. A failed check
+  // still offers the button; the dialog then reports the error.
+  const [hasHistory, setHasHistory] = createSignal(false);
+  const historyCheck = createLatestTask();
+  const historyKey = createMemo(() => JSON.stringify([props.issue.id, currentUser()?.subject ?? "", props.issue.resetVersion ?? null]));
+  let checkedIssue = "";
+  createEffect(historyKey, (key) => {
+    const [issueKey, subject] = JSON.parse(key) as [string, string, string | null];
+    if (issueKey !== checkedIssue) setHasHistory(false);
+    checkedIssue = issueKey;
+    historyCheck.cancel();
+    if (!subject) return;
+    const task = historyCheck.begin();
+    void listIssueSessions(issueKey, task.signal)
+      .then((values) => {
+        if (task.isCurrent()) setHasHistory(values.some((session) => !session.current));
+      })
+      .catch(() => {
+        if (task.isCurrent() && !task.signal.aborted) setHasHistory(true);
+      })
+      .finally(() => task.finish());
+  });
   const closeHistory = () => {
     latest.cancel();
     setHistoryOpen(false);
@@ -41,6 +66,7 @@ export function IssueSessionControls(props: { issue: IssueDetail }) {
   );
   onCleanup(() => {
     latest.cancel();
+    historyCheck.cancel();
   });
   const begin = () => latest.begin();
   const loadHistory = async () => {
@@ -92,15 +118,17 @@ export function IssueSessionControls(props: { issue: IssueDetail }) {
   };
   return (
     <>
-      <Button
-        icon={<MessageSquare size={15} />}
-        disabled={busy()}
-        onClick={() => {
-          void loadHistory();
-        }}
-      >
-        查看历史
-      </Button>
+      <Show when={hasHistory()}>
+        <Button
+          icon={<MessageSquare size={15} />}
+          disabled={busy()}
+          onClick={() => {
+            void loadHistory();
+          }}
+        >
+          历史会话
+        </Button>
+      </Show>
       <Modal open={historyOpen()} title="历史会话" width={900} onCancel={closeHistory} onOk={closeHistory} footer={<Button onClick={closeHistory}>关闭</Button>}>
         <div class="session-history-content">
           <p class="session-history-description">历史会话只读，新会话不会自动带入旧聊天。</p>
