@@ -170,6 +170,23 @@ test("keeps the vertical service list separate from actions with many long label
   expect(screen.queryByRole("combobox", { name: "选择服务" })).toBeNull();
 });
 
+test("a new service leaves an environment out from its row and an edited one cannot", async () => {
+  render(() => <ConfigurationView />);
+  fireEvent.click(await screen.findByRole("button", { name: "添加" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "添加服务" }));
+  const remove = dialog.getByRole("button", { name: "移除此环境：测试" });
+  expect(remove.textContent).toBe("移除此环境");
+  expect(remove.getAttribute("data-danger")).not.toBe("true");
+  fireEvent.click(remove);
+  fireEvent.click(await dialog.findByRole("button", { name: "添加测试部署" }));
+  expect(await dialog.findByRole("button", { name: "移除此环境：测试" })).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+  const edit = within(await screen.findByRole("dialog", { name: "编辑服务" }));
+  expect(edit.queryByRole("button", { name: /^移除此环境/ })).toBeNull();
+});
+
 test("asks before cancel discards an edited service draft and reports unsaved edits to the host", async () => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const dirty = vi.fn<(dirty: boolean) => void>();

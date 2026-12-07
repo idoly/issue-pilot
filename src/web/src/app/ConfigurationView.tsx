@@ -266,6 +266,8 @@ function ServiceDeploymentEditorRow(props: {
   repositoryName: (repository: ServiceRepositoryDraft) => string;
   repositories: () => ServiceRepositoryDraft[];
   onChange: (deployment: ServiceDeploymentDraft) => void;
+  /** Leaves this environment out of a new service. */
+  onRemove?: (() => void) | undefined;
 }) {
   // The row owns its draft after mount; parent updates are emitted through onChange, not reapplied.
   const initialDeployment = untrack(() => snapshot(props.deployment));
@@ -395,6 +397,13 @@ function ServiceDeploymentEditorRow(props: {
           </Show>
         </Show>
       </div>
+      <Show when={props.onRemove}>
+        {(remove) => (
+          <Button class="deployment-remove" type="text" aria-label={`移除此环境：${props.environmentName}`} onClick={() => remove()()}>
+            移除此环境
+          </Button>
+        )}
+      </Show>
       <Button
         class="icon-button deployment-toggle"
         type="text"
@@ -1019,23 +1028,17 @@ export function ConfigurationView(
                           Object.assign(current[index()]!, next);
                         })
                       }
+                      // A new service may be analysis-only (for example HTTPS repositories, which development forbids).
+                      // Removing a deployment from an existing service is a configuration change with its own impact.
+                      onRemove={
+                        editingServiceKey()
+                          ? undefined
+                          : () =>
+                              setServiceDeployments((rows) => {
+                                rows[index()]!.included = false;
+                              })
+                      }
                     />
-                    {/* A new service may be analysis-only (for example HTTPS repositories, which development forbids).
-                          Removing a deployment from an existing service is a configuration change with its own impact. */}
-                    <Show when={!editingServiceKey()}>
-                      <Button
-                        type="text"
-                        size="small"
-                        danger
-                        onClick={() =>
-                          setServiceDeployments((rows) => {
-                            rows[index()]!.included = false;
-                          })
-                        }
-                      >
-                        不包含{environmentName(configuration().environments, deployment.environmentKey)}部署
-                      </Button>
-                    </Show>
                   </Show>
                 )}
               </For>

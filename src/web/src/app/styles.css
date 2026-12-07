@@ -1895,8 +1895,8 @@ textarea {
 }
 .service-deployment-row {
   display: grid;
-  grid-template-columns: 80px minmax(0, 1fr) 40px;
-  grid-template-areas: "environment summary toggle";
+  grid-template-columns: 80px minmax(0, 1fr) auto 40px;
+  grid-template-areas: "environment summary remove toggle";
   align-items: center;
   gap: 8px;
   padding: 12px;
@@ -1933,6 +1933,9 @@ textarea {
   min-width: 0;
   flex-wrap: nowrap;
   overflow: hidden;
+}
+.service-deployment-row > .deployment-remove {
+  grid-area: remove;
 }
 .service-deployment-row > .deployment-toggle {
   grid-area: toggle;
@@ -2138,8 +2141,8 @@ textarea {
     overflow: hidden;
   }
   .service-deployment-row {
-    grid-template-columns: 64px minmax(0, 1fr) 44px;
-    grid-template-areas: "environment summary toggle";
+    grid-template-columns: 64px minmax(0, 1fr) auto 44px;
+    grid-template-areas: "environment summary remove toggle";
     align-items: center;
   }
   .service-deployment-row > .ui-button {
