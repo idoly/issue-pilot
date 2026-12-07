@@ -18,7 +18,7 @@ import { workspaceLifecyclePolicy } from "../workspace/lifecycle.ts";
 import { loadConfiguration, loadConfigurationCatalog, loadServiceConfigurationDescription } from "../configuration/read.ts";
 import { issuesAffectedByGlobalChange, issuesAffectedByServiceDeletion, issuesObservingDeployments } from "../configuration/impact.ts";
 import { loadSharedCapabilityCredentials, selectDmsCredentials } from "../configuration/user-credentials.ts";
-import { userCredentials, environments, issues, issueServiceScopes, serviceDeployments, services } from "../db/schema.ts";
+import { userCredentials, issues, issueServiceScopes, services } from "../db/schema.ts";
 import { errorDiagnostic, isClassifiedOwnerFailure } from "../diagnostics.ts";
 import { checkRevision, closedRecord, optionalText, record, text } from "../domain/input.ts";
 import { loadIssueSearchSettings, projectIssueSearchSettings, updateIssueSearchSettings } from "../search/settings.ts";
@@ -43,27 +43,6 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
   const { app, database, engine, modelCatalog, runScopeExclusive, workspaces } = context;
   const findServiceByKey = async (key: string) => (await database.db.select().from(services).where(eq(services.key, key)).limit(1))[0];
 
-  app.get<{ Params: { key: string } }>("/api/services/:key/dbhub-targets", { logLevel: "silent" }, async (request, _reply) => {
-    return runScopeExclusive(async () => {
-      await requireDeveloper(database, request);
-      const service = await findServiceByKey(request.params.key);
-      if (!service) throw new DomainError("service_not_found", "not_found");
-      const deployments = await database.db
-        .select({ environmentKey: environments.key, config: serviceDeployments.config })
-        .from(serviceDeployments)
-        .innerJoin(environments, eq(environments.id, serviceDeployments.environmentId))
-        .where(eq(serviceDeployments.serviceId, service.id));
-      // Editing needs target identity only; the stored password stays on the server and an omitted password
-      // keeps it (see parseDbHubTargets).
-      return {
-        revision: service.revision,
-        deployments: deployments.map((row) => ({
-          environmentKey: row.environmentKey,
-          dbhub: (row.config.dbhub ?? []).map(({ password, ...target }) => ({ ...target, passwordConfigured: Boolean(password) })),
-        })),
-      };
-    });
-  });
   app.get<{ Params: { key: string } }>("/api/services/:key/configuration-description", { logLevel: "silent" }, async (request, _reply) => {
     return runScopeExclusive(async () => {
       await requireDeveloper(database, request);

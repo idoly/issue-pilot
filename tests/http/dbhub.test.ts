@@ -8,7 +8,7 @@ import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { DBHUB_DATABASES } from "../../src/domain/contracts.ts";
 import { dbHubDsn, parseDbHubTargets } from "../../src/configuration/dbhub.ts";
 import { openApplicationDatabase } from "../../src/db/bootstrap.ts";
-import { mcpServices, serviceDeployments, services, subjects } from "../../src/db/schema.ts";
+import { mcpServices, serviceDeployments, services } from "../../src/db/schema.ts";
 import { createApiFixture, createService, servicePayload } from "./fixture.ts";
 const headers = { "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subject };
 const target = { type: "postgres" as const, host: "db.example.test", port: 5432, username: "reader@example", password: " p@ss:/?#% ", database: "orders" };
@@ -48,16 +48,9 @@ test("DBHub connections derive from authoritative deployment targets without dup
       .json()
       .services.find((row: { key: string }) => row.key === service.key)
       .deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod");
+    // Editing needs the identity only, which this projection carries; the password never leaves the server and an omitted value keeps it.
+    assert.equal(projected.dbhub[0].password, undefined);
     assert.equal(projected.dbhub[0].passwordConfigured, true);
-    const privateConfig = await f.app.inject({ method: "GET", url: `/api/services/${service.key}/dbhub-targets`, headers });
-    assert.equal(privateConfig.headers["cache-control"], "private, no-store");
-    // Editing needs the identity only; the password never leaves the server and an omitted value keeps it.
-    const privateTarget = privateConfig.json().deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0];
-    assert.equal(privateTarget.password, undefined);
-    assert.equal(privateTarget.passwordConfigured, true);
-    assert.equal(privateConfig.body.includes("p@ss"), false);
-    await database.db.insert(subjects).values({ subject: "viewer", role: "product" });
-    assert.equal((await f.app.inject({ method: "GET", url: `/api/services/${service.key}/dbhub-targets`, headers: { "x-issue-pilot-subject": "viewer" } })).statusCode, 403);
     const connections = await loadMcpConnections(database.db);
     assert.equal(connections.length, 2);
     assert.deepEqual(await database.db.select().from(mcpServices), []);

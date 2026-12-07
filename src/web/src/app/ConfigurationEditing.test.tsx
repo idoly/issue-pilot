@@ -6,7 +6,6 @@ import type { Config } from "../data/client";
 const state = vi.hoisted(() => ({
   configuration: undefined as unknown as () => Config,
   replaceConfiguration: undefined as unknown as (value: Config) => void,
-  mysql: vi.fn<typeof import("../data/client").loadServiceDbHubTargets>(),
   repositories: vi.fn<typeof import("../data/client").loadRepositories>(),
   description: vi.fn<typeof import("../data/client").loadServiceConfigurationDescription>(),
   refresh: vi.fn<ReturnType<typeof import("./ApplicationResources").useApplicationResources>["refreshConfiguration"]>(),
@@ -26,7 +25,6 @@ vi.mock("./ApplicationResources", () => ({
 }));
 vi.mock("../data/client", async (original) => ({
   ...(await original<typeof import("../data/client")>()),
-  loadServiceDbHubTargets: state.mysql,
   loadRepositories: state.repositories,
   loadServiceConfigurationDescription: state.description,
   updateService: state.save,
@@ -75,7 +73,6 @@ beforeEach(() => {
     { id: "catalog", revision: 0, createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z", name: "App", url: "git@example.test:team/app.git", group: "other", services: [] },
   ]);
   state.description.mockResolvedValue({ context: "" });
-  state.mysql.mockResolvedValue({ revision: 1, deployments: [{ environmentKey: "prod", dbhub: [{ ...mysqlSummary, type: "mysql" }] }] });
   state.refresh.mockImplementation(async () => {
     const next = configuration();
     setValue(next);
@@ -173,69 +170,6 @@ test("keeps the vertical service list separate from actions with many long label
   expect(screen.queryByRole("combobox", { name: "选择服务" })).toBeNull();
 });
 
-for (const outcome of ["success", "failure"] as const)
-  test(`closing a private MySQL load invalidates its late ${outcome} before creating another service`, async () => {
-    let finish!: () => void;
-    state.mysql.mockImplementationOnce(
-      () =>
-        new Promise((resolve, reject) => {
-          finish =
-            outcome === "success"
-              ? () => resolve({ revision: 1, deployments: [{ environmentKey: "prod", dbhub: [{ ...mysqlSummary, type: "mysql" }] }] })
-              : () => reject(new Error("old_mysql_load_failed"));
-        }),
-    );
-    render(() => <ConfigurationView />);
-    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
-    let dialog = await screen.findByRole("dialog");
-    await waitFor(() => expect(state.mysql).toHaveBeenCalled());
-    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "添加" }));
-    dialog = await screen.findByRole("dialog", { name: "添加服务" });
-    fireEvent.input(within(dialog).getByLabelText("服务名称"), { target: { value: "New draft" } });
-    finish();
-    await settle();
-    expect(within(dialog).queryByRole("alert")).toBeNull();
-    const repositories = within(dialog).getByRole("combobox", { name: "关联仓库" });
-    fireEvent.click(repositories);
-    fireEvent.click(await within(dialog).findByRole("option", { name: /App/ }));
-    await waitFor(() => expect(repositories.textContent).toContain("App"));
-    fireEvent.click(within(dialog).getByRole("button", { name: "添加" }));
-    await waitFor(() => expect(state.create).toHaveBeenCalled());
-    const input = state.create.mock.calls[0]![0];
-    expect(input.name).toBe("New draft");
-    expect(input.deployments.every((row: { dbhub?: unknown[] }) => !row.dbhub?.length)).toBe(true);
-    expect(JSON.stringify(input)).not.toContain("fixture-old-secret");
-  });
-
-test("a private version conflict offers reload and a fresh editor can save and close normally", async () => {
-  state.mysql.mockResolvedValue({ revision: 2, deployments: [{ environmentKey: "prod", dbhub: [{ ...mysqlSummary, type: "mysql" }] }] });
-  state.refresh.mockImplementation(async () => {
-    const next = configuration();
-    next.services[0]!.revision = 2;
-    state.replaceConfiguration(next);
-    return next;
-  });
-  render(() => <ConfigurationView />);
-  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
-  let dialog = await screen.findByRole("dialog");
-  await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toContain("配置已更新"));
-  expect(within(dialog).getByRole("button", { name: "保存" })).toHaveProperty("disabled", true);
-  fireEvent.click(within(dialog).getByRole("button", { name: "重新加载" }));
-  await waitFor(() => expect(state.refresh).toHaveBeenCalled());
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
-  dialog = await screen.findByRole("dialog");
-  await waitFor(() => expect(within(dialog).getByRole("button", { name: "保存" })).toHaveProperty("disabled", false));
-  fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(state.save.mock.calls[0]![1].expectedRevision).toBe(2);
-  fireEvent.click(screen.getByRole("button", { name: "添加" }));
-  const nextDialog = await screen.findByRole("dialog", { name: "添加服务" });
-  await waitFor(() => expect(within(nextDialog).getByRole("button", { name: "添加" })).toHaveProperty("disabled", false));
-});
-
 test("a stale save retains its draft and shows reload inside the edit dialog", async () => {
   state.save.mockRejectedValueOnce(new Error("configuration_changed"));
   render(() => <ConfigurationView />);
@@ -305,7 +239,6 @@ test("DBHub changes MySQL targets to PostgreSQL with the selected default port",
   render(() => <ConfigurationView />);
   fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
   const dialog = await screen.findByRole("dialog");
-  await waitFor(() => expect(state.mysql).toHaveBeenCalledOnce());
   fireEvent.click(await within(dialog).findByRole("button", { name: "展开部署3" }));
   const type = await within(dialog).findByRole("combobox", { name: "dbhub prod 1 type" });
   expect(within(dialog).getByLabelText("dbhub prod 1 host")).toHaveProperty("value", mysqlSummary.host);

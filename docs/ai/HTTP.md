@@ -158,7 +158,7 @@ Hash conflict is source_file_changed; read-only is source_read_only. Finalizatio
 
 ## Service capability configuration
 
-GET /api/services/:key/dbhub-targets (developer) returns each deployment's target identity (type, host, port, username, database) with passwordConfigured; it never returns the password. A target keeps its stored password when that identity is unchanged and password is omitted (empty string); a changed identity needs the password again. GET /api/services/:key/configuration-description (developer) renders the description with deployment-owned MCP Authorization but never DBHub passwords, native DMS Authorization or SLS keys. Ordinary configuration GET projects all credentials out.
+GET /api/config returns each deployment's DBHub target identity (type, host, port, username, database) with passwordConfigured, which is all the service editor needs; it never returns the password. A target keeps its stored password when that identity is unchanged and password is omitted (empty string); a changed identity needs the password again. GET /api/services/:key/configuration-description (developer) renders the description with deployment-owned MCP Authorization but never DBHub passwords, native DMS Authorization or SLS keys. Ordinary configuration GET projects all credentials out.
 
 ## DingTalk import
 

@@ -103,7 +103,6 @@ const messages: ErrorTexts = {
   version_parent_resolved: "所属版本已完成，请先重新打开版本主工单。",
   version_has_children: "版本仍有子工单，请先删除子工单。",
   version_issue_scope_fixed: "版本主工单和子工单不能变更处理范围。",
-  version_membership_immutable: "工单所属版本不能修改。",
   version_service_used_by_child: "还有未解决的子工单在使用该服务，不能从版本中移除。",
   version_approval_not_allowed: "只有未解决的子工单可以批准。",
   version_approval_role_required: "只有产品或开发人员可以批准。",

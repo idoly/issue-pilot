@@ -401,7 +401,7 @@ export default function CodeBrowser(props: {
     historyController?.abort();
     setHistoryLoading(false);
     panelController?.abort();
-    // This read owns the changes rows; a periodic refresh started earlier must not land after it.
+    // This read owns the changes rows; a refresh started earlier must not land after it.
     changesController?.abort();
     changesController = undefined;
     const request = new AbortController();
@@ -717,7 +717,7 @@ export default function CodeBrowser(props: {
         if (owner === scope) {
           setSaving(false);
           // Restart the changes read after the save: an older in-flight refresh would otherwise be kept and the
-          // saved file would stay listed as modified until the next timer tick.
+          // saved file would stay listed as modified until the next refresh.
           if (file() === current) {
             changesController?.abort();
             changesController = undefined;

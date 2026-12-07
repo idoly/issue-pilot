@@ -7,8 +7,11 @@ import { issueSummaryQuery, serializeIssueSummary } from "./issue-summary.ts";
 import type { ApiRouteContext } from "./route-context.ts";
 import { createOrderedSseWriter } from "./sse.ts";
 
-/** Events that can change an Issue summary outside a request: run state, round outcome and session resets. */
-const summaryEvents = new Set(["issue_run_state", "issue_status", "session_reset"]);
+/**
+ * Events that can change an Issue summary outside a request: run state, round outcome and session resets, plus
+ * the start of a prompt, which follows the round's own Issue and Workspace status writes.
+ */
+const summaryEvents = new Set(["issue_run_state", "issue_status", "session_reset", "agent_start"]);
 /** Bursts of changes (a round ending, a batch import) collapse into one summary comparison. */
 const coalesceMs = 100;
 

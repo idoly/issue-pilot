@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { AgentEventBus } from "../../src/agent/events.ts";
+import { openDatabase } from "../../src/db/client.ts";
 import { createApiFixture, createIssue, createService } from "./fixture.ts";
 
 type Frame = { event: string; data: Record<string, unknown> };
@@ -64,6 +65,22 @@ test("open pages receive only changed Issue summaries, from requests and from Ag
     assert.deepEqual(
       changed.map((summary) => [summary.id, summary.agentRunning]),
       [[first.id, true]],
+    );
+
+    // After preparation the round marks its Issue in progress without another run-state change; the prompt's
+    // start announces it.
+    const database = openDatabase(fixture.databaseFile);
+    try {
+      database.client.prepare("UPDATE issues SET status = 'in_progress' WHERE id = ?").run(firstId);
+      database.client.prepare("UPDATE issue_workspaces SET status = 'running' WHERE issue_id = ?").run(firstId);
+    } finally {
+      database.close();
+    }
+    events.publish({ id: "start", issueId: firstId, createdAt: new Date().toISOString(), event: { type: "agent_start" } });
+    const started = (await stream.next()).data.changed as Array<{ id: string; status: string; workspaceStatus: string }>;
+    assert.deepEqual(
+      started.map((summary) => [summary.id, summary.status, summary.workspaceStatus]),
+      [[first.id, "in_progress", "running"]],
     );
     await stream.reader.cancel();
   } finally {

@@ -99,7 +99,7 @@ test("development baselines derive only from production and reject independent o
   }
 });
 
-test("DBHub MySQL targets save atomically with deployment-owned MCP connections and private reads", async () => {
+test("DBHub MySQL targets save atomically with deployment-owned MCP connections", async () => {
   const f = await createApiFixture();
   try {
     const input = servicePayload("Mysql", ["prod", "dev"]);
@@ -117,12 +117,6 @@ test("DBHub MySQL targets save atomically with deployment-owned MCP connections 
     const publicConfig = await f.app.inject({ method: "GET", url: "/api/config" });
     assert.doesNotMatch(publicConfig.body, /private mysql password/);
     assert.equal(publicConfig.json().services[0].deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].passwordConfigured, true);
-    const selected = await f.app.inject({ method: "GET", url: "/api/services/mysql/dbhub-targets", headers });
-    assert.equal(selected.statusCode, 200);
-    assert.equal(selected.headers["cache-control"], "private, no-store");
-    assert.equal(selected.json().deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].password, undefined);
-    assert.equal(selected.json().deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].passwordConfigured, true);
-    assert.equal(selected.body.includes(password), false);
     const connection = openDatabase(f.databaseFile);
     try {
       const rows = await loadMcpConnections(connection.db);
@@ -132,8 +126,6 @@ test("DBHub MySQL targets save atomically with deployment-owned MCP connections 
       assert.equal(decodeURIComponent(new URL(rows[0]!.stdio!.env.DBHUB_DSN!).password), password);
       assert.match(rows[0]!.stdio!.args[0]!, /@bytebase\/dbhub\/dist\/index\.js$/);
       assert.doesNotMatch(JSON.stringify(rows[0]!.stdio!.args), /private mysql/);
-      await f.app.inject({ method: "POST", url: "/api/users", headers, payload: { subject: "product", name: "Product", email: "product@example.test", role: "product" } });
-      assert.equal((await f.app.inject({ method: "GET", url: "/api/services/mysql/dbhub-targets", headers: { "x-issue-pilot-subject": "product" } })).statusCode, 403);
       const invalid = { ...withDbHub, name: "Duplicate", deployments: withDbHub.deployments.map((row) => ({ ...row, ...(row.dbhub ? { dbhub: [...row.dbhub, ...row.dbhub] } : {}) })) };
       const failed = await f.app.inject({ method: "POST", url: "/api/services", headers, payload: invalid });
       assert.equal(failed.statusCode, 400);
@@ -143,7 +135,7 @@ test("DBHub MySQL targets save atomically with deployment-owned MCP connections 
     } finally {
       await connection.close();
     }
-    const clear = await f.app.inject({ method: "PATCH", url: "/api/services/mysql", headers, payload: { ...input, expectedRevision: selected.json().revision } });
+    const clear = await f.app.inject({ method: "PATCH", url: "/api/services/mysql", headers, payload: { ...input, expectedRevision: publicConfig.json().services[0].revision } });
     assert.equal(clear.statusCode, 200, clear.body);
     const repeated = await f.app.inject({ method: "PATCH", url: "/api/services/mysql", headers, payload: { expectedRevision: 2, ...input } });
     assert.equal(repeated.statusCode, 200, repeated.body);
@@ -240,11 +232,12 @@ test("a prod-only DBHub edit on a multi-environment service leaves the test sess
       assert.equal(refused.statusCode, 409, refused.body);
       assert.equal(refused.json().error, "service_has_running_issues");
     }
-    const selected = await f.app.inject({ url: "/api/services/mysql/dbhub-targets", headers });
-    assert.equal(selected.json().revision, revision);
-    assert.equal(selected.json().deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].password, undefined);
-    assert.equal(selected.json().deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].passwordConfigured, true);
-    assert.equal(selected.body.includes("fixture-rotated"), false);
+    const config = await f.app.inject({ url: "/api/config" });
+    const selected = config.json().services.find((row: { key: string }) => row.key === "mysql");
+    assert.equal(selected.revision, revision);
+    assert.equal(selected.deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].password, undefined);
+    assert.equal(selected.deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].passwordConfigured, true);
+    assert.equal(config.body.includes("fixture-rotated"), false);
     assert.deepEqual(f.engine.closedSessions, []);
     const cleared = await patch(base, revision);
     assert.equal(cleared.statusCode, 200, cleared.body);

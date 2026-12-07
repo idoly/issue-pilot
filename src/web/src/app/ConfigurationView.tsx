@@ -6,7 +6,6 @@ import { sharedConfig } from "../../../../issue-pilot.config.ts";
 import { CAPABILITY_KEYS, canManageDevelopmentConfiguration } from "../../../domain/contracts";
 import { ChevronRight, Pencil, Plus, Trash2 } from "../ui/icons";
 import {
-  loadServiceDbHubTargets,
   loadRepositories,
   loadServiceConfigurationDescription,
   type ServiceInput,
@@ -507,7 +506,6 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
   const canConfigure = () => canManageDevelopmentConfiguration(currentUser());
   let editorGeneration = 0,
     serviceRevisionDraft = 0;
-  const [dbhubLoading, setDbHubLoading] = createSignal(false);
   const [saveConflict, setSaveConflict] = createSignal(false);
   const [serviceOpen, setServiceOpen] = createSignal(false);
   const [serviceName, setServiceName] = createSignal("");
@@ -601,7 +599,6 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
     });
   const resetServiceForm = () => {
     serviceRevisionDraft = 0;
-    setDbHubLoading(false);
     setSaveConflict(false);
     setServiceName("");
     setDescription("");
@@ -660,9 +657,9 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
   };
   const openServiceEditor = (service: Service) => {
     loadRepositoryChoices();
-    const owner = ++editorGeneration;
+    // A new editor makes responses for the previous one stale.
+    ++editorGeneration;
     serviceRevisionDraft = service.revision;
-    setDbHubLoading(false);
     setSaveConflict(false);
     setEditingServiceKey(service.key);
     setServiceName(service.name);
@@ -672,31 +669,6 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
     setServiceDeployments(() => deployments);
     setConfigurationError("");
     setServiceOpen(true);
-    if (service.deployments.some((deployment) => deployment.dbhub?.length)) {
-      setDbHubLoading(true);
-      void loadServiceDbHubTargets(service.key)
-        .then((value) => {
-          if (owner !== editorGeneration) return;
-          if (value.revision !== service.revision) throw new Error("configuration_changed");
-          const loaded = environmentDrafts(service).map((deployment) => ({
-            ...deployment,
-            // The private endpoint returns identities only; an empty password keeps the stored one on save.
-            dbhub: (value.deployments.find((row) => row.environmentKey === deployment.environmentKey)?.dbhub ?? []).map(({ passwordConfigured: _configured, ...target }) => ({
-              ...target,
-              password: "",
-            })),
-          }));
-          setServiceDeployments(() => loaded);
-          setDbHubLoading(false);
-        })
-        .catch((error) => {
-          if (owner === editorGeneration) {
-            setSaveConflict(true);
-            setConfigurationError(serviceSaveErrorMessage(error));
-            setDbHubLoading(false);
-          }
-        });
-    }
   };
   const includedDeployments = () => serviceDeployments.filter((row) => row.included);
   const serviceValidationError = () => {
@@ -733,7 +705,7 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
     window.requestAnimationFrame(() => serviceErrorElement?.scrollIntoView?.({ block: "nearest", behavior }));
   };
   const saveService = async () => {
-    if (saving() || dbhubLoading() || !canConfigure()) return;
+    if (saving() || !canConfigure()) return;
     let owner = editorGeneration;
     const validationError = serviceValidationError();
     if (validationError) {
@@ -887,7 +859,7 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
         okText={editingServiceKey() ? "保存" : "添加"}
         cancelText="取消"
         confirmLoading={saving()}
-        okButtonProps={{ disabled: saveConflict() || dbhubLoading() || repositoryLoading() || Boolean(repositoryError()) }}
+        okButtonProps={{ disabled: saveConflict() || repositoryLoading() || Boolean(repositoryError()) }}
         onOk={() => {
           void saveService();
         }}
@@ -903,7 +875,7 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
               role="alert"
             >
               {configurationError()}
-              <Show when={saveConflict() || dbhubLoading()}>
+              <Show when={saveConflict()}>
                 <Button
                   size="small"
                   onClick={() => {
@@ -941,7 +913,6 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
               aria-label="关联仓库"
               placeholder="选择已登记的仓库"
               loading={repositoryLoading()}
-              disabled={dbhubLoading()}
               value={serviceRepositories().map((repository) => repository.url)}
               options={repositoryOptions()}
               showSearch={{ filterOption: (query, option) => `${option.label} ${option.url}`.toLowerCase().includes(query.trim().toLowerCase()) }}
@@ -968,57 +939,55 @@ export function ConfigurationView(props: { selectedServiceKey?: string; onSelect
               </div>
             </div>
             <div class="service-deployment-editor">
-              <Show when={!dbhubLoading()} fallback={<Skeleton active paragraph={{ rows: 3 }} />}>
-                <For each={serviceDeployments} fallback={<div class="service-form-empty">尚未配置部署</div>}>
-                  {(deployment, index) => (
-                    <Show
-                      when={deployment.included}
-                      fallback={
-                        <Button
-                          size="small"
-                          onClick={() =>
-                            setServiceDeployments((rows) => {
-                              rows[index()]!.included = true;
-                            })
-                          }
-                        >
-                          添加{environmentName(configuration().environments, deployment.environmentKey)}部署
-                        </Button>
-                      }
-                    >
-                      <ServiceDeploymentEditorRow
-                        index={index()}
-                        deployment={deployment}
-                        productionBranches={() => includedDeployments().find((row) => row.environmentKey === "prod")?.repositoryBranches ?? []}
-                        repositories={serviceRepositories}
-                        repositoryName={repositoryName}
-                        environmentName={environmentName(configuration().environments, deployment.environmentKey)}
-                        onChange={(next) =>
-                          setServiceDeployments((current) => {
-                            Object.assign(current[index()]!, next);
+              <For each={serviceDeployments} fallback={<div class="service-form-empty">尚未配置部署</div>}>
+                {(deployment, index) => (
+                  <Show
+                    when={deployment.included}
+                    fallback={
+                      <Button
+                        size="small"
+                        onClick={() =>
+                          setServiceDeployments((rows) => {
+                            rows[index()]!.included = true;
                           })
                         }
-                      />
-                      {/* A new service may be analysis-only (for example HTTPS repositories, which development forbids).
+                      >
+                        添加{environmentName(configuration().environments, deployment.environmentKey)}部署
+                      </Button>
+                    }
+                  >
+                    <ServiceDeploymentEditorRow
+                      index={index()}
+                      deployment={deployment}
+                      productionBranches={() => includedDeployments().find((row) => row.environmentKey === "prod")?.repositoryBranches ?? []}
+                      repositories={serviceRepositories}
+                      repositoryName={repositoryName}
+                      environmentName={environmentName(configuration().environments, deployment.environmentKey)}
+                      onChange={(next) =>
+                        setServiceDeployments((current) => {
+                          Object.assign(current[index()]!, next);
+                        })
+                      }
+                    />
+                    {/* A new service may be analysis-only (for example HTTPS repositories, which development forbids).
                           Removing a deployment from an existing service is a configuration change with its own impact. */}
-                      <Show when={!editingServiceKey()}>
-                        <Button
-                          type="text"
-                          size="small"
-                          danger
-                          onClick={() =>
-                            setServiceDeployments((rows) => {
-                              rows[index()]!.included = false;
-                            })
-                          }
-                        >
-                          不包含{environmentName(configuration().environments, deployment.environmentKey)}部署
-                        </Button>
-                      </Show>
+                    <Show when={!editingServiceKey()}>
+                      <Button
+                        type="text"
+                        size="small"
+                        danger
+                        onClick={() =>
+                          setServiceDeployments((rows) => {
+                            rows[index()]!.included = false;
+                          })
+                        }
+                      >
+                        不包含{environmentName(configuration().environments, deployment.environmentKey)}部署
+                      </Button>
                     </Show>
-                  )}
-                </For>
-              </Show>
+                  </Show>
+                )}
+              </For>
             </div>
           </div>
           <label class="service-form-field">

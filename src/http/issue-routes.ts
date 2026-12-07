@@ -75,7 +75,7 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
     return serializeIssueSummaryRow(row);
   };
   app.get("/api/issues", async () => {
-    // A single SQLite snapshot for the polled list, without large description columns.
+    // A single SQLite snapshot for the list, without large description columns.
     const rows = await issueSummaryQuery(database.db).orderBy(desc(issues.createdAt), desc(issues.key));
     return rows.map(serializeIssueSummaryRow);
   });
