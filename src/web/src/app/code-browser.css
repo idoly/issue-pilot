@@ -169,7 +169,7 @@
 .source-repository-root {
   display: flex;
   width: 100%;
-  height: 26px;
+  height: 28px;
   align-items: center;
   gap: 5px;
   padding: 0 12px;
@@ -194,7 +194,7 @@
 .source-tree button {
   display: flex;
   width: 100%;
-  height: 26px;
+  height: 28px;
   align-items: center;
   gap: 5px;
   overflow: hidden;
@@ -400,7 +400,7 @@
   flex: 1;
 }
 .source-search-form {
-  padding: 6px 12px 14px 20px;
+  padding: 8px 12px;
 }
 .source-commit-form {
   display: grid;
@@ -748,9 +748,9 @@
 .source-search-input .ui-input-affix-wrapper {
   width: 100%;
   min-width: 0;
-  height: 26px;
-  padding: 0 6px;
-  border-radius: 4px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
   box-shadow: none;
 }
 .source-search-input .ui-input-affix-wrapper:focus-within {
@@ -759,32 +759,35 @@
   border-color: var(--border);
 }
 .source-search-input .ui-input {
-  height: 24px;
-  padding: 3px 46px 3px 0;
+  height: 30px;
+  padding: 0 58px 0 0;
   font: inherit;
 }
 .source-search-options {
   position: absolute;
   top: 3px;
-  right: 2px;
+  right: 3px;
   display: flex;
   align-items: center;
   gap: 2px;
 }
 .source-search-options > .ui-button {
-  width: 20px;
-  min-width: 20px;
-  height: 20px;
-  min-height: 20px;
-  padding: 1px;
-  border-radius: 3px;
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border-radius: 4px;
   color: var(--text);
 }
 .source-search-summary {
-  padding: 0 22px 8px;
+  padding: 0 20px 8px;
   color: var(--text-2);
   font-size: 13px;
-  line-height: 18.2px;
+  line-height: 20px;
+}
+.source-search-summary:empty {
+  display: none;
 }
 .source-search-limit {
   padding: 0 22px 8px;
@@ -808,14 +811,14 @@
   display: flex;
   width: 100%;
   min-width: 0;
-  height: 26px;
+  height: 28px;
   align-items: center;
   overflow: hidden;
   padding: 0 12px 0 19px;
   border: 0;
   background: transparent;
   color: inherit;
-  font: 13px / 26px var(--app-font);
+  font: 13px / 28px var(--app-font);
   list-style: none;
   text-align: left;
   cursor: pointer;
@@ -874,7 +877,7 @@
 }
 .source-search-match > code {
   overflow: hidden;
-  font: 12px / 26px var(--mono-font);
+  font: 12px / 28px var(--mono-font);
   text-overflow: ellipsis;
   white-space: pre;
 }

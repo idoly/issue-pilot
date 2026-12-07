@@ -684,6 +684,7 @@ export default function CodeBrowser(props: {
     } else if (mayLeave()) resetFile();
   };
   const refresh = () => {
+    blameCache.clear();
     setTreeVersion((value) => value + 1);
     setChangesVersion((value) => value + 1);
     void checkDisk();
