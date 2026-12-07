@@ -4,12 +4,12 @@ import type { JSX } from "@solidjs/web";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/solid/menu";
 import { Badge, Button, Modal } from "../ui";
 import { canUseIssueWorkMode } from "../../../domain/contracts";
-import { approveIssue, canApproveVersionChild, type IssueDetail, type IssueExecutionItem, type VersionMergeState } from "../data/client";
+import { approveIssue, canApproveVersionChild, type IssueDetail, type IssueExecutionItem } from "../data/client";
 import { CheckCircle2, DotsThree, GitBranch, Plus } from "../ui/icons";
 import { useApplicationResources } from "./ApplicationResources";
 import { errorText } from "./error-text";
 import { orderVersionChildren, type IssueListResource } from "./issue-list";
-import { dependencyHint, executionBadge, executionState, localDateTime, versionChildState, versionChildType, versionMergeLabel } from "./model";
+import { dependencyHint, executionBadge, executionState, localDateTime, versionChildState, versionChildType, versionMergeLabel, type VersionChildMerge } from "./model";
 import { VersionPushDialog, type VersionPushTarget } from "./VersionPushDialog";
 
 /** Opens another Issue in place for an unmodified primary click and leaves other clicks to the browser. */
@@ -55,7 +55,7 @@ export function VersionSections(props: {
     disposed = true;
   });
   const isDeveloper = () => canUseIssueWorkMode(currentUser()?.role ?? "product", "development_feature");
-  const merges = () => props.issue.version?.children;
+  const merges = (): Readonly<Record<string, VersionChildMerge>> | undefined => props.issue.version?.children;
   const branch = () => props.issue.version?.branch ?? "";
   // An approval names the content revision the user saw; a newer edit makes the server refuse it.
   const approve = async () => {
@@ -125,8 +125,13 @@ export function VersionSections(props: {
                 const merge = () => merges()?.[child.id];
                 const state = () => versionChildState(child, merge());
                 const hint = createMemo(() => dependencyHint(child, props.issueList.summary, merges()));
-                // One action per child: merge an approved child that is not fully merged, revert a merged one, otherwise view it.
-                const action = () => (!isDeveloper() || child.approval?.state !== "approved" || !merge() ? "view" : merge() === "merged" ? "revert" : "merge");
+                // One action per child, as on the child's own page: merge approved commits that are not fully merged,
+                // revert a merged child, otherwise view it.
+                const action = () => {
+                  const state = merge();
+                  if (!isDeveloper() || child.approval?.state !== "approved" || !state || state === "unchanged") return "view";
+                  return state === "merged" ? "revert" : "merge";
+                };
                 return (
                   <div class="version-issue-row version-child-row">
                     <Badge status={executionBadge[executionState(child).key]} />
@@ -277,7 +282,7 @@ export function VersionSections(props: {
   );
 }
 
-function DependencyRow(props: { issueKey: string; issue: IssueExecutionItem | undefined; merge: VersionMergeState | undefined; onOpenIssue: ((issueKey: string) => void) | undefined }) {
+function DependencyRow(props: { issueKey: string; issue: IssueExecutionItem | undefined; merge: VersionChildMerge | undefined; onOpenIssue: ((issueKey: string) => void) | undefined }) {
   const state = () => (props.issue ? versionChildState(props.issue, props.merge) : { label: "未知", tone: "wait" as const });
   return (
     <div class="version-dependency-row">

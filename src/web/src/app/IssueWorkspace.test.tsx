@@ -470,6 +470,19 @@ it("shows a version's branch per repository and its children with one action eac
   expect(open).toHaveBeenCalledWith(downstream.id);
 });
 
+it("opens an approved child with nothing to merge instead of offering a merge", async () => {
+  const { main, upstream } = versionFixture();
+  // The server lists a child without commits as "unchanged"; the contract type gains it with the server change.
+  const children = { ...main.version!.children, [upstream.id]: "unchanged" } as unknown as IssueVersion["children"];
+  const open = vi.fn<(key: string) => void>();
+  render(() => <VersionWorkspace issue={{ ...main, version: { ...main.version!, children } }} onOpenIssue={open} onOpenSource={() => {}} onUpdated={async () => {}} onCreatedFollowUp={() => {}} />);
+  const list = screen.getByRole("region", { name: "子工单" });
+  fireEvent.click(await within(list).findByRole("button", { name: `查看 ${upstream.id}` }));
+  expect(open).toHaveBeenCalledWith(upstream.id);
+  expect(within(list).queryByRole("button", { name: `合入 ${upstream.id}` })).toBeNull();
+  expect(within(list).getByText(upstream.title).closest(".version-child-row")?.querySelector(".version-state")?.textContent).toBe("已批准");
+});
+
 it("completes a version whose children are resolved", async () => {
   const { main, upstream, billing, downstream } = versionFixture();
   state.list.mockImplementation(async () => [...[downstream, billing, upstream].map((child): IssueDetail => ({ ...child, status: "resolved" })), main]);
