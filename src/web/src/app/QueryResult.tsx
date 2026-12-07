@@ -55,35 +55,33 @@ function readSlsResult(text: string) {
 
 type SlsResult = NonNullable<ReturnType<typeof readSlsResult>>;
 
-// Expanded cards own their optional full read. Collapse, navigation and identity changes discard it.
+// Expanded cards own their full read. A card mounts only while expanded, so a reference-only or bounded saved
+// result is read as soon as it is shown. Collapse, navigation and identity changes discard it.
 export function QueryResult(props: { entry: ToolEntry; text: string; issueKey?: string; userSubject?: string }) {
   const latest = createLatestTask();
   const [complete, setComplete] = createSignal<string | undefined>(undefined);
   const [loading, setLoading] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
   const key = () => JSON.stringify([props.issueKey, props.userSubject, props.entry.result?.queryResult, props.entry.toolCallId]);
-  let resetKey: string | undefined;
-  createEffect(key, (value) => {
-    // A detail refresh republishes the same entry as a new object; resetting would drop the full result.
-    if (value === resetKey) return;
-    resetKey = value;
-    latest.cancel();
-    setComplete(undefined);
-    setLoading(false);
-    setFailed(false);
-  });
-  onCleanup(() => latest.cancel());
-  const read = async () => {
+  const readable = () => Boolean(props.entry.result?.displayTruncated && props.entry.result.queryResult && props.issueKey);
+  // What a read needs, captured where it is tracked: the retry handler and the effect's compute.
+  const request = () => {
     const reference = props.entry.result?.queryResult;
-    if (!props.issueKey || !reference || loading()) return;
+    return props.issueKey && reference ? { owner: key(), issueKey: props.issueKey, reference } : undefined;
+  };
+  let resetKey: string | undefined;
+  let started = false;
+  onCleanup(() => latest.cancel());
+  const read = async (target: ReturnType<typeof request>) => {
+    if (!target || latest.active) return;
     const task = latest.begin(),
-      owner = key(),
       subject = currentUserSubject();
-    const current = () => task.isCurrent() && key() === owner && subject === currentUserSubject();
+    // Later reads of key() happen in the async continuation, outside the effect.
+    const current = () => task.isCurrent() && key() === target.owner && subject === currentUserSubject();
     setLoading(true);
     setFailed(false);
     try {
-      const text = await readIssueQueryResult(props.issueKey, reference, task.signal);
+      const text = await readIssueQueryResult(target.issueKey, target.reference, task.signal);
       if (current()) setComplete(text);
     } catch {
       if (current()) setFailed(true);
@@ -92,23 +90,50 @@ export function QueryResult(props: { entry: ToolEntry; text: string; issueKey?: 
       task.finish();
     }
   };
+  createEffect(
+    () => ({ target: request(), wanted: readable() }),
+    ({ target, wanted }) => {
+      const value = target?.owner ?? "";
+      // A detail refresh republishes the same entry as a new object; resetting would drop the full result.
+      if (value !== resetKey) {
+        resetKey = value;
+        started = false;
+        latest.cancel();
+        setComplete(undefined);
+        setLoading(false);
+        setFailed(false);
+      }
+      if (!wanted || started) return;
+      started = true;
+      void read(target);
+    },
+  );
   const entry = createMemo(() => (complete() === undefined ? props.entry : { ...props.entry, result: { ...props.entry.result!, displayTruncated: false } }));
   return (
     <>
-      <Show when={props.entry.result?.displayTruncated && props.entry.result.queryResult && props.issueKey && complete() === undefined}>
+      <Show when={readable() && complete() === undefined && (loading() || failed())}>
         <div class="agent-query-controls">
-          <Button size="small" disabled={loading()} onClick={() => void read()}>
-            {loading() ? "正在读取…" : failed() ? "重新读取完整结果" : "查看完整结果"}
-          </Button>
+          <Show
+            when={failed()}
+            fallback={
+              <span class="agent-query-meta" role="status">
+                正在读取已保存的完整结果…
+              </span>
+            }
+          >
+            <Button size="small" onClick={() => void read(request())}>
+              重新读取完整结果
+            </Button>
+          </Show>
           <span class="agent-query-meta">读取已保存的结果，不重新查询</span>
         </div>
         <Show when={failed()}>
           <p role="alert" class="agent-query-meta">
-            读取失败，已有内容保留，可重试
+            {props.text ? "读取失败，已有内容保留，可重试" : "读取失败，可重试"}
           </p>
         </Show>
       </Show>
-      <QueryTable entry={entry()} text={complete() ?? props.text} />
+      <Show when={complete() ?? props.text}>{(text) => <QueryTable entry={entry()} text={text()} />}</Show>
     </>
   );
 }

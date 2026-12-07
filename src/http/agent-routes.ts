@@ -7,7 +7,7 @@ import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { loadGlobalAgentConfiguration, selectAgentConfiguration } from "../configuration/agent.ts";
 import { loadIssueCredentialOwner } from "../configuration/user-credentials.ts";
 import { sessionTranscript, sessionTranscriptPage, subscribeBufferedAgentDisplayEvents, type RunEvent } from "../agent/events.ts";
-import { agentDisplayEvent, webAgentEvent } from "../agent/event-display.ts";
+import { webAgentEvent, webDisplayEvent } from "../agent/event-display.ts";
 import { assertBoundSessionPath, openBoundSession } from "../agent/session-file.ts";
 import { resetIssueSession, issueSessionHistory, readIssueSessionHistory } from "../agent/session-reset.ts";
 import { sessionFooterStats } from "../agent/footer.ts";
@@ -86,7 +86,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
       return readIssueSessionHistory(database.db, stateRoot, issue, request.params.sessionId);
     });
     const page = sessionTranscriptPage(manager, issue.id, offset, 50);
-    return { events: page.events.map(agentDisplayEvent), nextOffset: page.nextOffset };
+    return { events: page.events.map(webDisplayEvent), nextOffset: page.nextOffset };
   });
 
   app.get<{ Params: { key: string; sessionId: string; entryId: string } }>("/api/issues/:key/sessions/:sessionId/query-results/:entryId", async (request, reply) => {
@@ -290,7 +290,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
       };
       // Pace replay instead of queueing the entire transcript behind a slow socket.
       for (const event of transcript) {
-        send(agentDisplayEvent(event));
+        send(webDisplayEvent(event));
         await writer.drain();
         if (cleaned) return;
       }
@@ -298,7 +298,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
       for (const entry of manager?.getEntries() ?? []) sentEntries.add(entry.id);
       for (const event of currentEvents) {
         if (!webAgentEvent(event.event)) continue;
-        send(agentDisplayEvent(event));
+        send(webDisplayEvent(event));
         await writer.drain();
         if (cleaned) return;
       }

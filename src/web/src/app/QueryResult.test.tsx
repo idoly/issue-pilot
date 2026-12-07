@@ -26,15 +26,14 @@ function fullReadFixture() {
 }
 
 describe("saved complete query reads", () => {
-  it("reads only on demand, retries without querying, then pages the retained rows locally", async () => {
+  it("reads a saved result when shown, retries without querying, then pages the retained rows locally", async () => {
     const { entry, text } = fullReadFixture();
     const read = vi.spyOn(client, "readIssueQueryResult").mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(text);
     const view = render(() => <QueryResult issueKey="ISSUE-20261114-001" entry={entry} text={resultText(entry)} />);
     try {
-      expect(read).not.toHaveBeenCalled();
       expect(screen.queryByRole("table")).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "查看完整结果" }));
       await screen.findByRole("alert");
+      expect(read).toHaveBeenCalledTimes(1);
       expect(view.container.querySelector("pre")!.textContent).toBe("bounded preview");
       fireEvent.click(screen.getByRole("button", { name: "重新读取完整结果" }));
       await screen.findByRole("table");
@@ -57,29 +56,83 @@ describe("saved complete query reads", () => {
       const [user, setUser] = createSignal("alice");
       const [issue, setIssue] = createSignal("ISSUE-20261114-001");
       const [value, setValue] = createSignal(entry);
-      let resolve!: (text: string) => void;
+      const resolvers: Array<(text: string) => void> = [];
       const read = vi.spyOn(client, "readIssueQueryResult").mockImplementation(
         () =>
           new Promise((done) => {
-            resolve = done;
+            resolvers.push(done);
           }),
       );
       const view = render(() => <QueryResult issueKey={issue()} userSubject={user()} entry={value()} text={resultText(value())} />);
       try {
-        fireEvent.click(screen.getByRole("button", { name: "查看完整结果" }));
         await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
         if (change === "identity") setUser("bob");
         else if (change === "result") setValue({ ...entry, result: { ...entry.result!, queryResult: { sessionId: "session", entryId: "other" } } });
         else if (change === "issue") setIssue("ISSUE-20261114-002");
         else view.unmount();
         await waitFor(() => expect(read.mock.calls[0]![2].aborted).toBe(true));
-        resolve(text);
+        // A new owner reads its own result; the old response stays rejected.
+        await waitFor(() => expect(read).toHaveBeenCalledTimes(change === "unmount" ? 1 : 2));
+        resolvers[0]!(text);
         await settle();
         expect(screen.queryByRole("table")).toBeNull();
       } finally {
         if (change !== "unmount") view.unmount();
       }
     });
+
+  it("shows a reference-only result after reading it, and reads nothing for complete inline text", async () => {
+    const { entry, text } = fullReadFixture();
+    entry.result!.content = [];
+    const read = vi.spyOn(client, "readIssueQueryResult").mockResolvedValue(text);
+    const view = render(() => <QueryResult issueKey="ISSUE-20261114-001" entry={entry} text={resultText(entry)} />);
+    try {
+      expect(view.container.querySelector("pre")).toBeNull();
+      await screen.findByRole("table");
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      view.unmount();
+    }
+    const inline = tool();
+    inline.result!.queryResult = { sessionId: "session", entryId: "inline" };
+    const second = render(() => <QueryResult issueKey="ISSUE-20261114-001" entry={inline} text={resultText(inline)} />);
+    try {
+      await screen.findByRole("table");
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      second.unmount();
+    }
+  });
+
+  it("keeps a live completion's text when its saved reference arrives", () => {
+    const projection = new ConversationProjection();
+    const envelope = { id: "live", issueId: "issue", createdAt: "2026-11-14T00:00:00.000Z" };
+    const live = tool();
+    projection.apply({ ...envelope, event: { type: "tool_execution_start", toolCallId: "sls-call", toolName: "service_query", args: live.arguments } });
+    projection.apply({ ...envelope, event: { type: "tool_execution_end", toolCallId: "sls-call", toolName: "service_query", isError: false, result: live.result! } });
+    const reference = { sessionId: "session", entryId: "saved" };
+    projection.apply({
+      ...envelope,
+      id: "saved",
+      event: {
+        type: "tool_execution_end",
+        toolCallId: "sls-call",
+        toolName: "service_query",
+        isError: false,
+        result: { content: [], details: live.result!.details, displayTruncated: true, queryResult: reference },
+      },
+    });
+    const [shown] = projection.snapshot() as ToolEntry[];
+    expect(shown!.result).toEqual({ ...live.result, queryResult: reference });
+    // Replay has no live completion: the reference-only result stands.
+    const replay = new ConversationProjection();
+    replay.apply({
+      ...envelope,
+      id: "saved",
+      event: { type: "tool_execution_end", toolCallId: "sls-call", toolName: "service_query", isError: false, result: { content: [], displayTruncated: true, queryResult: reference } },
+    });
+    expect((replay.snapshot()[0] as ToolEntry).result).toEqual({ content: [], displayTruncated: true, queryResult: reference });
+  });
 
   it("projects saved nested evidence once and keeps its reference when live summaries arrive", () => {
     const { entry } = fullReadFixture();

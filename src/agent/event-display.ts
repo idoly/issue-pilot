@@ -45,6 +45,44 @@ export function agentDisplayEvent(envelope: RunEvent): RunEvent {
   return envelope;
 }
 
+type DisplayedResult = { details?: unknown; nestedCalls?: unknown };
+
+/** Drops Pi details the Web never reads: the truncation report repeats the output, and nestedCalls replaces a script's own call list. */
+function webToolResult<T extends DisplayedResult>(result: T): T {
+  if (!result?.details || typeof result.details !== "object" || Array.isArray(result.details)) return result;
+  const details = result.details as Record<string, unknown>;
+  const dropCalls = result.nestedCalls !== undefined && "calls" in details;
+  if (!("truncation" in details) && !dropCalls) return result;
+  const { truncation: _truncation, calls, ...rest } = details;
+  return { ...result, details: dropCalls || calls === undefined ? rest : { ...rest, calls } };
+}
+
+/**
+ * The Web conversation's projection: the shared display bound, without fields the Web never reads (thinking
+ * signatures, Pi truncation reports, a script's call list once nestedCalls records it). Saved query evidence keeps
+ * only its reference, marked truncated: the expanded card reads the complete text. MCP keeps agentDisplayEvent.
+ */
+export function webDisplayEvent(envelope: RunEvent): RunEvent {
+  const displayed = agentDisplayEvent(envelope);
+  const event = displayed.event;
+  if ((event.type === "message_start" || event.type === "message_end") && event.message.role === "assistant") {
+    if (!event.message.content.some((part) => part.type === "thinking" && part.thinkingSignature !== undefined)) return displayed;
+    const content = event.message.content.map((part) => {
+      if (part.type !== "thinking") return part;
+      const { thinkingSignature: _signature, ...unsigned } = part;
+      return unsigned;
+    });
+    return { ...displayed, event: { ...event, message: { ...event.message, content } } };
+  }
+  if (event.type === "message_end" && event.message.role === "toolResult") return { ...displayed, event: { ...event, message: webToolResult(event.message) } };
+  if (event.type === "tool_execution_update") return { ...displayed, event: { ...event, partialResult: webToolResult(event.partialResult) } };
+  if (event.type === "tool_execution_end") {
+    const result = webToolResult(event.result);
+    return { ...displayed, event: { ...event, result: result.queryResult ? { ...result, content: [], displayTruncated: true } : result } };
+  }
+  return displayed;
+}
+
 /**
  * Event types the Web conversation reads. Every type is classified, so a Pi upgrade that adds one fails
  * typechecking until it is. The others repeat messages the Web already has (turn_end, agent_end) or are SDK

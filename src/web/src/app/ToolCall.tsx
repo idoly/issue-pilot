@@ -29,13 +29,14 @@ function bodyLines(view: ToolView, text: string): number {
   return body.kind === "table" ? text.split("\n").length : 0;
 }
 
-function hasOutput(view: ToolView, text: string): boolean {
+function hasOutput(view: ToolView, entry: ToolEntry, text: string): boolean {
   const body = view.body;
   if (body.kind === "terminal") return Boolean(body.output.trim());
   if (body.kind === "diff" || body.kind === "excerpt") return body.lines.length > 0;
   if (body.kind === "text" || body.kind === "json") return Boolean(body.text);
   if (body.kind === "codemode") return Boolean(body.output || body.calls.length);
-  return body.kind === "error" || Boolean(text);
+  // Saved query evidence arrives as a reference; its card reads the text when shown.
+  return body.kind === "error" || Boolean(text || entry.result?.queryResult);
 }
 
 function Gutter(props: { lines: GutterLine[] }) {
@@ -179,7 +180,7 @@ function ToolDetails(props: { issue: IssueDetail; entry: ToolEntry; view: ToolVi
             </>
           )}
         </Match>
-        <Match when={view().body.kind === "table" && text()}>
+        <Match when={view().body.kind === "table" && (text() || props.entry.result?.queryResult)}>
           <QueryResult entry={props.entry} text={text()} issueKey={props.issue.id} userSubject={props.userSubject} />
         </Match>
         <Match when={plain()}>{(body) => <pre class="agent-code">{body().text}</pre>}</Match>
@@ -230,7 +231,7 @@ function ToolDetails(props: { issue: IssueDetail; entry: ToolEntry; view: ToolVi
           </a>
         )}
       </Show>
-      <Show when={!hasOutput(view(), text()) && !images().length}>
+      <Show when={!hasOutput(view(), props.entry, text()) && !images().length}>
         <div class="agent-tool-footer">{props.entry.status === "running" ? "等待工具结果…" : "无输出"}</div>
       </Show>
       <Show when={bodyLines(view(), text()) > foldedLines}>
@@ -253,7 +254,7 @@ export function ToolCall(props: { issue: IssueDetail; entry: ToolEntry; userSubj
         <ToolSummary view={view()} />
         <span class="agent-tool-meta">
           <For each={view().meta}>{(meta) => <span>{meta}</span>}</For>
-          <Show when={props.entry.result?.displayTruncated}>
+          <Show when={props.entry.result?.displayTruncated && !props.entry.result.queryResult}>
             <span title="页面只保留输出开头和结尾，未修改会话原始记录">显示已截断</span>
           </Show>
           <Show when={props.entry.durationMs !== undefined}>

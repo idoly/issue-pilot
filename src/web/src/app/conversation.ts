@@ -206,7 +206,12 @@ export class ConversationProjection {
       if (event.parentToolCallId && event.type === "tool_execution_end" && this.nestedQuery(envelope, event)) return;
       const index = this.tools.get(event.toolCallId);
       const previous = index === undefined ? undefined : (this.entries[index] as ToolEntry);
-      const rawResult = event.type === "tool_execution_update" ? event.partialResult : event.type === "tool_execution_end" ? event.result : previous?.result;
+      // A direct query's saved reference arrives after its live completion; the shown text stays and gains the reference.
+      const reference =
+        event.type === "tool_execution_end" && event.result.queryResult && previous?.status === "complete" && previous.result?.content.length && !previous.result.queryResult
+          ? { ...previous.result, queryResult: event.result.queryResult }
+          : undefined;
+      const rawResult = reference ?? (event.type === "tool_execution_update" ? event.partialResult : event.type === "tool_execution_end" ? event.result : previous?.result);
       const result = rawResult && !("nestedCalls" in rawResult) && previous?.result?.nestedCalls ? { ...rawResult, nestedCalls: previous.result.nestedCalls } : rawResult;
       this.put(
         {

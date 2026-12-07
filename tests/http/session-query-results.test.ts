@@ -58,6 +58,8 @@ test("full-result API reads exact direct/nested entries through the reset chain 
     const displayed = history.json().events.find((entry: { id: string }) => entry.id === direct);
     assert.equal(displayed.event.result.displayTruncated, true);
     assert.equal(displayed.event.result.queryResult.entryId, direct);
+    // The Web's history page carries the reference only; the card reads the text above.
+    assert.deepEqual(displayed.event.result.content, []);
     assert.deepEqual(await readFile(file), before);
 
     const reset = await resetIssueSession(database.db, f.root, { id: issueId, key: String(issue.id) }, "fixture", manager.getSessionId());

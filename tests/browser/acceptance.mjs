@@ -1559,9 +1559,9 @@ try {
   await savedCard.waitFor();
   // Without its script's row on the page, a saved nested query stands alone as one row.
   assert.equal(await savedCard.count(), 1);
-  await savedCard.locator("summary").click();
   assert.equal(fullReads.length, 0);
-  await savedCard.getByRole("button", { name: "查看完整结果", exact: true }).click();
+  // The stream carries the saved result's reference; expanding the card reads the text once.
+  await savedCard.locator("summary").click();
   await savedCard.getByRole("table").waitFor();
   assert.equal(await savedCard.locator("tbody tr").count(), 50);
   await savedCard.getByRole("button", { name: "下一页", exact: true }).click();
@@ -1584,14 +1584,14 @@ try {
   const dmsCard = page.locator("details.agent-tool", { has: page.getByLabel("工具 DMS test/browser", { exact: true }) });
   await dmsCard.locator("summary").click();
   await dmsCard.getByRole("cell", { name: "ready", exact: true }).waitFor();
+  assert.equal(fullReads.length, 2);
   await page.reload();
   await savedCard.locator("summary").click();
-  await savedCard.getByRole("button", { name: "查看完整结果", exact: true }).click();
   await savedCard.getByRole("table").waitFor();
   assert.equal(await savedCard.locator("tbody tr").count(), 50);
-  assert.equal(fullReads.length, 2);
   await dmsCard.locator("summary").click();
   await dmsCard.getByRole("cell", { name: "ready", exact: true }).waitFor();
+  assert.equal(fullReads.length, 4);
 
   // Two resets through HTTP leave two read-only historical sessions with real JSONL transcripts.
   const zeroUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };

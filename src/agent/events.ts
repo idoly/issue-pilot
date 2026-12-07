@@ -1,7 +1,7 @@
 import type { ImageContent, NestedToolCalls } from "@earendil-works/pi-ai";
 import type { AgentRunState } from "../domain/contracts.ts";
 import { sessionEntryToContextMessages, type JsonAgentSessionEvent, type SessionManager } from "@earendil-works/pi-coding-agent";
-import { agentDisplayEvent, mergeMessageUpdates, webAgentEvent } from "./event-display.ts";
+import { mergeMessageUpdates, webAgentEvent, webDisplayEvent } from "./event-display.ts";
 import { savedQueryCompletion, type QueryResultReference } from "./query-results.ts";
 
 type ToolCompletionEvent = Extract<JsonAgentSessionEvent, { type: "tool_execution_end" }>;
@@ -180,7 +180,7 @@ export function subscribeBufferedAgentDisplayEvents(bus: AgentEventBus, issueId:
     if (closed || !webAgentEvent(event.event)) return;
     let displayed: RunEvent;
     try {
-      displayed = agentDisplayEvent(event);
+      displayed = webDisplayEvent(event);
     } catch (error) {
       fail(error);
       return;
