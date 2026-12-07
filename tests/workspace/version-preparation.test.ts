@@ -8,9 +8,7 @@ import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { openDatabase } from "../../src/db/client.ts";
 import { issueServiceScopes, issues, repositories, services } from "../../src/db/schema.ts";
 import { versionScopeRefusal } from "../../src/issues/version.ts";
-import { WorktreeManager } from "../../src/workspace/git.ts";
 import { IssueProjectManager } from "../../src/workspace/project.ts";
-import { claimIssueRoot } from "../../src/workspace/state.ts";
 import { createApiFixture, createService, issueMetadataPayload } from "../http/fixture.ts";
 import { git } from "../helpers/git.ts";
 
@@ -57,11 +55,6 @@ test("a version creates no branches: children start from the version branch wher
     assert.equal(fromVersion!.baseCommit, await git(["-C", source, "rev-parse", "dev-v1"]));
     // A recorded baseline stays history: the earlier child keeps production.
     assert.equal((await projects.prepare(early, "dev")).repositories[0]!.baseBranch, "main");
-
-    // A release-mode branch belongs only to an earlier main Issue's record; it is never derived from the Issue key.
-    const stray = "ISSUE-20991231-001";
-    await claimIssueRoot(f.root, stray);
-    await assert.rejects(new WorktreeManager(f.root).prepare({ issueKey: stray, workspaceName: "orders", url: source, baseBranch: "main", mode: "release" }), /invalid_issue_branch_prefix/);
   } finally {
     db.close();
     await f.cleanup();

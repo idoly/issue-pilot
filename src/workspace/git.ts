@@ -11,11 +11,11 @@ import { indexGitlinkChanges, runGit, trustedGitArgs, trustedGitEnvironment } fr
 import { createPrivateIssueBranch, publishIssueBranch, readIssueBranchCommit, readIssueMergeHead, readLinkedWorktreeHead, validateIssueGitStore, validateIssueWorktreeBinding } from "./issue-git.ts";
 import { assertIssueRoot, issueRoot, listSharedCheckouts, pathExists, repositoriesRoot, sharedCheckoutsRoot, workspacesRoot } from "./state.ts";
 
-/** hotfix and feature branches are named after the Issue key; release is only a recorded release/<version> branch of an earlier version main Issue. */
-export type WorktreeMode = "hotfix" | "feature" | "release";
+/** Development branches are named after the Issue key: hotfix-<key> or feature-<key>. */
+export type WorktreeMode = "hotfix" | "feature";
 
 export function issueBranchPrefix(mode: WorktreeMode): string {
-  return mode === "release" ? "release/" : `${mode}-`;
+  return `${mode}-`;
 }
 
 export interface PrepareWorktreeInput {

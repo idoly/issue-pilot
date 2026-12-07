@@ -89,21 +89,14 @@ export function replaceIssueRepositoryRows(writer: IssueRepositoryWriter, issueI
     .run();
 }
 
-/**
- * Development Issues work on a branch named after their key. A version's main Issue now analyses production; one
- * created before that is a development Issue that keeps its recorded release/<version> branches.
- */
-export function developmentWorktreeMode(issue: { type: IssueType; versionName?: string | null }): WorktreeMode {
-  if (issue.versionName) {
-    if (issue.type !== "feature_development") throw new Error("unsupported_dev_issue_type");
-    return "release";
-  }
+/** Development Issues work on a branch named after their key; a version's main Issue analyses production instead. */
+export function developmentWorktreeMode(issue: { type: IssueType }): WorktreeMode {
   if (issue.type === "defect_fix") return "hotfix";
   if (issue.type === "feature_development") return "feature";
   throw new Error("unsupported_dev_issue_type");
 }
 
-export function repositoryPreparationMode(environmentKind: EnvironmentKind, issue: { type: IssueType; versionName?: string | null }): "shared" | WorktreeMode {
+export function repositoryPreparationMode(environmentKind: EnvironmentKind, issue: { type: IssueType }): "shared" | WorktreeMode {
   return canModifyIssueCode(environmentKind) ? developmentWorktreeMode(issue) : "shared";
 }
 
