@@ -1043,9 +1043,9 @@ export default function CodeBrowser(props: {
     );
   };
   const views = [
-    { value: "files" as const, label: "文件", title: "Explorer", icon: File },
-    { value: "search" as const, label: "搜索", title: "Search", icon: Search },
-    { value: "changes" as const, label: "变更", title: "Source Control", icon: GitBranch },
+    { value: "files" as const, label: "Explorer", title: "Explorer", icon: File },
+    { value: "search" as const, label: "Search", title: "Search", icon: Search },
+    { value: "changes" as const, label: "Source Control", title: "Source Control", icon: GitBranch },
   ];
   const activePath = () => (searchDocument() ? `Search: ${searchDocument()!.term}` : comparison() ? comparison()!.path : (file()?.path ?? ""));
   const basename = (path: string) => path.split("/").at(-1) ?? path;
@@ -1173,7 +1173,7 @@ export default function CodeBrowser(props: {
           <Show when={view() === "changes"}>
             <div class="source-section-title">
               <Codicon name="chevron-down" size={14} />
-              <span>仓库</span>
+              <span>Repositories</span>
             </div>
             <div class="source-repository-list">
               <For each={repositories()}>
@@ -1395,7 +1395,7 @@ export default function CodeBrowser(props: {
               </Show>
               <div class="source-section-title">
                 <Codicon name="chevron-down" size={14} />
-                <span>变更</span>
+                <span>Source Control</span>
               </div>
               <Show when={writable()}>
                 <form class="source-commit-form" onSubmit={commit}>

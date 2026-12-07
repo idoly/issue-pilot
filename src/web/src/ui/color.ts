@@ -18,23 +18,3 @@ export function relativeLuminance([red, green, blue]: [number, number, number]):
   const decode = (channel: number) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
   return 0.2126 * decode(red) + 0.7152 * decode(green) + 0.0722 * decode(blue);
 }
-
-/**
- * A computed CSS color — rgb(), oklch() or color(srgb …), as browsers serialize them — as #rrggbb, for
- * APIs such as Monaco themes that only take hex. Alpha is dropped; an unknown form returns undefined.
- */
-export function computedColorToHex(value: string): string | undefined {
-  const numbers = (value.match(/-?[\d.]+(?:e-?\d+)?%?/g) ?? []).map((part) => (part.endsWith("%") ? Number(part.slice(0, -1)) / 100 : Number(part)));
-  let channels: [number, number, number] | undefined;
-  if (value.startsWith("rgb")) channels = [numbers[0]! / 255, numbers[1]! / 255, numbers[2]! / 255];
-  else if (value.startsWith("color(srgb")) channels = [numbers[0]!, numbers[1]!, numbers[2]!];
-  else if (value.startsWith("oklch")) channels = oklchToSrgb(numbers[0]!, numbers[1]!, numbers[2] ?? 0);
-  if (!channels || channels.some((channel) => !Number.isFinite(channel))) return undefined;
-  return `#${channels
-    .map((channel) =>
-      Math.round(Math.min(1, Math.max(0, channel)) * 255)
-        .toString(16)
-        .padStart(2, "0"),
-    )
-    .join("")}`;
-}

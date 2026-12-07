@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { computedColorToHex, oklchToSrgb, relativeLuminance } from "./color";
+import { oklchToSrgb, relativeLuminance } from "./color";
 
 // Parses theme.css and checks WCAG contrast for every brand in both schemes, so a new or retuned
 // brand cannot ship unreadable text.
@@ -85,14 +85,4 @@ describe("theme tokens", () => {
             }
         expect(failures).toEqual([]);
       });
-});
-
-describe("computed colors", () => {
-  it("converts the forms browsers serialize to hex", () => {
-    expect(computedColorToHex("rgb(23, 107, 91)")).toBe("#176b5b");
-    expect(computedColorToHex("oklch(1 0 0)")).toBe("#ffffff");
-    expect(computedColorToHex("oklch(0.627955 0.257683 29.2339)")).toBe("#ff0000");
-    expect(computedColorToHex("color(srgb 0 0.5 1)")).toBe("#0080ff");
-    expect(computedColorToHex("")).toBeUndefined();
-  });
 });

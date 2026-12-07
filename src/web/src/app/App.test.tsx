@@ -1077,12 +1077,12 @@ describe("issue pilot workspace", () => {
       within(viewToolbar)
         .getAllByRole("button")
         .map((button) => button.getAttribute("aria-label")),
-    ).toEqual(["文件", "搜索", "变更"]);
-    const searchToggle = within(viewToolbar).getByRole("button", { name: "搜索" });
+    ).toEqual(["Explorer", "Search", "Source Control"]);
+    const searchToggle = within(viewToolbar).getByRole("button", { name: "Search" });
     fireEvent.click(searchToggle);
     await waitFor(() => expect(searchToggle.getAttribute("aria-pressed")).toBe("true"));
-    expect(within(viewToolbar).getByRole("button", { name: "文件" }).getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(within(viewToolbar).getByRole("button", { name: "文件" }));
+    expect(within(viewToolbar).getByRole("button", { name: "Explorer" }).getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(within(viewToolbar).getByRole("button", { name: "Explorer" }));
     await waitFor(() => expect(searchToggle.getAttribute("aria-pressed")).toBe("false"));
     fireEvent.click(searchToggle);
     await waitFor(() => expect(searchToggle.getAttribute("aria-pressed")).toBe("true"));
@@ -1198,7 +1198,7 @@ describe("issue pilot workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "浏览工单代码" }));
     const developmentSource = await waitFor(() => screen.getByRole("region", { name: "ISSUE-20260810-041 代码浏览器" }));
     expect(developmentSource.querySelector("iframe")).toBeNull();
-    expect(within(developmentSource).getByRole("button", { name: "变更" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(developmentSource).getByRole("button", { name: "Source Control" }).getAttribute("aria-pressed")).toBe("true");
     expect(within(developmentSource).getByRole("button", { name: "Agent面板" }).getAttribute("aria-pressed")).toBe("true");
     expect(within(developmentSource).getByRole("button", { name: "工单详情" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(within(developmentSource).getByRole("button", { name: "关闭代码浏览器" }));

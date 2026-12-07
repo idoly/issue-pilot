@@ -344,10 +344,10 @@ try {
   assert.equal(await editOpener.evaluate((button) => button === document.activeElement), true);
   await page.getByRole("button", { name: "浏览工单代码", exact: true }).click();
   const sourceToolbar = page.getByRole("toolbar", { name: "代码视图" });
-  const fileTab = sourceToolbar.getByRole("button", { name: "文件", exact: true });
+  const fileTab = sourceToolbar.getByRole("button", { name: "Explorer", exact: true });
   await fileTab.click();
   await fileTab.press("ArrowRight");
-  assert.ok(await isFocused(sourceToolbar.getByRole("button", { name: "搜索", exact: true })), "toolbar arrows move focus without changing the open source view");
+  assert.ok(await isFocused(sourceToolbar.getByRole("button", { name: "Search", exact: true })), "toolbar arrows move focus without changing the open source view");
   assert.equal(await fileTab.getAttribute("aria-pressed"), "true");
   const actionsTrigger = page.getByRole("button", { name: "文件操作", exact: true });
   await actionsTrigger.press("ArrowDown");
@@ -388,7 +388,7 @@ try {
   await editor.press("Control+s");
   await page.getByLabel("文件保存状态", { exact: true }).filter({ hasText: "已保存" }).waitFor();
   assert.match(await readFile(path.join(checkout, "sample.json"), "utf8"), /edited 订单/);
-  await page.getByRole("button", { name: "变更", exact: true }).click();
+  await page.getByRole("button", { name: "Source Control", exact: true }).click();
   const historyRow = page.getByRole("button", { name: "Initial fixture, Fixture", exact: true });
   await historyRow.hover();
   const commitCard = page.getByRole("group", { name: "提交信息" });
@@ -466,7 +466,7 @@ try {
   try {
     await httpPage.goto(`${origin.replace("127.0.0.1", "issue-pilot.test")}/?issue=${issue.key}`);
     await httpPage.getByRole("button", { name: "浏览工单代码", exact: true }).click();
-    await httpPage.getByRole("button", { name: "变更", exact: true }).click();
+    await httpPage.getByRole("button", { name: "Source Control", exact: true }).click();
     await verifyDiffCopy(httpPage, false);
     await httpPage.getByRole("button", { name: "关闭代码浏览器", exact: true }).click();
     assert.equal(await httpPage.evaluate(() => typeof crypto.randomUUID), "undefined");
@@ -483,7 +483,7 @@ try {
     await httpPage.close();
   }
   assert.equal(await readFile(path.join(checkout, "copy-whitespace.ts"), "utf8"), copyAfter);
-  await page.getByRole("button", { name: "文件", exact: true }).click();
+  await page.getByRole("button", { name: "Explorer", exact: true }).click();
   await page.getByRole("button", { name: "notes.ts", exact: true }).click();
   await page.getByRole("textbox", { name: "代码内容 notes.ts", exact: true }).waitFor();
   await page.getByRole("button", { name: "sample.json", exact: true }).click();
@@ -831,7 +831,7 @@ try {
   }
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole("button", { name: "浏览工单代码", exact: true }).click();
-  await page.getByRole("button", { name: "文件", exact: true }).click();
+  await page.getByRole("button", { name: "Explorer", exact: true }).click();
   await page.getByRole("button", { name: "sample.json", exact: true }).click();
   await editor.waitFor();
   const bounds = await page.locator(".source-monaco-editor").boundingBox();
