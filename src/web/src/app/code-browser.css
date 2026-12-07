@@ -991,6 +991,14 @@
     display: none;
   }
 }
+/* Phones: the drawer takes the full width instead of leaving a sliver of editor beside it. */
+@media (max-width: 479px) {
+  .source-navigation {
+    right: 0;
+    width: auto;
+    box-shadow: none;
+  }
+}
 @media (max-width: 600px) {
   .source-diff-summary > .added,
   .source-diff-summary > .removed {
