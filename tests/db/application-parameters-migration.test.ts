@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { migrate } from "drizzle-orm/node-sqlite/migrator";
 import { openDatabase } from "../../src/db/client.ts";
 import { migrateBefore } from "./migration-fixture.ts";
-import { loadApplicationParameterState } from "../../src/configuration/parameters.ts";
+import { applicationParameterDefaults, loadApplicationParameterState } from "../../src/configuration/parameters.ts";
 
 test("moves the saved Agent concurrency into validated parameters without losing other settings", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-parameters-migration-")),
@@ -32,7 +32,7 @@ test("moves the saved Agent concurrency into validated parameters without losing
     assert.equal((await loadApplicationParameterState(db.db)).values.maxConcurrentIssues, 7);
     assert.equal((await loadApplicationParameterState(db.db)).values.networkMode, "open");
     db.client.exec("UPDATE application_settings SET parameters = '{}' WHERE id = 1");
-    assert.equal((await loadApplicationParameterState(db.db)).values.maxConcurrentIssues, 10);
+    assert.equal((await loadApplicationParameterState(db.db)).values.maxConcurrentIssues, applicationParameterDefaults.maxConcurrentIssues);
     assert.equal(db.client.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
     assert.equal(db.client.prepare("PRAGMA foreign_key_check").all().length, 0);
   } finally {

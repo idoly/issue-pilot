@@ -134,7 +134,8 @@ export const issuePilotConfig = /* @__PURE__ */ deepFreeze({
   },
   // Defaults for parameters admins change under 配置 → 参数; saved values live in SQLite and apply without restart.
   parameters: {
-    maxConcurrentIssues: 10,
+    // Each round may start JVM or Node builds; keep the default within a small host's memory.
+    maxConcurrentIssues: 4,
     modelResponseIdleMs: 5 * 60 * 1000,
     modelCompactionTimeoutMs: 3 * 60 * 1000,
     workspaceRetentionMs: 7 * 24 * 60 * 60 * 1000,

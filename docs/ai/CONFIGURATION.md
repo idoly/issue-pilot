@@ -111,7 +111,7 @@ Root defaults below are not the installation's effective values:
 
 | Parameter | Default | Effect |
 | --- | --- | --- |
-| maxConcurrentIssues | 10 | New execution slots; lowering does not cancel existing work |
+| maxConcurrentIssues | 4 | New execution slots; lowering does not cancel existing work. Rounds may start JVM or Node builds, so raise it only with measured host memory headroom |
 | modelResponseIdleMs | 300 seconds | Continuous assistant inactivity outside tools and context compaction |
 | modelCompactionTimeoutMs | 180 seconds | Total time for one context compaction, including split summaries and retries; captured at compaction start, even on a reused session |
 | workspaceRetentionMs | 7 days | From resolvedAt, followed by safety checks |
