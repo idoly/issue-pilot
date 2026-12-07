@@ -73,7 +73,9 @@ function AgentWorkspace(props: {
             repositoryVersion={JSON.stringify([props.issue.environmentKey, props.issue.status, props.issue.workspace.status, props.issue.workspace.sourceAvailable, props.issue.repositories])}
             contentVersion={props.issue.updatedAt}
             workspaceActivity={workspaceActivity()}
-            development={props.issue.environmentKey === "dev"}
+            environment={environmentKind(props.issue.environmentKey)}
+            resolved={props.issue.status === "resolved"}
+            agentRunning={props.issue.agentRunning}
             codeWriteAllowed={codeWriteAllowed()}
             agentOpen={props.sourceAgentOpen}
             detailsOpen={props.sourceDetailsOpen}

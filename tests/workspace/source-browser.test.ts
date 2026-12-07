@@ -94,7 +94,9 @@ test("browses only registered Issue repository content", async (context) => {
       },
     };
     const browser = new SourceBrowser(database.db, root, executor);
-    assert.deepEqual(await browser.repositories(issue!), [{ name: "application", url: "https://git.example.test/application.git", branch: "hotfix-issue-20260815-002", access: "write" }]);
+    assert.deepEqual(await browser.repositories(issue!), [
+      { name: "application", url: "https://git.example.test/application.git", branch: "hotfix-issue-20260815-002", baseCommit: "a".repeat(40), access: "write" },
+    ]);
     const tree = await browser.tree(issue!, "application");
     assert.deepEqual(
       tree.entries.map(({ name, type }) => ({ name, type })),
@@ -401,7 +403,9 @@ test("browses only registered Issue repository content", async (context) => {
     // A resolved Issue keeps its recorded worktree until release, but source mutations refuse it.
     await database.db.update(issueWorkspaces).set({ runtimeReady: true }).where(eq(issueWorkspaces.issueId, issue!.id));
     await database.db.update(issues).set({ status: "resolved", resolvedAt: new Date() }).where(eq(issues.id, issue!.id));
-    assert.deepEqual(await browser.repositories(issue!), [{ name: "application", url: "https://git.example.test/application.git", branch: "hotfix-issue-20260815-002", access: "read" }]);
+    assert.deepEqual(await browser.repositories(issue!), [
+      { name: "application", url: "https://git.example.test/application.git", branch: "hotfix-issue-20260815-002", baseCommit: "a".repeat(40), access: "read" },
+    ]);
   } finally {
     await database.close();
     await rm(root, { recursive: true, force: true });

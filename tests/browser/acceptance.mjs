@@ -496,15 +496,14 @@ try {
   const conflict = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith("/source/file") && response.status() === 409);
   await editor.press("Control+s");
   await conflict;
-  await page.getByLabel("文件保存状态", { exact: true }).filter({ hasText: "草稿已保留" }).waitFor();
+  const conflictBar = page.getByRole("alert").filter({ hasText: "磁盘上的文件已被修改" });
+  await conflictBar.waitFor();
   assert.equal(await readFile(path.join(checkout, "sample.json"), "utf8"), external);
   assert.match(await page.locator(".monaco-editor .view-lines").innerText(), /retained.*draft/);
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.getByRole("radio", { name: "首页", exact: true }).click();
   await editor.waitFor();
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.locator(".source-editor").hover();
-  await page.getByRole("button", { name: "重新读取", exact: true }).click();
+  await conflictBar.getByRole("button", { name: "放弃我的", exact: true }).click();
   await page.getByLabel("文件保存状态", { exact: true }).filter({ hasText: "已保存" }).waitFor();
   await page.waitForFunction(() => document.querySelector(".monaco-editor .view-lines")?.textContent.includes("external"));
   await page.getByRole("button", { name: "关闭代码浏览器", exact: true }).click();

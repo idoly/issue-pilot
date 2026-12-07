@@ -143,6 +143,7 @@ export class SourceBrowser {
       name: names.get(repository.url)!,
       url: repository.url,
       branch: repository.workingBranch ?? repository.baseBranch,
+      baseCommit: repository.commitBefore,
       access: writable ? "write" : "read",
     }));
   }

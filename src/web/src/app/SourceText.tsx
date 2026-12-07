@@ -7,6 +7,8 @@ export function SourceText(props: {
   path: string;
   value: string;
   readonly: boolean;
+  /** Shown by Monaco when the user types into a read-only editor. */
+  readOnlyMessage?: string;
   reveal?: Reveal;
   onInput: (value: string) => void;
   onSave: () => void;
@@ -20,7 +22,7 @@ export function SourceText(props: {
     synchronizing = false;
   const subscriptions: monaco.IDisposable[] = [];
   createEffect(
-    () => ({ path: props.path, value: props.value, readonly: props.readonly, reveal: props.reveal }),
+    () => ({ path: props.path, value: props.value, readonly: props.readonly, readOnlyMessage: props.readOnlyMessage, reveal: props.reveal }),
     (value) => {
       if (!code) {
         code = monaco.editor.create(container, { ...sourceEditorOptions, model: null });
@@ -42,10 +44,15 @@ export function SourceText(props: {
           path = value.path;
           code.setModel(model);
           previous?.dispose();
-        } else if (model.getValue(monaco.editor.EndOfLinePreference.LF, true) !== value.value) model.setValue(value.value);
+        } else if (model.getValue(monaco.editor.EndOfLinePreference.LF, true) !== value.value) {
+          // A refreshed file keeps the reader's cursor and scroll position.
+          const view = code.saveViewState();
+          model.setValue(value.value);
+          if (view) code.restoreViewState(view);
+        }
         const language = sourceLanguage(value.path, value.value);
         if (model.getLanguageId() !== language) monaco.editor.setModelLanguage(model, language);
-        code.updateOptions({ readOnly: value.readonly, ariaLabel: `代码内容 ${value.path}` });
+        code.updateOptions({ readOnly: value.readonly, ...(value.readOnlyMessage ? { readOnlyMessage: { value: value.readOnlyMessage } } : {}), ariaLabel: `代码内容 ${value.path}` });
         if (value.reveal && value.reveal !== reveal) {
           reveal = value.reveal;
           const start = model.validatePosition({ lineNumber: reveal.line, column: reveal.column });

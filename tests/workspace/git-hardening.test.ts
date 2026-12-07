@@ -125,7 +125,7 @@ test("repository-controlled fsmonitor never runs during trusted Git inspection",
     const issue = { id: f.issue.id, key: f.issue.key };
     await writeFile(path.join(f.workspacePath, "README.md"), "changed\n", "utf8");
     await git(["-C", f.workspacePath, "add", "--", "README.md"]);
-    assert.deepEqual(await f.browser.repositories(issue), [{ name: "repo", url: f.source, branch: f.prepared.workingBranch, access: "write" }]);
+    assert.deepEqual(await f.browser.repositories(issue), [{ name: "repo", url: f.source, branch: f.prepared.workingBranch, baseCommit: f.prepared.baseCommit, access: "write" }]);
     assert.ok((await f.browser.tree(issue, "repo")).entries.some(({ name }) => name === "README.md"));
     assert.equal((await f.browser.file(issue, "repo", "README.md")).content, "changed\n");
     assert.notEqual((await f.browser.blame(issue, "repo", "file.txt", 2)).commit, null);

@@ -363,13 +363,6 @@
   gap: 2px;
   overflow: auto;
   background: var(--surface);
-  opacity: 0;
-  pointer-events: none;
-}
-.source-editor:hover .source-file-tools,
-.source-file-tools:focus-within {
-  opacity: 1;
-  pointer-events: auto;
 }
 .source-file-tools > .ui-button {
   min-height: 20px;
@@ -1231,7 +1224,39 @@
 .source-save-status {
   padding: 0 6px;
   color: var(--text-2);
-  font-size: 11px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.source-save-status.dirty {
+  color: var(--wait);
+}
+.source-save-hint {
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.source-read-only {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.source-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 4px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--wait-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+.source-conflict > span {
+  min-width: 0;
+  flex: 1 1 240px;
 }
 .source-git-error {
   padding: 6px 12px;

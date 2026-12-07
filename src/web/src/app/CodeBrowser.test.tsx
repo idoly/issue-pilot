@@ -33,8 +33,9 @@ vi.mock("../data/client", async (original) => ({ ...(await original<typeof impor
 const revision = "c".repeat(40);
 const changedFile: import("../data/client").SourceCommitFile = { path: "a.txt", previousPath: null, status: "modified" };
 const file = (path: string, content = `${path} content`) => ({ path, content, size: content.length, sha256: "a".repeat(64) });
-const mount = (development = false) =>
-  render(() => <CodeBrowser issueKey="ISSUE-20261017-001" development={development} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />);
+type BrowserProps = Partial<Parameters<typeof CodeBrowser>[0]>;
+const mount = (overrides: BrowserProps = {}) =>
+  render(() => <CodeBrowser issueKey="ISSUE-20261017-001" agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} {...overrides} />);
 const clickReady = async (name: string | RegExp) => {
   await waitFor(() => expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(screen.getByRole("button", { name }));
@@ -47,7 +48,7 @@ const open = async (name = "a.txt") => {
 describe("native code browser", () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    api.loadSourceRepositories.mockResolvedValue([{ name: "app", url: "https://example.test/app.git", branch: "main", access: "write" }]);
+    api.loadSourceRepositories.mockResolvedValue([{ name: "app", url: "https://example.test/app.git", branch: "main", baseCommit: null, access: "write" }]);
     api.loadSourceTree.mockResolvedValue({ path: "", entries: ["a.txt", "b.txt"].map((name) => ({ name, path: name, type: "file", size: 12 })), truncated: false });
     api.loadSourceFile.mockImplementation(async (_key: string, _repo: string, path: string) => file(path));
     api.saveSourceFile.mockImplementation(async (_key: string, _repo: string, path: string, content: string) => ({ ...file(path, content), sha256: "b".repeat(64) }));
@@ -79,69 +80,101 @@ describe("native code browser", () => {
     vi.useRealTimers();
   });
 
-  it("opens text, saves with the read hash, and keeps a conflicting draft", async () => {
+  it("saves only on request, with Ctrl+S or the save button, using the read hash", async () => {
     mount();
     const editor = await open();
+    expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存");
     await fireEvent.input(editor, { target: { value: "edited" } });
+    expect(screen.getByLabelText("文件保存状态").textContent).toBe("● 未保存");
+    // No timer writes a draft: only an explicit request does.
+    await settle();
+    expect(api.saveSourceFile).not.toHaveBeenCalled();
     fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
     await waitFor(() => expect(api.saveSourceFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "a.txt", "edited", "a".repeat(64)));
-    await waitFor(() => expect(screen.queryByText(/未保存/)).toBeNull());
-    api.saveSourceFile.mockRejectedValueOnce(new Error("source_file_changed"));
-    await fireEvent.input(editor, { target: { value: "keep my draft" } });
-    fireEvent.click(screen.getByRole("button", { name: "保存文件" }));
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("草稿已保留"));
-    expect(editor.value).toBe("keep my draft");
+    await waitFor(() => expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存"));
+    await fireEvent.input(editor, { target: { value: "edited again" } });
+    await clickReady("保存");
+    await waitFor(() => expect(api.saveSourceFile).toHaveBeenLastCalledWith("ISSUE-20261017-001", "app", "a.txt", "edited again", "b".repeat(64)));
+    expect(api.saveSourceFile).toHaveBeenCalledTimes(2);
   });
 
-  it("does not autosave a draft the user discarded when the next file fails to load", async () => {
-    vi.useFakeTimers();
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    api.loadSourceFile.mockImplementation(async (_key: string, _repo: string, path: string) => {
-      if (path === "b.txt") throw new Error("source_file_binary");
-      return file(path);
-    });
-    mount();
-    await vi.advanceTimersByTimeAsync(0);
-    fireEvent.click(screen.getByRole("button", { name: "a.txt" }));
-    await vi.advanceTimersByTimeAsync(0);
-    const editor = screen.getByLabelText("代码内容 a.txt") as HTMLTextAreaElement;
-    // Typing then immediately leaving: the user confirms discarding before the autosave debounce fires.
-    await fireEvent.input(editor, { target: { value: "discard me" } });
-    fireEvent.click(screen.getByRole("button", { name: "b.txt" }));
-    await vi.advanceTimersByTimeAsync(issuePilotConfig.web.sourceAutoSaveDebounceMs * 2);
-    expect(window.confirm).toHaveBeenCalled();
-    expect(api.saveSourceFile).not.toHaveBeenCalled();
-  });
-
-  it("autosaves without losing typing or the next hash when Issue content refreshes during a save", async () => {
-    vi.useFakeTimers();
-    let finish!: (value: ReturnType<typeof file>) => void;
-    api.saveSourceFile.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
-    const [contentVersion, setContentVersion] = createSignal("first");
-    render(() => (
-      <CodeBrowser issueKey="ISSUE-20261017-001" contentVersion={contentVersion()} development={false} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />
-    ));
-    await vi.advanceTimersByTimeAsync(0);
-    fireEvent.click(screen.getByRole("button", { name: "a.txt" }));
-    await vi.advanceTimersByTimeAsync(0);
-    const editor = screen.getByLabelText("代码内容 a.txt") as HTMLTextAreaElement;
-    await fireEvent.input(editor, { target: { value: "first draft" } });
-    await vi.advanceTimersByTimeAsync(issuePilotConfig.web.sourceAutoSaveDebounceMs);
-    expect(api.saveSourceFile).toHaveBeenCalledTimes(1);
+  it("keeps a draft editable but never saves it while the Agent runs", async () => {
+    const [running, setRunning] = createSignal(true);
+    render(() => <CodeBrowser issueKey="ISSUE-20261017-001" agentRunning={running()} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />);
+    const editor = await open();
     expect(editor.readOnly).toBe(false);
-    await fireEvent.input(editor, { target: { value: "newer draft" } });
-    setContentVersion("Agent updated");
-    finish({ ...file("a.txt", "first draft"), sha256: "b".repeat(64) });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(editor.value).toBe("newer draft");
-    await vi.advanceTimersByTimeAsync(issuePilotConfig.web.sourceAutoSaveDebounceMs);
-    expect(api.saveSourceFile).toHaveBeenLastCalledWith("ISSUE-20261017-001", "app", "a.txt", "newer draft", "b".repeat(64));
+    await fireEvent.input(editor, { target: { value: "draft during a run" } });
+    expect(screen.getByText("Agent 运行中，结束后可保存")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+    await settle();
+    expect(api.saveSourceFile).not.toHaveBeenCalled();
+    setRunning(false);
+    await waitFor(() => expect(screen.queryByText("Agent 运行中，结束后可保存")).toBeNull());
+    await clickReady("保存");
+    await waitFor(() => expect(api.saveSourceFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "a.txt", "draft during a run", "a".repeat(64)));
+  });
+
+  it("follows a clean file on disk after Agent activity and keeps the cursor", async () => {
+    const [activity, setActivity] = createSignal(0);
+    render(() => <CodeBrowser issueKey="ISSUE-20261017-001" workspaceActivity={activity()} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />);
+    api.loadSourceFile.mockResolvedValueOnce(file("a.txt", "first\nsecond\n"));
+    const editor = await open();
+    editor.setSelectionRange(8, 8);
+    api.loadSourceFile.mockResolvedValueOnce({ ...file("a.txt", "first\nsecond\nthird\n"), sha256: "c".repeat(64) });
+    setActivity(1);
+    await waitFor(() => expect(editor.value).toBe("first\nsecond\nthird\n"));
+    expect(editor.selectionStart).toBe(8);
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存");
+  });
+
+  it("keeps a dirty draft when the file changes on disk and offers diff, overwrite and discard", async () => {
+    const [activity, setActivity] = createSignal(0);
+    render(() => <CodeBrowser issueKey="ISSUE-20261017-001" workspaceActivity={activity()} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />);
+    const editor = await open();
+    await fireEvent.input(editor, { target: { value: "my draft" } });
+    const disk = { ...file("a.txt", "agent version"), sha256: "c".repeat(64) };
+    api.loadSourceFile.mockResolvedValue(disk);
+    setActivity(1);
+    const bar = await screen.findByRole("alert");
+    expect(bar.textContent).toContain("磁盘上的文件已被修改");
+    expect(editor.value).toBe("my draft");
+    fireEvent.click(within(bar).getByRole("button", { name: "查看差异" }));
+    const diff = await screen.findByRole("region", { name: "代码差异" });
+    expect(diff.querySelector('[data-side="original"]')?.textContent).toBe("agent version");
+    expect(diff.querySelector('[data-side="modified"]')?.textContent).toBe("my draft");
+    fireEvent.click(screen.getByRole("button", { name: "关闭差异" }));
+    // Overwrite re-reads the disk hash, so the write still replaces exactly the version the user saw.
+    api.loadSourceFile.mockResolvedValueOnce({ ...disk, sha256: "d".repeat(64) });
+    fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "用我的覆盖" }));
+    await waitFor(() => expect(api.saveSourceFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "a.txt", "my draft", "d".repeat(64)));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+
+    await fireEvent.input(await screen.findByLabelText("代码内容 a.txt"), { target: { value: "second draft" } });
+    api.saveSourceFile.mockRejectedValueOnce(new Error("source_file_changed"));
+    api.loadSourceFile.mockResolvedValue({ ...file("a.txt", "newer agent version"), sha256: "e".repeat(64) });
+    fireEvent.keyDown(screen.getByLabelText("代码内容 a.txt"), { key: "s", ctrlKey: true });
+    const refused = await screen.findByRole("alert");
+    expect(refused.textContent).toContain("磁盘上的文件已被修改");
+    expect((screen.getByLabelText("代码内容 a.txt") as HTMLTextAreaElement).value).toBe("second draft");
+    fireEvent.click(within(refused).getByRole("button", { name: "放弃我的" }));
+    await waitFor(() => expect(screen.getByLabelText("代码内容 a.txt")).toHaveProperty("value", "newer agent version"));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存");
+  });
+
+  it("shows why a file is read-only", async () => {
+    api.loadSourceRepositories.mockResolvedValue([{ name: "app", url: "https://example.test/app.git", branch: "main", baseCommit: "f".repeat(40), access: "read" }]);
+    const view = mount({ environment: "prod" });
+    await open();
+    expect(screen.getByLabelText("只读原因").textContent).toBe("只读 · 生产快照 ffffffff");
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+    view.unmount();
+    mount({ environment: "dev", resolved: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Explorer" }));
+    await open();
+    expect(screen.getByLabelText("只读原因").textContent).toBe("只读 · 已解决");
   });
 
   it("releases the editor when a comparison supersedes an in-flight save", async () => {
@@ -167,23 +200,6 @@ describe("native code browser", () => {
     await waitFor(() => expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存"));
   });
 
-  it("stops automatic retries after a conflict and keeps subsequent typing", async () => {
-    vi.useFakeTimers();
-    api.saveSourceFile.mockRejectedValue(new Error("source_file_changed"));
-    mount();
-    await vi.advanceTimersByTimeAsync(0);
-    fireEvent.click(screen.getByRole("button", { name: "a.txt" }));
-    await vi.advanceTimersByTimeAsync(0);
-    const editor = screen.getByLabelText("代码内容 a.txt") as HTMLTextAreaElement;
-    await fireEvent.input(editor, { target: { value: "keep draft" } });
-    await vi.advanceTimersByTimeAsync(issuePilotConfig.web.sourceAutoSaveDebounceMs);
-    await fireEvent.input(editor, { target: { value: "keep newer draft" } });
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(api.saveSourceFile).toHaveBeenCalledTimes(1);
-    expect(editor.value).toBe("keep newer draft");
-    expect(screen.getByLabelText("文件保存状态").textContent).toContain("草稿已保留");
-  });
-
   it("refreshes changes after Agent activity and keeps Changes visible when Graph history fails", async () => {
     vi.useFakeTimers();
     vi.spyOn(document, "hidden", "get").mockReturnValue(false);
@@ -194,7 +210,9 @@ describe("native code browser", () => {
       truncated: false,
     }));
     const [activity, setActivity] = createSignal(0);
-    render(() => <CodeBrowser issueKey="ISSUE-20261017-001" development workspaceActivity={activity()} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />);
+    render(() => (
+      <CodeBrowser issueKey="ISSUE-20261017-001" environment="dev" workspaceActivity={activity()} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />
+    ));
     await vi.advanceTimersByTimeAsync(0);
     modified = true;
     // Without Agent activity there is no background polling.
@@ -214,7 +232,7 @@ describe("native code browser", () => {
     mount();
     const editor = await open();
     await fireEvent.input(editor, { target: { value: "first\nchanged\n" } });
-    await clickReady("保存文件");
+    await clickReady("保存");
     await waitFor(() => expect(api.saveSourceFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "a.txt", "first\r\nchanged\r\n", "a".repeat(64)));
   });
 
@@ -224,7 +242,7 @@ describe("native code browser", () => {
       mount();
       const editor = await open();
       expect(editor.readOnly).toBe(true);
-      expect(screen.getByText("混合换行 · 只读")).toBeTruthy();
+      expect(screen.getByLabelText("只读原因").textContent).toBe("只读 · 混合换行");
       expect(api.saveSourceFile).not.toHaveBeenCalled();
     });
 
@@ -239,7 +257,7 @@ describe("native code browser", () => {
   });
 
   it("keeps read-only repositories uneditable and does not send mutations", async () => {
-    api.loadSourceRepositories.mockResolvedValue([{ name: "app", url: "https://example.test/app.git", branch: "main", access: "read" }]);
+    api.loadSourceRepositories.mockResolvedValue([{ name: "app", url: "https://example.test/app.git", branch: "main", baseCommit: null, access: "read" }]);
     mount();
     const editor = await open();
     expect(editor.readOnly).toBe(true);
@@ -317,62 +335,6 @@ describe("native code browser", () => {
     expect(api.saveSourceFile).not.toHaveBeenCalled();
   });
 
-  it("saves a selected search replacement through the current file hash", async () => {
-    api.loadSourceFile.mockImplementation(async (_key: string, _repo: string, path: string) => file(path, "needle tail"));
-    mount();
-    await screen.findByRole("button", { name: /a\.txt/ });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    await fireEvent.input(await screen.findByLabelText("代码搜索文字"), { target: { value: "needle" } });
-    fireEvent.submit(screen.getByLabelText("代码搜索文字").closest("form")!);
-    fireEvent.click(await screen.findByRole("button", { name: "打开搜索结果 app/b.txt:1" }));
-    await screen.findByLabelText("代码内容 b.txt");
-    await clickReady("替换为空 app/b.txt:1");
-    await waitFor(() => expect(api.saveSourceFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "b.txt", " tail", "a".repeat(64)));
-    expect(screen.getByLabelText("代码内容 b.txt")).toHaveProperty("value", " tail");
-  });
-
-  it("replaces a search match on the first line of a file that starts with a UTF-8 BOM", async () => {
-    // Search reports columns without the BOM; the editor content keeps it.
-    api.loadSourceFile.mockImplementation(async (_key: string, _repo: string, path: string) => file(path, "\uFEFFneedle tail"));
-    mount();
-    await screen.findByRole("button", { name: /a\.txt/ });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    await fireEvent.input(await screen.findByLabelText("代码搜索文字"), { target: { value: "needle" } });
-    fireEvent.submit(screen.getByLabelText("代码搜索文字").closest("form")!);
-    fireEvent.click(await screen.findByRole("button", { name: "打开搜索结果 app/b.txt:1" }));
-    await screen.findByLabelText("代码内容 b.txt");
-    await clickReady("替换为空 app/b.txt:1");
-    await waitFor(() => expect(api.saveSourceFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "b.txt", "\uFEFF tail", "a".repeat(64)));
-  });
-
-  it("replaces a search match on the second line of a UTF-8 BOM file without shifting the offset", async () => {
-    api.loadSourceFile.mockImplementation(async (_key: string, _repo: string, path: string) => file(path, "\uFEFFaaa\nneedle tail"));
-    api.searchSource.mockResolvedValueOnce({ matches: [{ path: "b.txt", line: 2, column: 1, preview: "needle tail" }], truncated: false });
-    mount();
-    await screen.findByRole("button", { name: /a\.txt/ });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    await fireEvent.input(await screen.findByLabelText("代码搜索文字"), { target: { value: "needle" } });
-    fireEvent.submit(screen.getByLabelText("代码搜索文字").closest("form")!);
-    fireEvent.click(await screen.findByRole("button", { name: "打开搜索结果 app/b.txt:2" }));
-    await screen.findByLabelText("代码内容 b.txt");
-    await clickReady("替换为空 app/b.txt:2");
-    await waitFor(() => expect(api.saveSourceFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "b.txt", "\uFEFFaaa\n tail", "a".repeat(64)));
-  });
-
-  it("rejects a stale search replacement while preserving the current file", async () => {
-    mount();
-    await screen.findByRole("button", { name: /a\.txt/ });
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    await fireEvent.input(await screen.findByLabelText("代码搜索文字"), { target: { value: "needle" } });
-    fireEvent.submit(screen.getByLabelText("代码搜索文字").closest("form")!);
-    fireEvent.click(await screen.findByRole("button", { name: "打开搜索结果 app/b.txt:1" }));
-    await screen.findByLabelText("代码内容 b.txt");
-    await clickReady("替换为空 app/b.txt:1");
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "匹配内容已变化，请重新搜索。");
-    expect(screen.getByLabelText("代码内容 b.txt")).toHaveProperty("value", "b.txt content");
-    expect(api.saveSourceFile).not.toHaveBeenCalled();
-  });
-
   it("shows changes and delegates staging, unstaging and committing", async () => {
     let staged = false;
     api.loadSourceDiff.mockImplementation(async (_key: string, _repo: string, _path?: string, _signal?: AbortSignal, index = false) => ({
@@ -385,7 +347,7 @@ describe("native code browser", () => {
     api.unstageSourcePaths.mockImplementation(async () => {
       staged = false;
     });
-    mount(true);
+    mount({ environment: "dev" });
     await waitFor(() => expect(api.loadSourceDiff).toHaveBeenCalledTimes(2));
     await clickReady("暂存");
     await waitFor(() => expect(api.stageSourcePaths).toHaveBeenCalledWith("ISSUE-20261017-001", "app", ["a.txt"]));
@@ -418,7 +380,7 @@ describe("native code browser", () => {
       before: { path: "a.txt", version: "index", content: unchanged + "\nold ending\n" },
       after: { path: "a.txt", version: "working-tree", content: unchanged + "\nnew ending\n" },
     });
-    mount(true);
+    mount({ environment: "dev" });
     await clickReady("查看差异 a.txt");
     await waitFor(() => expect(monacoTestState.models.at(-1)?.getValue()).toBe(unchanged + "\nnew ending\n"));
     expect(monacoTestState.models.at(-2)?.getValue()).toBe(unchanged + "\nold ending\n");
@@ -426,7 +388,7 @@ describe("native code browser", () => {
 
   it("requires a message before committing staged changes", async () => {
     api.loadSourceDiff.mockImplementation(async (_key: string, _repo: string, _path?: string, _signal?: AbortSignal, staged = false) => ({ files: staged ? [changedFile] : [], truncated: false }));
-    mount(true);
+    mount({ environment: "dev" });
     await clickReady("提交暂存的变更");
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "请填写提交说明");
     expect(api.commitSourceChanges).not.toHaveBeenCalled();
@@ -440,7 +402,7 @@ describe("native code browser", () => {
       before: { path: "old.txt", version: staged ? "head" : "index", content: staged ? "committed" : "indexed" },
       after: { path: "new.txt", version: staged ? "index" : "working-tree", content: staged ? "indexed" : "working" },
     }));
-    mount(true);
+    mount({ environment: "dev" });
     await waitFor(() => expect(screen.getAllByRole("button", { name: "查看差异 new.txt" })).toHaveLength(2));
     const groups = document.querySelectorAll(".source-change-group");
     await waitFor(() => expect((within(groups[0] as HTMLElement).getByRole("button", { name: "查看差异 new.txt" }) as HTMLButtonElement).disabled).toBe(false));
@@ -469,7 +431,7 @@ describe("native code browser", () => {
       truncated: false,
       nextCursor: null,
     });
-    mount(true);
+    mount({ environment: "dev" });
     await clickReady(/Saved change/);
     await screen.findByRole("button", { name: "提交文件 a.txt" });
     await clickReady("加载更早提交");
@@ -481,7 +443,7 @@ describe("native code browser", () => {
 
   it("ignores older history arriving after the selected repository changes", async () => {
     let finish!: (value: Awaited<ReturnType<typeof api.loadSourceHistory>>) => void;
-    api.loadSourceRepositories.mockResolvedValue(["app", "other"].map((name) => ({ name, url: `https://example.test/${name}.git`, branch: "main", access: "write" })));
+    api.loadSourceRepositories.mockResolvedValue(["app", "other"].map((name) => ({ name, url: `https://example.test/${name}.git`, branch: "main", baseCommit: null, access: "write" })));
     api.loadSourceHistory.mockResolvedValueOnce({
       commits: [{ hash: revision, shortHash: "cccccccc", parents: [], author: "Fixture", date: "2026-10-17T00:00:00Z", subject: "App change" }],
       truncated: true,
@@ -498,7 +460,7 @@ describe("native code browser", () => {
       truncated: false,
       nextCursor: null,
     });
-    mount(true);
+    mount({ environment: "dev" });
     await clickReady("加载更早提交");
     await waitFor(() => expect(api.loadSourceHistory).toHaveBeenCalledTimes(2));
     fireEvent.click(screen.getByRole("button", { name: "仓库 other" }));
@@ -510,7 +472,7 @@ describe("native code browser", () => {
   });
 
   it("expands the Graph file list and opens the clicked file in the central area", async () => {
-    mount(true);
+    mount({ environment: "dev" });
     await clickReady(/Saved change/);
     expect(api.loadSourceCommitFile).not.toHaveBeenCalled();
     await clickReady("提交文件 a.txt");
@@ -530,7 +492,7 @@ describe("native code browser", () => {
       before: { path, revision: "b".repeat(40), content: `before ${path}` },
       after: { path, revision: _revision, content: `after ${path}` },
     }));
-    mount(true);
+    mount({ environment: "dev" });
     await clickReady(/Saved change/);
     const files = await screen.findByRole("group", { name: "Saved change 涉及的文件" });
     for (const path of ["a.txt", "new.txt", "gone.txt"]) expect(within(files).getByRole("button", { name: `提交文件 ${path}` })).toBeTruthy();
@@ -558,7 +520,7 @@ describe("native code browser", () => {
       files: [{ ...changedFile, path: hash === revision ? "new.txt" : "old.txt" }],
       truncated: false,
     }));
-    mount(true);
+    mount({ environment: "dev" });
     await clickReady(/Newest/);
     await clickReady(/Older/);
     expect(await screen.findByRole("button", { name: "提交文件 old.txt" })).toBeTruthy();
@@ -570,7 +532,7 @@ describe("native code browser", () => {
 
   it("shows an empty Graph commit without replacing the central editor", async () => {
     api.loadSourceCommit.mockResolvedValue({ files: [], truncated: false });
-    mount(true);
+    mount({ environment: "dev" });
     await clickReady(/Saved change/);
     expect(await screen.findByRole("group", { name: "Saved change 涉及的文件" })).toHaveProperty("textContent", "");
     expect(screen.queryByRole("region", { name: "代码差异" })).toBeNull();
@@ -615,7 +577,7 @@ describe("native code browser", () => {
   });
 
   it("keeps Graph hover details selectable and copies the complete commit hash", async () => {
-    mount(true);
+    mount({ environment: "dev" });
     const row = await screen.findByRole("button", { name: /Saved change/ });
     fireEvent.pointerEnter(row, { pointerType: "mouse" });
     const hover = await screen.findByRole("group", { name: "提交信息" });
@@ -644,7 +606,7 @@ describe("native code browser", () => {
             finish = outcome === "success" ? resolve : () => reject(new Error("clipboard_failed"));
           }),
       );
-      mount(true);
+      mount({ environment: "dev" });
       try {
         fireEvent.pointerEnter(await screen.findByRole("button", { name: /First commit, Fixture/ }), { pointerType: "mouse" });
         fireEvent.click(within(await screen.findByRole("group", { name: "提交信息" })).getByRole("button", { name: "复制提交号" }));
@@ -665,7 +627,7 @@ describe("native code browser", () => {
     });
 
   it("searches every repository and reveals the selected Unicode match", async () => {
-    api.loadSourceRepositories.mockResolvedValue(["app", "other"].map((name) => ({ name, url: `https://example.test/${name}.git`, branch: "main", access: "write" })));
+    api.loadSourceRepositories.mockResolvedValue(["app", "other"].map((name) => ({ name, url: `https://example.test/${name}.git`, branch: "main", baseCommit: null, access: "write" })));
     api.searchSource.mockImplementation(async (_key: string, repository: string) => ({
       matches: repository === "other" ? [{ path: "result.txt", line: 2, column: 4, preview: "订单 needle" }] : [],
       truncated: false,
@@ -685,7 +647,7 @@ describe("native code browser", () => {
   });
 
   it("opens independent roots and single-child chains, preserving expansion after a save", async () => {
-    api.loadSourceRepositories.mockResolvedValue(["app", "other"].map((name) => ({ name, url: `https://example.test/${name}.git`, branch: "main", access: "write" })));
+    api.loadSourceRepositories.mockResolvedValue(["app", "other"].map((name) => ({ name, url: `https://example.test/${name}.git`, branch: "main", baseCommit: null, access: "write" })));
     api.loadSourceTree.mockImplementation(async (_key: string, repository: string, path = "") => ({
       path,
       truncated: false,
@@ -713,7 +675,7 @@ describe("native code browser", () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "仓库 app" }).getAttribute("aria-expanded")).toBe("true");
     const reads = api.loadSourceTree.mock.calls.length;
-    await clickReady("保存文件");
+    await clickReady("保存");
     await waitFor(() => expect(api.loadSourceTree.mock.calls.length).toBeGreaterThan(reads));
     await waitFor(() => expect(screen.getByRole("button", { name: "value.ts" })).toBeTruthy());
     expect(screen.getByRole("button", { name: "main" }).getAttribute("aria-expanded")).toBe("true");
@@ -783,8 +745,8 @@ describe("native code browser", () => {
     expect(calls).toBe(2);
     await fireEvent.input(editor, { target: { value: "edited" } });
     await vi.advanceTimersByTimeAsync(0);
-    expect((screen.getByRole("button", { name: "保存文件" }) as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "保存文件" }));
+    expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await vi.advanceTimersByTimeAsync(0);
     expect(api.saveSourceFile).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存");
@@ -812,7 +774,7 @@ describe("native code browser", () => {
       return { files: [], truncated: false };
     });
     api.stageSourcePaths.mockResolvedValue({ ok: true });
-    mount(true);
+    mount({ environment: "dev" });
     await screen.findByRole("button", { name: "查看差异 a.txt" });
     // A focus-driven refresh is now in flight and will answer with pre-write rows.
     fireEvent.focus(window);
@@ -848,10 +810,9 @@ describe("native code browser", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
     await waitFor(() => expect(api.deleteSourcePath).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "a.txt", false));
   });
-  it("does not reset the browser or break a running autosave when the Issue object is replaced with identical content", async () => {
-    vi.useFakeTimers();
+  it("does not reset the browser or break a running save when the Issue object is replaced with identical content", async () => {
     // The parent derives repositoryVersion from the Issue object; a refresh replaces the object with equal content.
-    const [issueRepositories, setIssueRepositories] = createSignal([{ name: "app", url: "https://example.test/app.git", branch: "main", access: "write" }]);
+    const [issueRepositories, setIssueRepositories] = createSignal([{ name: "app", url: "https://example.test/app.git", branch: "main", baseCommit: null, access: "write" }]);
     let finishSave!: (value: ReturnType<typeof file>) => void;
     api.saveSourceFile.mockImplementationOnce(
       () =>
@@ -860,49 +821,35 @@ describe("native code browser", () => {
         }),
     );
     render(() => (
-      <CodeBrowser
-        issueKey="ISSUE-20261017-001"
-        repositoryVersion={JSON.stringify(issueRepositories())}
-        development={false}
-        agentOpen
-        detailsOpen
-        onClose={() => {}}
-        onToggleAgent={() => {}}
-        onToggleDetails={() => {}}
-      />
+      <CodeBrowser issueKey="ISSUE-20261017-001" repositoryVersion={JSON.stringify(issueRepositories())} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />
     ));
-    await vi.advanceTimersByTimeAsync(0);
-    fireEvent.click(screen.getByRole("button", { name: "a.txt" }));
-    await vi.advanceTimersByTimeAsync(0);
-    const editor = screen.getByLabelText("代码内容 a.txt") as HTMLTextAreaElement;
+    const editor = await open();
     await fireEvent.input(editor, { target: { value: "edited" } });
-    await vi.advanceTimersByTimeAsync(issuePilotConfig.web.sourceAutoSaveDebounceMs);
-    expect(api.saveSourceFile).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+    await waitFor(() => expect(api.saveSourceFile).toHaveBeenCalledTimes(1));
     const loads = api.loadSourceRepositories.mock.calls.length;
     // The parent replaces the Issue object (workspace tool events) but the derived repository version is unchanged.
     setIssueRepositories([...issueRepositories()]);
-    await vi.advanceTimersByTimeAsync(0);
+    await settle();
     expect(api.loadSourceRepositories).toHaveBeenCalledTimes(loads);
     finishSave({ ...file("a.txt", "edited"), sha256: "b".repeat(64) });
-    await vi.advanceTimersByTimeAsync(issuePilotConfig.web.sourceAutoSaveDebounceMs);
-    expect(screen.getByLabelText("文件保存状态").textContent).not.toContain("保存失败");
-    expect(screen.queryByText(/文件已被其他操作修改/)).toBeNull();
+    await waitFor(() => expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存"));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("keeps code editing read-only for a non-developer on a code-writable Issue", async () => {
     const changes = render(() => (
-      <CodeBrowser issueKey="ISSUE-20261017-001" development codeWriteAllowed={false} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />
+      <CodeBrowser issueKey="ISSUE-20261017-001" environment="dev" codeWriteAllowed={false} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />
     ));
     expect(await screen.findByText(/只有开发角色可以修改开发工单的代码/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "提交暂存的变更" })).toBeNull();
     changes.unmount();
 
-    render(() => (
-      <CodeBrowser issueKey="ISSUE-20261017-001" development={false} codeWriteAllowed={false} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />
-    ));
+    render(() => <CodeBrowser issueKey="ISSUE-20261017-001" codeWriteAllowed={false} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />);
     const editor = await open();
     expect(editor.readOnly).toBe(true);
-    expect((screen.getByRole("button", { name: "保存文件" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByLabelText("只读原因").textContent).toBe("只读 · 非开发角色");
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
     await fireEvent.input(editor, { target: { value: "edited" } });
     expect(api.saveSourceFile).not.toHaveBeenCalled();
   });

@@ -22,7 +22,7 @@ const web = deepFreeze({
   agentStreamStaleMs: 45_000,
   agentToolOutputCharacters: 40_000,
   filePreviewBytes: 20 * 1024 * 1024,
-  sourceAutoSaveDebounceMs: 500,
+  sourceDiskCheckDebounceMs: 300,
   sourceBlameDebounceMs: 200,
   sourceSearchConcurrency: 3,
   sourceSearchPageMatches: 100,

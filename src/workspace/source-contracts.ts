@@ -5,6 +5,8 @@ export interface SourceRepository {
   name: string;
   url: string;
   branch: string;
+  /** Recorded preparation commit: the snapshot of a prod/test Issue, the base of a development Issue. */
+  baseCommit: string | null;
   access: "read" | "write";
 }
 

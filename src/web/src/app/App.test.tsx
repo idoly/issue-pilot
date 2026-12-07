@@ -235,8 +235,8 @@ vi.mock("../data/client", async (importOriginal) => {
     })),
     getIssue: vi.fn<typeof import("../data/client").getIssue>(async (id: string) => structuredClone(issues.find((item) => item.id === id)!)),
     loadSourceRepositories: vi.fn<typeof import("../data/client").loadSourceRepositories>(async () => [
-      { name: "srm", url: "git@example.com:team/srm.git", branch: "hotfix-issue", access: "write" as const },
-      { name: "srm-server", url: "git@example.com:team/srm-server.git", branch: "hotfix-issue", access: "write" as const },
+      { name: "srm", url: "git@example.com:team/srm.git", branch: "hotfix-issue", baseCommit: null, access: "write" as const },
+      { name: "srm-server", url: "git@example.com:team/srm-server.git", branch: "hotfix-issue", baseCommit: null, access: "write" as const },
     ]),
     loadSourceTree: vi.fn<typeof import("../data/client").loadSourceTree>(async (_id: string, sourceRepository: string, sourcePath = "") =>
       sourcePath

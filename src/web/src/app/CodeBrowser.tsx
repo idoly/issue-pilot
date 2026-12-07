@@ -46,6 +46,9 @@ import {
   type SourceTreeEntry,
 } from "../data/client";
 import { errorText } from "./error-text";
+import { errorMessage } from "../data/client";
+import { createLatestTask } from "../data/latest";
+import type { EnvironmentKind } from "../../../domain/contracts";
 
 const SourceText = lazy(async () => ({ default: (await import("./SourceText")).SourceText }));
 const SourceDiff = lazy(async () => ({ default: (await import("./SourceDiff")).SourceDiff }));
@@ -238,9 +241,12 @@ export default function CodeBrowser(props: {
   issueKey: string;
   repositoryVersion?: string;
   contentVersion?: string;
-  /** Advances when Agent tools finish or the run state changes; refreshes the change list instead of polling Git. */
+  /** Advances when Agent tools finish or the run state changes; refreshes the change list and the open file instead of polling Git. */
   workspaceActivity?: number;
-  development: boolean;
+  environment?: EnvironmentKind;
+  resolved?: boolean;
+  /** Source writes reserve the Issue; while the Agent runs they would fail with issue_already_running. */
+  agentRunning?: boolean;
   /** Mirrors the server role gate: a code-writable Issue's source belongs to developers. */
   codeWriteAllowed?: boolean;
   agentOpen: boolean;
@@ -253,7 +259,7 @@ export default function CodeBrowser(props: {
 }) {
   const [repositories, setRepositories] = createSignal<SourceRepository[]>([]);
   const [repository, setRepository] = createSignal("");
-  const [view, setView] = createSignal<View>(untrack(() => props.development) ? "changes" : "files");
+  const [view, setView] = createSignal<View>(untrack(() => props.environment) === "dev" ? "changes" : "files");
   const [selected, setSelected] = createSignal<{ repository: string; path: string; directory: boolean }>({ repository: "", path: "", directory: true });
   const pathWritable = () => repoWritable(selected().repository || repository());
   const [searchDocument, setSearchDocument] = createSignal<{ term: string; content: string } | null>(null);
@@ -268,8 +274,11 @@ export default function CodeBrowser(props: {
   const [fileLoading, setFileLoading] = createSignal(false);
   const [mutating, setMutating] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
-  const [saveBlocked, setSaveBlocked] = createSignal(false);
+  /** The disk version that differs from the open file while the draft is dirty. */
+  const [conflict, setConflict] = createSignal<SourceFile | null>(null);
   const busy = () => mutating() || saving();
+  const diskTask = createLatestTask();
+  let diskTimer: ReturnType<typeof setTimeout> | undefined;
   const [panelLoading, setPanelLoading] = createSignal(false);
   const [version, setVersion] = createSignal(0);
   const [query, setQuery] = createSignal("");
@@ -342,6 +351,18 @@ export default function CodeBrowser(props: {
   const roleHint = () => roleRestricted() && currentRepository()?.access === "write";
   const editable = () => writable() && lineEndings(file()?.content ?? "") !== "mixed";
   const dirty = () => Boolean(file() && normalizedText(file()!.content) !== draft());
+  // The first reason the open file cannot be written; the chip and Monaco's read-only message show it.
+  const readOnlyReason = () => {
+    const current = currentRepository();
+    if (props.environment === "prod" || props.environment === "test")
+      return `${props.environment === "prod" ? "生产快照" : "测试快照"}${current?.baseCommit ? ` ${current.baseCommit.slice(0, 8)}` : ""}`;
+    if (props.resolved) return "已解决";
+    if (roleRestricted()) return "非开发角色";
+    if (current?.access !== "write") return "开发快照";
+    if (lineEndings(file()?.content ?? "") === "mixed") return "混合换行";
+    return "";
+  };
+  const canSave = () => editable() && dirty() && !props.agentRunning && !busy() && !fileLoading();
   createEffect(dirty, (value) => {
     props.onDirtyChange?.(value);
   });
@@ -384,8 +405,9 @@ export default function CodeBrowser(props: {
     comparisonRequest++;
     fileController?.abort();
     savingRequest = undefined;
+    diskTask.cancel();
     setSaving(false);
-    setSaveBlocked(false);
+    setConflict(null);
     setSearchDocument(null);
     setFile(null);
     setDraft("");
@@ -602,6 +624,7 @@ export default function CodeBrowser(props: {
       if (value === previous) return;
       untrack(() => {
         void refreshChanges();
+        scheduleDiskCheck();
       });
     },
   );
@@ -612,6 +635,7 @@ export default function CodeBrowser(props: {
       setVersion((current) => current + 1);
       untrack(() => {
         void refreshChanges();
+        scheduleDiskCheck();
       });
     },
   );
@@ -657,7 +681,7 @@ export default function CodeBrowser(props: {
       if (owner !== scope || sequence !== fileRequest || request.signal.aborted) return;
       setFile(loaded);
       setDraft(normalizedText(loaded.content));
-      setSaveBlocked(false);
+      setConflict(null);
       setCursor({ line: target.line ?? 1, column: target.column ?? 1 });
       setReveal({ line: target.line ?? 1, column: target.column ?? 1, length: target.length ?? 0 });
       return loaded;
@@ -688,28 +712,29 @@ export default function CodeBrowser(props: {
       if (owner === scope) setMutating(false);
     }
   }
-  const save = async () => {
-    const current = file();
-    if (!current || !dirty() || !editable() || mutating() || saving() || fileLoading()) return;
+  const writeDraft = async (current: SourceFile, sha256: string) => {
+    if (savingRequest) return;
     const owner = scope,
       content = draft(),
-      name = repository(),
+      name = selected().repository || repository(),
       task = { owner };
     savingRequest = task;
+    // A disk check already in flight compares against the version this save replaces.
+    diskTask.cancel();
     setSaving(true);
-    setSaveBlocked(false);
     setError("");
+    let changedOnDisk = false;
     try {
-      const saved = await saveSourceFile(props.issueKey, name, current.path, current.content.includes("\r\n") ? content.replace(/\n/g, "\r\n") : content, current.sha256);
+      const saved = await saveSourceFile(props.issueKey, name, current.path, current.content.includes("\r\n") ? content.replace(/\n/g, "\r\n") : content, sha256);
       // A comparison bumps fileRequest but leaves this file open, so the saved content still owns the buffer.
       if (owner !== scope || file() !== current) return;
       setFile(saved);
+      setConflict(null);
       setVersion((value) => value + 1);
     } catch (cause) {
-      if (owner === scope && file() === current) {
-        setSaveBlocked(true);
-        report(cause);
-      }
+      if (owner !== scope || file() !== current) return;
+      if (errorMessage(cause) === "source_file_changed") changedOnDisk = true;
+      else report(cause);
     } finally {
       if (savingRequest === task) {
         savingRequest = undefined;
@@ -722,21 +747,83 @@ export default function CodeBrowser(props: {
             changesController?.abort();
             changesController = undefined;
             void refreshChanges();
+            // The refusal kept the draft; read the disk version it conflicts with.
+            if (changedOnDisk) void checkDisk();
           }
         }
       }
     }
   };
-  createEffect(
-    () => ({ draft: draft(), file: file(), writable: editable(), saving: saving(), mutating: mutating(), blocked: saveBlocked(), loading: fileLoading() }),
-    (value) => {
-      if (!value.file || !value.writable || value.saving || value.mutating || value.blocked || value.loading || value.draft === normalizedText(value.file.content)) return;
-      const timer = setTimeout(() => {
-        void save();
-      }, sharedConfig.web.sourceAutoSaveDebounceMs);
-      return () => clearTimeout(timer);
-    },
-  );
+  const save = () => {
+    const current = file();
+    if (current && canSave() && !conflict()) void writeDraft(current, current.sha256);
+  };
+  // Reads the open file again when something else may have written it: a clean editor follows the disk
+  // silently, a dirty one keeps the draft and shows the conflict bar.
+  const checkDisk = async () => {
+    clearTimeout(diskTimer);
+    const current = file();
+    if (!current || savingRequest) return;
+    const name = selected().repository || repository();
+    const request = diskTask.begin();
+    try {
+      const disk = await loadSourceFile(props.issueKey, name, current.path, request.signal);
+      if (!request.isCurrent() || file() !== current || savingRequest) return;
+      if (disk.sha256 === current.sha256) return;
+      // A draft that already equals the disk content (an earlier save's own write) adopts it as the base.
+      if (!dirty() || normalizedText(disk.content) === draft()) {
+        setFile(disk);
+        setDraft(normalizedText(disk.content));
+        setConflict(null);
+      } else setConflict(disk);
+    } catch (cause) {
+      if (request.isCurrent() && !request.signal.aborted) report(cause);
+    } finally {
+      request.finish();
+    }
+  };
+  function scheduleDiskCheck() {
+    clearTimeout(diskTimer);
+    diskTimer = setTimeout(() => void checkDisk(), sharedConfig.web.sourceDiskCheckDebounceMs);
+  }
+  onCleanup(() => {
+    clearTimeout(diskTimer);
+    diskTask.cancel();
+  });
+  const showConflict = () => {
+    const current = file(),
+      disk = conflict();
+    if (!current || !disk) return;
+    setComparison({ title: `${basename(current.path)}（磁盘版本 ↔ 我的草稿）`, path: current.path, staged: false, canOpen: true, before: normalizedText(disk.content), after: draft() });
+  };
+  const overwriteDisk = async () => {
+    const current = file();
+    if (!current || !canSave()) return;
+    // Re-read for the current hash so the write still carries the optimistic check against the version it replaces.
+    try {
+      const disk = await loadSourceFile(props.issueKey, selected().repository || repository(), current.path);
+      if (file() !== current) return;
+      setConflict(null);
+      setComparison(null);
+      await writeDraft(current, disk.sha256);
+    } catch (cause) {
+      if (file() === current) report(cause);
+    }
+  };
+  const discardDraft = async () => {
+    const current = file();
+    if (!current) return;
+    try {
+      const disk = await loadSourceFile(props.issueKey, selected().repository || repository(), current.path);
+      if (file() !== current) return;
+      setFile(disk);
+      setDraft(normalizedText(disk.content));
+      setConflict(null);
+      setComparison(null);
+    } catch (cause) {
+      if (file() === current) report(cause);
+    }
+  };
   const switchRepository = (name: string) => {
     if (name === repository() || busy() || !mayLeave()) return;
     selectRepository(name);
@@ -795,26 +882,6 @@ export default function CodeBrowser(props: {
     }
   };
   const removeSearchMatch = (match: SearchMatch) => setMatches((value) => value.filter((row) => row !== match));
-  const replaceSearchMatch = async (match: SearchMatch) => {
-    if (busy() || !mayLeave() || !repoWritable(match.repository)) return;
-    const loaded = await loadFile(match.path, { repository: match.repository, line: match.line, column: match.column });
-    if (!loaded || file() !== loaded) return;
-    if (lineEndings(loaded.content) === "mixed") {
-      setError("该文件使用混合换行，只能只读查看，无法替换。");
-      return;
-    }
-    const content = normalizedText(loaded.content),
-      lines = content.split("\n");
-    // Search columns are reported without the leading UTF-8 BOM, which only shifts line 1.
-    const bom = match.line === 1 && content.startsWith("\uFEFF") ? 1 : 0;
-    const offset = bom + lines.slice(0, match.line - 1).reduce((sum, line) => sum + line.length + 1, 0) + match.column - 1;
-    const selected = content.slice(offset, offset + searchTerm().length);
-    if (caseSensitive() ? selected !== searchTerm() : selected.toLocaleLowerCase() !== searchTerm().toLocaleLowerCase()) {
-      setError("匹配内容已变化，请重新搜索。");
-      return;
-    }
-    setDraft(content.slice(0, offset) + content.slice(offset + selected.length));
-  };
   createEffect(
     () => ({
       view: view(),
@@ -1353,16 +1420,6 @@ export default function CodeBrowser(props: {
                                   <div class="source-search-match-actions">
                                     <Button
                                       type="text"
-                                      icon={<Codicon name="replace" />}
-                                      aria-label={`替换为空 ${match.repository}/${match.path}:${match.line}`}
-                                      title="Replace"
-                                      disabled={busy() || !repoWritable(match.repository)}
-                                      onClick={() => {
-                                        void replaceSearchMatch(match);
-                                      }}
-                                    />
-                                    <Button
-                                      type="text"
                                       icon={<Codicon name="close" />}
                                       aria-label={`移除搜索结果 ${match.repository}/${match.path}:${match.line}`}
                                       title="Dismiss"
@@ -1657,25 +1714,43 @@ export default function CodeBrowser(props: {
             <div class="source-comparison-tools" ref={comparisonToolbar} />
             <div class="source-file-tools">
               <Show when={file() && !comparison()}>
-                <Button
-                  size="small"
-                  type="text"
-                  disabled={busy() || fileLoading()}
-                  onClick={() => {
-                    void openFile(file()!.path);
-                  }}
+                <Show
+                  when={!editable()}
+                  fallback={
+                    <span class={{ "source-save-status": true, dirty: dirty() }} aria-label="文件保存状态">
+                      {saving() ? "保存中…" : dirty() ? "● 未保存" : "已保存"}
+                    </span>
+                  }
                 >
-                  重新读取
-                </Button>
-                <span class="source-save-status" aria-label="文件保存状态">
-                  {saving() ? "保存中…" : dirty() ? (saveBlocked() ? "保存失败 · 草稿已保留" : "等待自动保存") : "已保存"}
-                </span>
-                <Button size="small" type="text" disabled={!editable() || !dirty() || busy() || fileLoading()} onClick={save}>
-                  保存文件
-                </Button>
+                  <span class="source-read-only" aria-label="只读原因">
+                    只读 · {readOnlyReason()}
+                  </span>
+                </Show>
+                <Show when={editable() && props.agentRunning}>
+                  <span class="source-save-hint">Agent 运行中，结束后可保存</span>
+                </Show>
+                <Show when={editable()}>
+                  <Button size="small" type="primary" disabled={!canSave() || Boolean(conflict())} onClick={save}>
+                    保存
+                  </Button>
+                </Show>
               </Show>
             </div>
           </div>
+          <Show when={conflict() && file()}>
+            <div class="source-conflict" role="alert">
+              <span>磁盘上的文件已被修改（可能来自 Agent），你的草稿尚未保存。</span>
+              <Button size="small" type="text" onClick={showConflict}>
+                查看差异
+              </Button>
+              <Button size="small" type="text" disabled={!canSave()} onClick={() => void overwriteDisk()}>
+                用我的覆盖
+              </Button>
+              <Button size="small" type="text" disabled={busy()} onClick={() => void discardDraft()}>
+                放弃我的
+              </Button>
+            </div>
+          </Show>
           <Show when={comparison()}>
             {(value) => (
               <AsyncBoundary label="差异视图">
@@ -1729,6 +1804,7 @@ export default function CodeBrowser(props: {
                   value={draft()}
                   reveal={reveal()}
                   readonly={!editable() || mutating() || fileLoading()}
+                  readOnlyMessage={readOnlyReason() ? `只读：${readOnlyReason()}` : "正在处理，请稍候"}
                   onInput={setDraft}
                   onSave={save}
                   onPosition={(line, column) => {

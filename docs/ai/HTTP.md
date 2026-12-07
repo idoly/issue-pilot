@@ -140,7 +140,7 @@ Admin deletion requires no activity/inbound relations and valid clean registered
 
 ## Source APIs
 
-Prefix: /api/issues/:key/source/. First GET repositories for name/url/branch/access. Later operations use the returned repository name and dedicated headers, not arbitrary host paths.
+Prefix: /api/issues/:key/source/. First GET repositories for name/url/branch/baseCommit/access; baseCommit is the recorded preparation commit (the prod/test snapshot, or a development Issue's base). Later operations use the returned repository name and dedicated headers, not arbitrary host paths.
 
 | Request | Inputs / concurrency |
 | --- | --- |
