@@ -2026,6 +2026,34 @@ describe("issue pilot workspace", () => {
     }
   });
 
+  test("opens the 版本 tree when a home count holds only version Issues", async () => {
+    const client = await import("../data/client");
+    const ordinary = (await client.getIssue("ISSUE-20260810-038"))!;
+    const main = { ...ordinary, id: "ISSUE-20261201-001", title: "v8.6.0", versionName: "v8.6.0", workspaceStatus: "ready" as const, revision: "main:1" };
+    const child = { ...ordinary, id: "ISSUE-20261201-002", title: "入库单批量审核", parentId: main.id, status: "pending" as const, workspaceStatus: "ready" as const, revision: "child:1" };
+    const existing = [...(await issueFeed.summaries()).filter((issue) => issue.status !== "pending"), main, child];
+    const summaries = issueFeed.summaries.getMockImplementation()!,
+      getIssue = vi.mocked(client.getIssue).getMockImplementation()!;
+    issueFeed.summaries.mockImplementation(async () => structuredClone(existing));
+    vi.mocked(client.getIssue).mockImplementation(async (id: string) => structuredClone(id === main.id ? main : id === child.id ? child : await getIssue(id)));
+    try {
+      render(() => <App />);
+      const pending = await waitFor(() => {
+        const button = within(screen.getByRole("region", { name: "当前运营状态" })).getByRole("button", { name: /^待确认/ });
+        expect(button.querySelector("strong")?.textContent).toBe("1");
+        return button;
+      });
+      fireEvent.click(pending);
+      await waitFor(() => expect(screen.getByRole("radio", { name: "版本" }).getAttribute("aria-checked")).toBe("true"));
+      const tree = await within(screen.getByLabelText("工单队列")).findByRole("list", { name: "版本" });
+      await within(tree).findByText(child.title);
+      expect(within(screen.getByLabelText("工单队列")).getByLabelText("按状态筛选").textContent).toContain("待确认");
+    } finally {
+      issueFeed.summaries.mockImplementation(summaries);
+      vi.mocked(client.getIssue).mockImplementation(getIssue);
+    }
+  });
+
   test("waits for the current user before selecting an Issue", async () => {
     const client = await import("../data/client");
     const getIssue = vi.mocked(client.getIssue);

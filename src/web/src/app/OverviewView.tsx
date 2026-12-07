@@ -7,7 +7,8 @@ import { Statistics } from "./Statistics";
 import { WorkspaceStorage } from "./WorkspaceStorage";
 import { useApplicationResources } from "./ApplicationResources";
 import type { ApplicationStream } from "./application-stream";
-import type { IssueListResource, QueueMembership, QueueStatusFilter } from "./issue-list";
+import type { IssueExecutionItem } from "../data/client";
+import type { IssueListResource, QueueStatusFilter } from "./issue-list";
 
 type OverviewScope = "all" | "mine";
 
@@ -16,8 +17,8 @@ export function OverviewView(props: {
   issues: IssueListResource;
   stream?: ApplicationStream | undefined;
   onSelectIssue: (issueKey: string) => void;
-  /** Opens the 工单 queue with a count's status filter; under 我的 it also receives the counted Issues. */
-  onOpenQueue?: (filter: QueueStatusFilter, mine?: readonly QueueMembership[]) => void;
+  /** Opens the queue with a count's status filter and the Issues it counted; `mine` says they are the person's. */
+  onOpenQueue?: (filter: QueueStatusFilter, counted: readonly IssueExecutionItem[], mine: boolean) => void;
   onOpenVersions?: () => void;
 }) {
   const { currentUser } = useApplicationResources();
@@ -61,7 +62,7 @@ export function OverviewView(props: {
           issues={scopedIssues()}
           loading={props.issues.loading()}
           onSelectIssue={props.onSelectIssue}
-          onOpenQueue={(filter, counted) => props.onOpenQueue?.(filter, scope() === "mine" ? counted : undefined)}
+          onOpenQueue={(filter, counted) => props.onOpenQueue?.(filter, counted, scope() === "mine")}
           onOpenVersions={() => props.onOpenVersions?.()}
         />
         <Statistics issues={scopedIssues()} />

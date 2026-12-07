@@ -682,6 +682,18 @@ textarea {
   color: var(--accent-text);
   transform: translate(2px, -50%);
 }
+/* Matching version Issues live in the 版本 tree; the flat list says how many and offers it. */
+.queue-version-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 2px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--sunken);
+  color: var(--text-2);
+  font-size: 12px;
+}
 .queue-empty,
 .queue-loading,
 .queue-error {

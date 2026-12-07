@@ -29,7 +29,7 @@ export function Dashboard(props: {
   issues: IssueExecutionItem[];
   loading: boolean;
   onSelectIssue: (issueKey: string) => void;
-  /** Receives the counted Issues too, so the queue can pick a scope that lists them all. */
+  /** Receives the counted Issues too, so the queue can pick a scope and a list that show them all. */
   onOpenQueue?: (filter: QueueStatusFilter, issues: IssueExecutionItem[]) => void;
   onOpenVersions?: () => void;
 }) {

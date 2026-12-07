@@ -76,6 +76,8 @@ export function IssueQueue(props: {
   onSelect: (id: string, automatic?: boolean) => void;
   /** Opens an Issue created elsewhere, such as by a DingTalk import; false when navigation was refused. */
   onOpenIssue: (key: string) => boolean;
+  /** Shows the 版本 tree with the same filters, for version Issues the flat list leaves out. */
+  onShowVersions?: () => void;
 }) {
   const { catalog, currentUser, catalogError, peopleError, refreshCatalog } = useApplicationResources();
   // Unchanged rows keep their summary objects across list changes; a minute tick keeps "N 分钟前" truthful.
@@ -139,6 +141,8 @@ export function IssueQueue(props: {
     return pinnedItems.concat(ordinaryItems);
   });
   const listedIssues = createMemo(() => filtered().filter(listedInQueue));
+  // Version Issues that pass the filters but only the tree lists, so a home page count is never silently short.
+  const unlistedVersionIssues = createMemo(() => (props.tree ? 0 : filtered().length - listedIssues().length));
   // The tree filters whole versions: one shows when its main Issue or any child passes the filters, with all its children.
   const versionsWith = (rows: readonly IssueExecutionItem[]) => {
     const ids = new Set(rows.map(({ id }) => id));
@@ -394,6 +398,14 @@ export function IssueQueue(props: {
               </div>
             </Show>
             <Show when={!props.tree}>
+              <Show when={unlistedVersionIssues()}>
+                <div class="queue-version-hint">
+                  <span>另有 {unlistedVersionIssues()} 张版本工单符合筛选</span>
+                  <Button type="text" onClick={() => props.onShowVersions?.()}>
+                    在版本中查看
+                  </Button>
+                </div>
+              </Show>
               <Show when={listedIssues().length} fallback={emptyQueue("工单")}>
                 <div role="list" aria-label="工单">
                   <For each={listedIssues()} keyed={(row) => row.id}>

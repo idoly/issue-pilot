@@ -526,6 +526,21 @@ it("opens with a home count's status filter and filters execution state and unas
   expect(screen.queryByText("running task")).toBeNull();
 });
 
+it("says how many matching version Issues the flat list leaves out and offers the tree", async () => {
+  const base = rows()[0]!;
+  mocks.list.mockResolvedValue([
+    { ...base, id: "plain", title: "plain task", workspaceStatus: "failed" },
+    { ...base, id: "main", title: "main task", versionName: "1.0.0" },
+    { ...base, id: "child", title: "child task", parentId: "main", workspaceStatus: "failed" },
+  ]);
+  const versions = vi.fn<() => void>();
+  render(() => <Queue selectedId="plain" userSubject="alice" initialStatus="failed" onSelect={() => {}} onShowVersions={versions} />);
+  await screen.findByText("plain task");
+  expect(screen.getByText("另有 1 张版本工单符合筛选")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "在版本中查看" }));
+  expect(versions).toHaveBeenCalledOnce();
+});
+
 it("offers the other Issues and a new one when the chosen scope is empty", async () => {
   const bob = rows()[1]!;
   mocks.list.mockResolvedValue([bob, { ...bob, id: "carol", title: "carol task", assigneeSubject: "carol" }]);

@@ -1,7 +1,7 @@
 import { AsyncBoundary, Button, Segmented } from "../ui";
 import { createEffect, createMemo, createSignal, lazy, Loading, Match, onCleanup, onSettled, Show, Switch, untrack } from "solid-js";
 
-import { getIssue, type IssueDetail } from "../data/client";
+import { getIssue, type IssueDetail, type IssueExecutionItem } from "../data/client";
 import { createLatestTask } from "../data/latest";
 import { canWriteIssueCode, parseIssueKey } from "../../../domain/contracts";
 import { AgentPanel } from "./AgentPanel";
@@ -373,16 +373,20 @@ function AppWorkspace(props: { initialView?: AppView }) {
     return true;
   };
   /**
-   * A home page count opens the 工单 list with its status filter: in 全部, or for 我的 the first of the person's own
-   * scopes that lists every counted Issue. The queue then selects the first match; narrow screens show the list.
+   * A home page count opens the queue with its status filter: in 全部, or for 我的 the first of the person's own scopes
+   * that lists every counted Issue. Only version Issues counted opens the 版本 tree, which lists them; otherwise the
+   * 工单 list offers the version Issues it leaves out. The queue selects the first match; narrow screens show the list.
    */
-  const openQueue = (status: QueueStatusFilter, mine?: readonly QueueMembership[]) => {
+  const openQueue = (status: QueueStatusFilter, counted: readonly IssueExecutionItem[], mine: boolean) => {
     if (!mayNavigate()) return;
     const subject = currentUser()?.subject ?? "";
     const own: QueueScope[] = [defaultQueueScope(currentUser()?.role), "assigned", "reported"];
-    setListScope((mine && own.find((scope) => mine.every((issue) => inQueueScope(issue, scope, subject)))) || "all");
+    const scope = (mine && own.find((candidate) => counted.every((issue) => inQueueScope(issue, candidate, subject)))) || "all";
+    const versions = counted.length > 0 && counted.every((issue) => issue.versionName || issue.parentId);
+    if (versions) setTreeScope(scope);
+    else setListScope(scope);
     setQueueStatus(status);
-    setIssueMode("list");
+    setIssueMode(versions ? "versions" : "list");
     setKeepExternalSelection(false);
     setMobilePane("queue");
     setView("issues");
@@ -478,6 +482,11 @@ function AppWorkspace(props: { initialView?: AppView }) {
                 keepExternalSelection={keepExternalSelection()}
                 reveal={queueReveal()}
                 initialStatus={queueStatus()}
+                onShowVersions={() => {
+                  // The tree keeps the list's scope, so it shows the same version Issues the list counted.
+                  setTreeScope(queueScope());
+                  setIssueMode("versions");
+                }}
                 onSelect={(issueKey, automatic) => {
                   if (!untrack(mayNavigate)) return;
                   if (issueKey === untrack(selectedId)) {
