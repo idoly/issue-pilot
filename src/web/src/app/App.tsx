@@ -12,7 +12,7 @@ import { IssueQueue } from "./IssueQueue";
 import { IssueWorkspace } from "./IssueWorkspace";
 import type { SourcePanel } from "./CodeBrowser";
 
-import { createIssueList, defaultQueueScope, inQueueScope, type QueueMembership, type QueueScope, type QueueStatusFilter } from "./issue-list";
+import { createIssueList, defaultQueueScope, type QueueMembership, type QueueScope, type QueueStatusFilter } from "./issue-list";
 import { errorText } from "./error-text";
 import { environmentKind } from "./model";
 import { AccountMenu } from "./AccountMenu";
@@ -372,16 +372,16 @@ function AppWorkspace(props: { initialView?: AppView }) {
     setView("issues");
     return true;
   };
+  /** The queue scope a home page count was taken in: 我的 counts the role's own scope, the one 工单 starts from. */
+  const homeScope = (mine: boolean): QueueScope => (mine ? defaultQueueScope(currentUser()?.role) : "all");
   /**
-   * A home page count opens the queue with its status filter: in 全部, or for 我的 the first of the person's own scopes
-   * that lists every counted Issue. Only version Issues counted opens the 版本 tree, which lists them; otherwise the
-   * 工单 list offers the version Issues it leaves out. The queue selects the first match; narrow screens show the list.
+   * A home page count opens the queue with its status filter, in the scope it counted. Only version Issues counted
+   * opens the 版本 tree, which lists them; otherwise the 工单 list offers the version Issues it leaves out. The queue
+   * selects the first match; narrow screens show the list.
    */
   const openQueue = (status: QueueStatusFilter, counted: readonly IssueExecutionItem[], mine: boolean) => {
     if (!mayNavigate()) return;
-    const subject = currentUser()?.subject ?? "";
-    const own: QueueScope[] = [defaultQueueScope(currentUser()?.role), "assigned", "reported"];
-    const scope = (mine && own.find((candidate) => counted.every((issue) => inQueueScope(issue, candidate, subject)))) || "all";
+    const scope = homeScope(mine);
     const versions = counted.length > 0 && counted.every((issue) => issue.versionName || issue.parentId);
     if (versions) setTreeScope(scope);
     else setListScope(scope);
@@ -392,9 +392,9 @@ function AppWorkspace(props: { initialView?: AppView }) {
     setView("issues");
   };
   /** Approvals wait on version children, which only the 版本 tree lists. */
-  const openVersions = () => {
+  const openVersions = (mine: boolean) => {
     if (!mayNavigate()) return;
-    setTreeScope("all");
+    setTreeScope(homeScope(mine));
     setIssueMode("versions");
     setKeepExternalSelection(false);
     setMobilePane("queue");

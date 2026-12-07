@@ -803,7 +803,7 @@ describe("issue pilot workspace", () => {
     await screen.findByRole("heading", { name: "批量审批偶发超时" });
     // The queue's own selection leaves a narrow screen on the filtered list.
     expect(document.getElementById("app-content")!.dataset.pane).toBe("queue");
-    // 我的 counts open the person's own scope that lists them; 工单 from the header starts from 未解决 again.
+    // 我的 counts open the role's own scope; 工单 from the header starts from 未解决 again.
     fireEvent.click(screen.getByRole("radio", { name: "首页" }));
     const mine = await screen.findByRole("radio", { name: "我的" });
     fireEvent.click(mine);
@@ -814,6 +814,48 @@ describe("issue pilot workspace", () => {
     fireEvent.click(screen.getByRole("radio", { name: "首页" }));
     fireEvent.click(await screen.findByRole("radio", { name: "工单" }));
     await waitFor(() => expect(statusFilter().textContent).toContain("未解决"));
+  });
+
+  test.each([
+    { role: "developer" as const, scope: "分配给我", counted: ["ISSUE-20260810-041"] },
+    { role: "product" as const, scope: "我报告的", counted: ["ISSUE-20260810-041", "ISSUE-20260810-050"] },
+  ])("counts 我的 in the $role's own queue scope and opens the queue and the 版本 tree in it", async ({ role, scope, counted }) => {
+    const client = await import("../data/client");
+    const rows = await issueFeed.summaries();
+    // Reported by the viewer and handled by someone else: a developer's own queue leaves it out, a product user's lists it.
+    const reportedOnly = { ...rows[1]!, id: "ISSUE-20260810-050", title: "只由我报告的待确认工单", revision: "reported:1", assigneeSubject: "second-user", assignee: "刘宜展" };
+    const summaries = issueFeed.summaries.getMockImplementation()!;
+    issueFeed.summaries.mockImplementation(async () => structuredClone([...rows, reportedOnly]));
+    vi.mocked(client.loadCurrentUser).mockResolvedValueOnce({ subject: "fixture-user", name: "严欣", email: "owner@example.test", role, identityLocked: false });
+    try {
+      render(() => <App />);
+      const count = (label: string) => within(screen.getByRole("region", { name: "当前运营状态" })).getByRole("button", { name: new RegExp(`^${label}`) });
+      await waitFor(() => expect(count("待确认").querySelector("strong")?.textContent).toBe("2"));
+      const mine = screen.getByRole("radio", { name: "我的" });
+      fireEvent.click(mine);
+      await waitFor(() => expect(mine.getAttribute("aria-checked")).toBe("true"));
+      expect(count("待确认").querySelector("strong")?.textContent).toBe(String(counted.length));
+      fireEvent.click(count("待确认"));
+      await waitFor(() => expect(queueScope().textContent).toContain(scope));
+      const list = await within(screen.getByLabelText("工单队列")).findByRole("list", { name: "工单" });
+      await waitFor(() =>
+        expect(
+          within(list)
+            .getAllByRole("listitem")
+            .map((row) => /ISSUE-\d{8}-\d{3}/.exec(row.textContent ?? "")?.[0]),
+        ).toEqual(counted),
+      );
+      // 待批准 opens the 版本 tree in the same scope.
+      fireEvent.click(screen.getByRole("radio", { name: "首页" }));
+      const home = await screen.findByRole("radio", { name: "我的" });
+      if (home.getAttribute("aria-checked") !== "true") fireEvent.click(home);
+      await waitFor(() => expect(home.getAttribute("aria-checked")).toBe("true"));
+      fireEvent.click(count("待批准"));
+      await waitFor(() => expect(screen.getByRole("radio", { name: "版本" }).getAttribute("aria-checked")).toBe("true"));
+      expect(queueScope().textContent).toContain(scope);
+    } finally {
+      issueFeed.summaries.mockImplementation(summaries);
+    }
   });
 
   test("keeps the current identity when an older user-list request finishes after dashboard navigation", async () => {

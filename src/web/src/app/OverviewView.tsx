@@ -8,7 +8,7 @@ import { WorkspaceStorage } from "./WorkspaceStorage";
 import { useApplicationResources } from "./ApplicationResources";
 import type { ApplicationStream } from "./application-stream";
 import type { IssueExecutionItem } from "../data/client";
-import type { IssueListResource, QueueStatusFilter } from "./issue-list";
+import { defaultQueueScope, inQueueScope, type IssueListResource, type QueueStatusFilter } from "./issue-list";
 
 type OverviewScope = "all" | "mine";
 
@@ -17,9 +17,9 @@ export function OverviewView(props: {
   issues: IssueListResource;
   stream?: ApplicationStream | undefined;
   onSelectIssue: (issueKey: string) => void;
-  /** Opens the queue with a count's status filter and the Issues it counted; `mine` says they are the person's. */
+  /** Opens the queue with a count's status filter and the Issues it counted; `mine` opens it in the person's own scope. */
   onOpenQueue?: (filter: QueueStatusFilter, counted: readonly IssueExecutionItem[], mine: boolean) => void;
-  onOpenVersions?: () => void;
+  onOpenVersions?: (mine: boolean) => void;
 }) {
   const { currentUser } = useApplicationResources();
   const [scope, setScope] = createSignal<OverviewScope>("all");
@@ -34,11 +34,14 @@ export function OverviewView(props: {
       unsubscribe();
     };
   });
-  // "我的" covers Issues the person handles or reported; workspace storage stays application-wide.
+  // "我的" is the queue scope the person's 工单 starts from (assigned to a developer, reported by product and test), so
+  // every count opens a list that shows exactly what it counted. Workspace storage stays application-wide.
   const scopedIssues = createMemo(() => {
-    const subject = currentUser()?.subject;
+    const user = currentUser();
     const issues = props.issues.items();
-    return scope() === "all" ? issues : issues.filter((issue) => issue.assigneeSubject === subject || issue.reporterSubject === subject);
+    if (scope() === "all") return issues;
+    const own = defaultQueueScope(user?.role);
+    return issues.filter((issue) => inQueueScope(issue, own, user?.subject ?? ""));
   });
   return (
     <main class="overview-view ip-scrollbar" aria-label="首页">
@@ -63,7 +66,7 @@ export function OverviewView(props: {
           loading={props.issues.loading()}
           onSelectIssue={props.onSelectIssue}
           onOpenQueue={(filter, counted) => props.onOpenQueue?.(filter, counted, scope() === "mine")}
-          onOpenVersions={() => props.onOpenVersions?.()}
+          onOpenVersions={() => props.onOpenVersions?.(scope() === "mine")}
         />
         <Statistics issues={scopedIssues()} />
         {/* Disk use and reclamation are operations work; only administrators can act on them. */}
