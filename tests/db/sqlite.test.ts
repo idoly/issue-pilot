@@ -82,6 +82,7 @@ test("preserves issue, CC, and session data when removing unused metadata", asyn
     "0084_issue_versions",
     "0085_dgate",
     "0086_personal_mcp",
+    "0087_mcp_scope_guard",
   ]);
   const database = openDatabase(file);
   const { db, client, close } = database;

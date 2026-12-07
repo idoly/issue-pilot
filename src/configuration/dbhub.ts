@@ -43,6 +43,14 @@ export function dbHubDsn(target: DbHubTarget): string {
   const host = target.host.includes(":") && !target.host.startsWith("[") ? `[${target.host}]` : target.host;
   return `${target.type}://${encodeURIComponent(target.username)}:${encodeURIComponent(target.password)}@${host}:${target.port}/${encodeURIComponent(target.database)}`;
 }
+/**
+ * Whether a connection row is a generated DBHub projection rather than a stored row. Stored deployment rows are remote
+ * only (the routes refuse stdio there and migration 0087 refuses it for every writer), so the shape alone decides.
+ */
+export function isGeneratedDbHubConnection(row: { id: string; transport: string; deploymentId?: string | null }): boolean {
+  return row.deploymentId != null && row.transport === "stdio" && row.id.startsWith("dbhub-");
+}
+
 /** Deployment targets are authoritative; MCP launch configuration is a read projection. */
 export function dbHubConnections(deployments: readonly (typeof serviceDeployments.$inferSelect)[], explicit: readonly { id: string; name: string }[] = []): (typeof mcpServices.$inferSelect)[] {
   const connections = deployments.flatMap((deployment) =>

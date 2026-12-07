@@ -1,3 +1,4 @@
+import { isGeneratedDbHubConnection } from "../configuration/dbhub.ts";
 import { loadMcpConnections } from "../configuration/service-mcp.ts";
 import { and, eq } from "drizzle-orm";
 import { environments, mcpServices, serviceDeployments, services } from "../db/schema.ts";
@@ -43,7 +44,6 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
     if (!row) throw new DomainError("mcp_service_not_found", "not_found");
     return row;
   };
-  const persisted = (id: string) => database.db.select({ id: mcpServices.id }).from(mcpServices).where(eq(mcpServices.id, id)).limit(1).all().length > 0;
   // Global rows carry shared credentials and may launch host processes, so they stay admin-only. Deployment rows are
   // service configuration, which developers manage; they are remote only, since a developer cannot launch host processes.
   const authorizeScope = async (request: IdentityRequest, deploymentId: unknown) => {
@@ -73,7 +73,7 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
   };
   const requireEditable = async (request: IdentityRequest, id: string) => {
     const current = requireService(id);
-    if (!persisted(current.id)) throw new DomainError("mcp_managed_by_service", "conflict");
+    if (isGeneratedDbHubConnection(current)) throw new DomainError("mcp_managed_by_service", "conflict");
     await authorizeScope(request, current.deploymentId);
     return current;
   };
@@ -108,7 +108,7 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
       return loadMcpConnections(database.db)
         .filter((row) => row.ownerSubject == null)
         .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime() || left.id.localeCompare(right.id))
-        .map((row) => project(row, !persisted(row.id), row.deploymentId ? labels.get(row.deploymentId) : undefined));
+        .map((row) => project(row, isGeneratedDbHubConnection(row), row.deploymentId ? labels.get(row.deploymentId) : undefined));
     });
   });
   app.get<{ Params: { id: string } }>("/api/mcp-services/:id/configuration", { logLevel: "silent" }, async (request, _reply) => {

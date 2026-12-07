@@ -181,6 +181,8 @@ test("DBHub migration removes generated copies and preserves explicit connection
     assert.equal(response.statusCode, 200, response.body);
     const deployments = await database.db.select().from(serviceDeployments);
     const generated = dbHubConnections(deployments);
+    // Generated copies were persisted before migration 0087 refused deployment-owned stdio rows; recreate that state.
+    database.client.exec("DROP TRIGGER mcp_services_scope_insert");
     await database.db.insert(mcpServices).values(generated);
     await database.db
       .insert(mcpServices)
@@ -195,6 +197,23 @@ test("DBHub migration removes generated copies and preserves explicit connection
       (await loadMcpConnections(database.db)).filter(({ id }) => id !== "dbhub-uncertain"),
       generated,
     );
+    // A stored remote row stays editable whatever its id; only the generated projection is managed by the service.
+    const listed = (await f.app.inject({ method: "GET", url: "/api/mcp-services", headers })).json<Array<{ id: string; generated: boolean }>>();
+    assert.deepEqual(Object.fromEntries(listed.map(({ id, generated }) => [id, generated])), Object.fromEntries([["dbhub-uncertain", false], ...generated.map(({ id }) => [id, true])]));
+    const toggled = await f.app.inject({
+      method: "PATCH",
+      url: "/api/mcp-services/dbhub-uncertain",
+      headers,
+      payload: { name: "Explicit evidence", url: "https://fixture.test/mcp", transport: "streamable_http", enabled: false, credentialUpdate: { mode: "preserve" } },
+    });
+    assert.equal(toggled.statusCode, 200, toggled.body);
+    const managed = await f.app.inject({
+      method: "PATCH",
+      url: `/api/mcp-services/${generated[0]!.id}`,
+      headers,
+      payload: { mcpServers: { [generated[0]!.name]: { url: "https://fixture.test/mcp" } } },
+    });
+    assert.equal(managed.json().error, "mcp_managed_by_service");
     assert.deepEqual(database.client.prepare("PRAGMA foreign_key_check").all(), []);
     assert.equal(database.client.prepare("PRAGMA integrity_check").get()!.integrity_check, "ok");
   } finally {

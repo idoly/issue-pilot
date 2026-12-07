@@ -1,4 +1,4 @@
-import { dbHubConnections } from "./dbhub.ts";
+import { dbHubConnections, isGeneratedDbHubConnection } from "./dbhub.ts";
 import { mcpServices, serviceDeployments } from "../db/schema.ts";
 import type { Database } from "../db/client.ts";
 
@@ -36,13 +36,13 @@ export function loadMcpConnections(database: Pick<Database, "select">): McpRow[]
  * connection by a short slug of its configured name instead of its row id. Generated DBHub connections keep their
  * stable ids. A slug already used in the session gets the row id's first characters appended.
  */
-export function mcpServerNames(rows: readonly Pick<McpRow, "id" | "name">[]): Map<string, string> {
+export function mcpServerNames(rows: readonly Pick<McpRow, "id" | "name" | "transport" | "deploymentId">[]): Map<string, string> {
   const names = new Map<string, string>();
   const used = new Set<string>();
   // Pi treats "-" and "_" alike in namespaces, so compare normalised names.
   const key = (name: string) => name.replace(/-/g, "_");
   for (const row of rows) {
-    const slug = row.id.startsWith("dbhub-")
+    const slug = isGeneratedDbHubConnection(row)
       ? row.id
       : row.name
           .toLowerCase()

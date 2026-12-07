@@ -120,6 +120,7 @@ export const services = sqliteTable(
   (table) => [uniqueIndex("services_key_unique").on(table.key)],
 );
 
+/** Scope is a deployment, an owner or neither; only an application row may be stdio (triggers, migration 0087). */
 export const mcpServices = sqliteTable(
   "mcp_services",
   {
