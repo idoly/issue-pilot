@@ -40,7 +40,7 @@
     "content-disposition": "3.1.0",
     "drizzle-orm": "1.0.0-rc.6",
     "fastify": "^5.12.8",
-    "p-map": "^7.1.1"
+    "p-map": "^7.1.2"
   },
   "devDependencies": {
     "@solidjs/testing-library": "1.0.0-rc.2",
@@ -53,10 +53,10 @@
     "github-markdown-css": "5.9.0",
     "jsdom": "^31.0.1",
     "marked": "^18.4.0",
-    "material-icon-theme": "5.40.0",
+    "material-icon-theme": "5.41.0",
     "monaco-editor": "0.58.0",
     "oxfmt": "0.80.0",
-    "oxlint": "1.95.0",
+    "oxlint": "1.97.0",
     "solid-js": "2.0.4",
     "typescript": "^7.0.2",
     "vite": "^8.4.1",
@@ -64,6 +64,7 @@
   },
   "overrides": {
     "zod": "4.6.7",
-    "dompurify": "$dompurify"
+    "dompurify": "$dompurify",
+    "minimatch": "11.0.11"
   }
 }
