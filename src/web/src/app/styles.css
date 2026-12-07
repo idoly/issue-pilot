@@ -2546,3 +2546,7 @@ textarea {
 .version-push-error {
   white-space: pre-line;
 }
+.create-required {
+  margin-left: 2px;
+  color: var(--fail);
+}

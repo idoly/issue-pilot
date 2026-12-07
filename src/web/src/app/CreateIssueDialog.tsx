@@ -196,10 +196,20 @@ export function CreateIssueDialog(props: {
       if (owner === contextGeneration) setSaving(false);
     }
   };
-  // Each preset lays out the same fields in its own order; these render one field each.
-  const serviceField = (label: string) => (
+  // Each preset lays out the same fields in its own order; these render one field each. Presets mark required fields.
+  const fieldLabel = (label: string, required = false) => (
+    <span>
+      {label}
+      <Show when={required}>
+        <span class="create-required" aria-hidden="true">
+          *
+        </span>
+      </Show>
+    </span>
+  );
+  const serviceField = (label: string, required = false) => (
     <label>
-      <span>{label}</span>
+      {fieldLabel(label, required)}
       <Select
         aria-label="工单服务"
         value={service()}
@@ -231,9 +241,9 @@ export function CreateIssueDialog(props: {
       />
     </label>
   );
-  const assigneeField = (label: string) => (
+  const assigneeField = (label: string, required = false) => (
     <label>
-      <span>{label}</span>
+      {fieldLabel(label, required)}
       <Select
         aria-label="工单处理人"
         value={assigneeSubject() ?? undefined}
@@ -279,7 +289,7 @@ export function CreateIssueDialog(props: {
   );
   const versionField = () => (
     <label>
-      <span>版本号</span>
+      {fieldLabel("版本号", true)}
       <Input
         aria-label="版本号"
         placeholder="例如 v8.6.0，版本分支为 dev-<版本号>"
@@ -295,9 +305,9 @@ export function CreateIssueDialog(props: {
       </Show>
     </label>
   );
-  const titleField = (label: string) => (
+  const titleField = (label: string, required = false) => (
     <label>
-      <span>{label}</span>
+      {fieldLabel(label, required)}
       <Input aria-label="工单标题" value={title()} onValueChange={changeTitle} />
     </label>
   );
@@ -323,7 +333,7 @@ export function CreateIssueDialog(props: {
           <Show when={preset()?.kind === "version"}>
             <div class="create-pair">
               {versionField()}
-              {serviceField("入口服务")}
+              {serviceField("入口服务", true)}
             </div>
             <div class="create-pair">{assigneeField("处理人")}</div>
             {descriptionField("说明", "版本说明")}
@@ -356,12 +366,12 @@ export function CreateIssueDialog(props: {
                       onChange={(value) => setWorkMode(value)}
                     />
                   </div>
-                  {serviceField("服务")}
+                  {serviceField("服务", true)}
                 </div>
-                {titleField("标题")}
+                {titleField("标题", true)}
                 {descriptionField("描述", "工单描述")}
                 <div class="create-pair">
-                  {assigneeField("处理人")}
+                  {assigneeField("处理人", true)}
                   <label>
                     <span>依赖（同版本子工单，{dependencyCandidates().length} 个可选）</span>
                     <RelatedIssueSelect
