@@ -12,7 +12,7 @@ import { IssueQueue } from "./IssueQueue";
 import { IssueWorkspace } from "./IssueWorkspace";
 import type { SourcePanel } from "./CodeBrowser";
 
-import { createIssueList, type QueueMembership, type QueueScope } from "./issue-list";
+import { createIssueList, defaultQueueScope, type QueueMembership, type QueueScope } from "./issue-list";
 import { errorText } from "./error-text";
 import { environmentKind } from "./model";
 import { AccountMenu } from "./AccountMenu";
@@ -131,8 +131,11 @@ function AppWorkspace(props: { initialView?: AppView }) {
   const [issueError, setIssueError] = createSignal("");
   const [issueReloadToken, setIssueReloadToken] = createSignal(0);
   const [keepExternalSelection, setKeepExternalSelection] = createSignal(Boolean(linkedIssue));
-  // The queue scope is application UI state: it survives remounting the Issue view within this app session.
-  const [queueScope, setQueueScope] = createSignal<QueueScope>("assigned");
+  // Each queue's scope is application UI state: it survives remounting the Issue view within this app session. Until
+  // the person picks one, 工单 starts from their role's usual work and 版本 shows every version.
+  const [listScope, setListScope] = createSignal<QueueScope>();
+  const [treeScope, setTreeScope] = createSignal<QueueScope>("all");
+  const queueScope = () => (issueMode() === "versions" ? treeScope() : (listScope() ?? defaultQueueScope(currentUser()?.role)));
   const [queueReveal, setQueueReveal] = createSignal<{ key: string; subject: string; issue: QueueMembership } | undefined>(undefined);
   const [dashboardTarget, setDashboardTarget] = createSignal(linkedIssue);
   const [sourceExpanded, setSourceExpanded] = createSignal(false);
@@ -391,7 +394,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
                 onOpenIssue={openIssueLink}
                 issueList={issueList}
                 scope={queueScope()}
-                onScopeChange={setQueueScope}
+                onScopeChange={(scope, tree) => (tree ? setTreeScope(scope) : setListScope(scope))}
                 hidden={sourceExpanded()}
                 tree={issueMode() === "versions"}
                 keepExternalSelection={keepExternalSelection()}
@@ -428,7 +431,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
                   when={issue()}
                   fallback={
                     <main class="issue-empty" role={issueError() ? "alert" : undefined}>
-                      <strong>{issueError() || "暂无工单"}</strong>
+                      <strong>{issueError() || (issueMode() === "versions" ? "从左侧选择版本" : "从左侧选择工单")}</strong>
                       <Show when={issueError() && selectedId()}>
                         <Button
                           size="small"

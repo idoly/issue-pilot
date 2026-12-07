@@ -633,6 +633,17 @@ textarea {
 .queue-error {
   color: var(--fail);
 }
+/* An empty scope offers the other Issues in one click. */
+.queue-scope-empty > p {
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.queue-scope-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
 .queue-loading-status {
   margin: 12px 0 0;
   font-size: 12px;

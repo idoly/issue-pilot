@@ -1842,6 +1842,21 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(queueScope().textContent).toContain("全部"));
   });
 
+  test("starts product users on the Issues they reported and keeps each queue's own scope", async () => {
+    const client = await import("../data/client");
+    vi.mocked(client.loadCurrentUser).mockResolvedValueOnce({ subject: "fixture-user", name: "严欣", email: "owner@example.test", role: "product", identityLocked: false });
+    render(() => <App initialView="issues" />);
+    await waitFor(() => expect(queueScope().textContent).toContain("我报告的"));
+    const queue = screen.getByLabelText("工单队列");
+    await within(queue).findByText("ISSUE-20260810-041");
+    // Another person reported this one; product users see it under 全部.
+    expect(within(queue).queryByText("ISSUE-20260810-038")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "版本" }));
+    await waitFor(() => expect(queueScope().textContent).toContain("全部"));
+    fireEvent.click(screen.getByRole("radio", { name: "工单" }));
+    await waitFor(() => expect(queueScope().textContent).toContain("我报告的"));
+  });
+
   test("switches the queue between the Issue list and the version tree from the 版本 navigation", async () => {
     render(() => <App initialView="issues" />);
     const queue = await screen.findByLabelText("工单队列");
@@ -1852,6 +1867,9 @@ describe("issue pilot workspace", () => {
     // The fixtures have no versions; the tree replaces the flat list and offers a new version to the developer.
     expect(await within(queue).findByText("没有匹配的版本")).toBeTruthy();
     expect(within(queue).queryByRole("list", { name: "工单" })).toBeNull();
+    // The tree starts from every version, and the empty detail pane says where to choose one.
+    expect(queueScope().textContent).toContain("全部");
+    expect(await screen.findByText("从左侧选择版本")).toBeTruthy();
     expect(within(queue).getByRole("button", { name: "新建版本" })).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: "工单" }));
     await within(queue).findByRole("list", { name: "工单" });

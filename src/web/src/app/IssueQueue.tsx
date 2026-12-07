@@ -5,7 +5,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/solid/menu";
 import { ChevronDown, ChevronRight, Download, Pin, Plus, Search } from "../ui/icons";
 import { DingtalkImport } from "./DingtalkImportDialog";
 import { canUseIssueWorkMode } from "../../../domain/contracts";
-import { listIssuePins, setIssuePinned, type IssueExecutionItem } from "../data/client";
+import { listIssuePins, setIssuePinned, type IssueExecutionItem, type IssueStatus } from "../data/client";
 import { CreateIssueDialog, type CreateIssuePreset } from "./CreateIssueDialog";
 import { createLatestTask } from "../data/latest";
 import { errorText } from "./error-text";
@@ -31,6 +31,12 @@ import type { VersionMergeState } from "../data/client";
 type QueueStatusFilter = "active" | "pending" | "resolved" | "all";
 
 const queueScopeLabels: Record<QueueScope, string> = { assigned: "分配给我", reported: "我报告的", cc: "抄送我的", all: "全部" };
+/** How an empty scope names what it holds; 全部 never offers itself. */
+const emptyScopeLabels: Record<QueueScope, string> = { assigned: "分配给你的", reported: "你报告的", cc: "抄送你的", all: "" };
+
+const statusMatches = (status: IssueStatus, filter: QueueStatusFilter) => filter === "all" || (filter === "active" ? status !== "resolved" : status === filter);
+/** A version's main Issue and its children belong to the 版本 tree only; the flat 工单 list leaves them out. */
+const listedInQueue = (issue: IssueExecutionItem) => !issue.versionName && !issue.parentId;
 
 /** A row the queue shows: an Issue in the flat list, or a version folder (depth 0) and its children (depth 1) in the tree. */
 interface QueueRow {
@@ -48,7 +54,8 @@ export function IssueQueue(props: {
   issueList: IssueListResource;
   /** Application-owned so the scope survives remounting the Issue view. */
   scope: QueueScope;
-  onScopeChange: (scope: QueueScope) => void;
+  /** The 工单 list and the 版本 tree keep separate scopes; `tree` names the one that changed. */
+  onScopeChange: (scope: QueueScope, tree: boolean) => void;
   hidden?: boolean;
   /** Shows versions as folders of their child Issues instead of the flat Issue list. */
   tree?: boolean;
@@ -71,7 +78,7 @@ export function IssueQueue(props: {
   const [pinningIssueKeys, setPinningIssueKeys] = createSignal<string[]>([]);
   const [query, setQuery] = createSignal("");
   const scope = () => props.scope;
-  const [status, setStatus] = createSignal<QueueStatusFilter>("all");
+  const [status, setStatus] = createSignal<QueueStatusFilter>("active");
   const [environmentFilter, setEnvironmentFilter] = createSignal("all");
   const [serviceFilter, setServiceFilter] = createSignal("all");
   const [collapsedVersions, setCollapsedVersions] = createSignal<string[]>([]);
@@ -82,53 +89,62 @@ export function IssueQueue(props: {
       const reveal = props.reveal,
         subject = props.userSubject;
       // A revealed version child also opens its folder in the tree.
-      return reveal && subject && (!reveal.subject || reveal.subject === subject) ? { reveal, subject, parentId: props.issueList.summary(reveal.key)?.parentId } : undefined;
+      return reveal && subject && (!reveal.subject || reveal.subject === subject) ? { reveal, subject, tree: Boolean(props.tree), parentId: props.issueList.summary(reveal.key)?.parentId } : undefined;
     },
     (pending) => {
       if (!pending || pending.reveal === appliedReveal) return;
-      const { reveal, subject, parentId } = pending;
+      const { reveal, subject, tree, parentId } = pending;
       appliedReveal = reveal;
       // Opening an Issue from elsewhere widens the queue scope instead of switching identity.
-      props.onScopeChange(queueScopeContaining(reveal.issue, subject, untrack(scope)));
+      props.onScopeChange(queueScopeContaining(reveal.issue, subject, untrack(scope)), tree);
       setQuery("");
-      setStatus("all");
+      setStatus((current) => (statusMatches(reveal.issue.status, current) ? current : "all"));
       setEnvironmentFilter("all");
       setServiceFilter("all");
       if (parentId) setCollapsedVersions((ids) => ids.filter((id) => id !== parentId));
     },
   );
-  const filtered = createMemo(() => {
+  /** Issues passing every filter, with the given scope. */
+  const passing = (scopeValue: QueueScope) => {
     const subject = props.userSubject;
     if (!subject) return [];
     const term = query().trim().toLowerCase();
-    const pinned = new Set(pinnedIssueKeys());
-    const matching = issues().filter((issue) => {
-      const scopeMatch = inQueueScope(issue, scope(), subject);
-      const statusMatch = status() === "all" || (status() === "active" && issue.status !== "resolved") || issue.status === status();
+    return issues().filter((issue) => {
+      const scopeMatch = inQueueScope(issue, scopeValue, subject);
       const environmentMatch = environmentFilter() === "all" || issue.environmentKey === environmentFilter();
       const serviceMatch = serviceFilter() === "all" || issue.service.key === serviceFilter();
       const searchMatch = !term || `${issue.id} ${issue.title} ${issue.service.key} ${issue.service.name} ${issue.environmentKey}`.toLowerCase().includes(term);
-      return scopeMatch && statusMatch && environmentMatch && serviceMatch && searchMatch;
+      return scopeMatch && statusMatches(issue.status, status()) && environmentMatch && serviceMatch && searchMatch;
     });
+  };
+  const filtered = createMemo(() => {
+    const matching = passing(scope());
+    const pinned = new Set(pinnedIssueKeys());
     // Only two ranks exist: retain server order inside each group without comparison sorting.
     const pinnedItems: typeof matching = [],
       ordinaryItems: typeof matching = [];
     for (const issue of matching) (pinned.has(issue.id) ? pinnedItems : ordinaryItems).push(issue);
     return pinnedItems.concat(ordinaryItems);
   });
-  // A version's main Issue and its children belong to the 版本 tree only; the flat 工单 list leaves them out.
-  const listedIssues = createMemo(() => filtered().filter((issue) => !issue.versionName && !issue.parentId));
+  const listedIssues = createMemo(() => filtered().filter(listedInQueue));
   // The tree filters whole versions: one shows when its main Issue or any child passes the filters, with all its children.
+  const versionsWith = (rows: readonly IssueExecutionItem[]) => {
+    const ids = new Set(rows.map(({ id }) => id));
+    return versionTree(issues()).filter(({ main, children }) => ids.has(main.id) || children.some(({ id }) => ids.has(id)));
+  };
   const visibleRows = createMemo((): QueueRow[] => {
     if (!props.tree) return listedIssues().map((issue) => ({ issue, depth: 0 }));
-    const passing = new Set(filtered().map(({ id }) => id));
     const collapsed = collapsedVersions();
-    return versionTree(issues())
-      .filter(({ main, children }) => passing.has(main.id) || children.some(({ id }) => passing.has(id)))
-      .flatMap(({ main, children }): QueueRow[] => [
-        { issue: main, depth: 0, children },
-        ...(collapsed.includes(main.id) ? [] : children.map((issue, index): QueueRow => ({ issue, depth: 1, last: index === children.length - 1 }))),
-      ]);
+    return versionsWith(filtered()).flatMap(({ main, children }): QueueRow[] => [
+      { issue: main, depth: 0, children },
+      ...(collapsed.includes(main.id) ? [] : children.map((issue, index): QueueRow => ({ issue, depth: 1, last: index === children.length - 1 }))),
+    ]);
+  });
+  // What 全部 would show with the other filters kept, offered when the chosen scope shows nothing.
+  const allScopeCount = createMemo(() => {
+    if (visibleRows().length || scope() === "all") return 0;
+    const rows = passing("all");
+    return props.tree ? versionsWith(rows).length : rows.filter(listedInQueue).length;
   });
   const toggleVersion = (mainId: string) => setCollapsedVersions((ids) => (ids.includes(mainId) ? ids.filter((id) => id !== mainId) : [...ids, mainId]));
   const togglePinned = async (issueKey: string) => {
@@ -235,6 +251,23 @@ export function IssueQueue(props: {
   // The tree's merge states are read only while it shows.
   const versionMerges = createVersionMerges(issues, () => Boolean(props.tree) && !props.hidden);
   const [dingtalkOpen, setDingtalkOpen] = createSignal(false);
+  const emptyQueue = (noun: "工单" | "版本") => (
+    <Show when={allScopeCount()} fallback={<div class="queue-empty">没有匹配的{noun}</div>}>
+      {(count) => (
+        <div class="queue-empty queue-scope-empty">
+          <p>{noun === "版本" ? `${emptyScopeLabels[scope()]}版本 0 个` : `${emptyScopeLabels[scope()]} 0 张`}</p>
+          <div class="queue-scope-empty-actions">
+            <Button onClick={() => props.onScopeChange("all", Boolean(props.tree))}>查看全部（{count()}）</Button>
+            <Show when={noun === "工单" || mayCreateVersion()}>
+              <Button icon={<Plus size={15} />} onClick={noun === "版本" ? openCreateVersion : openCreateIssue}>
+                新建{noun}
+              </Button>
+            </Show>
+          </div>
+        </div>
+      )}
+    </Show>
+  );
   return (
     <aside class="issue-queue" aria-label="工单队列" hidden={props.hidden}>
       <div class="queue-toolbar">
@@ -279,7 +312,7 @@ export function IssueQueue(props: {
             value={scope()}
             onChange={(value) => {
               const selected = selectedChoice(value, QUEUE_SCOPES);
-              if (selected) props.onScopeChange(selected);
+              if (selected) props.onScopeChange(selected, Boolean(props.tree));
             }}
             options={QUEUE_SCOPES.map((value) => ({ value, label: queueScopeLabels[value] }))}
           />
@@ -354,7 +387,7 @@ export function IssueQueue(props: {
               </div>
             </Show>
             <Show when={!props.tree}>
-              <Show when={listedIssues().length} fallback={<div class="queue-empty">没有匹配的工单</div>}>
+              <Show when={listedIssues().length} fallback={emptyQueue("工单")}>
                 <div role="list" aria-label="工单">
                   <For each={listedIssues()} keyed={(row) => row.id}>
                     {(issue) => {
@@ -424,7 +457,7 @@ export function IssueQueue(props: {
                   合入状态读取失败：{versionMerges.error()}
                 </div>
               </Show>
-              <Show when={visibleRows().length} fallback={<div class="queue-empty">没有匹配的版本</div>}>
+              <Show when={visibleRows().length} fallback={emptyQueue("版本")}>
                 <div role="list" aria-label="版本" class="version-tree">
                   <For each={visibleRows()} keyed={(row) => row.issue.id}>
                     {(row) => (

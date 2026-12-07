@@ -160,6 +160,9 @@ it("keeps original order within pinned and ordinary groups through pinning and f
   mocks.pin.mockResolvedValue(undefined);
   render(() => <Queue selectedId="" userSubject="alice" onSelect={() => {}} />);
   const order = () => screen.getAllByRole("listitem").map((item) => item.querySelector(".issue-key")?.textContent);
+  await waitFor(() => expect(order()).toEqual(["second", "first", "third"]));
+  fireEvent.click(screen.getByLabelText("按状态筛选"));
+  fireEvent.click(await screen.findByRole("option", { name: "全部工单" }));
   await waitFor(() => expect(order()).toEqual(["second", "fourth", "first", "third"]));
   expect(screen.queryByText("other task")).toBeNull();
   await waitFor(() => expect(screen.getByRole("button", { name: "固定 third" })).toHaveProperty("disabled", false));
@@ -459,19 +462,62 @@ it("reveals an external selection by widening to a scope that contains it", asyn
   render(() => <Queue selectedId={selected()} keepExternalSelection userSubject="alice" reveal={reveal()} onSelect={setSelected} />);
   await screen.findByText("assigned task");
   setSelected("copied");
-  setReveal({ key: "copied", subject: "alice", issue: { assigneeSubject: "bob", reporterSubject: "reporter", ccSubjects: ["alice"] } });
+  setReveal({ key: "copied", subject: "alice", issue: { assigneeSubject: "bob", reporterSubject: "reporter", ccSubjects: ["alice"], status: "open" } });
   await screen.findByText("copied task");
   expect(screen.getByLabelText("按范围筛选").textContent).toContain("抄送我的");
   setSelected("unrelated");
-  setReveal({ key: "unrelated", subject: "alice", issue: { assigneeSubject: "bob", reporterSubject: "reporter", ccSubjects: [] } });
+  setReveal({ key: "unrelated", subject: "alice", issue: { assigneeSubject: "bob", reporterSubject: "reporter", ccSubjects: [], status: "open" } });
   await screen.findByText("unrelated task");
   expect(screen.getByLabelText("按范围筛选").textContent).toContain("全部");
   // A scope that already contains the revealed Issue is kept.
   setSelected("copied");
-  setReveal({ key: "copied", subject: "alice", issue: { assigneeSubject: "bob", reporterSubject: "reporter", ccSubjects: ["alice"] } });
+  setReveal({ key: "copied", subject: "alice", issue: { assigneeSubject: "bob", reporterSubject: "reporter", ccSubjects: ["alice"], status: "open" } });
   await waitFor(() => expect(screen.getByText("unrelated task")).toBeTruthy());
   expect(screen.getByLabelText("按范围筛选").textContent).toContain("全部");
   expect(selected()).toBe("copied");
+});
+
+it("lists unresolved Issues by default and shows every status to reveal a resolved one", async () => {
+  const base = rows()[0]!;
+  mocks.list.mockResolvedValue([base, { ...base, id: "done", title: "done task", status: "resolved", resolvedAt: new Date().toISOString() }]);
+  const [reveal, setReveal] = createSignal<Parameters<typeof IssueQueue>[0]["reveal"]>(undefined);
+  const [selected, setSelected] = createSignal("alice");
+  render(() => <Queue selectedId={selected()} keepExternalSelection userSubject="alice" reveal={reveal()} onSelect={setSelected} />);
+  await screen.findByText("alice task");
+  expect(screen.getByLabelText("按状态筛选").textContent).toContain("未解决");
+  expect(screen.queryByText("done task")).toBeNull();
+  // An unresolved Issue keeps the status filter.
+  setReveal({ key: "alice", subject: "alice", issue: { assigneeSubject: "alice", reporterSubject: "reporter", ccSubjects: [], status: "open" } });
+  await settle();
+  expect(screen.getByLabelText("按状态筛选").textContent).toContain("未解决");
+  setSelected("done");
+  setReveal({ key: "done", subject: "alice", issue: { assigneeSubject: "alice", reporterSubject: "reporter", ccSubjects: [], status: "resolved" } });
+  await screen.findByText("done task");
+  expect(screen.getByLabelText("按状态筛选").textContent).toContain("全部工单");
+});
+
+it("offers the other Issues and a new one when the chosen scope is empty", async () => {
+  const bob = rows()[1]!;
+  mocks.list.mockResolvedValue([bob, { ...bob, id: "carol", title: "carol task", assigneeSubject: "carol" }]);
+  const [selected, setSelected] = createSignal("");
+  render(() => <Queue selectedId={selected()} userSubject="alice" onSelect={setSelected} />);
+  const empty = (await screen.findByText("分配给你的 0 张")).closest<HTMLElement>(".queue-scope-empty")!;
+  fireEvent.click(within(empty).getByRole("button", { name: "新建工单" }));
+  expect(await screen.findByRole("dialog", { name: "新建工单" })).toBeTruthy();
+  fireEvent.click(within(empty).getByRole("button", { name: "查看全部（2）" }));
+  await screen.findByText("bob task");
+  expect(screen.getByLabelText("按范围筛选").textContent).toContain("全部");
+  expect(screen.getByText("carol task")).toBeTruthy();
+  await waitFor(() => expect(selected()).toBe("bob"));
+  // The count keeps the other filters; with nothing to offer the queue says so plainly.
+  fireEvent.click(screen.getByLabelText("按范围筛选"));
+  fireEvent.click(await screen.findByRole("option", { name: "我报告的" }));
+  await screen.findByText("你报告的 0 张");
+  fireEvent.input(screen.getByLabelText("搜索工单"), { target: { value: "carol" } });
+  await screen.findByRole("button", { name: "查看全部（1）" });
+  fireEvent.input(screen.getByLabelText("搜索工单"), { target: { value: "nobody" } });
+  await screen.findByText("没有匹配的工单");
+  expect(screen.queryByRole("button", { name: /查看全部/ })).toBeNull();
 });
 
 /** A version with three children (one depends on another) next to an ordinary Issue, newest first as the server lists them. */
@@ -551,7 +597,7 @@ it("shows versions as folders of their children in dependency order and keeps se
   // Opening a child from elsewhere opens its collapsed folder.
   fireEvent.click(within(folder).getByRole("button", { name: "收起版本 v8.6.0" }));
   await waitFor(() => expect(treeTitles()).toHaveLength(1));
-  setReveal({ key: "ISSUE-20261202-001", subject: "alice", issue: { assigneeSubject: "alice", reporterSubject: "reporter", ccSubjects: [] } });
+  setReveal({ key: "ISSUE-20261202-001", subject: "alice", issue: { assigneeSubject: "alice", reporterSubject: "reporter", ccSubjects: [], status: "open" } });
   await waitFor(() => expect(treeTitles()).toHaveLength(4));
 
   // A matching child keeps its whole version; an explicit filter that hides everything clears the selection.
@@ -605,6 +651,20 @@ it("creates a child from its version folder and offers no creation in the tree t
   expect(screen.queryByRole("button", { name: "新建版本" })).toBeNull();
   expect(screen.queryByRole("button", { name: "新建工单" })).toBeNull();
   expect(screen.queryByRole("group", { name: "新建" })).toBeNull();
+});
+
+it("offers every version when the tree's scope holds none, and a new version only to roles that create them", async () => {
+  mocks.list.mockResolvedValue(versionRows().map((row) => ({ ...row, assigneeSubject: "bob" })));
+  render(() => <Queue tree selectedId="" keepExternalSelection userSubject="alice" onSelect={() => {}} />);
+  const empty = (await screen.findByText("分配给你的版本 0 个")).closest<HTMLElement>(".queue-scope-empty")!;
+  expect(within(empty).getByRole("button", { name: "新建版本" })).toBeTruthy();
+  fireEvent.click(within(empty).getByRole("button", { name: "查看全部（1）" }));
+  await screen.findByText("v8.6.0");
+  cleanup();
+  mocks.role = "product";
+  render(() => <Queue tree selectedId="" keepExternalSelection userSubject="alice" onSelect={() => {}} />);
+  const productEmpty = (await screen.findByText("分配给你的版本 0 个")).closest<HTMLElement>(".queue-scope-empty")!;
+  expect(within(productEmpty).queryByRole("button", { name: "新建版本" })).toBeNull();
 });
 
 it("keeps versions and their children out of the flat queue and its create button outside the version tree", async () => {

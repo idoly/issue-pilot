@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
-import { loadVersionMerges, type IssueExecutionItem, type IssueListItem, type VersionMergeState } from "../data/client";
+import { loadVersionMerges, type IssueExecutionItem, type IssueListItem, type UserRole, type VersionMergeState } from "../data/client";
 import { createLatestTask } from "../data/latest";
 import type { ApplicationStream } from "./application-stream";
 import { errorText } from "./error-text";
@@ -7,7 +7,12 @@ import { errorText } from "./error-text";
 /** Queue scopes relative to the current user. Pins remain assignee-only regardless of scope. */
 export const QUEUE_SCOPES = ["assigned", "reported", "cc", "all"] as const;
 export type QueueScope = (typeof QUEUE_SCOPES)[number];
-export type QueueMembership = Pick<IssueListItem, "assigneeSubject" | "reporterSubject" | "ccSubjects">;
+export type QueueMembership = Pick<IssueListItem, "assigneeSubject" | "reporterSubject" | "ccSubjects" | "status">;
+
+/** Where a person's 工单 queue starts: developers from the Issues assigned to them, product and test from those they reported. */
+export function defaultQueueScope(role: UserRole | undefined): QueueScope {
+  return role === "product" || role === "test" ? "reported" : "assigned";
+}
 
 export function inQueueScope(issue: QueueMembership, scope: QueueScope, subject: string): boolean {
   if (scope === "all") return true;
