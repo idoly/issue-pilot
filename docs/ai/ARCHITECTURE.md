@@ -31,11 +31,11 @@ SQLite, JSONL, Git, attachments and work files jointly retain facts. There is no
 | SQLite constraint and trigger failures as conflict categories | [constraints.ts](../../src/db/constraints.ts) |
 | Single-process state lease shared by the server and offline scripts | [state-lease.ts](../../src/state-lease.ts) |
 | Configuration, credentials, service deployments, projections and hot parameters | [configuration](../../src/configuration), [service-deployments.ts](../../src/configuration/service-deployments.ts) |
-| Issues affected by a configuration change (reserved and closed before the write) | [impact.ts](../../src/configuration/impact.ts) |
 | Optional Issue vector search, its settings and generated index | [search](../../src/search), [settings.ts](../../src/search/settings.ts), [issue-search-routes.ts](../../src/http/issue-search-routes.ts) |
 | Identity selection, role checks and Issue lookup (HTTP and the application MCP server) | [access.ts](../../src/configuration/access.ts) |
 | HTTP route context, reauthorization after waits and Issue reservations | [route-context.ts](../../src/http/route-context.ts) |
 | Admission, scheduling, reservations, cancellation and recovery | [engine.ts](../../src/agent/engine.ts), [message-delivery.ts](../../src/agent/message-delivery.ts); callers depend on [contracts.ts](../../src/agent/contracts.ts) |
+| Round inputs: one SQLite snapshot of what a round reads and the key that decides whether a live session may be reused ([session freshness](CONFIGURATION.md#session-freshness)) | [round-inputs.ts](../../src/agent/round-inputs.ts) |
 | Round preparation (workspace, evidence, credentials, tools, prompt context) | [round-preparation.ts](../../src/agent/round-preparation.ts) |
 | Issue creation: reauthorization and reservations, key/root claim, transaction and rollback, post-commit scheduling | [create-command.ts](../../src/issues/create-command.ts), [create.ts](../../src/issues/create.ts) |
 | Issue status writes: one guarded transition; callers own their stable refusal codes | [issues/status.ts](../../src/issues/status.ts) |
@@ -62,7 +62,7 @@ Routes coordinate owners; they do not reimplement Git, attachment transactions, 
 
 1. Creation derives environment/type from workMode, validates deployment and users, claims an empty Issue root, coordinates attachments and inserts exactly one Workspace.
 2. Message admission persists input and binds a session inside the per-Issue serial scope. HTTP 201/202 acknowledges a stage, not model completion.
-3. Engine obtains a global slot. Credential owner is assignee, otherwise reporter; prepare the selected model, personal Git identity, code and runtime view.
+3. Engine obtains a global slot. An idle dev session is reused only while its round-input key still matches SQLite; otherwise the round loads its inputs (credential owner is assignee, otherwise reporter) and prepares the selected model, personal Git identity, code and runtime view.
 4. Pi runs the model/tool pipeline. Local operations cross SRT; remote MCP retains its own independent authority.
 5. Success and failure cleanup remain in the same per-Issue serial scope. An old failure cannot overwrite a newer round.
 6. SSE projects durable history and current events. Human resolution and code release use separate lifecycle coordination.
@@ -85,11 +85,14 @@ Keep Agent activity, Issue-set reservation, configuration scope, lifecycle and r
 
 ```text
 configuration read: scope queue → SQLite read snapshot
-service / Issue scope write: scope queue → Issue reservation
+configuration / service write: scope queue → SQLite transaction (no Issue reservation)
+Issue scope write: scope queue → Issue reservation
 scope-transition apply / Issue delete: scope queue → lifecycle queue → Issue reservation → repository queue
 release / reopen: lifecycle queue → Issue reservation
 capacity background jobs: background queue → lifecycle queue per batch / release → Issue reservation for removal
 ```
+
+Configuration writes do not reserve Issues or wait for rounds: sessions validate their [round-input key](CONFIGURATION.md#session-freshness) before reuse, and a development working-branch binding is checked in both the configuration write transaction and the preparation transaction that records it.
 
 Background capacity passes occupy the lifecycle queue one batch at a time instead of holding it for the whole pass. Scope conversion/migration may fetch remotes, and permanent deletion removes the staged directory after commit; those operations still have to finish under the acquired order, so reversing the queue order would not remove the waits.
 

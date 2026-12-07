@@ -547,12 +547,15 @@ test("reopens a session for a queued message after the preceding round failed", 
   const engine = new AgentEngine(database as never, root),
     recorded: string[] = [],
     reopened: Array<string | undefined> = [];
-  const internal = engine as unknown as { run(issueId: string, message?: string): Promise<void> };
+  const internal = engine as unknown as { run(issueId: string, message?: string): Promise<void>; roundInputKey(issueId: string): string };
   internal.run = async (_issueId, message) => {
     reopened.push(message);
   };
+  // The live session was prepared from the round inputs the database double still yields.
+  internal.roundInputKey = () => "fixture-inputs";
   agentRecord(internal, "issue-1").session = {
     streaming: false,
+    inputKey: "fixture-inputs",
     session: {
       sessionManager: {
         getSessionFile: () => sessionFile,

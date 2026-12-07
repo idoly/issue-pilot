@@ -64,19 +64,21 @@ export function assertDevelopmentRepositoryUrls(urls: Iterable<string>): void {
  * An unresolved development Issue keeps its worktree branch bound to the recorded repository URL. Moving that
  * URL, or dropping it from a service in the Issue's scope, would make the next round remove the worktree and
  * start a fresh branch from the new binding, so the change waits until those Issues are resolved. Resolved
- * Issues keep their rows as history. Callers check again after their Issue reservation, when no round can add a binding.
+ * Issues keep their rows as history. Writers check again inside the transaction that commits the change; round
+ * preparation records a branch only while its repository is still bound, in its own transaction.
  */
-export async function assertNoOpenDevelopmentBindings(executor: Pick<Database, "select">, urls: readonly string[], serviceId?: string): Promise<void> {
+export function assertNoOpenDevelopmentBindings(executor: Pick<Database, "select">, urls: readonly string[], serviceId?: string): void {
   if (!urls.length) return;
   const inScope = serviceId
     ? or(eq(issues.serviceId, serviceId), inArray(issues.id, executor.select({ issueId: issueServiceScopes.issueId }).from(issueServiceScopes).where(eq(issueServiceScopes.serviceId, serviceId))))
     : undefined;
-  const rows = await executor
+  const rows = executor
     .select({ key: issues.key })
     .from(issueRepositories)
     .innerJoin(issues, eq(issues.id, issueRepositories.issueId))
     .where(and(inArray(issueRepositories.url, [...urls]), isNotNull(issueRepositories.workingBranch), isNull(issues.resolvedAt), inScope))
-    .limit(20);
+    .limit(20)
+    .all();
   if (rows.length) throw new DomainError("repository_has_development_bindings", "conflict", { detail: [...new Set(rows.map((row) => row.key))].join(",") });
 }
 
@@ -100,7 +102,7 @@ function parseServiceConfigurationInput(input: Record<string, unknown>, existing
   return { repositories, deployments };
 }
 
-/** Plan from the current configuration under the scope queue, before reserving Issues or writing anything. */
+/** Plan from the current configuration under the scope queue, before writing anything. */
 export async function prepareServiceConfiguration(options: {
   executor: DatabaseExecutor;
   serviceId: string;
@@ -153,7 +155,7 @@ export async function prepareServiceConfiguration(options: {
   });
   const rebuild = repositories.length !== existingRepositories.length || repositories.some((row) => !row.unchanged);
   const droppedUrls = existingRepositories.map((row) => row.url).filter((url) => !parsed.repositories.some((repository) => repository.url === url));
-  await assertNoOpenDevelopmentBindings(executor, droppedUrls, serviceId);
+  assertNoOpenDevelopmentBindings(executor, droppedUrls, serviceId);
   // Rebuilding service bindings cascades their branch rows; all retained branch bindings must then be written again.
   const branches =
     !rebuild && existingDeployments.length
@@ -184,17 +186,14 @@ export async function prepareServiceConfiguration(options: {
   });
   const serviceUpdate = options.currentService && { name: text(options.input.name, "name", 200), description: optionalText(options.input.description) ?? "" };
   const nameChanged = serviceUpdate?.name !== options.currentService?.name;
-  const affectedEnvironmentIds = new Set(removed.map((row) => row.environmentId));
-  for (const row of writes) affectedEnvironmentIds.add(row.environmentId);
-  if (rebuild || nameChanged || serviceUpdate?.description !== options.currentService?.description) {
-    for (const id of retained) affectedEnvironmentIds.add(id);
-  }
-  return { repositories, rebuild, droppedUrls, writes, removed, affectedEnvironmentIds, serviceUpdate, nameChanged };
+  return { repositories, rebuild, droppedUrls, writes, removed, serviceUpdate, nameChanged };
 }
 
+/** Run inside the write transaction: the binding check and the write commit together. */
 export function applyServiceConfiguration(options: { executor: DatabaseExecutor; serviceId: string; prepared: Awaited<ReturnType<typeof prepareServiceConfiguration>> }): void {
   const { executor, serviceId, prepared } = options;
-  const { rebuild, repositories, writes, removed, serviceUpdate, nameChanged } = prepared;
+  const { rebuild, repositories, writes, removed, serviceUpdate, nameChanged, droppedUrls } = prepared;
+  assertNoOpenDevelopmentBindings(executor, droppedUrls, serviceId);
   if (serviceUpdate) {
     executor
       .update(services)

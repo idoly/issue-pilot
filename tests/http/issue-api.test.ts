@@ -525,14 +525,20 @@ test("serializes Issue assignee changes with user deactivation", async () => {
       return response;
     });
     release();
-    // Deactivation queues behind the held edit: it observes the committed assignee and refuses instead of racing it.
+    // Deactivation queues behind the held edit in the scope queue, so it applies after the committed assignee instead
+    // of racing it. It no longer reserves the owned Issue: the round the edit started keeps its inputs, and the Issue's
+    // next round sees an inactive credential owner and fails without switching identity.
     assert.equal((await edited).statusCode, 200);
-    assert.equal((await disable).statusCode, 409);
+    assert.equal((await disable).statusCode, 200);
     assert.deepEqual(settled, ["edit", "disable"]);
+    assert.deepEqual(fixture.engine.closedSessions, [fixture.engine.enqueued[0]]);
     const detail = await fixture.app.inject({ method: "GET", url: `/api/issues/${issue.id}` }).then(json);
     assert.equal(detail.assigneeSubject, "next-owner");
     const users = await fixture.app.inject({ method: "GET", url: "/api/users" }).then((response) => JSON.parse(response.body) as Array<{ subject: string }>);
-    assert.ok(users.some((user) => user.subject === "next-owner"));
+    assert.equal(
+      users.some((user) => user.subject === "next-owner"),
+      false,
+    );
   } finally {
     release?.();
     await fixture.cleanup();

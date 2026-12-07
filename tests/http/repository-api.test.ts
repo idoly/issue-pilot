@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
+import { access, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { test } from "node:test";
+import { eq } from "drizzle-orm";
 import { openDatabase } from "../../src/db/client.ts";
+import { issueRepositories, issues, repositories } from "../../src/db/schema.ts";
+import { repositoryWorkspaceNames, WorktreeManager } from "../../src/workspace/git.ts";
+import { IssueProjectManager } from "../../src/workspace/project.ts";
+import { issueRoot } from "../../src/workspace/state.ts";
+import { git } from "../helpers/git.ts";
+import { loadRoundInputs } from "../../src/agent/round-inputs.ts";
 import { createApiFixture, createIssue, createService, servicePayload } from "./fixture.ts";
 import type { Configuration, ServiceConfigurationInput } from "../../src/configuration/contracts.ts";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
@@ -27,9 +36,8 @@ test("manages a shared repository catalog and cascades config URLs without rewri
     connection.close();
     assert.equal((await f.app.inject({ method: "DELETE", url: `/api/repositories/${id}`, headers })).statusCode, 409);
     const next = "git@git.example.test:team/renamed.git";
-    const blocked = await f.app.inject({ method: "PATCH", url: `/api/repositories/${id}`, headers, payload: { expectedRevision: 0, group: "other", name: "Shared", url: next } });
-    assert.equal(blocked.statusCode, 409, blocked.body);
-    f.engine.running.clear();
+    // The Issue's round is still running; the move neither waits for nor reserves it.
+    assert.equal(f.engine.running.has(issueId), true);
     const update = await f.app.inject({ method: "PATCH", url: `/api/repositories/${id}`, headers, payload: { expectedRevision: 0, group: "other", name: "Shared", url: next } });
     assert.equal(update.statusCode, 200, update.body);
     const config = JSON.parse((await f.app.inject({ method: "GET", url: "/api/config" })).body);
@@ -58,7 +66,7 @@ test("manages a shared repository catalog and cascades config URLs without rewri
   }
 });
 
-test("repository group changes do not reserve or stop active Issue sessions or change service configuration", async () => {
+test("repository group changes do not stop active Issue sessions or change service configuration", async () => {
   const f = await createApiFixture();
   try {
     const url = "git@git.example.test:team/metadata.git";
@@ -111,36 +119,36 @@ test("repository groups are explicit, can be shared by new repositories, and are
   }
 });
 
-test("repository address changes reserve only entry and included services that use the repository", async () => {
+test("repository address changes advance the round inputs of Issues that can see the repository's services, without closing sessions", async () => {
   const f = await createApiFixture();
+  const database = openDatabase(f.databaseFile);
   try {
     const original = "git@git.example.test:team/scoped.git";
     await createService(f.app, "Scoped", ["test"], [original]);
     await createService(f.app, "Unrelated", ["test"]);
     await createIssue(f.app, "unrelated", "test");
     const unrelatedIssueId = f.engine.enqueued.at(-1)!;
+    const key = () => loadRoundInputs(database.db, unrelatedIssueId).key;
     const catalog = (await f.app.inject({ method: "GET", url: "/api/repositories" })).json() as Array<{ id: string; url: string }>;
     const repository = catalog.find((row) => row.url === original)!;
     const next = "git@git.example.test:team/scoped-next.git";
+    let before = key();
     const updated = await f.app.inject({ method: "PATCH", url: `/api/repositories/${repository.id}`, headers, payload: { expectedRevision: 0, group: "other", name: "Scoped", url: next } });
     assert.equal(updated.statusCode, 200, updated.body);
-    assert.equal(f.engine.running.has(unrelatedIssueId), true);
-    assert.deepEqual(f.engine.closedSessions, []);
-    const database = openDatabase(f.databaseFile);
-    try {
-      const service = database.client.prepare("SELECT id FROM services WHERE key='scoped'").get()!;
-      database.client.prepare("INSERT INTO issue_service_scopes(issue_id,service_id,created_at) VALUES(?,?,1)").run(unrelatedIssueId, String(service.id));
-    } finally {
-      await database.close();
-    }
+    // The Scoped service still has a test deployment this Issue can describe, so its revision is a round input too.
+    assert.notEqual(key(), before);
+    const service = database.client.prepare("SELECT id FROM services WHERE key='scoped'").get()!;
+    database.client.prepare("INSERT INTO issue_service_scopes(issue_id,service_id,created_at) VALUES(?,?,1)").run(unrelatedIssueId, String(service.id));
     const final = "git@git.example.test:team/scoped-final.git";
-    const blocked = await f.app.inject({ method: "PATCH", url: `/api/repositories/${repository.id}`, headers, payload: { expectedRevision: 1, group: "other", name: "Scoped", url: final } });
-    assert.equal(blocked.statusCode, 409, blocked.body);
-    f.engine.running.clear();
+    before = key();
+    // The Issue's round is still running; the move neither waits for it nor closes its session.
+    assert.equal(f.engine.running.has(unrelatedIssueId), true);
     const applied = await f.app.inject({ method: "PATCH", url: `/api/repositories/${repository.id}`, headers, payload: { expectedRevision: 1, group: "other", name: "Scoped", url: final } });
     assert.equal(applied.statusCode, 200, applied.body);
-    assert.deepEqual(f.engine.closedSessions, [unrelatedIssueId]);
+    assert.notEqual(key(), before);
+    assert.deepEqual(f.engine.closedSessions, []);
   } finally {
+    database.close();
     await f.cleanup();
   }
 });
@@ -275,6 +283,48 @@ test("an unresolved development Issue's branch blocks moving its repository or d
     assert.equal(applied.statusCode, 200, applied.body);
     assert.equal((await fixture.app.inject({ method: "PATCH", url: `/api/repositories/${repository.id}`, headers, payload: move })).statusCode, 200);
   } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a development round does not record a branch on a repository a configuration write unbound while it prepared", async () => {
+  const fixture = await createApiFixture();
+  const database = openDatabase(fixture.databaseFile);
+  try {
+    const source = path.join(fixture.root, "remote");
+    await git(["init", "-b", "main", source]);
+    await writeFile(path.join(source, "README.md"), "production\n");
+    await git(["-C", source, "add", "."]);
+    await git(["-C", source, "commit", "-m", "production"]);
+    await createService(fixture.app, "Racing", ["dev"]);
+    // The API permits only HTTPS/SSH; this isolated fixture fetches from a local Git source.
+    database.client.exec("PRAGMA foreign_keys = ON");
+    await database.db.update(repositories).set({ url: source });
+    const created = await createIssue(fixture.app, "racing", "dev");
+    const [issue] = await database.db
+      .select()
+      .from(issues)
+      .where(eq(issues.key, String(created.id)));
+    const worktrees = new WorktreeManager(fixture.root);
+    const prepareBatch = worktrees.prepareBatch.bind(worktrees);
+    // The repository moves after preparation read the binding and before it records the new branch. The move's own
+    // binding check passed: no branch was recorded yet.
+    worktrees.prepareBatch = (input) =>
+      prepareBatch({
+        ...input,
+        finalize: async (prepared) => {
+          await database.db.update(repositories).set({ url: `${source}.moved` });
+          return input.finalize(prepared);
+        },
+      });
+    const projects = new IssueProjectManager(database.db, fixture.root, worktrees);
+    await assert.rejects(projects.prepare(issue!, "dev"), { message: "issue_repository_configuration_changed" });
+    assert.deepEqual(await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id)), []);
+    // The worktree created for the unbound repository was discarded with the failed preparation.
+    const name = repositoryWorkspaceNames([source]).get(source)!;
+    await assert.rejects(access(path.join(issueRoot(fixture.root, issue!.key), name)), { code: "ENOENT" });
+  } finally {
+    database.close();
     await fixture.cleanup();
   }
 });

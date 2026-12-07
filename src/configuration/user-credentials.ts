@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { parseDmsConnectionConfiguration, parseSlsConnectionConfiguration } from "../capabilities/registry.ts";
-import type { Database } from "../db/client.ts";
+import type { Database, DatabaseReader } from "../db/client.ts";
 import { credentialOwnerSubject, type CapabilityName, type DeploymentConfig, type StoredDeploymentConfig, type DmsCredentials, type SlsCredentials } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
 import { applicationSettings, issues, subjects, userCredentials } from "../db/schema.ts";
@@ -8,10 +8,15 @@ import { applicationSettings, issues, subjects, userCredentials } from "../db/sc
 export async function loadIssueCredentialOwner(database: Database, issueId: string) {
   const [issue] = await database.select().from(issues).where(eq(issues.id, issueId)).limit(1);
   if (!issue) throw new Error("issue_not_found");
+  return issueCredentialOwner(database, issue);
+}
+
+/** The active credential owner of an Issue row and their personal credentials, read synchronously within the caller's snapshot. */
+export function issueCredentialOwner(reader: DatabaseReader, issue: Pick<typeof issues.$inferSelect, "reporterSubject" | "assigneeSubject">) {
   const subject = credentialOwnerSubject(issue);
-  const [user] = await database.select().from(subjects).where(eq(subjects.subject, subject)).limit(1);
+  const [user] = reader.select().from(subjects).where(eq(subjects.subject, subject)).limit(1).all();
   if (!user?.active) throw new Error("issue_credential_owner_inactive");
-  const [credentials] = await database.select().from(userCredentials).where(eq(userCredentials.subject, subject)).limit(1);
+  const [credentials] = reader.select().from(userCredentials).where(eq(userCredentials.subject, subject)).limit(1).all();
   return { user, credentials };
 }
 
@@ -21,12 +26,13 @@ type ConfiguredCapabilities = Pick<StoredDeploymentConfig, "dms" | "sls">;
 export type SharedCredentials = { dms?: DmsCredentials | null; sls?: SlsCredentials | null };
 
 /** The shared application group, read by scope resolution, execution and the settings page alike. */
-export async function loadSharedCapabilityCredentials(database: Pick<Database, "select">): Promise<SharedCredentials> {
-  const [row] = await database
+export function loadSharedCapabilityCredentials(database: DatabaseReader): SharedCredentials {
+  const [row] = database
     .select({ dms: applicationSettings.sharedDmsCredentials, sls: applicationSettings.sharedSlsCredentials })
     .from(applicationSettings)
     .where(eq(applicationSettings.id, 1))
-    .limit(1);
+    .limit(1)
+    .all();
   return { dms: row?.dms ?? null, sls: row?.sls ?? null };
 }
 
@@ -81,13 +87,14 @@ export async function saveSharedCredentialUpdate(database: Database, kind: Capab
   return revision;
 }
 
-/** Current revision of one shared group, read before sessions are closed. */
-export async function loadSharedCredentialRevision(database: Pick<Database, "select">, kind: CapabilityName): Promise<number> {
-  const [row] = await database
+/** Current revision of one shared group; it advances with every saved change to that group. */
+export function loadSharedCredentialRevision(database: DatabaseReader, kind: CapabilityName): number {
+  const [row] = database
     .select({ revision: sharedRevisionColumn(kind) })
     .from(applicationSettings)
     .where(eq(applicationSettings.id, 1))
-    .limit(1);
+    .limit(1)
+    .all();
   return row?.revision ?? 0;
 }
 

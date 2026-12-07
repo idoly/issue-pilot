@@ -292,6 +292,41 @@ test("input admitted after the last boundary runs in its own follow-up round exa
   }
 });
 
+test("a round whose inputs changed takes no further input; that input runs in a round prepared from the new inputs", async (t) => {
+  const f = await fixture(t);
+  try {
+    const streaming = gate();
+    const entered = gate();
+    const pulls: PulledInput[][] = [];
+    f.setScript(async (round, boundary) => {
+      if (round === 1) {
+        entered.open();
+        await streaming.opened;
+      }
+      pulls.push(await boundary());
+    });
+    await f.engine.send(f.issue.id, "first");
+    await entered.opened;
+    await f.engine.send(f.issue.id, "second");
+    // A shared model write commits while the round runs: the round keeps its model but must not take more input.
+    await f.database.db.update(globalAgentConfiguration).set({ apiKey: "rotated-key", revision: 1 });
+    streaming.open();
+    await f.engine.close();
+    assert.deepEqual(pulls, [[], []]);
+    assert.deepEqual(
+      f.deliveries.map(({ via, text }) => [via, text.includes("second") ? "second" : text.includes("first") ? "first" : text]),
+      [
+        ["prompt", "first"],
+        ["prompt", "second"],
+      ],
+    );
+    assert.deepEqual(pendingAgentMessages(f.reopen()), []);
+    assert.deepEqual(f.reported, []);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("an aborted round pulls nothing and abort still cancels pending input", async (t) => {
   const f = await fixture(t);
   try {

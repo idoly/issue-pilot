@@ -8,6 +8,7 @@ import { issueRoot } from "../../src/workspace/state.ts";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import type { AgentReservation } from "../../src/agent/contracts.ts";
 import { AgentEngine } from "../../src/agent/engine.ts";
+import { loadRoundInputs } from "../../src/agent/round-inputs.ts";
 import { sessionTranscript } from "../../src/agent/events.ts";
 import { createPrivateSessionManager, type GitCommitIdentity, type ManagedPiSession } from "../../src/agent/pi-session.ts";
 import { openDatabase } from "../../src/db/client.ts";
@@ -64,6 +65,8 @@ for (const [mode, wait] of [
           manager = await createPrivateSessionManager(root, root);
           agentRecord(internal, issueId).session = {
             streaming: true,
+            // Prepared from the Issue's current round inputs, so the next round may reuse it.
+            inputKey: loadRoundInputs(database.db, issueId).key,
             session: { sessionManager: manager },
             setGitIdentity(identity: GitCommitIdentity) {
               identities.push(identity);

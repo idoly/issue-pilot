@@ -10,6 +10,7 @@ import { projectCapabilityConfiguration } from "../../src/configuration/credenti
 import { listEnvironmentServices } from "../../src/workspace/issue-services.ts";
 import { createCapabilityTools } from "../../src/agent/service-query-tool.ts";
 import { createApiFixture, createIssue, createService } from "./fixture.ts";
+import { loadRoundInputs } from "../../src/agent/round-inputs.ts";
 
 const headers = { "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subject };
 const target = { instanceAlias: "ORDERS", schemaName: "orders", instanceId: "i1", instanceHost: "db.example.test", instancePort: "3306", databaseId: "42" };
@@ -147,29 +148,32 @@ test("service configuration and generated descriptions share one source without 
   }
 });
 
-test("formal/test changes reserve development Issues that inherit those capabilities", async () => {
+test("formal/test changes are round inputs of development Issues that inherit those capabilities", async () => {
   const f = await createApiFixture();
+  const db = openDatabase(f.databaseFile);
   try {
     await createService(f.app, "Entry", ["dev"]);
     await createService(f.app, "Other", ["prod"]);
     const input = await serviceInput(f);
     await createIssue(f.app, "entry", "dev");
+    const [developmentIssue] = f.engine.enqueued;
+    const key = () => loadRoundInputs(db.db, developmentIssue!).key;
     const save = () => f.app.inject({ method: "PATCH", url: "/api/services/other", headers, payload: { expectedRevision: 1, ...input, description: "new notes" } });
-    assert.equal((await save()).statusCode, 409);
+    // The running development round neither blocks these writes nor is interrupted; its next round re-prepares.
+    let before = key();
+    assert.equal((await save()).statusCode, 200);
+    assert.notEqual(key(), before);
+    before = key();
     const createdWhileRunning = await f.app.inject({
       method: "POST",
       url: "/api/services",
       headers,
       payload: { ...input, name: "Another source", repositories: input.repositories.map((repository: { alias: string; url: string }) => ({ alias: repository.alias, url: repository.url })) },
     });
-    assert.equal(createdWhileRunning.statusCode, 409);
-    f.engine.running.clear();
-    f.engine.closeSessionHook = async () => {
-      throw new Error("close_failed");
-    };
-    assert.equal((await save()).statusCode, 500);
-    f.engine.closeSessionHook = undefined;
-    assert.equal((await save()).statusCode, 200);
+    assert.equal(createdWhileRunning.statusCode, 201, createdWhileRunning.body);
+    assert.notEqual(key(), before);
+    assert.equal(f.engine.isRunning(developmentIssue!), true);
+    assert.deepEqual(f.engine.closedSessions, []);
     await f.app.inject({ method: "POST", url: "/api/users", headers, payload: { subject: "product", name: "Product", email: "product@example.test", role: "product" } });
     assert.equal((await f.app.inject({ method: "GET", url: "/api/services/other/configuration-description", headers: { "x-issue-pilot-subject": "product" } })).statusCode, 403);
     assert.equal((await f.app.inject({ method: "GET", url: "/api/services/missing/configuration-description", headers })).statusCode, 404);
@@ -202,6 +206,7 @@ test("formal/test changes reserve development Issues that inherit those capabili
       400,
     );
   } finally {
+    db.close();
     await f.cleanup();
   }
 });

@@ -65,7 +65,6 @@ const serviceSaveErrors: ErrorTexts = {
   invalid_deployment_repository_branches: "请为每个环境配置全部仓库分支",
   development_capabilities_inherited: "开发环境能力继承正式和测试，请刷新后只编辑代码分支",
   development_configuration_layout_invalid: "开发配置需要按当前迁移升级，请联系维护人员检查",
-  service_has_running_issues: "该服务有正在处理的工单，请等待处理结束或先中止 Agent",
 };
 const serviceSaveErrorMessage = (error: unknown) => errorText(error, serviceSaveErrors);
 

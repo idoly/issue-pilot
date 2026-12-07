@@ -162,19 +162,13 @@ test("rejects invalid credential groups before closing sessions or changing stor
     }
     const saved = await update({ expectedRevision: 1, model });
     assert.equal(saved.statusCode, 200, saved.body);
-    assert.deepEqual(f.engine.closedSessions, f.engine.enqueued);
     assert.equal((await database.db.select().from(userCredentials))[0]!.modelCredentials?.apiKey, "must-not-be-saved");
-    f.engine.closeSessionHook = async () => {
-      throw new Error("fixture_close_failed");
-    };
-    const failed = await update({ expectedRevision: 2, model: { ...model, apiKey: "must-not-survive-close-failure" } });
-    assert.equal(failed.statusCode, 500, failed.body);
-    assert.deepEqual(JSON.parse(failed.body), { error: "user_credentials_save_failed" });
-    assert.equal((await database.db.select().from(userCredentials))[0]!.modelCredentials?.apiKey, "must-not-be-saved");
-    assert.equal(f.engine.reservations.size, 0);
-    f.engine.closeSessionHook = undefined;
+    // A running owned Issue neither blocks the save nor has its session closed: its next round sees the new revision.
+    f.engine.running.add(f.engine.enqueued[0]!);
     assert.equal((await update({ expectedRevision: 2, model: { ...model, apiKey: "retry-key" } })).statusCode, 200);
     assert.equal((await database.db.select().from(userCredentials))[0]!.modelCredentials?.apiKey, "retry-key");
+    assert.deepEqual(f.engine.closedSessions, []);
+    assert.equal(f.engine.reservations.size, 0);
   } finally {
     await database.close();
     await f.cleanup();
@@ -271,7 +265,6 @@ test("does not save another user's credentials when the default identity changes
   registerUserRoutes({
     app,
     database,
-    engine: f.engine,
     modelCatalog,
     runScopeExclusive: async (operation) => {
       entered();
@@ -306,16 +299,19 @@ test("does not save another user's credentials when the default identity changes
   }
 });
 
-test("credential changes reserve owned Issues and refuse an active Agent", async () => {
+test("credential changes of an owner with an active Agent are saved for the next round without reserving the Issue", async () => {
   const f = await createApiFixture();
   const inject = (input: InjectOptions) => f.app.inject({ ...input, headers: { "x-issue-pilot-subject": owner, ...input.headers } });
   try {
     await createService(f.app, "Busy", ["dev"]);
     await inject({ method: "POST", url: "/api/issues", payload: { ...issuePayload("busy"), workMode: "development_fix" } });
+    const issueId = f.engine.enqueued.at(-1)!;
+    assert.equal(f.engine.isRunning(issueId), true);
     const response = await inject({ method: "PUT", url: "/api/me/credentials", payload: { expectedRevision: 0, model: { ...personalModel, apiKey: "new-key" } } });
-    assert.equal(response.statusCode, 409, response.body);
-    assert.deepEqual(JSON.parse(response.body), { error: "issue_already_running" });
-    assert.equal(JSON.parse((await inject({ method: "GET", url: "/api/me/credentials" })).body).model, null);
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(JSON.parse((await inject({ method: "GET", url: "/api/me/credentials" })).body).model.provider, personalModel.provider);
+    assert.equal(f.engine.isRunning(issueId), true);
+    assert.deepEqual(f.engine.closedSessions, []);
   } finally {
     await f.cleanup();
   }

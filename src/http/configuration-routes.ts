@@ -16,14 +16,13 @@ import { inspectAgentResources, parseAgentRuntime } from "../configuration/pi-ru
 import { applyIssueSandboxNetwork } from "../agent/issue-sandbox.ts";
 import { workspaceLifecyclePolicy } from "../workspace/lifecycle.ts";
 import { loadConfiguration, loadConfigurationCatalog, loadServiceConfigurationDescription } from "../configuration/read.ts";
-import { issuesAffectedByGlobalChange, issuesAffectedByServiceDeletion, issuesObservingDeployments } from "../configuration/impact.ts";
 import { loadSharedCapabilityCredentials, selectDmsCredentials } from "../configuration/user-credentials.ts";
 import { userCredentials, issues, issueServiceScopes, services } from "../db/schema.ts";
 import { errorDiagnostic, isClassifiedOwnerFailure } from "../diagnostics.ts";
 import { checkRevision, closedRecord, optionalText, record, text } from "../domain/input.ts";
 import { loadIssueSearchSettings, projectIssueSearchSettings, updateIssueSearchSettings } from "../search/settings.ts";
-import { requireAdmin, requireDeveloper, runIssueExclusive, type ApiRouteContext } from "./route-context.ts";
-import { applyServiceConfiguration, assertNoOpenDevelopmentBindings, prepareServiceConfiguration } from "../configuration/service-deployments.ts";
+import { requireAdmin, requireDeveloper, type ApiRouteContext } from "./route-context.ts";
+import { applyServiceConfiguration, prepareServiceConfiguration } from "../configuration/service-deployments.ts";
 
 function uniqueServiceKey(name: string, existingKeys: Set<string>): string {
   const slug = name
@@ -65,7 +64,7 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
         const actor = await requireDeveloper(database, request);
         if (Object.keys(input).some((key) => !["instanceAlias", "schemaName"].includes(key))) throw new DomainError("invalid_dms_scope_request", "bad_request");
         const [personal] = await database.db.select().from(userCredentials).where(eq(userCredentials.subject, actor)).limit(1);
-        const shared = await loadSharedCapabilityCredentials(database.db);
+        const shared = loadSharedCapabilityCredentials(database.db);
         return selectDmsCredentials(personal, shared.dms);
       });
       return await resolveDmsScope(connection, text(input.instanceAlias, "dms_instance_alias", 255), text(input.schemaName, "dms_schema_name", 255));
@@ -95,25 +94,17 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
       else throw new DomainError("invalid_credential_update", "bad_request");
     }
     const configuration = { ...parseAgentModelSelection(input, await modelCatalog.list()), runtime: parseAgentRuntime(input.runtime) };
+    // Running rounds keep the model they started with; each Issue's next round sees the new revision in its round inputs.
     return runScopeExclusive(async () => {
       await requireAdmin(database, request);
-      const affected = await issuesAffectedByGlobalChange(database.db);
-      return runIssueExclusive(
-        engine,
-        affected.map((row) => row.id),
-        async (reservation) => {
-          // Concurrent admins edit one singleton; a stale draft is refused before any session is disposed.
-          const expectedRevision = loadGlobalAgentRevision(database.db);
-          checkRevision(input.expectedRevision, expectedRevision);
-          // A preserved key stays bound to its provider; switching providers requires a new key or an explicit clear.
-          if (apiKey === undefined && loadGlobalAgentConfiguration(database.db).provider !== configuration.provider && loadSharedAgentApiKey(database.db))
-            throw new DomainError("agent_api_key_required", "bad_request");
-          for (const row of affected) await reservation.closeSession(row.id);
-          const revision = await database.db.transaction((transaction) => saveGlobalAgentConfiguration(transaction, configuration, expectedRevision, apiKey));
-          return { ok: true, revision };
-        },
-        "global_configuration_has_running_issues",
-      );
+      // Concurrent admins edit one singleton; a stale draft is refused before anything is written.
+      const expectedRevision = loadGlobalAgentRevision(database.db);
+      checkRevision(input.expectedRevision, expectedRevision);
+      // A preserved key stays bound to its provider; switching providers requires a new key or an explicit clear.
+      if (apiKey === undefined && loadGlobalAgentConfiguration(database.db).provider !== configuration.provider && loadSharedAgentApiKey(database.db))
+        throw new DomainError("agent_api_key_required", "bad_request");
+      const revision = database.db.transaction((transaction) => saveGlobalAgentConfiguration(transaction, configuration, expectedRevision, apiKey));
+      return { ok: true, revision };
     });
   });
   app.get<{ Querystring: { include?: string } }>("/api/config/parameters", (request) =>
@@ -124,7 +115,7 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
       return { ...parameters, issueSearch: projectIssueSearchSettings(loadIssueSearchSettings(database.db)) };
     }),
   );
-  // Parameters are budgets read when an operation starts, so saving neither reserves Issues nor closes sessions.
+  // Parameters are budgets read when an operation starts; they are not round inputs, so saving them never makes a session stale.
   app.put("/api/config/parameters", { logLevel: "silent" }, (request) =>
     runScopeExclusive(async () => {
       await requireAdmin(database, request);
@@ -179,20 +170,11 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
       const serviceId = randomUUID();
       const [existing, prepared] = await Promise.all([database.db.select({ key: services.key }).from(services), prepareServiceConfiguration({ executor: database.db, serviceId, input })]);
       const key = uniqueServiceKey(name, new Set(existing.map((row) => row.key)));
-      const affected = await issuesObservingDeployments(database.db, prepared.affectedEnvironmentIds);
-      return runIssueExclusive(
-        engine,
-        affected.map((row) => row.id),
-        async (reservation) => {
-          for (const row of affected) await reservation.closeSession(row.id);
-          return database.db.transaction((transaction) => {
-            const [row] = transaction.insert(services).values({ id: serviceId, key, name, description }).returning().all();
-            applyServiceConfiguration({ executor: transaction, serviceId, prepared });
-            return row!;
-          });
-        },
-        "service_has_running_issues",
-      );
+      return database.db.transaction((transaction) => {
+        const [row] = transaction.insert(services).values({ id: serviceId, key, name, description }).returning().all();
+        applyServiceConfiguration({ executor: transaction, serviceId, prepared });
+        return row!;
+      });
     });
     return reply.code(201).send({ key: created.key, name: created.name });
   });
@@ -204,18 +186,8 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
       const input = record(request.body);
       checkRevision(input.expectedRevision, service.revision);
       const prepared = await prepareServiceConfiguration({ executor: database.db, serviceId: service.id, input, currentService: service });
-      const affected = await issuesObservingDeployments(database.db, prepared.affectedEnvironmentIds);
-      return runIssueExclusive(
-        engine,
-        affected.map((row) => row.id),
-        async (reservation) => {
-          for (const row of affected) await reservation.closeSession(row.id);
-          await assertNoOpenDevelopmentBindings(database.db, prepared.droppedUrls, service.id);
-          await database.db.transaction((transaction) => applyServiceConfiguration({ executor: transaction, serviceId: service.id, prepared }));
-          return { ok: true };
-        },
-        "service_has_running_issues",
-      );
+      database.db.transaction((transaction) => applyServiceConfiguration({ executor: transaction, serviceId: service.id, prepared }));
+      return { ok: true };
     }),
   );
   app.delete<{ Params: { key: string } }>("/api/services/:key", async (request, reply) => {
@@ -226,16 +198,7 @@ export function registerConfigurationRoutes(context: ApiRouteContext, cancelActi
       const primary = await database.db.select({ id: issues.id }).from(issues).where(eq(issues.serviceId, service.id)).limit(1);
       const extra = await database.db.select().from(issueServiceScopes).where(eq(issueServiceScopes.serviceId, service.id)).limit(1);
       if (primary.length || extra.length) throw new DomainError("service_is_used_by_issues", "conflict");
-      const affected = await issuesAffectedByServiceDeletion(database.db, service.id);
-      await runIssueExclusive(
-        engine,
-        affected.map((row) => row.id),
-        async (reservation) => {
-          for (const row of affected) await reservation.closeSession(row.id);
-          await database.db.delete(services).where(eq(services.id, service.id));
-        },
-        "service_has_running_issues",
-      );
+      await database.db.delete(services).where(eq(services.id, service.id));
     });
     return reply.code(204).send();
   });

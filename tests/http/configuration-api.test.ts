@@ -486,37 +486,32 @@ test("validates the global model and repository ownership independently", async 
   }
 });
 
-test("updates the single global model only after every affected Issue is idle", async () => {
+test("updates the single global model while an Issue runs, without reserving or closing its session", async () => {
   const fixture = await createApiFixture();
   try {
     await createService(fixture.app, "Alpha");
     await createIssue(fixture.app, "alpha");
     const issueId = fixture.engine.enqueued[0]!;
-    const blocked = await fixture.app.inject({ method: "PUT", url: "/api/config/agent", payload: { ...testAgent, expectedRevision: 0 } });
-    assert.equal(blocked.statusCode, 409);
-    assert.equal((await json(blocked)).error, "global_configuration_has_running_issues");
-
-    fixture.engine.running.delete(issueId);
-    // A missing revision is refused before any session is disposed.
+    // The created Issue's round is still running; it keeps its inputs and its next round sees the new revision.
+    assert.equal(fixture.engine.isRunning(issueId), true);
     for (const expectedRevision of [undefined, -1, "0"]) {
       const invalid = await fixture.app.inject({ method: "PUT", url: "/api/config/agent", payload: { ...testAgent, expectedRevision } });
       assert.equal(invalid.statusCode, 400, invalid.body);
       assert.equal((await json(invalid)).error, "invalid_configuration_revision");
     }
-    assert.equal(fixture.engine.closedSessions.includes(issueId), false);
     const updated = await fixture.app.inject({ method: "PUT", url: "/api/config/agent", payload: { ...testAgent, expectedRevision: 0 } });
     assert.equal(updated.statusCode, 200, updated.body);
     assert.deepEqual(await json(updated), { ok: true, revision: 1 });
-    assert.ok(fixture.engine.closedSessions.includes(issueId));
+    assert.deepEqual(fixture.engine.closedSessions, []);
+    assert.equal(fixture.engine.reservations.size, 0);
+    assert.equal(fixture.engine.isRunning(issueId), true);
     const config = (await fixture.app.inject({ method: "GET", url: "/api/config" }).then((response) => JSON.parse(response.body))) as { agent: unknown };
     assert.deepEqual(config.agent, { ...testAgent, apiKeyConfigured: false, revision: 1 });
 
-    // A second administrator's draft read before that save cannot overwrite it or dispose sessions again.
-    fixture.engine.closedSessions.length = 0;
+    // A second administrator's draft read before that save cannot overwrite it.
     const stale = await fixture.app.inject({ method: "PUT", url: "/api/config/agent", payload: { ...testAgent, codemode: "only", expectedRevision: 0 } });
     assert.equal(stale.statusCode, 409, stale.body);
     assert.equal((await json(stale)).error, "configuration_changed");
-    assert.deepEqual(fixture.engine.closedSessions, []);
     const unchanged = (await fixture.app.inject({ method: "GET", url: "/api/config" }).then((response) => JSON.parse(response.body))) as { agent: unknown };
     assert.deepEqual(unchanged.agent, { ...testAgent, apiKeyConfigured: false, revision: 1 });
   } finally {
@@ -524,13 +519,12 @@ test("updates the single global model only after every affected Issue is idle", 
   }
 });
 
-test("reserves affected Issues and commits Service changes only after sessions close", async () => {
+test("commits Service changes while an Issue runs, without reserving it or refusing its input", async () => {
   const fixture = await createApiFixture();
   try {
     await createService(fixture.app, "Alpha");
     const issue = await createIssue(fixture.app, "alpha");
     const issueId = fixture.engine.enqueued[0]!;
-    fixture.engine.running.delete(issueId);
     const config = (await fixture.app.inject({ method: "GET", url: "/api/config" }).then((response) => JSON.parse(response.body))) as {
       services: Array<{ repositories: Array<{ id: string; alias: string; url: string }>; deployments: Array<{ repositoryBranches: Array<{ repositoryAlias: string; baseBranch: string }> }> }>;
     };
@@ -540,36 +534,16 @@ test("reserves affected Issues and commits Service changes only after sessions c
       repositories: config.services[0]!.repositories,
       deployments: [{ environmentKey: "test", repositoryBranches: config.services[0]!.deployments[0]!.repositoryBranches, capabilities: [] }],
     };
-    const { promise: started, resolve: closeStarted } = Promise.withResolvers<void>();
-    const { promise: gate, resolve: releaseClose } = Promise.withResolvers<void>();
-    fixture.engine.closeSessionHook = async () => {
-      closeStarted();
-      await gate;
-    };
-    const update = fixture.app.inject({ method: "PATCH", url: "/api/services/alpha", payload: { expectedRevision: 1, ...payload } });
-    await started;
-    const message = await fixture.app.inject({ method: "POST", url: `/api/issues/${issue.id}/agent-messages`, payload: { message: "must wait" } });
-    assert.equal(message.statusCode, 409);
-    let readSettled = false;
-    const during = fixture.app
-      .inject({ method: "GET", url: "/api/config" })
-      .then((response) => JSON.parse(response.body) as { services: Array<{ name: string }> })
-      .finally(() => {
-        readSettled = true;
-      });
-    await new Promise((resolve) => {
-      setImmediate(resolve);
-    });
-    assert.equal(readSettled, false);
-    releaseClose();
-    assert.equal((await update).statusCode, 200);
-    assert.equal((await during).services[0]!.name, "Alpha renamed");
+    // The Issue's round is still running: the write neither waits for it nor reserves it, and input stays admissible.
+    assert.equal(fixture.engine.isRunning(issueId), true);
+    const update = await fixture.app.inject({ method: "PATCH", url: "/api/services/alpha", payload: { expectedRevision: 1, ...payload } });
+    assert.equal(update.statusCode, 200, update.body);
+    const message = await fixture.app.inject({ method: "POST", url: `/api/issues/${issue.id}/agent-messages`, payload: { message: "accepted" } });
+    assert.equal(message.statusCode, 202, message.body);
+    assert.deepEqual(fixture.engine.closedSessions, []);
 
-    fixture.engine.closeSessionHook = async () => {
-      throw new Error("stop_failed");
-    };
-    const failed = await fixture.app.inject({ method: "PATCH", url: "/api/services/alpha", payload: { expectedRevision: 2, ...payload, name: "Must not persist" } });
-    assert.equal(failed.statusCode, 500);
+    const stale = await fixture.app.inject({ method: "PATCH", url: "/api/services/alpha", payload: { expectedRevision: 1, ...payload, name: "Must not persist" } });
+    assert.equal(stale.statusCode, 409);
     const after = (await fixture.app.inject({ method: "GET", url: "/api/config" }).then((response) => JSON.parse(response.body))) as { services: Array<{ name: string }> };
     assert.equal(after.services[0]!.name, "Alpha renamed");
   } finally {
@@ -592,9 +566,6 @@ test("renaming a collaborating service invalidates the detail of the Issues that
     } finally {
       database.close();
     }
-    // Creation starts the Agent round; service edits wait for an idle Issue.
-    assert.equal((await fixture.app.inject({ method: "POST", url: `/api/issues/${issue.id}/abort` })).statusCode, 200);
-    assert.equal((await fixture.app.inject({ method: "POST", url: `/api/issues/${unrelated.id}/abort` })).statusCode, 200);
     const before = (await fixture.app.inject({ url: `/api/issues/${issue.id}` })).json();
     const unrelatedBefore = (await fixture.app.inject({ url: `/api/issues/${unrelated.id}` })).json();
     assert.deepEqual(before.collaboratingServices, [{ key: included.key, name: "Included" }]);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { loadMcpConnections } from "../../src/configuration/service-mcp.ts";
+import { loadRoundInputs } from "../../src/agent/round-inputs.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
@@ -152,46 +153,46 @@ test("DBHub MySQL targets save atomically with deployment-owned MCP connections"
 
 const mysqlTarget = { type: "mysql", host: "db.example.test", port: 3306, username: "reader", password: "fixture-password", database: "orders" };
 
-test("creating and deleting a prod DBHub service reserves even describe-only prod/dev observers, not test Issues", async () => {
+// Readers are found by the round-input key, not by the writer: an Issue whose key changes prepares a fresh session
+// at its next round, and none of these writes waits for, reserves or closes a running Issue.
+test("creating and deleting a prod DBHub service changes the round inputs of describe-only prod/dev observers, not test Issues", async () => {
   const f = await createApiFixture();
+  const database = openDatabase(f.databaseFile);
   try {
     await createService(f.app, "Other", ["dev", "test"]);
     for (const environment of ["prod", "dev", "test"] as const) await createIssue(f.app, "other", environment);
-    const observers = f.engine.enqueued.slice(0, 2),
-      unrelated = f.engine.enqueued[2]!;
+    const issueIds = f.engine.enqueued.slice(0, 3);
     const input = servicePayload("Mysql", ["prod"]);
     const registered = await f.app.inject({ method: "POST", url: "/api/repositories", headers, payload: { group: "other", name: "Mysql", url: input.repositories[0]!.url } });
     assert.equal(registered.statusCode, 201);
     const create = () => f.app.inject({ method: "POST", url: "/api/services", headers, payload: { ...input, deployments: input.deployments.map((row) => ({ ...row, dbhub: [mysqlTarget] })) } });
     const remove = () => f.app.inject({ method: "DELETE", url: "/api/services/mysql", headers });
-    // Neither observer includes Mysql. Their workspace tool lists deployment descriptions in these environments.
-    f.engine.running.clear();
-    f.engine.running.add(unrelated);
+    const keys = () => issueIds.map((id) => loadRoundInputs(database.db, id).key);
+    assert.equal(f.engine.running.size, 3);
     for (const [operation, success] of [
       [create, 201],
       [remove, 204],
     ] as const) {
-      f.engine.closedSessions.length = 0;
-      for (const observer of observers) {
-        f.engine.running.add(observer);
-        const blocked = await operation();
-        assert.equal(blocked.statusCode, 409, blocked.body);
-        assert.equal(blocked.json().error, "service_has_running_issues");
-        assert.deepEqual(f.engine.closedSessions, []);
-        f.engine.running.delete(observer);
-      }
+      const before = keys();
       const saved = await operation();
       assert.equal(saved.statusCode, success, saved.body);
-      assert.deepEqual([...f.engine.closedSessions].sort(), [...observers].sort());
-      assert.equal(f.engine.running.has(unrelated), true);
+      // Neither observer includes Mysql. Their workspace tool lists deployment descriptions in these environments.
+      assert.deepEqual(
+        keys().map((key, index) => key !== before[index]),
+        [true, true, false],
+      );
     }
+    assert.deepEqual(f.engine.closedSessions, []);
+    assert.equal(f.engine.reservations.size, 0);
   } finally {
+    database.close();
     await f.cleanup();
   }
 });
 
-test("a prod-only DBHub edit on a multi-environment service leaves the test session alone; a mixed edit still reserves it", async () => {
+test("a prod DBHub edit, including a password-only rotation, changes the round inputs of prod Issues and stays out of projections", async () => {
   const f = await createApiFixture();
+  const database = openDatabase(f.databaseFile);
   try {
     const input = servicePayload("Mysql", ["test", "prod"]);
     await createService(f.app, "Mysql", ["test", "prod"]);
@@ -199,79 +200,69 @@ test("a prod-only DBHub edit on a multi-environment service leaves the test sess
     const base = { ...input, repositories: service!.repositories };
     const configured = { ...base, deployments: base.deployments.map((row) => (row.environmentKey === "prod" ? { ...row, dbhub: [mysqlTarget] } : row)) };
     await createIssue(f.app, "mysql", "prod");
-    await createIssue(f.app, "mysql", "test");
-    const [prod, testId] = f.engine.enqueued;
+    const [prod] = f.engine.enqueued;
+    const inputs = () => loadRoundInputs(database.db, prod!);
     const patch = (payload: typeof base, expectedRevision: number) => f.app.inject({ method: "PATCH", url: "/api/services/mysql", headers, payload: { ...payload, expectedRevision } });
     let revision = service!.revision;
-    const blocked = await patch(configured, revision);
-    assert.equal(blocked.statusCode, 409, blocked.body);
-    f.engine.running.delete(prod!);
-    const saved = await patch(configured, revision++);
-    assert.equal(saved.statusCode, 200, saved.body);
-    assert.deepEqual(f.engine.closedSessions, [prod]);
-    f.engine.closedSessions.length = 0;
+    let before = inputs();
+    assert.equal((await patch(configured, revision++)).statusCode, 200);
+    let after = inputs();
+    assert.notEqual(after.key, before.key);
+    assert.equal(after.mcpConfigurations.length, 1);
     // Rotating only a password keeps the same MCP ID and public projection, but the launched connection still needs replacing.
     const rotated = { ...base, deployments: base.deployments.map((row) => (row.environmentKey === "prod" ? { ...row, dbhub: [{ ...mysqlTarget, password: "fixture-rotated" }] } : row)) };
-    f.engine.running.add(prod!);
-    assert.equal((await patch(configured, revision++)).statusCode, 200); // Unchanged data still checks/advances the service revision, but closes no session.
-    assert.deepEqual(f.engine.closedSessions, []);
-    assert.equal((await patch(rotated, revision)).statusCode, 409);
-    f.engine.running.delete(prod!);
+    before = after;
     assert.equal((await patch(rotated, revision++)).statusCode, 200);
-    assert.deepEqual(f.engine.closedSessions, [prod]);
-    f.engine.closedSessions.length = 0;
-    // Neither a service-wide note nor a changed test baseline can be hidden by a simultaneous prod DBHub clear.
-    for (const mixed of [
-      { ...base, description: "new notes" },
-      {
-        ...base,
-        deployments: base.deployments.map((row) => (row.environmentKey === "test" ? { ...row, repositoryBranches: row.repositoryBranches.map((branch) => ({ ...branch, baseBranch: "next" })) } : row)),
-      },
-    ]) {
-      const refused = await patch(mixed, revision);
-      assert.equal(refused.statusCode, 409, refused.body);
-      assert.equal(refused.json().error, "service_has_running_issues");
-    }
+    after = inputs();
+    assert.deepEqual(
+      after.mcpConfigurations.map(({ id, name }) => [id, name]),
+      before.mcpConfigurations.map(({ id, name }) => [id, name]),
+    );
+    assert.notEqual(after.key, before.key);
     const config = await f.app.inject({ url: "/api/config" });
     const selected = config.json().services.find((row: { key: string }) => row.key === "mysql");
     assert.equal(selected.revision, revision);
     assert.equal(selected.deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].password, undefined);
     assert.equal(selected.deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].passwordConfigured, true);
     assert.equal(config.body.includes("fixture-rotated"), false);
+    before = after;
+    assert.equal((await patch(base, revision)).statusCode, 200);
+    after = inputs();
+    assert.notEqual(after.key, before.key);
+    assert.deepEqual(after.mcpConfigurations, []);
     assert.deepEqual(f.engine.closedSessions, []);
-    const cleared = await patch(base, revision);
-    assert.equal(cleared.statusCode, 200, cleared.body);
-    assert.deepEqual(f.engine.closedSessions, [prod]);
-    assert.equal(f.engine.running.has(testId!), true);
+    assert.equal(f.engine.running.has(prod!), true);
   } finally {
+    database.close();
     await f.cleanup();
   }
 });
 
-test("adding or removing a deployment protects its old/new readers without reserving unchanged deployments", async () => {
+test("adding or removing a deployment changes the round inputs of Issues in that environment", async () => {
   const f = await createApiFixture();
+  const database = openDatabase(f.databaseFile);
   try {
     await createService(f.app, "Other", ["prod", "test"]);
     await createService(f.app, "Mysql", ["prod"]);
     const service = (await f.app.inject({ url: "/api/config" })).json().services.find((row: { key: string }) => row.key === "mysql");
     for (const environment of ["prod", "test"] as const) await createIssue(f.app, "other", environment);
-    const [prod, testId] = f.engine.enqueued;
+    const [, testId] = f.engine.enqueued;
     let revision = service.revision;
     for (const input of [servicePayload("Mysql", ["prod", "test"]), servicePayload("Mysql", ["prod"])]) {
-      const patch = () => f.app.inject({ method: "PATCH", url: "/api/services/mysql", headers, payload: { ...input, repositories: service.repositories, expectedRevision: revision } });
-      f.engine.closedSessions.length = 0;
-      f.engine.running.add(testId!);
-      const refused = await patch();
-      assert.equal(refused.statusCode, 409, refused.body);
-      assert.deepEqual(f.engine.closedSessions, []);
-      f.engine.running.delete(testId!);
-      const applied = await patch();
+      const before = loadRoundInputs(database.db, testId!);
+      const applied = await f.app.inject({ method: "PATCH", url: "/api/services/mysql", headers, payload: { ...input, repositories: service.repositories, expectedRevision: revision } });
       assert.equal(applied.statusCode, 200, applied.body);
-      assert.deepEqual(f.engine.closedSessions, [testId]);
-      assert.ok(f.engine.running.has(prod!));
+      const after = loadRoundInputs(database.db, testId!);
+      assert.notEqual(after.key, before.key);
+      assert.notEqual(
+        after.environmentServices.some((row) => row.service.key === "mysql"),
+        before.environmentServices.some((row) => row.service.key === "mysql"),
+      );
       revision++;
     }
+    assert.deepEqual(f.engine.closedSessions, []);
   } finally {
+    database.close();
     await f.cleanup();
   }
 });
@@ -340,7 +331,7 @@ test("service API retains structural validation after removing redundant UI chec
   }
 });
 
-test("configuration updates require a current revision before mutation or session disposal", async (t) => {
+test("configuration updates require a current revision before mutation", async (t) => {
   const f = await createApiFixture();
   const database = openDatabase(f.databaseFile);
   try {

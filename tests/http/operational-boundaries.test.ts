@@ -104,3 +104,61 @@ test("refuses browser-marked cross-site writes while reads and header-less clien
     assert.notEqual(headerless.statusCode, 403);
   });
 });
+
+test("configuration reads queue behind an in-flight scope write, and shutdown waits for it before closing the database", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-operational-"));
+  const databaseFile = path.join(root, "issues.db");
+  const original = applicationParameters();
+  const engine = new TestAgentController(databaseFile);
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const engineClosed = Promise.withResolvers<void>();
+  Object.assign(engine, { close: async () => engineClosed.resolve() });
+  // A changed network allowlist synchronizes the sandbox inside the scope queue; hold the write there.
+  const sync = async () => {
+    entered.resolve();
+    await gate.promise;
+  };
+  const app = await buildApi({ stateRoot: root, databaseFile, engine, modelCatalog, logger: false, applyIssueSandboxNetwork: sync });
+  let stopped: Promise<unknown> | undefined;
+  try {
+    const write = app.inject({ method: "PUT", url: "/api/config/parameters", headers, payload: { expectedRevision: 0, overrides: { networkAllowedDomains: ["registry.example.test"] } } });
+    await entered.promise;
+    let readSettled = false;
+    const read = app
+      .inject({ method: "GET", url: "/api/config/parameters", headers })
+      .then((response) => response.json<{ revision: number }>())
+      .finally(() => {
+        readSettled = true;
+      });
+    await new Promise((resolve) => {
+      setImmediate(resolve);
+    });
+    assert.equal(readSettled, false);
+    // Shutdown closes the engine immediately before draining the scope queue, then closes the database.
+    const settled: string[] = [];
+    stopped = app.close().then(() => settled.push("closed"));
+    const written = write.then((response) => {
+      settled.push("write");
+      return response;
+    });
+    await engineClosed.promise;
+    assert.deepEqual(settled, []);
+    gate.resolve();
+    assert.equal((await written).statusCode, 200);
+    assert.equal((await read).revision, 1);
+    await stopped;
+    assert.deepEqual(settled, ["write", "closed"]);
+    const database = new DatabaseSync(databaseFile);
+    try {
+      assert.deepEqual({ ...database.prepare("SELECT parameters_revision AS revision FROM application_settings WHERE id = 1").get() }, { revision: 1 });
+    } finally {
+      database.close();
+    }
+  } finally {
+    gate.resolve();
+    await (stopped ?? app.close());
+    installApplicationParameters(original);
+    await rm(root, { recursive: true, force: true });
+  }
+});

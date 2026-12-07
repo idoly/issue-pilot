@@ -509,7 +509,6 @@ export class WorkspaceLifecycleManager {
     const refusal = scopeTransitionRefusal("migrate_development", issueScopeState(issueRow), targetEnvironment?.kind);
     if (refusal) throw new WorkspaceScopeMigrationRefusal(refusal);
 
-    const relatedIssueIds = await this.relatedIssueIds(issue.id);
     await reservation.closeSession(issue.id);
     const migrated = await this.projects.migrateDevelopmentScope(
       issue,
@@ -570,7 +569,6 @@ export class WorkspaceLifecycleManager {
       expectedRepositories,
     );
     reservation.enqueue(issue.id);
-    this.engine.markScopeChanged?.(relatedIssueIds);
     return migrated;
   }
 
@@ -587,7 +585,6 @@ export class WorkspaceLifecycleManager {
     if (refusal) throw new WorkspaceConversionRefusal(refusal);
     const [developmentEnvironment] = await this.database.select().from(environments).where(eq(environments.kind, "dev")).limit(1);
     if (!developmentEnvironment) throw new WorkspaceConversionRefusal("development_environment_not_found");
-    const relatedIssueIds = await this.relatedIssueIds(issue.id);
     await reservation.closeSession(issue.id);
     try {
       const converted = await this.projects.convertReadOnlyToDevelopment(
@@ -639,7 +636,6 @@ export class WorkspaceLifecycleManager {
         expectedRepositories,
       );
       reservation.enqueue(issue.id);
-      this.engine.markScopeChanged?.(relatedIssueIds);
       return converted;
     } catch (error) {
       refuseWith(WorkspaceConversionRefusal, error);
@@ -665,7 +661,6 @@ export class WorkspaceLifecycleManager {
     };
     const repositoryState = classifyRepositoryState(repositories);
     const workspaceRoot = issueRoot(this.stateRoot, issue.key);
-    const relatedIssueIds = await this.relatedIssueIds(issue.id);
     if (repositoryState === "development_workspace") {
       // The root owner rejects redirected roots; only a missing root is the operator-facing refusal.
       await assertIssueRoot(this.stateRoot, issue.key).catch((error: unknown) => {
@@ -683,9 +678,7 @@ export class WorkspaceLifecycleManager {
       );
       assertRecordedBindings();
       await reservation.closeSession(issue.id);
-      const reopened = await this.markReopened(issue);
-      this.engine.markScopeChanged?.(relatedIssueIds);
-      return reopened;
+      return this.markReopened(issue);
     }
     if (repositoryState !== "development_snapshot") throw new WorkspaceRestoreRefusal("development_repository_state_invalid");
     if (!workspace.releasedAt) throw new WorkspaceRestoreRefusal("development_repository_state_invalid");
@@ -718,7 +711,6 @@ export class WorkspaceLifecycleManager {
           return reopened;
         }),
       );
-      this.engine.markScopeChanged?.(relatedIssueIds);
       return reopened;
     } catch (error) {
       refuseWith(WorkspaceRestoreRefusal, error);
@@ -821,7 +813,6 @@ export class WorkspaceLifecycleManager {
     // A missing root also lost the Issue's private Git store. Marking it released would let a later
     // restore rebuild from an older shared ref, so leave it for operator inspection like reopen does.
     if (!inspection.releasable) throw new WorkspaceReleaseRefusal(inspection.blockedReason ?? "workspace_not_releasable");
-    const relatedIssueIds = await this.relatedIssueIds(issue.id);
     let mode: ReturnType<typeof developmentWorktreeMode>;
     try {
       mode = developmentWorktreeMode(issue);
@@ -852,8 +843,8 @@ export class WorkspaceLifecycleManager {
       if (error && typeof error === "object" && "code" in error && error.code === "ENOTEMPTY") throw new WorkspaceReleaseRefusal("workspace_has_untracked_files", { cause: error });
       throw error;
     }
-    // The released view no longer exposes these worktrees; referencing live sessions must re-prepare.
-    this.engine.markScopeChanged?.(relatedIssueIds);
+    // The released view no longer exposes these worktrees. Sessions of Issues that read it see the release marker and
+    // recorded rows change in their round inputs and re-prepare on their next round.
     const remainingBytes = await this.measure(issueRoot(this.stateRoot, issue.key));
     return { issueKey: issue.key, releasedBytes: Math.max(0, inspection.bytes - remainingBytes), alreadyReleased: false, remainingBytes };
   }
@@ -920,12 +911,6 @@ export class WorkspaceLifecycleManager {
       releasable: blockedReason === null,
       blockedReason,
     };
-  }
-
-  /** Live sessions of Issues that read this Issue's evidence must re-prepare after its code view changes. */
-  private async relatedIssueIds(issueId: string): Promise<string[]> {
-    const rows = await this.database.select({ issueId: issueRelations.issueId }).from(issueRelations).where(eq(issueRelations.relatedIssueId, issueId));
-    return rows.map(({ issueId: referencingIssueId }) => referencingIssueId);
   }
 
   private async issueRow(issueId: string): Promise<IssueRow> {

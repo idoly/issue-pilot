@@ -44,6 +44,7 @@ test("a workspace scope change retires the live session so removed service MCP t
     const prod = environmentRows.find((environment) => environment.kind === "prod")!;
     await registerTestRepositories(database.db, remotes);
     const created = [];
+    const devDeployments: string[] = [];
     for (const [index, key] of ["orders", "billing"].entries()) {
       const [service] = await database.db.insert(services).values({ key, name: key }).returning();
       const [repository] = await database.db.insert(serviceRepositories).values({ serviceId: service!.id, alias: key, url: remotes[index]! }).returning();
@@ -51,6 +52,7 @@ test("a workspace scope change retires the live session so removed service MCP t
       const [prodDeployment] = await database.db.insert(serviceDeployments).values({ serviceId: service!.id, environmentId: prod.id, config: {} }).returning();
       await database.db.insert(serviceDeploymentRepositories).values({ deploymentId: prodDeployment!.id, repositoryId: repository!.id, baseBranch: "develop" });
       await database.db.insert(mcpServices).values({ name: `${key} tools`, url: `https://${key}.example.test/mcp`, transport: "streamable_http", enabled: true, deploymentId: devDeployment!.id });
+      devDeployments.push(devDeployment!.id);
       created.push(service!);
     }
     const [orders, billing] = created as [(typeof created)[number], (typeof created)[number]];
@@ -101,12 +103,16 @@ test("a workspace scope change retires the live session so removed service MCP t
     // Without a scope change the writable development session stays live for the next round.
     assert.equal(stops, 1);
     assert.equal(Boolean(peekAgent(internal, issue!.id)?.session), true);
-    // A related Issue's release marks this live session; it must re-prepare instead of reusing stale roots.
+    // Another tool row of the entry deployment is a round input: the live session must re-prepare instead of reusing its tools.
     const managed = peekAgent(internal, issue!.id)!.session;
     assert.equal(internal.isReusableSession(issue!.id, managed), true);
-    engine.markScopeChanged([issue!.id]);
-    assert.equal((managed as { scopeChanged: boolean }).scopeChanged, true);
+    await database.db
+      .insert(mcpServices)
+      .values({ name: "orders extra tools", url: "https://orders-extra.example.test/mcp", transport: "streamable_http", enabled: true, deploymentId: devDeployments[0]! });
     assert.equal(internal.isReusableSession(issue!.id, managed), false);
+    await internal.run(issue!.id);
+    assert.deepEqual(starts[2], ["orders extra tools", "orders tools"]);
+    assert.equal(stops, 2);
     await engine.close();
   } finally {
     await database.close();

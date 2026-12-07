@@ -27,7 +27,7 @@ export function setServiceIncluded(writer: Pick<Database, "insert" | "delete">, 
       .run();
 }
 
-export function listEnvironmentServices(database: Database, environmentId: string) {
+export function listEnvironmentServices(database: DatabaseReader, environmentId: string) {
   const [current] = database.select().from(environments).where(eq(environments.id, environmentId)).limit(1).all();
   const includeSources = isDevelopmentEnvironment(current?.kind);
   return database
@@ -69,7 +69,7 @@ export function loadServiceRepositorySet(database: DatabaseReader, serviceIds: s
   }
   return { deployment: primary.deployment, repositories };
 }
-export function loadIssueDeployments(database: Database, issue: IssueScope) {
+export function loadIssueDeployments(database: DatabaseReader, issue: IssueScope) {
   return loadServiceRepositorySet(database, issueServiceIds(database, issue), issue.environmentId);
 }
 export function participatingServices(database: DatabaseReader, issue: IssueScope) {

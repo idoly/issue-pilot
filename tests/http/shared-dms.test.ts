@@ -37,14 +37,13 @@ test("shared DMS credentials are private, versioned, developer-only and reserve 
     assert.equal((await put({ mode: "clear", expectedRevision: 1 }, viewer)).statusCode, 403);
     await createService(f.app, "Busy");
     await createIssue(f.app, "busy");
-    assert.equal((await put({ mode: "clear", expectedRevision: 1 })).statusCode, 409);
-    assert.equal((await get()).json().configured, true);
-    f.engine.running.clear();
+    // A running Issue neither blocks the change nor has its session closed; its next round sees the new revision.
     assert.deepEqual((await put({ mode: "clear", expectedRevision: 1 })).json(), { configured: false, url: "", revision: 2 });
     const [row] = await db.db.select().from(applicationSettings);
     assert.equal(row!.sharedDmsCredentials, null);
     assert.equal(row!.sharedSlsCredentials!.accessKeySecret, "other-secret");
-    assert.ok(f.engine.closedSessions.length > 0);
+    assert.equal(f.engine.running.size, 1);
+    assert.deepEqual(f.engine.closedSessions, []);
   } finally {
     await db.close();
     await f.cleanup();

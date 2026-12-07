@@ -78,10 +78,12 @@ export interface StartPiSessionOptions {
 export interface ManagedPiSession {
   readonly session: AgentSession;
   readonly streaming: boolean;
-  /** Set when the Issue's service scope changed during the round; retire it when the round ends. */
+  /** Set when this round's workspace tool changed the Issue's service scope; never reused, retired when the round ends. */
   scopeChanged?: boolean;
   /** Read-only rounds restore from durable history; retire the instance when its round completes or is cancelled. */
   retireAfterRound?: boolean;
+  /** Key of the round inputs this session was prepared from (see round-inputs.ts); the engine reuses it only while they match. */
+  inputKey?: string;
   setGitIdentity(identity: GitCommitIdentity): void;
   prompt(message: string, images?: ImageContent[], command?: string, signal?: AbortSignal): Promise<void>;
   stop(): Promise<void>;

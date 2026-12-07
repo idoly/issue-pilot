@@ -32,15 +32,13 @@ test("shared SLS credentials are private, versioned and reserve active Issues", 
     assert.equal((await put({ mode: "clear", expectedRevision: 1 }, viewer)).statusCode, 403);
     await createService(f.app, "Busy");
     await createIssue(f.app, "busy");
-    const blocked = await put({ mode: "clear", expectedRevision: 1 });
-    assert.equal(blocked.statusCode, 409, blocked.body);
-    assert.deepEqual((await get()).json(), { configured: true, revision: 1 });
-    f.engine.running.clear();
+    // A running Issue neither blocks the change nor has its session closed; its next round sees the new revision.
     const cleared = await put({ mode: "clear", expectedRevision: 1 });
     assert.equal(cleared.statusCode, 200, cleared.body);
     assert.deepEqual(cleared.json(), { configured: false, revision: 2 });
     assert.equal((await db.db.select().from(applicationSettings))[0]!.sharedSlsCredentials, null);
-    assert.ok(f.engine.closedSessions.length > 0);
+    assert.equal(f.engine.running.size, 1);
+    assert.deepEqual(f.engine.closedSessions, []);
   } finally {
     await db.close();
     await f.cleanup();

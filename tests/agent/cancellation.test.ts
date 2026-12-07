@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { eq } from "drizzle-orm";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { AgentEngine } from "../../src/agent/engine.ts";
+import { loadRoundInputs } from "../../src/agent/round-inputs.ts";
 import { pendingAgentMessages } from "../../src/agent/message-delivery.ts";
 import { openDatabase } from "../../src/db/client.ts";
 import { WorktreeRollbackFailure } from "../../src/workspace/git.ts";
@@ -178,6 +179,8 @@ for (const retireAfterRound of [false, true]) {
           stopped++;
         },
         retireAfterRound,
+        // Prepared from the Issue's current round inputs, so cancellation may keep it for the next round.
+        inputKey: loadRoundInputs(db.db, issue!.id).key,
       };
       agentRecord(internal, issue!.id).session = managed;
       engine.enqueue(issue!.id);

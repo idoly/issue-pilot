@@ -2,7 +2,6 @@ import { DomainError } from "../domain/errors.ts";
 import { parseDmsConnectionConfiguration, parseSlsConnectionConfiguration } from "../capabilities/registry.ts";
 import { and, asc, desc, eq } from "drizzle-orm";
 
-import { issuesAffectedByGlobalChange, issuesAffectedByUserChange } from "../configuration/impact.ts";
 import { subjects, userCredentials } from "../db/schema.ts";
 import { CAPABILITY_CREDENTIAL_FIELDS } from "../configuration/contracts.ts";
 import {
@@ -18,7 +17,7 @@ import { errorDiagnostic, isClassifiedOwnerFailure } from "../diagnostics.ts";
 import { parseAgentModelSelection } from "../configuration/agent.ts";
 import { checkRevision, choice, closedRecord, record, text } from "../domain/input.ts";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
-import { ensureCurrentSubject, requireCurrentUser, requireAdmin, requireDeveloper, runIssueExclusive, serializePerson, type ApiRouteContext } from "./route-context.ts";
+import { ensureCurrentSubject, requireCurrentUser, requireAdmin, requireDeveloper, serializePerson, type ApiRouteContext } from "./route-context.ts";
 import type { CurrentUser, ManagedUser } from "./contracts.ts";
 
 export type IdentityMode = typeof issuePilotConfig.http.identity;
@@ -59,28 +58,19 @@ function serializeManagedUser(user: typeof subjects.$inferSelect): ManagedUser {
   };
 }
 
-export function registerUserRoutes(
-  context: Pick<ApiRouteContext, "app" | "database" | "engine" | "modelCatalog" | "runScopeExclusive">,
-  identity: IdentityMode = issuePilotConfig.http.identity,
-): void {
-  const { app, database, engine, modelCatalog, runScopeExclusive } = context;
+export function registerUserRoutes(context: Pick<ApiRouteContext, "app" | "database" | "modelCatalog" | "runScopeExclusive">, identity: IdentityMode = issuePilotConfig.http.identity): void {
+  const { app, database, modelCatalog, runScopeExclusive } = context;
   const personalStatus = (role: UserRole | undefined, credentials?: typeof userCredentials.$inferSelect) => {
     const status = { ...credentialStatus(credentials), revision: credentials?.revision ?? 0 };
     return hasPersonalGitIdentity(role) ? status : { ...status, gitSshConfigured: false };
   };
 
-  const changeUser = async <T>(subject: string, authorize: () => Promise<string>, change: (closeSessions: () => Promise<void>) => Promise<T>) =>
+  // A user's role, activity, identity and personal credentials are round inputs of the Issues they own. Running rounds
+  // keep what they started with; each owned Issue's next round sees the change and prepares a new session.
+  const changeUser = async <T>(authorize: () => Promise<string>, change: () => Promise<T>) =>
     runScopeExclusive(async () => {
       await authorize();
-      const affected = await issuesAffectedByUserChange(database.db, subject);
-      return runIssueExclusive(
-        engine,
-        affected.map(({ id }) => id),
-        (reservation) =>
-          change(async () => {
-            for (const { id } of affected) await reservation.closeSession(id);
-          }),
-      );
+      return change();
     });
 
   for (const kind of CAPABILITY_KEYS) {
@@ -100,20 +90,11 @@ export function registerUserRoutes(
       const update = input.mode === "clear" ? clearSharedCredentialUpdate(kind) : parseSharedCredentialUpdate(kind, input);
       return runScopeExclusive(async () => {
         await requireAdmin(database, request);
-        const affected = await issuesAffectedByGlobalChange(database.db);
-        return runIssueExclusive(
-          engine,
-          affected.map((row) => row.id),
-          async (reservation) => {
-            await requireAdmin(database, request);
-            checkRevision(input.expectedRevision, await loadSharedCredentialRevision(database.db, kind));
-            for (const row of affected) await reservation.closeSession(row.id);
-            const revision = await saveSharedCredentialUpdate(database.db, kind, update);
-            return kind === "dms"
-              ? { configured: Boolean(update.sharedDmsCredentials), url: update.sharedDmsCredentials?.url ?? "", revision }
-              : { configured: Boolean(update.sharedSlsCredentials), revision };
-          },
-        );
+        checkRevision(input.expectedRevision, loadSharedCredentialRevision(database.db, kind));
+        const revision = await saveSharedCredentialUpdate(database.db, kind, update);
+        return kind === "dms"
+          ? { configured: Boolean(update.sharedDmsCredentials), url: update.sharedDmsCredentials?.url ?? "", revision }
+          : { configured: Boolean(update.sharedSlsCredentials), revision };
       });
     });
   }
@@ -141,9 +122,8 @@ export function registerUserRoutes(
       } else throw new DomainError("invalid_credential_update", "bad_request");
     }
     const result = await changeUser(
-      subject,
       () => (input.git ? requireDeveloper(database, request) : ensureCurrentSubject(database, request)),
-      async (closeSessions) => {
+      async () => {
         const [existing] = await database.db.select().from(userCredentials).where(eq(userCredentials.subject, subject)).limit(1);
         checkRevision(input.expectedRevision, existing?.revision ?? 0);
         const values = {
@@ -196,7 +176,6 @@ export function registerUserRoutes(
             } else throw new DomainError("invalid_credential_update", "bad_request");
           }
         }
-        await closeSessions();
         const [saved] = await database.db
           .insert(userCredentials)
           .values({ subject, ...values })
@@ -263,20 +242,14 @@ export function registerUserRoutes(
     };
     if (!Object.keys(update).length) throw new DomainError("invalid_user_update", "bad_request");
     return changeUser(
-      subject,
       async () => {
         const actor = await requireDeveloper(database, request);
         const [existing] = await database.db.select({ isAdmin: subjects.isAdmin }).from(subjects).where(eq(subjects.subject, subject)).limit(1);
         if (managedUserChangeRequiresAdministrator(existing, update.isAdmin === true)) await requireAdmin(database, request);
         return actor;
       },
-      async (closeSessions) => {
-        // Reject stale or missing targets before closing sessions; the transaction rechecks under the reservation.
-        const [preflight] = await database.db.select({ revision: subjects.revision }).from(subjects).where(eq(subjects.subject, subject)).limit(1);
-        if (!preflight) throw new DomainError("user_not_found", "not_found");
-        checkRevision(input.expectedRevision, preflight.revision);
-        await closeSessions();
-        return database.db.transaction((transaction) => {
+      async () =>
+        database.db.transaction((transaction) => {
           const [existing] = transaction.select().from(subjects).where(eq(subjects.subject, subject)).limit(1).all();
           if (!existing) throw new DomainError("user_not_found", "not_found");
           checkRevision(input.expectedRevision, existing.revision);
@@ -322,8 +295,7 @@ export function registerUserRoutes(
             .returning()
             .all();
           return serializeManagedUser(updated!);
-        });
-      },
+        }),
     );
   });
 }

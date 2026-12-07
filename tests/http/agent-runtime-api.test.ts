@@ -18,14 +18,13 @@ test("saves Pi settings while resources remain a read-only file catalog", async 
     assert.deepEqual(initial.json().agent.runtime, {});
     await createService(f.app, "Runtime");
     await createIssue(f.app, "runtime");
-    const blocked = await f.app.inject({ method: "PUT", url: "/api/config/agent", headers, payload: { ...testAgent, runtime, expectedRevision: 0 } });
-    assert.equal(blocked.statusCode, 409, blocked.body);
-    assert.deepEqual((await f.app.inject({ method: "GET", url: "/api/config" })).json().agent.runtime, {});
-    f.engine.running.clear();
+    // The created Issue's round is still running; the save neither waits for nor closes it.
+    assert.equal(f.engine.running.size, 1);
     const saved = await f.app.inject({ method: "PUT", url: "/api/config/agent", headers, payload: { ...testAgent, runtime, expectedRevision: 0 } });
     assert.equal(saved.statusCode, 200, saved.body);
     assert.equal(saved.json().revision, 1);
     assert.deepEqual((await f.app.inject({ method: "GET", url: "/api/config" })).json().agent.runtime, runtime);
+    assert.deepEqual(f.engine.closedSessions, []);
     for (const value of [
       { settings: { defaultModel: "other" } },
       { settings: { retry: { maxRetries: -1 } } },

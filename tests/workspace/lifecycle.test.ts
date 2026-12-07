@@ -47,7 +47,7 @@ import {
   WorkspaceRestoreRefusal,
   WorkspaceScopeMigrationRefusal,
 } from "../../src/workspace/lifecycle.ts";
-import { IssueProjectManager } from "../../src/workspace/project.ts";
+import { IssueProjectManager, loadRelatedIssues } from "../../src/workspace/project.ts";
 import { IssueScopeTransitionManager, ScopeTransitionRefusal } from "../../src/workspace/scope-transition.ts";
 import { claimIssueRoot, classifyRepositoryState, gitRoot, issueRoot } from "../../src/workspace/state.ts";
 
@@ -95,12 +95,8 @@ test("uses the central Workspace lifecycle configuration", () => {
 const engine = {
   running: new Set<string>(),
   closed: [] as string[],
-  markedScopes: [] as string[][],
   closeError: undefined as Error | undefined,
   enqueue() {},
-  markScopeChanged(issueIds: string[]) {
-    this.markedScopes.push([...issueIds]);
-  },
   async send() {},
   isRunning(issueId: string) {
     return this.running.has(issueId);
@@ -118,7 +114,6 @@ const engine = {
 beforeEach(() => {
   engine.running.clear();
   engine.closed.length = 0;
-  engine.markedScopes.length = 0;
   engine.closeError = undefined;
 });
 
@@ -1203,8 +1198,10 @@ test("releases clean workspaces while preserving attachments, sessions, and bran
     await writeFile(uncommitted, "kept across release\n");
     const released = await lifecycle.releaseIssue(issue!.id);
     assert.equal(released.alreadyReleased, false);
-    // A released code view invalidates live sessions of Issues that read it, without reserving them.
-    assert.deepEqual(engine.markedScopes, [[related!.id]]);
+    // Issues that read the released view see its release marker and rows in their round inputs, without being reserved.
+    const [releasedView] = loadRelatedIssues(database.db, related!.id);
+    assert.ok(releasedView!.related?.releasedAt);
+    assert.ok(releasedView!.repositories.every((repository) => repository.localPath === null));
     assert.equal((await lifecycle.inspectIssue(issue!.id)).blockedReason, "workspace_released");
     const manifestPath = path.join(issueRoot(root, issue!.key), ".issue-runtime.json");
     const originalManifest = await readFile(manifestPath);
@@ -1303,7 +1300,9 @@ test("releases clean workspaces while preserving attachments, sessions, and bran
     assert.equal(await readFile(uncommitted, "utf8"), "kept across release\n");
     await unlink(uncommitted);
     assert.equal(reopenedIssue.resolvedAt, null);
-    assert.deepEqual(engine.markedScopes, [[related!.id], [related!.id]]);
+    const [reopenedView] = loadRelatedIssues(database.db, related!.id);
+    assert.equal(reopenedView!.related?.releasedAt, null);
+    assert.ok(reopenedView!.repositories.every((repository) => repository.localPath !== null));
     const restoredRows = await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id));
     assert.equal(
       restoredRows.every((repository) => repository.localPath?.startsWith(issueRoot(root, issue!.key))),
@@ -1624,10 +1623,6 @@ test("converts a ready test analysis to a development defect while preserving Is
     const conversionEngine = {
       closed: [] as string[],
       enqueued: [] as string[],
-      markedScopes: [] as string[][],
-      markScopeChanged(issueIds: string[]) {
-        this.markedScopes.push([...issueIds]);
-      },
       enqueue(issueId: string) {
         this.enqueued.push(issueId);
       },
@@ -1719,8 +1714,10 @@ test("converts a ready test analysis to a development defect while preserving Is
       [related!.id],
     );
     assert.equal(JSON.parse(await readFile(path.join(issueRoot(root, issue!.key), `.related-${related!.key.toLowerCase()}.json`), "utf8")).key, related!.key);
-    // The converted Issue's code view changed for anything that reads it.
-    assert.deepEqual(conversionEngine.markedScopes, [[related!.id]]);
+    // Anything that reads the converted Issue sees its new scope and rows in its round inputs.
+    const [convertedView] = loadRelatedIssues(database.db, related!.id);
+    assert.equal(convertedView!.related?.issue.type, "defect_fix");
+    assert.ok(convertedView!.repositories.every((repository) => repository.workingBranch !== null));
     await assert.rejects(lifecycle.convertIssueToDevelopment(issue!.id), (error: unknown) => error instanceof WorkspaceConversionRefusal && error.code === "issue_not_convertible_to_development");
   } finally {
     await database.close();

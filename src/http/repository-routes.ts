@@ -1,10 +1,9 @@
 import { DomainError } from "../domain/errors.ts";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { issuesAffectedByRepositoryChange } from "../configuration/impact.ts";
 import { assertDevelopmentRepositoryUrls, assertNoOpenDevelopmentBindings } from "../configuration/service-deployments.ts";
 import { repositories, serviceRepositories, services, serviceDeployments, environments } from "../db/schema.ts";
 import { checkRevision, record, text } from "../domain/input.ts";
-import { requireDeveloper, runIssueExclusive, type ApiRouteContext } from "./route-context.ts";
+import { requireDeveloper, type ApiRouteContext } from "./route-context.ts";
 import type { ManagedRepository } from "./contracts.ts";
 
 function repositoryInput(body: unknown) {
@@ -28,7 +27,7 @@ function repositoryInput(body: unknown) {
 }
 
 export function registerRepositoryRoutes(context: ApiRouteContext) {
-  const { app, database, engine, runScopeExclusive } = context;
+  const { app, database, runScopeExclusive } = context;
 
   app.get("/api/repositories", async (_request, _reply) => {
     return runScopeExclusive(async () => {
@@ -82,34 +81,27 @@ export function registerRepositoryRoutes(context: ApiRouteContext) {
           .limit(1);
         if (development.length) assertDevelopmentRepositoryUrls([input.url]);
       }
-      await assertNoOpenDevelopmentBindings(database.db, [existing.url]);
-      const affected = await issuesAffectedByRepositoryChange(database.db, existing.url);
-      return runIssueExclusive(
-        engine,
-        affected.map(({ id }) => id),
-        async (reservation) => {
-          for (const { id } of affected) await reservation.closeSession(id);
-          await assertNoOpenDevelopmentBindings(database.db, [existing.url]);
-          database.db.transaction((tx) => {
-            const now = new Date();
-            tx.update(repositories)
-              .set({ ...input, revision: existing.revision + 1, updatedAt: now })
-              .where(eq(repositories.id, existing.id))
-              .run();
-            if (serviceIds.length) {
-              tx.update(services)
-                .set({ revision: sql`${services.revision} + 1`, updatedAt: now })
-                .where(inArray(services.id, serviceIds))
-                .run();
-              tx.update(serviceRepositories)
-                .set({ updatedAt: now })
-                .where(and(inArray(serviceRepositories.serviceId, serviceIds), eq(serviceRepositories.url, input.url)))
-                .run();
-            }
-          });
-          return { ok: true };
-        },
-      );
+      // The URL cascades into service bindings and advances their services' revisions, which are round inputs of every
+      // Issue that can see those services. The binding check commits together with the move.
+      database.db.transaction((tx) => {
+        assertNoOpenDevelopmentBindings(tx, [existing.url]);
+        const now = new Date();
+        tx.update(repositories)
+          .set({ ...input, revision: existing.revision + 1, updatedAt: now })
+          .where(eq(repositories.id, existing.id))
+          .run();
+        if (serviceIds.length) {
+          tx.update(services)
+            .set({ revision: sql`${services.revision} + 1`, updatedAt: now })
+            .where(inArray(services.id, serviceIds))
+            .run();
+          tx.update(serviceRepositories)
+            .set({ updatedAt: now })
+            .where(and(inArray(serviceRepositories.serviceId, serviceIds), eq(serviceRepositories.url, input.url)))
+            .run();
+        }
+      });
+      return { ok: true };
     });
   });
   app.delete<{ Params: { id: string } }>("/api/repositories/:id", async (request, reply) => {

@@ -1,13 +1,22 @@
 import { and, asc, eq, isNotNull, notInArray, or } from "drizzle-orm";
-import { domainError } from "../domain/errors.ts";
+import { DomainError, domainError } from "../domain/errors.ts";
 import path from "node:path";
 
-import type { Database } from "../db/client.ts";
+import type { Database, DatabaseReader } from "../db/client.ts";
 import { agentSessions, environments, issueRelations, issueRepositories, issues, issueWorkspaces, services } from "../db/schema.ts";
 import { canModifyIssueCode, versionBranchName, type EnvironmentKind, type IssueType } from "../domain/contracts.ts";
 import { loadIssueCredentialOwner } from "../configuration/user-credentials.ts";
 import { createPersonalGitEnvironment } from "./git-credentials.ts";
-import { currentIssueScope, issueServiceIds, loadIssueDeployments, loadServiceRepositorySet, proposedServiceIds, setServiceIncluded, type ServiceScopeChange } from "./issue-services.ts";
+import {
+  currentIssueScope,
+  issueServiceIds,
+  issueServiceRepositoryUrls,
+  loadIssueDeployments,
+  loadServiceRepositorySet,
+  proposedServiceIds,
+  setServiceIncluded,
+  type ServiceScopeChange,
+} from "./issue-services.ts";
 import type { loadDeploymentRepositories } from "./deployment.ts";
 import { issueRepositoryWorkspaceNames, repositoryStorePath, repositoryWorkspaceNames, WorktreeManager, WorktreeRollbackFailure, type PreparedWorktree, type WorktreeMode } from "./git.ts";
 import { prepareIssueRuntime, resolveRecordedRepository, type IssueRuntimeRepository, type RelatedIssueRuntime } from "./runtime.ts";
@@ -87,6 +96,29 @@ export function replaceIssueRepositoryRows(writer: IssueRepositoryWriter, issueI
     .delete(issueRepositories)
     .where(retainedUrls.size ? and(issueFilter, notInArray(issueRepositories.url, [...retainedUrls])) : issueFilter)
     .run();
+}
+
+/**
+ * The Issues an Issue relates to, in relation order, with the rows their read-only views are built from: the Issue,
+ * its scope, session binding, release marker and recorded repositories. A related Issue that no longer exists has
+ * no `related` row. Preparation and the round-input key both read related Issues through this one query.
+ */
+export function loadRelatedIssues(reader: DatabaseReader, issueId: string) {
+  const relations = reader.select().from(issueRelations).where(eq(issueRelations.issueId, issueId)).orderBy(asc(issueRelations.createdAt), asc(issueRelations.relatedIssueId)).all();
+  return relations.map(({ relatedIssueId }) => {
+    const [related] = reader
+      .select({ issue: issues, service: services, environment: environments, session: agentSessions, releasedAt: issueWorkspaces.releasedAt })
+      .from(issues)
+      .innerJoin(services, eq(services.id, issues.serviceId))
+      .innerJoin(environments, eq(environments.id, issues.environmentId))
+      .leftJoin(agentSessions, eq(agentSessions.issueId, issues.id))
+      .leftJoin(issueWorkspaces, eq(issueWorkspaces.issueId, issues.id))
+      .where(eq(issues.id, relatedIssueId))
+      .limit(1)
+      .all();
+    const repositories = related ? reader.select().from(issueRepositories).where(eq(issueRepositories.issueId, relatedIssueId)).all() : [];
+    return { relatedIssueId, related, repositories };
+  });
 }
 
 /** Development Issues work on a branch named after their key; a version's main Issue analyses production instead. */
@@ -179,20 +211,9 @@ export class IssueProjectManager {
   }
 
   private async prepareRelatedIssueRuntimes(issueId: string, agent?: { readRoots: Set<string> }): Promise<RelatedIssueRuntime[]> {
-    const relations = await this.database.select().from(issueRelations).where(eq(issueRelations.issueId, issueId)).orderBy(asc(issueRelations.createdAt), asc(issueRelations.relatedIssueId));
     const relatedIssues: RelatedIssueRuntime[] = [];
-    for (const relation of relations) {
-      const [related] = await this.database
-        .select({ issue: issues, service: services, environment: environments, session: agentSessions, releasedAt: issueWorkspaces.releasedAt })
-        .from(issues)
-        .innerJoin(services, eq(services.id, issues.serviceId))
-        .innerJoin(environments, eq(environments.id, issues.environmentId))
-        .leftJoin(agentSessions, eq(agentSessions.issueId, issues.id))
-        .leftJoin(issueWorkspaces, eq(issueWorkspaces.issueId, issues.id))
-        .where(eq(issues.id, relation.relatedIssueId))
-        .limit(1);
+    for (const { related, repositories: repositoryRows } of loadRelatedIssues(this.database, issueId)) {
       if (!related) throw new Error("related_issue_context_unavailable");
-      const repositoryRows = await this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, related.issue.id));
       const names = issueRepositoryWorkspaceNames(repositoryRows);
       const checkoutByUrl = new Map<string, IssueRuntimeRepository>();
       if (agent) {
@@ -495,6 +516,13 @@ export class IssueProjectManager {
     );
     const saveRepositoryRows = async (prepared: PreparedWorktree[]) => {
       this.database.transaction((transaction) => {
+        // Configuration writes refuse to unbind a recorded working branch (repository_has_development_bindings) in
+        // their own transaction. A branch recorded here must likewise still be bound now: a write that committed while
+        // this round prepared from the older binding would otherwise leave the new branch on an unbound repository.
+        if (!shared) {
+          const bound = issueServiceRepositoryUrls(transaction, issue);
+          if (repositoryRows.some(({ repository }) => !bound.has(repository.url))) throw new DomainError("issue_repository_configuration_changed", "conflict");
+        }
         if (readOnlyScope && targetIds) {
           currentIssueScope(transaction, issue);
           const current = issueServiceIds(transaction, issue);

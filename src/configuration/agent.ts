@@ -34,7 +34,7 @@ export interface ResolvedAgentModel {
  * without one, the shared group and its key apply. Callers cannot pair one source's
  * selection with another source's key.
  */
-export async function resolveAgentModel(database: Pick<Database, "select">, personal?: PersonalModelCredentials | null): Promise<ResolvedAgentModel> {
+export function resolveAgentModel(database: Pick<Database, "select">, personal?: PersonalModelCredentials | null): ResolvedAgentModel {
   const shared = loadGlobalAgentConfiguration(database);
   if (personal) return { configuration: selectAgentConfiguration(shared, personal), apiKey: personal.apiKey };
   return { configuration: shared, apiKey: loadSharedAgentApiKey(database) };

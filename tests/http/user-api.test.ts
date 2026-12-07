@@ -174,7 +174,7 @@ test("patches only provided user fields without restoring stale profile values",
   }
 });
 
-test("validates provided user fields before closing their Issue sessions", async () => {
+test("validates provided user fields without touching their Issue sessions", async () => {
   const fixture = await createApiFixture();
   try {
     await createService(fixture.app, "Patch validation");
@@ -211,7 +211,6 @@ test("rejects a user change when the actor loses the developer role while queued
   registerUserRoutes({
     app,
     database,
-    engine: fixture.engine,
     modelCatalog,
     runScopeExclusive: async (operation) => {
       entered();
