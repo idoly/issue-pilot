@@ -361,7 +361,13 @@ export function SourceControlView(props: {
         <section class="source-issue-changes" aria-label="本工单改动">
           <div class="source-section-title">
             <span>本工单改动</span>
-            <Show when={issueChanges()}>{(value) => <small title={`基线提交 ${value().base}`}>基线 {value().base.slice(0, 8)}</small>}</Show>
+            <Show when={issueChanges()}>
+              {(value) => (
+                <Show when={value().versionBranch} fallback={<small title={`基线提交 ${value().base}`}>基线 {value().base.slice(0, 8)}</small>}>
+                  {(branch) => <small title={`相对版本分支 ${branch()}：从本工单与它的合并基点 ${value().base} 比较，不含其他子工单已合入的改动`}>相对版本分支 {value().base.slice(0, 8)}</small>}
+                </Show>
+              )}
+            </Show>
             <span class="source-change-count">{issueChanges()?.files.length ?? 0}</span>
           </div>
           <Show when={issueChangesError()}>

@@ -110,6 +110,8 @@ export interface SourceIssueChange extends SourceCommitFile {
 /** An Issue's cumulative change in one repository: its recorded base commit against the current code. */
 export interface SourceIssueChanges {
   base: string;
+  /** The version branch whose merge base is `base`, once a version child has updated from it; null for the recorded baseline. */
+  versionBranch: string | null;
   files: SourceIssueChange[];
   truncated: boolean;
 }
@@ -117,6 +119,7 @@ export interface SourceIssueChanges {
 export interface SourceIssueFileComparison {
   file: SourceCommitFile;
   base: string;
+  versionBranch: string | null;
   /** Content at the base commit; null for a file the Issue added. */
   before: string | null;
   /** Current content; null for a file the Issue deleted. */

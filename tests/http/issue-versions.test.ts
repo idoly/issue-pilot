@@ -195,7 +195,10 @@ test("the Agent learns the version, its branch and whether the child's content i
     // The main Issue changes no code and never creates or pushes the version branch.
     assert.match(mainContext, /changes no code/);
     assert.match(mainContext, /dev-v1 is created in a repository when the first child is merged there[\s\S]*Do not create or push it/);
-    assert.match(versionPromptContext(database.db, await row(child.id))!, /origin\/dev-v1 where origin has it and production elsewhere[\s\S]*not approved yet/);
+    assert.match(
+      versionPromptContext(database.db, await row(child.id))!,
+      /origin\/dev-v1 where origin has it and production elsewhere[\s\S]*git merge-base HEAD origin\/dev-v1[\s\S]*not approved yet/,
+    );
     const approved = await f.app.inject({ method: "POST", url: `/api/issues/${child.id}/approval`, headers: developer, payload: { contentRevision: child.contentRevision } });
     assert.equal(approved.statusCode, 200, approved.body);
     assert.match(versionPromptContext(database.db, await row(child.id))!, /current content is approved/);

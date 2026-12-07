@@ -776,6 +776,7 @@ test("lists an Issue's cumulative change from its recorded base, committed or no
     await writeFile(path.join(f.repository, "image.bin"), Buffer.from([1, 0, 2]));
     const changes = await f.browser.issueDiff(f.issue, "application");
     assert.equal(changes.base, base);
+    assert.equal(changes.versionBranch, null);
     assert.equal(changes.truncated, false);
     assert.deepEqual(
       [...changes.files].sort((left, right) => left.path.localeCompare(right.path)),
@@ -790,6 +791,7 @@ test("lists an Issue's cumulative change from its recorded base, committed or no
     assert.deepEqual(await f.browser.issueDiffFile(f.issue, "application", "kept.txt"), {
       file: { status: "modified", path: "kept.txt", previousPath: null },
       base,
+      versionBranch: null,
       before: "one\ntwo\n",
       after: "one\nTWO\n",
     });

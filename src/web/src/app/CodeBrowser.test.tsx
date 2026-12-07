@@ -54,7 +54,7 @@ describe("native code browser", () => {
     api.saveSourceFile.mockImplementation(async (_key: string, _repo: string, path: string, content: string) => ({ ...file(path, content), sha256: "b".repeat(64) }));
     api.searchSource.mockResolvedValue({ matches: [{ path: "b.txt", line: 1, column: 1, preview: "needle" }], truncated: false });
     api.loadSourceDiff.mockResolvedValue({ files: [], truncated: false });
-    api.loadSourceIssueDiff.mockResolvedValue({ base: "e".repeat(40), files: [], truncated: false });
+    api.loadSourceIssueDiff.mockResolvedValue({ base: "e".repeat(40), versionBranch: null, files: [], truncated: false });
     api.loadSourceDiffFile.mockResolvedValue({
       file: changedFile,
       before: { path: "a.txt", version: "head", content: "before" },
@@ -387,13 +387,20 @@ describe("native code browser", () => {
   it("lists the Issue's cumulative change with line counts and compares it with the base", async () => {
     api.loadSourceIssueDiff.mockResolvedValue({
       base: "e".repeat(40),
+      versionBranch: null,
       files: [
         { status: "modified", path: "src/a.ts", previousPath: null, additions: 3, deletions: 1 },
         { status: "added", path: "logo.png", previousPath: null, additions: null, deletions: 0 },
       ],
       truncated: false,
     });
-    api.loadSourceIssueDiffFile.mockResolvedValue({ file: { status: "modified", path: "src/a.ts", previousPath: null }, base: "e".repeat(40), before: "base text", after: "issue text" });
+    api.loadSourceIssueDiffFile.mockResolvedValue({
+      file: { status: "modified", path: "src/a.ts", previousPath: null },
+      base: "e".repeat(40),
+      versionBranch: null,
+      before: "base text",
+      after: "issue text",
+    });
     mount({ environment: "dev" });
     const section = await screen.findByRole("region", { name: "本工单改动" });
     await waitFor(() => expect(section.textContent).toContain("+3"));
@@ -404,6 +411,28 @@ describe("native code browser", () => {
     expect(await screen.findByText("a.ts · 本工单改动（基线 eeeeeeee）")).toBeTruthy();
     expect(screen.getByRole("region", { name: "代码差异" }).querySelector('[data-side="original"]')?.textContent).toBe("base text");
     expect(api.loadSourceIssueDiffFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "src/a.ts", expect.any(AbortSignal));
+  });
+
+  it("names the version branch when a version child's change is compared from it", async () => {
+    api.loadSourceIssueDiff.mockResolvedValue({
+      base: "f".repeat(40),
+      versionBranch: "dev-v1",
+      files: [{ status: "modified", path: "src/a.ts", previousPath: null, additions: 1, deletions: 0 }],
+      truncated: false,
+    });
+    api.loadSourceIssueDiffFile.mockResolvedValue({
+      file: { status: "modified", path: "src/a.ts", previousPath: null },
+      base: "f".repeat(40),
+      versionBranch: "dev-v1",
+      before: "base",
+      after: "child",
+    });
+    mount({ environment: "dev" });
+    const section = await screen.findByRole("region", { name: "本工单改动" });
+    await waitFor(() => expect(section.textContent).toContain("相对版本分支 ffffffff"));
+    expect(section.textContent).not.toContain("基线 ffffffff");
+    fireEvent.click(within(section).getByRole("button", { name: "查看本工单改动 src/a.ts" }));
+    expect(await screen.findByText("a.ts · 本工单改动（相对版本分支 ffffffff）")).toBeTruthy();
   });
 
   it("offers no Issue change for a prod or test snapshot", async () => {

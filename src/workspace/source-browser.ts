@@ -5,15 +5,18 @@ import { link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat
 import path from "node:path";
 
 import { eq } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { isClassifiedOwnerFailure } from "../diagnostics.ts";
+import { versionBranchName } from "../domain/contracts.ts";
 import { domainError } from "../domain/errors.ts";
 import { localCommandExecutor, type CommandExecutionOptions, type CommandExecutor } from "../process.ts";
 import type { Database } from "../db/client.ts";
 import { issueRepositories, issueWorkspaces, issues } from "../db/schema.ts";
 import { assertNoEmbeddedRepository, trustedGitArgs, trustedGitEnvironment } from "./git-command.ts";
 import { issueRepositoryWorkspaceNames, managedGitDirectoryExists, WorktreeManager } from "./git.ts";
+import { issueComparisonBase } from "./issue-git.ts";
 import { recordedSharedSnapshot, resolveRecordedRepository } from "./runtime.ts";
 import type { WorkFileRepository } from "./work-files.ts";
 import { classifyRepositoryState, hasRepositoryView, issueRoot } from "./state.ts";
@@ -105,6 +108,8 @@ async function readSourceBytes(handle: FileHandle): Promise<Buffer> {
   }
   return Buffer.concat(chunks, size);
 }
+
+const parents = alias(issues, "parent");
 
 export class SourceBrowser {
   private readonly database: Database;
@@ -786,7 +791,7 @@ export class SourceBrowser {
       const limit = issuePilotConfig.limits.sourceBrowser.changeFiles;
       const listed = files.slice(0, limit);
       const counts = await this.issueLineCounts(range, listed);
-      return { base: range.base, files: listed.map((file) => ({ ...file, ...counts.get(file.path)! })), truncated: files.length > limit };
+      return { base: range.base, versionBranch: range.versionBranch, files: listed.map((file) => ({ ...file, ...counts.get(file.path)! })), truncated: files.length > limit };
     } catch (error) {
       if (error instanceof Error && error.message === "command_output_too_large") throw domainError("source_diff_too_large");
       throw error;
@@ -808,11 +813,14 @@ export class SourceBrowser {
     if (!file) throw domainError("source_diff_file_not_found");
     const before = file.status === "added" ? null : await this.revisionFile(range.source, range.base, file.previousPath ?? file.path);
     const after = file.status === "deleted" ? null : range.target ? await this.revisionFile(range.source, range.target, file.path) : (await this.workingFile(range.source, file.path)).content;
-    return { file, base: range.base, before, after };
+    return { file, base: range.base, versionBranch: range.versionBranch, before, after };
   }
 
-  /** The recorded base and what it is compared with: a working tree (target null) or a released commit. */
-  private async issueRange(issue: IssueReference, repositoryName: string): Promise<{ source: SourceContext; base: string; target: string | null }> {
+  /**
+   * The Issue's base and what it is compared with: a working tree (target null) or a released commit. The base is the
+   * recorded one, or for a version child that updated from its version branch, that branch's merge base.
+   */
+  private async issueRange(issue: IssueReference, repositoryName: string): Promise<{ source: SourceContext; base: string; target: string | null; versionBranch: string | null }> {
     const selection = await this.selectRepository(issue, repositoryName);
     const base = selection.repository.commitBefore;
     if (selection.state === "read_only" || !base || !/^[a-f0-9]{40}$/.test(base)) throw domainError("source_issue_base_unavailable");
@@ -829,7 +837,9 @@ export class SourceBrowser {
     const known = await this.runGit(["-C", source.root, "cat-file", "-e", `${base}^{commit}`], this.commandOptions());
     if (known.killed) throw domainError("source_diff_timeout");
     if (known.code !== 0) throw domainError("source_issue_base_unavailable");
-    return { source, base, target };
+    const [child] = await this.database.select({ versionName: parents.versionName }).from(issues).innerJoin(parents, eq(parents.id, issues.parentIssueId)).where(eq(issues.id, issue.id)).limit(1);
+    const start = await issueComparisonBase(source.root, target ?? "HEAD", base, child?.versionName ? versionBranchName(child.versionName) : null);
+    return { source, target, ...start };
   }
 
   private issueDiffArguments(range: { source: SourceContext; base: string; target: string | null }, format: "--name-status" | "--numstat", selected: string) {

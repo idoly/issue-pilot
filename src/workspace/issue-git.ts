@@ -260,3 +260,24 @@ export async function issueMergeBase(store: string, left: string, right: string)
     throw error;
   }
 }
+
+/**
+ * Where a version child's own change starts. Updating from the version branch (workspace sync with source "version")
+ * fetches it into `refs/remotes/origin/<versionBranch>` and merges it, so a diff from the recorded baseline would
+ * also show the siblings' merged work. While that local ref exists and the recorded baseline is an ancestor of its
+ * merge base with `tip`, the merge base is the start; otherwise the recorded baseline. Reads local refs only.
+ */
+export async function issueComparisonBase(root: string, tip: string, recordedBase: string, versionBranch: string | null): Promise<{ base: string; versionBranch: string | null }> {
+  const recorded = { base: recordedBase, versionBranch: null };
+  if (!versionBranch) return recorded;
+  let versionTip: string;
+  try {
+    versionTip = await git(["-C", root, "rev-parse", "--verify", "--quiet", "--end-of-options", `refs/remotes/origin/${versionBranch}^{commit}`]);
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === 1) return recorded;
+    throw error;
+  }
+  const base = await issueMergeBase(root, tip, versionTip);
+  if (!base || base === recordedBase || !(await isIssueAncestor(root, recordedBase, base))) return recorded;
+  return { base, versionBranch };
+}

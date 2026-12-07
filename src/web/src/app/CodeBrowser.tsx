@@ -407,7 +407,7 @@ export default function CodeBrowser(props: {
       } else if (target.kind === "issue") {
         const result = await loadSourceIssueDiffFile(props.issueKey, target.repository, target.path, request.signal);
         sides = result;
-        label = `本工单改动（基线 ${result.base.slice(0, 8)}）`;
+        label = `本工单改动（${result.versionBranch ? "相对版本分支" : "基线"} ${result.base.slice(0, 8)}）`;
       } else {
         const result = await loadSourceDiffFile(props.issueKey, target.repository, target.path, request.signal);
         sides = { before: result.before?.content ?? null, after: result.after?.content ?? null };

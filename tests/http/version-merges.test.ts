@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, readdir, writeFile } from "node:fs/promises";
+import { chmod, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { eq } from "drizzle-orm";
@@ -9,7 +9,7 @@ import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { syncBoundBranch } from "../../src/agent/branch-sync.ts";
 import { createWorkspaceTool } from "../../src/agent/workspace-tool.ts";
 import { openDatabase, type DatabaseConnection } from "../../src/db/client.ts";
-import { issueRepositories, issues, repositories } from "../../src/db/schema.ts";
+import { issueRepositories, issues, issueWorkspaces, repositories } from "../../src/db/schema.ts";
 import type { IssueDetail, VersionPushOutcome } from "../../src/http/contracts.ts";
 import { executeLocalCommand } from "../../src/process.ts";
 import { openVersionMergesReader } from "../../src/issues/version.ts";
@@ -338,12 +338,28 @@ test("a child updates from the version branch through the same sync and merge st
     await approve(f.app, a);
     await pushed(f.app, a);
     const sync = versionSync(fixture, b, worktreeB!);
+    // The Issue's cumulative change: from the recorded baseline until it updates from the version branch, then from
+    // that branch's merge base, so the siblings' merged work is never shown as the child's own.
+    const [childB] = await db.db.select().from(issues).where(eq(issues.key, b));
+    await db.db.update(issueWorkspaces).set({ runtimeReady: true }).where(eq(issueWorkspaces.issueId, childB!.id));
+    const repositoriesOfB = await f.app.inject({ url: `/api/issues/${b}/source/repositories`, headers: developer });
+    const repositoryName = repositoriesOfB.json<Array<{ name: string }>>()[0]!.name;
+    const issueDiff = async () => {
+      const response = await f.app.inject({ url: `/api/issues/${b}/source/issue-diff`, headers: { ...developer, "x-issue-pilot-repository": repositoryName } });
+      assert.equal(response.statusCode, 200, response.body);
+      const changes = response.json<{ base: string; versionBranch: string | null; files: Array<{ path: string }> }>();
+      return { versionBranch: changes.versionBranch, paths: changes.files.map(({ path }) => path) };
+    };
+    await writeFile(path.join(worktreeB!, "draft.txt"), "draft\n");
+    assert.deepEqual(await issueDiff(), { versionBranch: null, paths: ["draft.txt"] });
+    await rm(path.join(worktreeB!, "draft.txt"));
 
     // Behind and clean: the child fast-forwards to the version branch.
     const forwarded = await sync({ operation: "sync" });
     assert.equal(forwarded.status, "fast_forwarded");
     assert.equal(forwarded.localTip, await branchTip(remotes[0]!));
     assert.equal(await git(["-C", worktreeB!, "show", "HEAD:a.txt"]), "a1");
+    assert.deepEqual(await issueDiff(), { versionBranch: "dev-v1", paths: [] });
 
     // Diverged: the reported tips authorize a two-parent merge, which the child commits and merges like any work.
     await commit(worktreeB!, "b.txt", "b\n");
@@ -355,6 +371,7 @@ test("a child updates from the version branch through the same sync and merge st
     const merged = await sync({ operation: "merge", localTip: diverged.localTip, remoteTip: diverged.remoteTip });
     assert.equal(merged.status, "ready_to_commit");
     await git(["-C", worktreeB!, "commit", "--no-edit"]);
+    assert.deepEqual(await issueDiff(), { versionBranch: "dev-v1", paths: ["b.txt"] });
     await approve(f.app, b);
     assert.deepEqual(await pushed(f.app, b), [{ repository: "orders-1", result: "merged" }]);
     assert.equal(await show(remotes[0]!, "a.txt"), "a2");
