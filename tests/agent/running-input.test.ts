@@ -198,6 +198,17 @@ test("a running round pulls admitted input at its next completed boundary, synce
     assert.match(f.deliveries[1]!.text, /User request:\nsecond$/);
     assert.equal(syncedBeforeModel, true);
     assert.deepEqual(durable, [{ version: 1, entryId: second.id, state: "started" }]);
+    // Open conversations see each input leave the queue: the first when its round starts, the second when pulled.
+    const [first] = f.admissions();
+    assert.deepEqual(
+      f.published.flatMap(({ event }) => (event.type === "issue_user" ? [[event.message, event.delivery]] : event.type === "issue_user_delivery" ? [[event.entryId, event.state]] : [])),
+      [
+        ["first", "queued"],
+        [first!.id, "started"],
+        ["second", "queued"],
+        [second.id, "started"],
+      ],
+    );
     assert.deepEqual(pendingAgentMessages(f.reopen()), []);
     assert.equal(agentMessageReceipt(f.reopen().getEntries(), { id: "second-request", subject: "pull-owner" })?.state, "started");
     // The round scheduled at admission found its input started before taking a slot: it never ran.
@@ -346,6 +357,15 @@ test("an aborted round pulls nothing and abort still cancels pending input", asy
     await f.engine.abort(f.issue.id);
     assert.deepEqual(pulled, []);
     assert.deepEqual(f.transitions(pending.id), [{ version: 1, entryId: pending.id, state: "rejected", reason: "cancelled" }]);
+    assert.ok(f.published.some(({ event }) => event.type === "issue_user_delivery" && event.entryId === pending.id && event.state === "rejected"));
+    // A reconnect replays the same state from the transcript.
+    assert.deepEqual(
+      sessionTranscript(f.reopen(), f.issue.id).flatMap(({ event }) => (event.type === "issue_user" ? [[event.message, event.delivery]] : [])),
+      [
+        ["first", undefined],
+        ["pending", "rejected"],
+      ],
+    );
     await f.engine.close();
     assert.equal(f.deliveries.length, 1);
     const [issue] = await f.database.db.select().from(issues).where(eq(issues.id, f.issue.id));

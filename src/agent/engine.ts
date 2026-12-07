@@ -290,7 +290,7 @@ export class AgentEngine implements AgentController {
         const [binding] = await this.database.select().from(agentSessions).where(eq(agentSessions.issueId, issueId)).limit(1);
         if (binding) {
           const manager = await this.sessionManagerLocked(issue, issueRoot(this.stateRoot, issue.key));
-          cancelPendingAgentMessages(manager);
+          for (const entryId of cancelPendingAgentMessages(manager)) this.publishDelivery(issueId, entryId, "rejected");
         }
       });
     } catch (error) {
@@ -737,8 +737,13 @@ export class AgentEngine implements AgentController {
     if (!file) throw new Error("agent_session_file_missing");
     const entryId = appendAgentMessage(manager, scope, message, images, request);
     await flushSessionEntries(file);
-    this.publishEvent({ id: entryId, issueId, createdAt: new Date().toISOString(), event: { type: "issue_user", message, ...(images.length ? { images } : {}) } });
+    this.publishEvent({ id: entryId, issueId, createdAt: new Date().toISOString(), event: { type: "issue_user", message, ...(images.length ? { images } : {}), delivery: "queued" } });
     return entryId;
+  }
+
+  /** Tells open conversations that an admitted input left the queue; the transcript replays the same state. */
+  private publishDelivery(issueId: string, entryId: string, state: "started" | "rejected"): void {
+    this.publishEvent({ id: randomUUID(), issueId, createdAt: new Date().toISOString(), event: { type: "issue_user_delivery", entryId, state } });
   }
 
   /**
@@ -762,6 +767,7 @@ export class AgentEngine implements AgentController {
     const taken = startLeadingAgentMessages(manager, scope, (input) => !input.images.length && !input.message.startsWith("/"));
     if (!taken.length) return [];
     await flushSessionEntries(file);
+    for (const input of taken) this.publishDelivery(issueId, input.id, "started");
     return taken.map((input) => ({ entryId: input.id, text: promptWithRuntimeTime(input.message) }));
   }
 
@@ -774,6 +780,7 @@ export class AgentEngine implements AgentController {
       if (!file) throw new Error("agent_session_file_missing");
       startAgentMessage(manager, entryId, issue);
       await flushSessionEntries(file);
+      this.publishDelivery(issue.id, entryId, "started");
       const next = pendingAgentMessages(managed.session.sessionManager)[0];
       if (next) this.schedule(issue.id, () => this.run(issue.id, next.message, undefined, next.images, next.id), next.id);
     });

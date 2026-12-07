@@ -122,9 +122,10 @@ for (const [mode, wait] of [
         await engine.close();
         const [binding] = await database.db.select().from(agentSessions).where(eq(agentSessions.issueId, issueId));
         const transcript = sessionTranscript(mode === "queued" ? SessionManager.open(binding!.sessionFile) : manager, issueId);
+        // The queued mode's mocked round never starts the input, so the transcript still shows it waiting.
         assert.deepEqual(
           transcript.map(({ event }) => event),
-          [{ type: "issue_user", message: "accepted continuation" }],
+          [{ type: "issue_user", message: "accepted continuation", ...(mode === "queued" ? { delivery: "queued" } : {}) }],
         );
         if (mode === "queued") assert.deepEqual(dispatched, ["accepted continuation"]);
         else {

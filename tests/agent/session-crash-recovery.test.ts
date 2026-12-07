@@ -105,7 +105,7 @@ for (const damage of ["missing-final-newline", "partial-append"] as const)
         assert.equal(current!.sessionFile, binding.sessionFile);
         assert.deepEqual(
           sessionTranscript(SessionManager.open(binding.sessionFile), f.issue.id).map(({ event }) => event),
-          [{ type: "issue_user", message: "input after the reset" }],
+          [{ type: "issue_user", message: "input after the reset", delivery: "queued" }],
         );
         assert.deepEqual(await engine.messageReceipt(f.issue, next, async () => {}), { state: "queued" });
         await engine.close();

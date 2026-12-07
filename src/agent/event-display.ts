@@ -115,6 +115,7 @@ const webEventTypes: Record<AgentEvent["type"], boolean> = {
   session_reset: true,
   issue_run_state: true,
   issue_user: true,
+  issue_user_delivery: true,
   issue_status: true,
 };
 

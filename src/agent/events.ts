@@ -2,6 +2,7 @@ import type { ImageContent, NestedToolCalls } from "@earendil-works/pi-ai";
 import type { AgentRunState } from "../domain/contracts.ts";
 import { sessionEntryToContextMessages, type JsonAgentSessionEvent, type SessionManager } from "@earendil-works/pi-coding-agent";
 import { mergeMessageUpdates, webAgentEvent, webDisplayEvent } from "./event-display.ts";
+import { inputDeliveryStates } from "./message-delivery.ts";
 import { savedQueryCompletion, type QueryResultReference } from "./query-results.ts";
 
 type ToolCompletionEvent = Extract<JsonAgentSessionEvent, { type: "tool_execution_end" }>;
@@ -15,7 +16,9 @@ type AgentWireEvent =
   | (ToolUpdateEvent & { partialResult: ToolUpdateEvent["partialResult"] & { displayTruncated?: boolean } })
   | { type: "session_reset" }
   | { type: "issue_run_state"; state: AgentRunState }
-  | { type: "issue_user"; message: string; images?: ImageContent[] }
+  // delivery: still waiting for a round, or never delivered (cancelled or scope changed); absent once started.
+  | { type: "issue_user"; message: string; images?: ImageContent[]; delivery?: "queued" | "rejected" }
+  | { type: "issue_user_delivery"; entryId: string; state: "started" | "rejected" }
   | { type: "issue_status"; status: "complete" | "error" | "cancelled" };
 
 export interface RunEvent {
@@ -219,6 +222,7 @@ function timestamp(value: string | undefined): string {
 /** Count visible events, not raw entries. Stop once another visible event proves the page is not the last. */
 export function sessionTranscriptPage(manager: SessionManager, issueId: string, offset: number, limit: number) {
   const events: RunEvent[] = [];
+  const delivery = inputDeliveryStates(manager.getBranch());
   let skip = offset,
     more = false;
   const include = () => {
@@ -252,7 +256,13 @@ export function sessionTranscriptPage(manager: SessionManager, issueId: string, 
                 ),
               )
             : [];
-          events.push({ id: entry.id, issueId, createdAt: timestamp(entry.timestamp), event: { type: "issue_user", message: customData.message, ...(images.length ? { images } : {}) } });
+          const state = delivery.get(entry.id);
+          events.push({
+            id: entry.id,
+            issueId,
+            createdAt: timestamp(entry.timestamp),
+            event: { type: "issue_user", message: customData.message, ...(images.length ? { images } : {}), ...(state ? { delivery: state } : {}) },
+          });
         }
       }
       continue;

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 
-import { appendAgentMessage, pendingAgentMessages, selectAgentMessage, startAgentMessage } from "../../src/agent/message-delivery.ts";
+import { appendAgentMessage, cancelPendingAgentMessages, pendingAgentMessages, selectAgentMessage, startAgentMessage } from "../../src/agent/message-delivery.ts";
 import { sessionTranscript } from "../../src/agent/events.ts";
 
 const scope = { serviceId: "service-a", environmentId: "test" };
@@ -69,4 +69,27 @@ test("refuses malformed delivery metadata rather than guessing or repairing it",
     assert.throws(() => pendingAgentMessages(manager), /agent_message_state_invalid/);
     assert.deepEqual(manager.getEntries(), before);
   }
+});
+
+test("the transcript shows waiting input as queued and cancelled or re-scoped input as rejected", () => {
+  const manager = SessionManager.inMemory();
+  manager.appendCustomEntry("issue-pilot-user", { message: "Before delivery metadata" });
+  const started = appendAgentMessage(manager, scope, "Started", []);
+  startAgentMessage(manager, started, scope);
+  appendAgentMessage(manager, scope, "Rescoped", []);
+  const changed = { serviceId: "service-b", environmentId: "prod" };
+  assert.throws(() => selectAgentMessage(manager, changed), /agent_message_scope_changed/);
+  const cancelled = appendAgentMessage(manager, changed, "Cancelled", []);
+  assert.deepEqual(cancelPendingAgentMessages(manager), [cancelled]);
+  appendAgentMessage(manager, changed, "Waiting", []);
+  assert.deepEqual(
+    sessionTranscript(manager, "issue").map(({ event }) => (event.type === "issue_user" ? [event.message, event.delivery] : "unexpected")),
+    [
+      ["Before delivery metadata", undefined],
+      ["Started", undefined],
+      ["Rescoped", "rejected"],
+      ["Cancelled", "rejected"],
+      ["Waiting", "queued"],
+    ],
+  );
 });

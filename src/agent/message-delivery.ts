@@ -127,11 +127,33 @@ export function selectAgentMessage(manager: SessionManager, scope: AgentMessageS
   return pending[0];
 }
 
-/** Keep visible inputs, but never replay explicitly cancelled queued work on retry. */
-export function cancelPendingAgentMessages(manager: SessionManager): void {
-  for (const message of pendingAgentMessages(manager)) {
-    manager.appendCustomEntry(deliveryType, { version: 1, entryId: message.id, state: "rejected", reason: "cancelled" });
+/** Keep visible inputs, but never replay explicitly cancelled queued work on retry. Returns the cancelled entry IDs. */
+export function cancelPendingAgentMessages(manager: SessionManager): string[] {
+  const cancelled = pendingAgentMessages(manager).map(({ id }) => id);
+  for (const id of cancelled) manager.appendCustomEntry(deliveryType, { version: 1, entryId: id, state: "rejected", reason: "cancelled" });
+  return cancelled;
+}
+
+/**
+ * What a reader shows of each admitted input on a branch: still waiting (queued) or never delivered (rejected).
+ * Started inputs and inputs without delivery metadata are absent. Display only: unreadable records are skipped here
+ * and left to the delivery owners above, which refuse them.
+ */
+export function inputDeliveryStates(entries: readonly ReceiptEntry[]): Map<string, "queued" | "rejected"> {
+  const states = new Map<string, DeliveryState>();
+  for (const entry of entries) {
+    if (entry.type !== "custom" || !entry.data || typeof entry.data !== "object") continue;
+    const data = entry.data as Record<string, unknown>;
+    if (entry.customType === "issue-pilot-user" && typeof entry.id === "string") {
+      const state = (data.delivery as { state?: unknown } | undefined)?.state;
+      if ((state === "queued" || state === "started") && !states.has(entry.id)) states.set(entry.id, state);
+    } else if (entry.customType === deliveryType && typeof data.entryId === "string" && (data.state === "queued" || data.state === "started" || data.state === "rejected")) {
+      states.set(data.entryId, data.state);
+    }
   }
+  const shown = new Map<string, "queued" | "rejected">();
+  for (const [id, state] of states) if (state !== "started") shown.set(id, state);
+  return shown;
 }
 
 /** A started marker is conservative: a crash immediately afterwards must not replay the input. */

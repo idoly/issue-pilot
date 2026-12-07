@@ -93,7 +93,8 @@ test("preserves accepted text and images after a process dies before the round s
       const manager = SessionManager.open(binding.sessionFile);
       assert.deepEqual(
         sessionTranscript(manager, issue.id).map((item) => item.event),
-        [{ type: "issue_user", message: "Keep this accepted input after a crash", images: [{ type: "image", mimeType: "image/png", data: "aW1hZ2U=" }] }],
+        // Never started, so it still shows as waiting.
+        [{ type: "issue_user", message: "Keep this accepted input after a crash", images: [{ type: "image", mimeType: "image/png", data: "aW1hZ2U=" }], delivery: "queued" }],
       );
       assert.equal(manager.buildSessionContext().messages.length, 0);
       assert.equal(engine.isRunning(issue.id), false, "reopening does not replay model work");
@@ -130,8 +131,8 @@ test("uses one session branch for concurrent admissions and dispatches each mess
     assert.deepEqual(
       sessionTranscript(manager, issue.id).map((item) => item.event),
       [
-        { type: "issue_user", message: "first" },
-        { type: "issue_user", message: "second" },
+        { type: "issue_user", message: "first", delivery: "queued" },
+        { type: "issue_user", message: "second", delivery: "queued" },
       ],
     );
     assert.equal((await readdir(path.dirname(binding.sessionFile))).filter((name) => name.startsWith(".session-")).length, 1);
