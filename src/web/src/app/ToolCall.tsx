@@ -243,12 +243,16 @@ function ToolDetails(props: { issue: IssueDetail; entry: ToolEntry; view: ToolVi
   );
 }
 
-/** One compact row per call; expanding shows the call's input and its result, mounted only while open. */
-export function ToolCall(props: { issue: IssueDetail; entry: ToolEntry; userSubject?: string }) {
+/**
+ * One compact row per call; expanding shows the call's input and its result, mounted only while open. `settled`: the
+ * call's round has ended, so a call still marked running never finished (it was aborted or its end was lost).
+ */
+export function ToolCall(props: { issue: IssueDetail; entry: ToolEntry; settled?: boolean; userSubject?: string }) {
   const [expanded, setExpanded] = createSignal(false);
   const view = createMemo(() => describeTool(props.entry, props.issue.workingDirectory));
+  const state = () => (props.entry.status === "running" && props.settled ? "unfinished" : props.entry.status);
   return (
-    <details class={["agent-tool", props.entry.status]} onToggle={(event) => setExpanded(event.currentTarget.open)}>
+    <details class={["agent-tool", state()]} onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary class="agent-tool-head" aria-label={`工具 ${[view().verb, view().target, view().extra].filter(Boolean).join(" ")}`}>
         <ChevronRight size={14} />
         <ToolSummary view={view()} />
@@ -260,8 +264,8 @@ export function ToolCall(props: { issue: IssueDetail; entry: ToolEntry; userSubj
           <Show when={props.entry.durationMs !== undefined}>
             <span>{duration(props.entry.durationMs)}</span>
           </Show>
-          <Show when={props.entry.status !== "complete"}>
-            <span class="agent-tool-state">{props.entry.status === "running" ? "执行中" : "失败"}</span>
+          <Show when={state() !== "complete"}>
+            <span class={["agent-tool-state", { unfinished: state() === "unfinished" }]}>{state() === "running" ? "执行中" : state() === "unfinished" ? "未完成" : "失败"}</span>
           </Show>
         </span>
       </summary>

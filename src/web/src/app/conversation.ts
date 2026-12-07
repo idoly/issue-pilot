@@ -2,6 +2,7 @@ import type { AssistantMessage, ImageContent, NestedToolCalls, TextContent } fro
 
 import type { RunEvent } from "../data/client";
 import type { QueryResultReference } from "../../../agent/query-results";
+import { errorText } from "./error-text";
 
 type ToolResult = { content: Array<TextContent | ImageContent>; details?: unknown; nestedCalls?: NestedToolCalls; displayTruncated?: boolean; queryResult?: QueryResultReference };
 type DisplayBlock = { type: "text"; value: string } | { type: "image"; data: string; mimeType: string };
@@ -30,13 +31,14 @@ export interface AssistantEntry {
   streaming?: boolean;
   stopReason?: string;
   errorMessage?: string;
-  hasToolCalls?: boolean;
+  /** The IDs of the tool calls this message made; they belong to its round even when it stopped. */
+  toolCalls?: string[];
   /** When the message completed; a streaming message has none yet. */
   at?: string;
 }
 
 export type ConversationEntry =
-  | { id: string; kind: "user"; text: string; images?: ImageContent[]; at: string }
+  | { id: string; kind: "user"; text: string; images?: ImageContent[]; at: string; delivery?: "queued" | "rejected" }
   | AssistantEntry
   | ToolEntry
   | { id: string; kind: "summary"; summaryType: "compaction" | "branch"; summary: string; tokensBefore?: number }
@@ -66,6 +68,7 @@ export class ConversationProjection {
   private entries: ConversationEntry[];
   private shared = true;
   private readonly tools = new Map<string, number>();
+  private readonly users = new Map<string, number>();
   private readonly streamingAssistants: number[] = [];
 
   constructor(entries: ConversationEntry[] = []) {
@@ -80,6 +83,7 @@ export class ConversationProjection {
 
   private indexEntry(index: number, entry: ConversationEntry): void {
     if (entry.kind === "tool" && !this.tools.has(entry.toolCallId)) this.tools.set(entry.toolCallId, index);
+    if (entry.kind === "user") this.users.set(entry.id, index);
     if (entry.kind === "assistant" && entry.streaming) this.streamingAssistants.push(index);
   }
 
@@ -113,7 +117,7 @@ export class ConversationProjection {
         blocks: assistantBlocks(content),
         ...(typeof message.stopReason === "string" ? { stopReason: message.stopReason } : {}),
         ...(typeof message.errorMessage === "string" ? { errorMessage: message.errorMessage } : {}),
-        ...(content.some((part) => part.type === "toolCall") ? { hasToolCalls: true } : {}),
+        ...(content.some((part) => part.type === "toolCall") ? { toolCalls: content.flatMap((part) => (part.type === "toolCall" && part.id ? [part.id] : [])) } : {}),
         at: envelope.createdAt,
       };
       if (index !== undefined || assistant.blocks.length || assistant.errorMessage || assistant.stopReason) this.put(assistant, index);
@@ -166,7 +170,17 @@ export class ConversationProjection {
   apply(envelope: RunEvent): void {
     const event = envelope.event;
     if (event.type === "issue_user" && typeof event.message === "string") {
-      this.put({ id: envelope.id, kind: "user", text: event.message, ...(event.images?.length ? { images: event.images } : {}), at: envelope.createdAt });
+      const delivery = event.delivery === "queued" || event.delivery === "rejected" ? { delivery: event.delivery } : {};
+      this.put({ id: envelope.id, kind: "user", text: event.message, ...(event.images?.length ? { images: event.images } : {}), at: envelope.createdAt, ...delivery });
+      return;
+    }
+    if (event.type === "issue_user_delivery") {
+      // An admitted input left the queue: started inputs show nothing more, rejected ones say they were not delivered.
+      const index = this.users.get(event.entryId);
+      const user = index === undefined ? undefined : this.entries[index];
+      if (user?.kind !== "user") return;
+      const { delivery: _previous, ...rest } = user;
+      this.put(event.state === "rejected" ? { ...rest, delivery: "rejected" } : rest, index);
       return;
     }
     if (event.type === "message_start" && typeof event.message === "object" && event.message?.role === "assistant") {
@@ -240,11 +254,21 @@ export interface AgentActivity {
   tone: "info" | "warning" | "error";
 }
 
+/** Why Pi retries: a stable code reads as its text, a provider message as its first line, bounded for the status line. */
+function retryReason(message: string | undefined): string {
+  const line = message?.trim().split("\n", 1)[0] ?? "";
+  if (/^[a-z][a-z0-9_]*$/.test(line)) return errorText(line);
+  return line.length > 120 ? `${line.slice(0, 120)}…` : line;
+}
+
 export function activityForEvent(event: RunEvent["event"]): AgentActivity | null | undefined {
   if (event.type === "issue_run_state") return event.state === "queued" ? { text: "排队中，等待执行名额…", tone: "info" } : null;
   if (event.type === "agent_start" || event.type === "compaction_end" || event.type === "summarization_retry_finished") return null;
   if (event.type === "compaction_start") return { text: "正在压缩上下文…", tone: "info" };
-  if (event.type === "auto_retry_start") return { text: `第 ${event.attempt}/${event.maxAttempts} 次重试，${duration(event.delayMs)}后进行…`, tone: "warning" };
+  if (event.type === "auto_retry_start") {
+    const reason = retryReason(event.errorMessage);
+    return { text: `第 ${event.attempt}/${event.maxAttempts} 次重试${reason ? `（${reason}）` : ""}，${duration(event.delayMs)}后进行…`, tone: "warning" };
+  }
   if (event.type === "auto_retry_end") return event.success ? null : { text: "重试失败", tone: "error" };
   if (event.type === "summarization_retry_scheduled") {
     return { text: `第 ${event.attempt}/${event.maxAttempts} 次重试上下文摘要…`, tone: "warning" };
@@ -288,24 +312,42 @@ export interface RoundMarker {
   durationMs?: number;
 }
 
-export type ConversationRow = { kind: "entry"; id: string; entry: Exclude<ConversationEntry, ToolEntry> } | { kind: "tools"; id: string; tools: ToolEntry[] } | RoundMarker;
+/** `settled`: the group's round has ended, so a call still marked running never finished. */
+export type ConversationRow = { kind: "entry"; id: string; entry: Exclude<ConversationEntry, ToolEntry> } | { kind: "tools"; id: string; tools: ToolEntry[]; settled?: boolean } | RoundMarker;
 
 const roundStops = new Set(["stop", "length", "error", "aborted"]);
+const failedStops = new Set(["error", "aborted"]);
 
 function endTime(entry: ConversationEntry): number | undefined {
   const at = entry.kind === "tool" ? Date.parse(entry.startedAt) + (entry.durationMs ?? 0) : entry.kind === "user" || entry.kind === "assistant" ? Date.parse(entry.at ?? "") : Number.NaN;
   return Number.isNaN(at) ? undefined : at;
 }
 
+/** Rows that show the same thing; reusing the earlier object keeps the keyed list from touching it again. */
+function sameRow(left: ConversationRow, right: ConversationRow): boolean {
+  if (left.kind === "entry" && right.kind === "entry") return left.entry === right.entry;
+  if (left.kind === "tools" && right.kind === "tools")
+    return left.settled === right.settled && left.tools.length === right.tools.length && left.tools.every((tool, index) => tool === right.tools[index]);
+  if (left.kind === "round" && right.kind === "round")
+    return left.outcome === right.outcome && left.errorCode === right.errorCode && left.reason === right.reason && left.at === right.at && left.durationMs === right.durationMs;
+  return false;
+}
+
 /**
  * Display rows. Assistant messages without visible content (tool calls only) are skipped, so consecutive calls
  * across turns share one tool group. A round ends when its last assistant message stops before the next user
- * message (input sent while running continues the round), or, for the latest round, when the Issue stops running.
+ * message (input sent while running continues the round), when anything other than a failed or aborted message's
+ * own tool calls follows that message (a retry or continuation without new input), or, for the latest round, when
+ * the Issue stops running. Rows equal to one in `previous` reuse that object.
  */
-export function conversationRows(entries: ConversationEntry[], latest: { running: boolean; lastError?: string | null } = { running: false }): ConversationRow[] {
+export function conversationRows(
+  entries: ConversationEntry[],
+  latest: { running: boolean; lastError?: string | null } = { running: false },
+  previous: readonly ConversationRow[] = [],
+): ConversationRow[] {
   const rows: ConversationRow[] = [];
   let group: ToolEntry[] | undefined;
-  let round: { size: number; started?: number; ended?: number; last?: AssistantEntry } = { size: 0 };
+  let round: { size: number; started?: number; ended?: number; last?: AssistantEntry; toolRows: Array<Extract<ConversationRow, { kind: "tools" }>> } = { size: 0, toolRows: [] };
   const closeRound = (final: boolean): boolean => {
     const last = round.last;
     const stopped = last !== undefined && !last.streaming && roundStops.has(last.stopReason ?? "");
@@ -320,13 +362,24 @@ export function conversationRows(entries: ConversationEntry[], latest: { running
       ...(round.ended === undefined ? {} : { at: new Date(round.ended).toISOString() }),
       ...(round.started === undefined || round.ended === undefined ? {} : { durationMs: Math.max(0, round.ended - round.started) }),
     });
+    for (const row of round.toolRows) row.settled = true;
     group = undefined;
     return true;
   };
+  const startRound = (entry: ConversationEntry) => {
+    const started = endTime(entry);
+    round = { size: 0, toolRows: [], ...(started === undefined ? {} : { started }) };
+  };
   for (const entry of entries) {
-    if (entry.kind === "user" && (closeRound(false) || !round.size)) {
-      const started = endTime(entry);
-      round = { size: 0, ...(started === undefined ? {} : { started }) };
+    if (entry.kind === "user" && (closeRound(false) || !round.size)) startRound(entry);
+    else if (
+      entry.kind !== "user" &&
+      round.last &&
+      !round.last.streaming &&
+      failedStops.has(round.last.stopReason ?? "") &&
+      !(entry.kind === "tool" && round.last.toolCalls?.includes(entry.toolCallId))
+    ) {
+      if (closeRound(false)) startRound(entry);
     }
     round.size += 1;
     const ended = endTime(entry);
@@ -336,7 +389,9 @@ export function conversationRows(entries: ConversationEntry[], latest: { running
       if (group) group.push(entry);
       else {
         group = [entry];
-        rows.push({ kind: "tools", id: entry.id, tools: group });
+        const row = { kind: "tools" as const, id: entry.id, tools: group };
+        rows.push(row);
+        round.toolRows.push(row);
       }
       continue;
     }
@@ -345,5 +400,10 @@ export function conversationRows(entries: ConversationEntry[], latest: { running
     rows.push({ kind: "entry", id: entry.id, entry });
   }
   if (!latest.running) closeRound(true);
-  return rows;
+  if (!previous.length) return rows;
+  const earlier = new Map(previous.map((row) => [row.id, row]));
+  return rows.map((row) => {
+    const reused = earlier.get(row.id);
+    return reused && sameRow(reused, row) ? reused : row;
+  });
 }

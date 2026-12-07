@@ -42,11 +42,17 @@ import "./agent.css";
 
 const sendErrors: ErrorTexts = { issue_already_running: "工单正在被其他操作处理，请稍后重试。" };
 
+/** Touch-first devices: no hardware Enter to send with, and no keyboard shortcuts worth hinting. */
+const coarsePointer = () => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches;
+
+// One formatter for every row: toLocaleTimeString with options builds a new one per call, which dominated long sessions.
+const timeFormat = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
 /** Local clock time of a message or round end; other days also show the date. */
 function clockTime(value: string | undefined, now = new Date()): string {
   const date = value ? new Date(value) : undefined;
   if (!date || Number.isNaN(date.getTime())) return "";
-  const time = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const time = timeFormat.format(date);
   return date.toDateString() === now.toDateString() ? time : `${date.getMonth() + 1}月${date.getDate()}日 ${time}`;
 }
 
@@ -138,6 +144,13 @@ export function ConversationItem(props: { issue: IssueDetail; entry: Conversatio
                 <IssueMarkdown issue={props.issue} source={entry().text} />
                 <For each={entry().images ?? []}>{(image) => <img class="agent-inline-image" src={`data:${image.mimeType};base64,${image.data}`} alt="用户粘贴的图片" />}</For>
               </div>
+              <Show when={entry().delivery}>
+                {(delivery) => (
+                  <span class={["agent-delivery", delivery()]} title={delivery() === "queued" ? "已接收，等待 Agent 处理" : "停止或范围变化后取消，Agent 没有收到这条消息"}>
+                    {delivery() === "queued" ? "排队中" : "未送达（已取消）"}
+                  </span>
+                )}
+              </Show>
               <Show when={clockTime(entry().at)}>
                 <time class="agent-time" datetime={entry().at}>
                   {clockTime(entry().at)}
@@ -184,7 +197,10 @@ const rowOf = <K extends ConversationRow["kind"]>(row: ConversationRow, kind: K)
 /** The transcript as display rows: consecutive tool calls share one group and finished rounds end with a marker. */
 export function Conversation(props: { issue: IssueDetail; entries: ConversationEntry[]; running?: boolean; userSubject?: string }) {
   // Only the live panel knows whether the latest round still runs; history shows every round as finished.
-  const rows = createMemo(() => conversationRows(props.entries, props.running === undefined ? { running: false } : { running: props.running, lastError: props.issue.workspace.lastError }));
+  // Unchanged rows keep their objects, so a streaming delta re-renders only the rows it changed.
+  const rows = createMemo<ConversationRow[]>((previous) =>
+    conversationRows(props.entries, props.running === undefined ? { running: false } : { running: props.running, lastError: props.issue.workspace.lastError }, previous ?? []),
+  );
   return (
     <For each={rows()} keyed={(row) => row.id}>
       {(row) => (
@@ -193,7 +209,7 @@ export function Conversation(props: { issue: IssueDetail; entries: ConversationE
             {(group) => (
               <div class="agent-tools">
                 <For each={group().tools} keyed={(tool) => tool.toolCallId}>
-                  {(tool) => <ToolCall issue={props.issue} entry={tool()} userSubject={props.userSubject} />}
+                  {(tool) => <ToolCall issue={props.issue} entry={tool()} settled={group().settled} userSubject={props.userSubject} />}
                 </For>
               </div>
             )}
@@ -713,7 +729,8 @@ export function AgentPanel(props: {
       }
       return;
     }
-    if (event.key === "Enter" && !event.shiftKey) {
+    // On touch keyboards Enter inserts a newline; the send button sends.
+    if (event.key === "Enter" && !event.shiftKey && !coarsePointer()) {
       event.preventDefault();
       void submit();
     }
@@ -844,7 +861,7 @@ export function AgentPanel(props: {
               </p>
             </Show>
             <div class="agent-composer-actions">
-              <span>
+              <span class="agent-composer-hints">
                 Enter 发送 · Shift+Enter 换行
                 <Show when={processing()}>
                   <span title="中断当前处理并取消后续排队，保留未发送草稿"> · Esc 中断</span>

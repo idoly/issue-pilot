@@ -11,6 +11,7 @@ import { AgentPanel, ConversationItem } from "./AgentPanel";
 import { AgentDraftStore } from "./agent-drafts";
 import { activityForEvent, ConversationProjection, conversationRows, resultText, type ConversationEntry, type ToolEntry } from "./conversation";
 import { describeTool } from "./tool-view";
+import { errorText } from "./error-text";
 import { settle } from "../test-settle";
 
 function issueFixture(fields: Omit<Partial<IssueDetail>, "workspace"> & { workspace?: Partial<IssueDetail["workspace"]> } = {}): IssueDetail {
@@ -377,10 +378,18 @@ describe("Agent conversation state", () => {
 
   it("describes Pi compaction and retry activity", () => {
     expect(activityForEvent(event({ type: "compaction_start", reason: "threshold" }).event)).toEqual({ text: "正在压缩上下文…", tone: "info" });
+    // The notice says why Pi retries: a stable code through its text, a provider message by its first line.
     expect(activityForEvent(event({ type: "auto_retry_start", attempt: 2, maxAttempts: 3, delayMs: 2_000, errorMessage: "overloaded" }).event)).toEqual({
-      text: "第 2/3 次重试，2.0s后进行…",
+      text: "第 2/3 次重试（overloaded），2.0s后进行…",
       tone: "warning",
     });
+    expect(activityForEvent(event({ type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 1_000, errorMessage: "model_response_failed" }).event)).toMatchObject({
+      text: `第 1/3 次重试（${errorText("model_response_failed")}），1.0s后进行…`,
+    });
+    expect(activityForEvent(event({ type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 1_000, errorMessage: `529 ${"x".repeat(200)}\nbody` }).event)).toMatchObject({
+      text: `第 1/3 次重试（529 ${"x".repeat(116)}…），1.0s后进行…`,
+    });
+    expect(activityForEvent(event({ type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 1_000, errorMessage: "" }).event)).toMatchObject({ text: "第 1/3 次重试，1.0s后进行…" });
     expect(activityForEvent(event({ type: "auto_retry_end", success: true, attempt: 2 }).event)).toBeNull();
   });
 
@@ -654,6 +663,26 @@ describe("Agent conversation state", () => {
     const tool = entries[0] as Extract<ConversationEntry, { kind: "tool" }>;
     expect(resultText(tool)).toBe("live result");
     expect(tool.durationMs).toBe(50);
+  });
+
+  it("leaves Enter to the touch keyboard on coarse pointers and sends with the button", async () => {
+    const matchMedia = window.matchMedia;
+    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => Object.assign(matchMedia(query), { matches: query === "(pointer: coarse)" }));
+    const fetchRequest = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 202 }));
+    const view = render(() => AgentPanel({ issue: issueFixture(), drafts: new AgentDraftStore() }));
+    try {
+      const editor = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
+      fireEvent.input(editor, { target: { value: "first line" } });
+      // Not prevented: the browser inserts the newline.
+      expect(fireEvent.keyDown(editor, { key: "Enter", code: "Enter" })).toBe(true);
+      await settle();
+      expect(fetchRequest).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+      await waitFor(() => expect(fetchRequest).toHaveBeenCalledOnce());
+    } finally {
+      view.unmount();
+      vi.restoreAllMocks();
+    }
   });
 
   it("checks expanded pasted text before sending and preserves the draft", async () => {
@@ -1971,6 +2000,80 @@ describe("Conversation rows", () => {
     const steered = [...round.slice(0, 3), envelope({ type: "issue_user", message: "Also check c" }, "steer", 7), ...round.slice(3)];
     const rows = conversationRows(project(steered));
     expect(rows.filter((row) => row.kind === "round")).toEqual([expect.objectContaining({ outcome: "complete", durationMs: 134_000 })]);
+  });
+
+  it("ends a failed or aborted round when a retry continues without new input, keeping that message's own calls in it", () => {
+    const aborted = [
+      ...round.slice(0, 3),
+      envelope({ type: "message_end", message: { ...assistant([{ type: "text", text: "Reading b" }, call("b", "b.ts")], "aborted"), errorMessage: "Request was aborted" } }, "abort", 20),
+    ];
+    const retried = [...aborted, envelope({ type: "message_end", message: assistant([{ type: "text", text: "Continued." }], "stop") }, "retry", 60)];
+    const rows = conversationRows(project(retried));
+    expect(rows.map((row) => (row.kind === "tools" ? `tools:${row.tools.map((tool) => tool.toolCallId).join(",")}` : row.kind === "entry" ? row.entry.kind : row.outcome))).toEqual([
+      "user",
+      "tools:a",
+      "assistant",
+      "tools:b",
+      "aborted",
+      "assistant",
+      "complete",
+    ]);
+    expect(rows[4]).toMatchObject({ kind: "round", outcome: "aborted", durationMs: 20_000 });
+    expect(rows[6]).toMatchObject({ kind: "round", outcome: "complete", durationMs: 0 });
+    // The aborted message's call never ran: its finished round settles it, while a running round does not.
+    expect(rows[3]).toMatchObject({ kind: "tools", settled: true });
+    expect(conversationRows(project(aborted), { running: true }).find((row) => row.kind === "tools" && row.tools[0]!.toolCallId === "b")).not.toHaveProperty("settled");
+    const failed = [...round.slice(0, 3), envelope({ type: "message_end", message: { ...assistant([], "error"), errorMessage: "529 overloaded" } }, "failure", 20), done("c", 30)];
+    expect(conversationRows(project(failed)).filter((row) => row.kind === "round")).toMatchObject([{ outcome: "error", reason: "529 overloaded" }, { outcome: "complete" }]);
+  });
+
+  it("reuses unchanged rows so a streaming delta re-renders only what it changed", () => {
+    const streaming = new ConversationProjection(project(round.slice(0, 5)));
+    const first = conversationRows(streaming.snapshot(), { running: true });
+    streaming.apply(envelope({ type: "message_start", message: assistant([], "stop") }, "stream", 20));
+    streaming.apply(envelope({ type: "message_update", usage, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "Partial" } }, "delta", 21));
+    const next = conversationRows(streaming.snapshot(), { running: true }, first);
+    expect(next.slice(0, first.length)).toEqual(first);
+    first.forEach((row, index) => expect(next[index]).toBe(row));
+    expect(next).toHaveLength(first.length + 1);
+  });
+
+  it("shows a running call of a finished round as unfinished", async () => {
+    EventSourceMock.instances.length = 0;
+    const view = render(() => AgentPanel({ issue: issueFixture(), drafts: new AgentDraftStore() }));
+    try {
+      const source = EventSourceMock.instances[0]!;
+      source.emit("message", round[0]!);
+      source.emit("message", envelope({ type: "message_end", message: { ...assistant([call("a", "a.ts")], "aborted"), errorMessage: "Request was aborted" } }, "abort", 5));
+      source.emit("snapshot_ready", snapshot({ runState: "running", issueStatus: "open" }));
+      await waitFor(() => expect(view.container.querySelector(".agent-tool .agent-tool-state")?.textContent).toBe("执行中"));
+      source.emit("message", event({ type: "issue_run_state", state: "idle" }));
+      await waitFor(() => expect(view.container.querySelector(".agent-tool .agent-tool-state")?.textContent).toBe("未完成"));
+      expect(view.container.querySelector(".agent-tool")?.classList.contains("running")).toBe(false);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("marks input that waits for a round, drops the mark once started and shows cancelled input as not delivered", async () => {
+    EventSourceMock.instances.length = 0;
+    const view = render(() => AgentPanel({ issue: issueFixture({ agentRunning: true }), drafts: new AgentDraftStore() }));
+    try {
+      const source = EventSourceMock.instances[0]!;
+      source.emit("message", envelope({ type: "issue_user", message: "Replayed cancelled", delivery: "rejected" }, "old", 0));
+      source.emit("snapshot_ready", snapshot({ runState: "running", issueStatus: "open" }));
+      source.emit("message", envelope({ type: "issue_user", message: "Pulled later", delivery: "queued" }, "pulled", 1));
+      source.emit("message", envelope({ type: "issue_user", message: "Cancelled later", delivery: "queued" }, "cancelled", 2));
+      const bubble = async (text: string) => (await screen.findByText(text)).closest(".agent-message.user")!;
+      expect((await bubble("Replayed cancelled")).querySelector(".agent-delivery")?.textContent).toBe("未送达（已取消）");
+      expect((await bubble("Pulled later")).querySelector(".agent-delivery")?.textContent).toBe("排队中");
+      source.emit("message", event({ type: "issue_user_delivery", entryId: "pulled", state: "started" }));
+      source.emit("message", event({ type: "issue_user_delivery", entryId: "cancelled", state: "rejected" }));
+      await waitFor(async () => expect((await bubble("Pulled later")).querySelector(".agent-delivery")).toBeNull());
+      expect((await bubble("Cancelled later")).querySelector(".agent-delivery")?.textContent).toBe("未送达（已取消）");
+    } finally {
+      view.unmount();
+    }
   });
 
   it("renders the round end and the user message time, and stops a running round from the composer", async () => {

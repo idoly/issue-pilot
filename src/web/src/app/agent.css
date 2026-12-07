@@ -40,6 +40,8 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  /* Following the latest message is the panel's own job; a browser anchor scroll looks like the reader scrolling away. */
+  overflow-anchor: none;
 }
 .agent-conversation {
   box-sizing: border-box;
@@ -76,6 +78,14 @@
   color: var(--text-3);
   font-size: 12px;
   line-height: 16px;
+}
+.agent-delivery {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 16px;
+}
+.agent-delivery.rejected {
+  color: var(--wait);
 }
 .agent-message.assistant {
   display: grid;
@@ -888,6 +898,12 @@ details.agent-tool-input > .agent-code {
 .agent-composer-actions > span {
   min-width: 0;
   flex: 1;
+}
+/* Touch keyboards send with the button; the key hints would only mislead. */
+@media (pointer: coarse) {
+  .agent-composer-hints {
+    visibility: hidden;
+  }
 }
 .agent-composer-notice {
   margin: 0;
