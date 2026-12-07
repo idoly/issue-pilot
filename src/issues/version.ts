@@ -129,7 +129,6 @@ export function versionPromptContext(
 
 type IssueRow = typeof issues.$inferSelect;
 type RepositoryRow = typeof issueRepositories.$inferSelect;
-type RepositoryMergeState = VersionMergeState | "unchanged";
 
 /** The rows a version's merge state derives from, read in one snapshot. */
 export interface VersionRows {
@@ -186,7 +185,7 @@ function historyBounds(rows: VersionRows, url: string): string[] {
  * `included` says that every non-merge commit of the tip is reachable from the version branch or from the tip of the
  * child's newest merge: the child updated from the version branch (or fast-forwarded to it) without new work.
  */
-function repositoryMergeState(merges: readonly VersionBranchCommit[], row: RepositoryRow, tip: string | null, included: boolean): RepositoryMergeState {
+function repositoryMergeState(merges: readonly VersionBranchCommit[], row: RepositoryRow, tip: string | null, included: boolean): VersionMergeState {
   if (tip !== null && merges.some(({ source }) => source.includes(tip))) return "merged";
   if (tip !== null && tip === row.commitBefore) return "unchanged";
   // An unreadable branch tip cannot be compared; the merges alone still say whether the child is in the version.
@@ -195,10 +194,14 @@ function repositoryMergeState(merges: readonly VersionBranchCommit[], row: Repos
   return merges.length ? "outdated" : "unmerged";
 }
 
-/** Merged only when every repository with commits holds its current tip; outdated when some of its work is merged. */
-function childMergeState(states: readonly RepositoryMergeState[]): VersionMergeState {
+/**
+ * Unchanged while no repository has a commit of its own; merged only when every repository with commits holds its
+ * current tip; outdated when some of its work is merged.
+ */
+function childMergeState(states: readonly VersionMergeState[]): VersionMergeState {
   const changed = states.filter((state) => state !== "unchanged");
-  if (!changed.length || changed.every((state) => state === "unmerged")) return "unmerged";
+  if (!changed.length) return "unchanged";
+  if (changed.every((state) => state === "unmerged")) return "unmerged";
   return changed.every((state) => state === "merged") ? "merged" : "outdated";
 }
 
@@ -234,7 +237,7 @@ export async function readVersionMerges(stateRoot: string, rows: VersionRows, su
   const reads = await pMap(
     rows.children,
     async (child) => {
-      const states: RepositoryMergeState[] = [];
+      const states: VersionMergeState[] = [];
       const details: NonNullable<IssueVersion["merge"]>["repositories"] = [];
       for (const row of child.repositories) {
         const history = histories.get(row.url) ?? null;

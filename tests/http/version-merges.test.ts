@@ -132,6 +132,7 @@ test("children merge into dev-<version> as squash commits, the first one creatin
     // Nothing committed yet: nothing to merge, and the branch is not created.
     assert.deepEqual(await pushed(f.app, a), [{ repository: "orders-1", result: "unchanged" }]);
     assert.equal(await branchTip(remote!), "");
+    assert.equal((await detail(f.app, a)).version?.children[a], "unchanged");
 
     await commit(worktreeA!, "a.txt", "a1\n");
     await commit(worktreeA!, "README.md", "baseline\nmore\n");
@@ -437,7 +438,7 @@ test("a child that only fast-forwarded to the version branch has nothing to merg
     assert.deepEqual(await pushed(f.app, b), [{ repository: "orders-1", result: "unchanged" }]);
     assert.equal(await branchTip(remote!), before, "no empty squash commit");
     const childDetail = await detail(f.app, b);
-    assert.equal(childDetail.version?.children[b], "unmerged");
+    assert.equal(childDetail.version?.children[b], "unchanged");
     assert.deepEqual(
       childDetail.version?.merge?.repositories.map(({ state, commits }) => ({ state, commits })),
       [{ state: "unchanged", commits: 0 }],
@@ -472,8 +473,8 @@ test("concurrent version tree reads share one running and one waiting computatio
     assert.equal(new Set(waiting).size, 1);
     assert.notEqual(waiting[0], running);
     open();
-    assert.deepEqual(await running, { [a]: "unmerged" });
-    assert.deepEqual(await Promise.all(waiting), [{ [a]: "unmerged" }, { [a]: "unmerged" }, { [a]: "unmerged" }]);
+    assert.deepEqual(await running, { [a]: "unchanged" });
+    assert.deepEqual(await Promise.all(waiting), [{ [a]: "unchanged" }, { [a]: "unchanged" }, { [a]: "unchanged" }]);
     assert.equal(computations, 2);
     // Once idle, the next caller starts a fresh computation.
     await read();

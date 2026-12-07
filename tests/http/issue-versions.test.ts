@@ -79,6 +79,8 @@ test("a version's main and child Issues are created with their rules", async () 
     // A child may work in any development service; the version's services are its children's.
     const billing = await created(f.app, { title: "Statements", parentIssueKey: main.id, serviceKey: "billing" });
     assert.equal(billing.parentId, main.id);
+    // Children that have not committed anything have nothing to merge yet.
+    assert.deepEqual((await f.app.inject({ url: `/api/issues/${main.id}` })).json().version.children, { [child.id]: "unchanged", [billing.id]: "unchanged" });
 
     // A completed version accepts no children, and completing it waits for its children.
     sql(f.databaseFile, `UPDATE issues SET status = 'pending' WHERE key IN ('${main.id}', '${child.id}', '${billing.id}')`);

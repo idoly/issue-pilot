@@ -99,9 +99,10 @@ export interface IssueDetail extends IssueExecutionItem {
 
 /**
  * A child's merge into dev-<version>: merged when every repository it changed holds its current tip, outdated when
- * some of its work is merged but newer commits or repositories are not, unmerged otherwise (including no commits).
+ * some of its work is merged but newer commits or repositories are not, unchanged while no repository has a commit of
+ * its own (nothing to merge yet, so not merged either), unmerged otherwise. A repository's state uses the same words.
  */
-export type VersionMergeState = "unmerged" | "merged" | "outdated";
+export type VersionMergeState = "unmerged" | "merged" | "outdated" | "unchanged";
 
 export interface IssueVersion {
   /** dev-<versionName>. */
@@ -122,7 +123,7 @@ export interface IssueVersion {
       baseCommit: string | null;
       /** Commits since the baseline; null when the private branch could not be read. */
       commits: number | null;
-      state: VersionMergeState | "unchanged";
+      state: VersionMergeState;
       /** The first merge into this repository creates the version branch. */
       createsBranch: boolean;
     }>;
