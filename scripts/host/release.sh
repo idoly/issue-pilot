@@ -452,11 +452,15 @@ EOF
         echo "    cp -al $(q "$root/node_modules") \"\$rollback/node_modules\""
       fi
       echo "    (cd \"\$rollback\" && npm run build)"
-      echo "    $(runner_command)stop"
+      echo "    curl -fsS $(q "$base_url/health/activity")   # running and queued must be 0"
+      echo "    exec {lock}>>$(q "$operation_lock"); flock -n \"\$lock\""
+      echo "    $(runner_command)--lock-fd \"\$lock\" stop"
       echo "    evidence=\$(mktemp -d $(q "$control_dir")/failed-database.XXXXXXXX)"
       echo "    for file in $(q "$database_file") $(q "$database_file-wal") $(q "$database_file-shm"); do if [[ -e \$file ]]; then mv \"\$file\" \"\$evidence/\"; fi; done"
       echo "    install -m 600 $(q "$checkpoint/database.sqlite") $(q "$database_file")"
+      echo "    exec {lock}>&-"
       echo "    \"\$rollback/scripts/host/release.sh\" --root $(q "$root") --candidate \"\$rollback\" --revision \"\$(git -C \"\$rollback\" rev-parse HEAD)\"$flags"
+      echo "    git -C $(q "$root") worktree remove \"\$rollback\""
     } >&2
   else
     echo "  A migration may have run without a checkpoint; preserve the database and inspect before any rollback." >&2

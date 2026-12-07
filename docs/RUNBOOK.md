@@ -116,17 +116,23 @@ else
   (cd "$rollback" && npm ci); deps=(--dependencies)
 fi
 (cd "$rollback" && npm run build)
-# 2. 停止服务
-python3 "$root/scripts/host/runner.py" --root "$root" stop
+# 2. 确认 running、queued 都是 0，再持宿主操作锁停止服务；持锁期间 restart.sh 和开机启动都会被拒绝
+curl -fsS http://127.0.0.1:3000/health/activity
+exec {lock}>>/home/idoly/.local/state/issue-pilot-host/operation.lock
+flock -n "$lock"
+python3 "$root/scripts/host/runner.py" --root "$root" --lock-fd "$lock" stop
 # 3. 迁移后的数据库及 -wal/-shm 移到私有目录留作现场，换回检查点
 evidence=$(mktemp -d /home/idoly/.local/state/issue-pilot-host/failed-database.XXXXXXXX)
 for file in "$db" "$db-wal" "$db-shm"; do if [[ -e $file ]]; then mv "$file" "$evidence/"; fi; done
 install -m 600 "$checkpoint/database.sqlite" "$db"
-# 4. 由发布脚本快进到回退提交、切换 Web（和依赖）并启动；待执行迁移应为 0
+# 4. 释放锁，由发布脚本重新持锁、快进到回退提交、切换 Web（和依赖）并启动；待执行迁移应为 0
+exec {lock}>&-
 "$rollback/scripts/host/release.sh" --root "$root" --candidate "$rollback" --revision "$(git -C "$rollback" rev-parse HEAD)" "${deps[@]}"
+# 5. 健康检查通过后删除回退 worktree（其中的依赖已移入运行目录或只是硬链接）
+git -C "$root" worktree remove "$rollback"
 ```
 
-带 `--dependencies` 时，第 4 步的依赖预检（含联网 audit）在停机期间执行，停机更长。完成后运行目录停在回退提交。附件、对话、工作文件和 Git 不随检查点回退，按影响范围核对数据库完整性与外键、refs 和工作树。
+第 2–3 步若中途失败，锁仍由当前 shell 持有：保留现场，排查后用 `exec {lock}>&-` 释放再处理。带 `--dependencies` 时，第 4 步的依赖预检（含联网 audit）在停机期间执行，停机更长。完成后运行目录停在回退提交。附件、对话、工作文件和 Git 不随检查点回退，按影响范围核对数据库完整性与外键、refs 和工作树。
 
 ## 工单状态审计
 
