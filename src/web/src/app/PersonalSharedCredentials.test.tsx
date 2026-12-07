@@ -134,7 +134,7 @@ test("clearing a personal group names the personal scope", async () => {
 test("clearing the shared API key confirms before saving", async () => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   const dialog = await openEntry("编辑共享 API Key");
-  fireEvent.click(within(dialog).getByRole("button", { name: "清除凭据" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "清除凭证" }));
   expect(confirm).toHaveBeenCalledWith("清除共享 API Key？所有未配置个人 API Key 的人员都将无法使用它。");
   await settle();
   expect(state.saveAgent).not.toHaveBeenCalled();
@@ -298,7 +298,7 @@ for (const outcome of ["success", "failure"] as const)
     expect(screen.getByRole("dialog")).toBe(reopened);
     expect(within(reopened).getByLabelText("API Key")).toHaveProperty("value", "bob-draft");
     // Bob's save is still in flight; the old identity's settlement neither finished nor failed it.
-    expect(within(reopened).getByRole("button", { name: "清除凭据" })).toHaveProperty("disabled", true);
+    expect(within(reopened).getByRole("button", { name: "清除凭证" })).toHaveProperty("disabled", true);
     expect(within(reopened).queryByRole("alert")).toBeNull();
     finishNext();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());

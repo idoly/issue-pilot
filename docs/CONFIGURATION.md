@@ -78,7 +78,7 @@ Codemode 脚本由 Pi SDK 的进程级 worker 池统一调度，默认并发 2�
 
 ### 工单语义搜索
 
-在「配置 → 参数 → 运行参数」中，将「工单搜索」选为「启用」，填写 Cloudflare Account ID 和具有 Workers AI Read 权限的 API Token，然后点击「保存参数」。未配置凭据时默认关闭。Token 只在后端保存，留空保留已存值；更换账号需填写新 Token。选为「关闭」后可清除已存 Token。
+在「配置 → 参数 → 运行参数」中，将「工单搜索」选为「启用」，填写 Cloudflare Account ID 和具有 Workers AI Read 权限的 API Token，然后点击「保存参数」。未配置凭证时默认关闭。Token 只在后端保存，留空保留已存值；更换账号需填写新 Token。选为「关闭」后可清除已存 Token。
 
 [Cloudflare Workers AI 免费额度](https://developers.cloudflare.com/workers-ai/platform/pricing/)为每个账号每天 10,000 Neurons，UTC 00:00 重置。只用免费额度请保持 Workers Free，超额时 Cloudflare 会拒绝请求；Workers Paid 超额会计费。
 

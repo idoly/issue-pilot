@@ -30,8 +30,8 @@ const serviceSaveErrors: ErrorTexts = {
   configuration_changed: "配置已更新，请重新打开服务后再保存。当前输入已保留。",
   development_branches_inherited: "开发基线必须继承正式分支",
   development_production_deployment_required: "请配置正式环境分支",
-  dms_credentials_not_configured: "请先在用户配置中设置个人或共享 DMS 凭据",
-  personal_dms_credentials_incomplete: "个人 DMS 凭据不完整，请补齐或清除后使用共享凭据",
+  dms_credentials_not_configured: "请先在用户配置中设置个人或共享 DMS 凭证",
+  personal_dms_credentials_incomplete: "个人 DMS 凭证不完整，请补齐或清除后使用共享凭证",
   invalid_dms_url: "请填写有效的 DMS MCP HTTPS URL",
   invalid_dms_authorization: "请填写完整的 Bearer 格式 DMS MCP Authorization",
   invalid_dms_databases: "请至少配置一个且不超过 20 个 DMS 数据库",
@@ -55,9 +55,9 @@ const serviceSaveErrors: ErrorTexts = {
   invalid_sls_project: "请填写 SLS project",
   invalid_sls_logstores: "请至少填写一个 SLS logstore",
   invalid_sls_logstore: "SLS logstore 无效",
-  credential_not_configured: "没有可保留的现有凭据，请填写新凭据",
-  invalid_credential_replacement: "请填写完整的新凭据",
-  invalid_credential_update: "凭据更新状态无效，请刷新配置后重试",
+  credential_not_configured: "没有可保留的现有凭证，请填写新凭证",
+  invalid_credential_replacement: "请填写完整的新凭证",
+  invalid_credential_update: "凭证更新状态无效，请刷新配置后重试",
   credential_fields_not_allowed: "请刷新页面后重新提交配置",
   repository_not_registered: "请先在仓库配置中登记地址，再在服务中选择",
   invalid_repository: "仓库标识无效，请刷新配置后重试",
@@ -432,7 +432,7 @@ function ServiceDeploymentEditorRow(props: {
                   <div class="capability-settings-head">
                     <code>DMS</code>
                   </div>
-                  <p class="settings-target-feedback">使用个人 DMS 凭据，未配置时使用共享凭据。</p>
+                  <p class="settings-target-feedback">使用个人 DMS 凭证，未配置时使用共享凭证。</p>
                   <section class="settings-targets" aria-label="DMS 查询目标">
                     <div class="settings-targets-head">
                       <span>查询目标</span>
@@ -466,7 +466,7 @@ function ServiceDeploymentEditorRow(props: {
                   <div class="capability-settings-head">
                     <code>SLS</code>
                   </div>
-                  <p class="settings-target-feedback">使用个人 SLS 凭据，未配置时使用共享凭据。</p>
+                  <p class="settings-target-feedback">使用个人 SLS 凭证，未配置时使用共享凭证。</p>
                   <SlsTargetsEditor
                     deploymentIndex={props.index + 1}
                     value={

@@ -229,7 +229,7 @@ test("personal model preserves its key and cannot save a stale draft until reloa
   expect(screen.getByRole("dialog")).toBe(dialog);
   const save = within(dialog).getByRole("button", { name: "保存" });
   expect(save).toHaveProperty("disabled", true);
-  expect(within(dialog).getByRole("button", { name: "清除凭据" })).toHaveProperty("disabled", true);
+  expect(within(dialog).getByRole("button", { name: "清除凭证" })).toHaveProperty("disabled", true);
   await fireEvent.click(save);
   expect(state.saveCredentials).toHaveBeenCalledTimes(1);
   expect(state.credentials).toHaveBeenCalledTimes(1);
@@ -251,7 +251,7 @@ test("a new personal group starts from the shared model and switching providers 
   fireEvent.click(screen.getByRole("button", { name: "设置我的 API Key" }));
   const dialog = await screen.findByRole("dialog", { name: "设置 API Key" });
   expect(within(dialog).getByLabelText("Codemode").closest(".ui-select")?.textContent).toContain("on");
-  expect(within(dialog).queryByRole("button", { name: "清除凭据" })).toBeNull();
+  expect(within(dialog).queryByRole("button", { name: "清除凭证" })).toBeNull();
   fireEvent.click(within(dialog).getByLabelText("Provider"));
   fireEvent.click(await screen.findByRole("option", { name: "deepseek" }));
   await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
@@ -276,7 +276,7 @@ test("clearing removes the whole personal model group", async () => {
   fireEvent.click(screen.getByRole("button", { name: "更新我的 API Key" }));
   const dialog = await screen.findByRole("dialog");
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-  fireEvent.click(within(dialog).getByRole("button", { name: "清除凭据" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "清除凭证" }));
   expect(confirm).toHaveBeenCalledWith("清除个人 API Key？清除后将使用共享凭证。");
   await waitFor(() => expect(state.saveCredentials).toHaveBeenCalledWith({ expectedRevision: 3, model: { mode: "clear" } }));
 });

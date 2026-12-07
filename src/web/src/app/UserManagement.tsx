@@ -180,7 +180,7 @@ export function UserManagement() {
           </div>
         </Show>
       </header>
-      <Show when={canManageDevelopmentConfiguration(currentUser())} fallback={<p class="settings-note">人员管理仅对开发者开放；个人凭据请在“我的凭证”中管理。</p>}>
+      <Show when={canManageDevelopmentConfiguration(currentUser())} fallback={<p class="settings-note">人员管理仅对开发者开放；个人凭证请在“我的凭证”中管理。</p>}>
         <Show when={error()}>
           <div class="settings-error" role="alert">
             {error()}

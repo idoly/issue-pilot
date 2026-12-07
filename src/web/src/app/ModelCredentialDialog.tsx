@@ -99,7 +99,7 @@ export function ModelCredentialDialog(props: {
       return;
     }
     if (!apiKey() && !keyPreserved()) {
-      setError(props.keyConfigured ? "更换 provider 时请填写新的 API Key，或清除凭据" : "请填写 API Key");
+      setError(props.keyConfigured ? "更换 provider 时请填写新的 API Key，或清除凭证" : "请填写 API Key");
       return;
     }
     if (apiKey() && !apiKey().trim()) {
@@ -178,7 +178,7 @@ export function ModelCredentialDialog(props: {
               if (window.confirm(props.clearConfirmText)) void run(props.onClear);
             }}
           >
-            清除凭据
+            清除凭证
           </Button>
         </Show>
       </div>
