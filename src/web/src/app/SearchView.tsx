@@ -4,14 +4,11 @@ import { Button, Input } from "../ui";
 import { Codicon } from "../ui/Codicon";
 import { searchSource, type SourceRepository, type SourceSearchMatch } from "../data/client";
 import { createLatestTask } from "../data/latest";
-import { EditorFileIcon } from "./EditorIcons";
+import { basename, directoryName, EditorFileIcon } from "./EditorIcons";
 import { errorText } from "./error-text";
 
 export type SearchMatch = SourceSearchMatch & { repository: string };
 type SearchRequest = { term: string; caseSensitive: boolean; wordMatch: boolean; repositories: string[] };
-
-const basename = (path: string) => path.split("/").at(-1) ?? path;
-const directoryName = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 /** Searches every repository of the Issue; owns its query, results and request lane. */
 export function SearchView(props: {

@@ -548,7 +548,6 @@ export class AgentEngine implements AgentController {
       agent.personalIdentity = true;
     }
 
-    const workDirectory = await assertIssueRoot(this.stateRoot, issue.key);
     const prepared = await prepareAgentRound({
       database: this.database,
       stateRoot: this.stateRoot,
@@ -562,7 +561,7 @@ export class AgentEngine implements AgentController {
         if (current) current.scopeChanged = true;
       },
     });
-    const { agentConfiguration, context, deploymentConfig, serviceScopes, mcpConfigurations, workspaceTool, commitIdentity, sharedRepositories } = prepared;
+    const { workDirectory, agentConfiguration, context, deploymentConfig, serviceScopes, mcpConfigurations, workspaceTool, commitIdentity, sharedRepositories } = prepared;
     const { managed, hadMessages } = await this.sessionQueue.run(issue.id, async () => {
       // Reopen after preparation: admissions made meanwhile appended to the file through another manager.
       const manager = await this.sessionManagerLocked(issue, workDirectory);
@@ -618,7 +617,7 @@ export class AgentEngine implements AgentController {
     }));
     const { version } = inputs;
     const prompt = hadMessages
-      ? continuationPrompt(issue.key, repositoryContexts, prepared.attachmentPath, currentMessage, undefined, prepared.project.relatedIssueKeys, prepared.project.runtimeRoot, version)
+      ? continuationPrompt(issue.key, repositoryContexts, workDirectory, currentMessage, undefined, prepared.project.relatedIssueKeys, prepared.project.runtimeRoot, version)
       : initialPrompt({
           issueKey: issue.key,
           title: issue.title,
@@ -626,7 +625,7 @@ export class AgentEngine implements AgentController {
           issueType: issue.type,
           repositories: repositoryContexts,
           service,
-          attachmentPath: prepared.attachmentPath,
+          attachmentPath: workDirectory,
           relatedIssueKeys: prepared.project.relatedIssueKeys,
           relatedRoot: prepared.project.runtimeRoot,
           ...(currentMessage !== undefined ? { latestUpdate: currentMessage } : {}),

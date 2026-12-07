@@ -16,7 +16,7 @@ import {
   type SourceRepository,
 } from "../data/client";
 import { createLatestTask } from "../data/latest";
-import { EditorFileIcon } from "./EditorIcons";
+import { basename, directoryName, EditorFileIcon } from "./EditorIcons";
 import { errorText } from "./error-text";
 import { relativeTime } from "./model";
 
@@ -24,8 +24,6 @@ import { relativeTime } from "./model";
 export type CompareTarget = { kind: "working" | "issue"; repository: string; path: string } | { kind: "commit"; repository: string; path: string; revision: string };
 export const compareKey = (target: CompareTarget) => `${target.kind}\0${target.repository}\0${target.kind === "commit" ? target.revision : ""}\0${target.path}`;
 
-const basename = (path: string) => path.split("/").at(-1) ?? path;
-const directoryName = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 const changeLabel: Record<SourceCommitFile["status"], string> = { added: "新增", modified: "修改", deleted: "删除", renamed: "重命名", copied: "复制" };
 const statusLetter: Record<SourceCommitFile["status"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R", copied: "C" };
 const changedPaths = (files: SourceCommitFile[]) => [...new Set(files.flatMap((file) => (file.previousPath ? [file.previousPath, file.path] : [file.path])))];

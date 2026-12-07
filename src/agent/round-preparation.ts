@@ -37,8 +37,8 @@ export interface PrepareAgentRoundInput {
 export interface PreparedAgentRound {
   project: PreparedIssueProject;
   sharedRepositories: boolean;
+  /** The validated Issue root: session cwd and attachment originals. */
   workDirectory: string;
-  attachmentPath: string;
   agentConfiguration: AgentConfiguration;
   context: AgentSessionContext;
   deploymentConfig: DeploymentConfig;
@@ -61,11 +61,10 @@ export async function prepareAgentRound(input: PrepareAgentRoundInput): Promise<
   input.signal();
   const sharedRepositories = project.repositories.every((repository) => repository.access === "read");
   await chmod(workDirectory, 0o700);
-  const attachmentPath = workDirectory;
   await chmod(path.dirname(workDirectory), 0o700);
   const attachments = await database.select().from(issueAttachments).where(eq(issueAttachments.issueId, issue.id));
   for (const attachment of attachments) {
-    const handle = await openVerifiedAttachmentFile(attachmentPath, attachment.objectKey, attachment.size, attachment.sha256, input.signal());
+    const handle = await openVerifiedAttachmentFile(workDirectory, attachment.objectKey, attachment.size, attachment.sha256, input.signal());
     await handle.close();
   }
   const queryServices = inputs.environmentServices.filter((row) => !isDevelopmentEnvironment(row.environment.kind));
@@ -108,7 +107,6 @@ export async function prepareAgentRound(input: PrepareAgentRoundInput): Promise<
     project,
     sharedRepositories,
     workDirectory,
-    attachmentPath,
     agentConfiguration,
     context,
     deploymentConfig,

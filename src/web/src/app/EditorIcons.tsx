@@ -12,6 +12,10 @@ type IconTheme = {
 };
 const theme: IconTheme = { iconDefinitions, fileNames, fileExtensions, folderNames, file, folder, rootFolder };
 
+/** The name and directory the code browser views show beside a file icon, from a repository-relative path. */
+export const basename = (path: string) => path.split("/").at(-1) ?? path;
+export const directoryName = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+
 /** The theme names every open folder icon after its closed one; EditorIcons.test.ts checks this against the installed theme. */
 export function openFolderIcon(closed: string): string {
   return closed.replace(/(\.clone)?\.svg$/, "-open$1.svg");
@@ -19,7 +23,7 @@ export function openFolderIcon(closed: string): string {
 
 export function EditorFileIcon(props: { path: string; directory?: boolean; expanded?: boolean; root?: boolean }) {
   const source = () => {
-    const name = props.path.split("/").at(-1)?.toLowerCase() ?? "";
+    const name = basename(props.path).toLowerCase();
     let key: string | undefined;
     if (props.root) key = theme.rootFolder;
     else if (props.directory) key = theme.folderNames[name] ?? theme.folder;

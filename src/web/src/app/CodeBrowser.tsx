@@ -8,7 +8,7 @@ import { Code2, Download, File, GitBranch, PanelBottom, PanelRight, Search, X, P
 import { Codicon } from "../ui/Codicon";
 import { sharedConfig } from "../../../../issue-pilot.config.ts";
 import { sourceLanguageName } from "./source-language";
-import { EditorFileIcon } from "./EditorIcons";
+import { basename, directoryName, EditorFileIcon } from "./EditorIcons";
 import { relativeTime } from "./model";
 import { PanelResizeHandle } from "./PanelResizeHandle";
 import { SearchView, type SearchMatch } from "./SearchView";
@@ -138,8 +138,6 @@ const lineEndings = (value: string): "LF" | "CRLF" | "mixed" => {
   if (/\r(?!\n)/.test(value) || (crlf && /(^|[^\r])\n/.test(value))) return "mixed";
   return crlf ? "CRLF" : "LF";
 };
-const basename = (path: string) => path.split("/").at(-1) ?? path;
-const directoryName = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 export default function CodeBrowser(props: {
   issueKey: string;
