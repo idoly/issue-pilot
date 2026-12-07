@@ -146,4 +146,6 @@ export function registerSourceBrowserRoutes(context: Pick<ApiRouteContext, "app"
   register("commit-file", (issue, request) => sourceBrowser.commitFile(issue, repository(request), headerValue(request.headers["x-issue-pilot-revision"], true), relativePath(request, true)));
   register("diff", (issue, request) => sourceBrowser.diff(issue, repository(request), relativePath(request)));
   register("diff-file", (issue, request) => sourceBrowser.diffFile(issue, repository(request), relativePath(request, true)));
+  register("issue-diff", (issue, request) => sourceBrowser.issueDiff(issue, repository(request)));
+  register("issue-diff-file", (issue, request) => sourceBrowser.issueDiffFile(issue, repository(request), relativePath(request, true)));
 }

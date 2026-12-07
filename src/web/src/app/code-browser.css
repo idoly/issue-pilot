@@ -408,12 +408,33 @@
 .source-commit-form .ui-input {
   font: inherit;
 }
-.source-git-pane {
-  display: flex;
-  min-height: 120px;
-  flex: 0 1 auto;
-  flex-direction: column;
+.source-control {
   overflow: auto;
+}
+.source-git-pane,
+.source-issue-changes {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+}
+.source-issue-changes {
+  border-top: 1px solid var(--border);
+}
+.source-section-title > small {
+  color: var(--text-3);
+  font: 11px var(--mono-font);
+}
+.source-line-counts {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  font: 12px var(--mono-font);
+}
+.source-line-counts > .added {
+  color: var(--ok);
+}
+.source-line-counts > .removed {
+  color: var(--fail);
 }
 .source-change-count {
   display: grid;
@@ -512,16 +533,9 @@
 }
 .source-history {
   display: flex;
-  min-height: 120px;
-  flex: 1;
+  flex: none;
   flex-direction: column;
-  overflow: hidden;
   border-top: 1px solid var(--border);
-}
-.source-history-list {
-  min-height: 0;
-  flex: 1;
-  overflow: auto;
 }
 .source-history-row {
   display: flex;

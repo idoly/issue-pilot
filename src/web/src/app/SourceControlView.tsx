@@ -8,9 +8,11 @@ import {
   loadSourceCommit,
   loadSourceDiff,
   loadSourceHistory,
+  loadSourceIssueDiff,
   type SourceCommit,
   type SourceCommitFile,
   type SourceHistoryCursor,
+  type SourceIssueChanges,
   type SourceRepository,
 } from "../data/client";
 import { createLatestTask } from "../data/latest";
@@ -18,8 +20,8 @@ import { EditorFileIcon } from "./EditorIcons";
 import { errorText } from "./error-text";
 import { relativeTime } from "./model";
 
-/** A comparison the parent loads into the editor area: uncommitted changes or one commit's change. */
-export type CompareTarget = { kind: "working"; repository: string; path: string } | { kind: "commit"; repository: string; path: string; revision: string };
+/** A comparison the parent loads into the editor area: uncommitted changes, the Issue's cumulative change or one commit's change. */
+export type CompareTarget = { kind: "working" | "issue"; repository: string; path: string } | { kind: "commit"; repository: string; path: string; revision: string };
 export const compareKey = (target: CompareTarget) => `${target.kind}\0${target.repository}\0${target.kind === "commit" ? target.revision : ""}\0${target.path}`;
 
 const basename = (path: string) => path.split("/").at(-1) ?? path;
@@ -79,6 +81,8 @@ export function SourceControlView(props: {
   repositories: SourceRepository[];
   repository: string;
   visible: boolean;
+  /** A development Issue lists its cumulative change from the recorded base; prod/test snapshots have none. */
+  development: boolean;
   writable: boolean;
   /** A non-developer on a code-writable Issue sees the role notice instead of write controls. */
   roleRestricted: boolean;
@@ -101,13 +105,17 @@ export function SourceControlView(props: {
   const [historyLoading, setHistoryLoading] = createSignal(false);
   const [commitFiles, setCommitFiles] = createSignal<Record<string, SourceCommitFile[] | undefined>>({});
   const [expanded, setExpanded] = createSignal<Record<string, boolean>>({});
+  const [issueChanges, setIssueChanges] = createSignal<SourceIssueChanges | null>(null, { name: "sourceIssueChanges" });
+  const [issueChangesError, setIssueChangesError] = createSignal("");
   const [message, setMessage] = createSignal("");
   const [messageError, setMessageError] = createSignal("");
   const changesTask = createLatestTask(),
+    issueTask = createLatestTask(),
     historyTask = createLatestTask(),
     filesTask = createLatestTask();
   onCleanup(() => {
     changesTask.cancel();
+    issueTask.cancel();
     historyTask.cancel();
     filesTask.cancel();
   });
@@ -128,6 +136,19 @@ export function SourceControlView(props: {
       setChangesError(result.truncated ? "变更条目超过上限，请缩小范围" : "");
     } catch (cause) {
       if (request.isCurrent() && !request.signal.aborted) setChangesError(errorText(cause));
+    } finally {
+      request.finish();
+    }
+  };
+  const refreshIssueChanges = async (issueKey: string, repository: string) => {
+    const request = issueTask.begin();
+    try {
+      const result = await loadSourceIssueDiff(issueKey, repository, request.signal);
+      if (!request.isCurrent()) return;
+      setIssueChanges(result);
+      setIssueChangesError(result.truncated ? "改动文件超过上限，只列出部分文件" : "");
+    } catch (cause) {
+      if (request.isCurrent() && !request.signal.aborted) setIssueChangesError(errorText(cause));
     } finally {
       request.finish();
     }
@@ -195,17 +216,21 @@ export function SourceControlView(props: {
   // The selected repository owns every list here; switching it starts over. A hidden view keeps its
   // lists and reads again once shown.
   let listedRepository = "";
-  const refreshInput = createMemo(() => ({ issueKey: props.issueKey, repository: props.repository, visible: props.visible, version: props.refreshVersion }), {
-    equals: (left, right) => left.issueKey === right.issueKey && left.repository === right.repository && left.visible === right.visible && left.version === right.version,
+  const refreshInput = createMemo(() => ({ issueKey: props.issueKey, repository: props.repository, visible: props.visible, development: props.development, version: props.refreshVersion }), {
+    equals: (left, right) =>
+      left.issueKey === right.issueKey && left.repository === right.repository && left.visible === right.visible && left.development === right.development && left.version === right.version,
   });
-  createEffect(refreshInput, ({ issueKey, repository, visible }) => {
+  createEffect(refreshInput, ({ issueKey, repository, visible, development }) => {
     if (listedRepository !== `${issueKey}\0${repository}`) {
       listedRepository = `${issueKey}\0${repository}`;
       changesTask.cancel();
+      issueTask.cancel();
       historyTask.cancel();
       filesTask.cancel();
       setChanges([]);
       setChangesError("");
+      setIssueChanges(null);
+      setIssueChangesError("");
       setCommits([]);
       setHistoryCursor(null);
       setHistoryError("");
@@ -215,6 +240,7 @@ export function SourceControlView(props: {
     }
     if (!visible || !repository) return;
     void refreshChanges(issueKey, repository);
+    if (development) void refreshIssueChanges(issueKey, repository);
     void refreshHistory(issueKey, repository);
     // Changes made outside the Agent (another viewer or an operator) appear on return to the tab.
     const refresh = () => {
@@ -331,6 +357,45 @@ export function SourceControlView(props: {
           )}
         </For>
       </section>
+      <Show when={props.development}>
+        <section class="source-issue-changes" aria-label="本工单改动">
+          <div class="source-section-title">
+            <span>本工单改动</span>
+            <Show when={issueChanges()}>{(value) => <small title={`基线提交 ${value().base}`}>基线 {value().base.slice(0, 8)}</small>}</Show>
+            <span class="source-change-count">{issueChanges()?.files.length ?? 0}</span>
+          </div>
+          <Show when={issueChangesError()}>
+            <div class="source-git-error" role="alert">
+              {issueChangesError()}
+            </div>
+          </Show>
+          <For each={issueChanges()?.files ?? []} fallback={<p class="source-empty-list">{issueChanges() ? "相对基线没有改动" : ""}</p>}>
+            {(file) => (
+              <div class={{ "source-change": true, selected: props.comparisonKey === compareKey({ kind: "issue", repository: props.repository, path: file.path }) }}>
+                <button
+                  type="button"
+                  aria-label={`查看本工单改动 ${file.path}`}
+                  title={file.previousPath ? `${file.previousPath} → ${file.path}` : file.path}
+                  onClick={() => props.onCompare({ kind: "issue", repository: props.repository, path: file.path })}
+                >
+                  <EditorFileIcon path={file.path} />
+                  <span class="source-change-name">{basename(file.path)}</span>
+                  <span class="source-change-directory">{directoryName(file.path)}</span>
+                </button>
+                <span class="source-line-counts">
+                  <Show when={file.additions !== null}>
+                    <span class="added">+{file.additions}</span>
+                  </Show>
+                  <Show when={file.deletions !== null && file.deletions > 0}>
+                    <span class="removed">−{file.deletions}</span>
+                  </Show>
+                </span>
+                <StatusLetter file={file} />
+              </div>
+            )}
+          </For>
+        </section>
+      </Show>
       <section class="source-history" aria-label="提交历史">
         <div class="source-section-title">提交历史</div>
         <Show when={historyError()}>
@@ -338,7 +403,7 @@ export function SourceControlView(props: {
             {historyError()}
           </div>
         </Show>
-        <div class="source-history-list">
+        <div>
           <For each={commits()} fallback={<p class="source-empty-list">没有提交记录</p>}>
             {(commit) => (
               <div class="source-history-commit">

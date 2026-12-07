@@ -27,6 +27,9 @@ import type {
   SourceFile,
   SourceHistoryCursor,
   SourceHistoryPage,
+  SourceIssueChange,
+  SourceIssueChanges,
+  SourceIssueFileComparison,
   SourceRepository,
   SourceSearchMatch,
   SourceTree,
@@ -771,6 +774,141 @@ export class SourceBrowser {
     return { file, before, after };
   }
 
+  /**
+   * The Issue's cumulative change in one repository: its recorded base commit against the working tree
+   * (committed, staged, unstaged and untracked), or against the released commit of a development snapshot.
+   * A prod/test snapshot records no Issue change.
+   */
+  async issueDiff(issue: IssueReference, repositoryName: string): Promise<SourceIssueChanges> {
+    const range = await this.issueRange(issue, repositoryName);
+    try {
+      const files = await this.issueChangedFiles(range, "");
+      const limit = issuePilotConfig.limits.sourceBrowser.changeFiles;
+      const listed = files.slice(0, limit);
+      const counts = await this.issueLineCounts(range, listed);
+      return { base: range.base, files: listed.map((file) => ({ ...file, ...counts.get(file.path)! })), truncated: files.length > limit };
+    } catch (error) {
+      if (error instanceof Error && error.message === "command_output_too_large") throw domainError("source_diff_too_large");
+      throw error;
+    }
+  }
+
+  async issueDiffFile(issue: IssueReference, repositoryName: string, relativePath: string): Promise<SourceIssueFileComparison> {
+    const range = await this.issueRange(issue, repositoryName);
+    const selected = sourcePath(normalizedRelativePath(relativePath));
+    if (!selected) throw domainError("invalid_source_path");
+    let files: SourceCommitFile[];
+    try {
+      files = await this.issueChangedFiles(range, "");
+    } catch (error) {
+      if (error instanceof Error && error.message === "command_output_too_large") throw domainError("source_diff_too_large");
+      throw error;
+    }
+    const file = files.find((candidate) => candidate.path === selected);
+    if (!file) throw domainError("source_diff_file_not_found");
+    const before = file.status === "added" ? null : await this.revisionFile(range.source, range.base, file.previousPath ?? file.path);
+    const after = file.status === "deleted" ? null : range.target ? await this.revisionFile(range.source, range.target, file.path) : (await this.workingFile(range.source, file.path)).content;
+    return { file, base: range.base, before, after };
+  }
+
+  /** The recorded base and what it is compared with: a working tree (target null) or a released commit. */
+  private async issueRange(issue: IssueReference, repositoryName: string): Promise<{ source: SourceContext; base: string; target: string | null }> {
+    const selection = await this.selectRepository(issue, repositoryName);
+    const base = selection.repository.commitBefore;
+    if (selection.state === "read_only" || !base || !/^[a-f0-9]{40}$/.test(base)) throw domainError("source_issue_base_unavailable");
+    let source: SourceContext, target: string | null;
+    if (selection.state === "development_workspace") {
+      source = await this.context(issue, repositoryName, selection);
+      target = null;
+    } else {
+      const snapshot = await this.coldSnapshot(issue, repositoryName, selection);
+      source = snapshot ? { root: snapshot.store, head: snapshot.commit, workingBranch: null } : await this.context(issue, repositoryName, selection);
+      target = source.head ?? "HEAD";
+    }
+    // Never fetch: a base the local store does not hold has no comparison to offer.
+    const known = await this.runGit(["-C", source.root, "cat-file", "-e", `${base}^{commit}`], this.commandOptions());
+    if (known.killed) throw domainError("source_diff_timeout");
+    if (known.code !== 0) throw domainError("source_issue_base_unavailable");
+    return { source, base, target };
+  }
+
+  private issueDiffArguments(range: { source: SourceContext; base: string; target: string | null }, format: "--name-status" | "--numstat", selected: string) {
+    return [
+      "-C",
+      range.source.root,
+      "diff",
+      "--ignore-submodules=all",
+      "--no-ext-diff",
+      "--no-textconv",
+      format,
+      "-z",
+      "-M",
+      "-C",
+      range.base,
+      ...(range.target ? [range.target] : []),
+      "--",
+      ...(selected ? [selected] : []),
+    ];
+  }
+
+  private async issueChangedFiles(range: { source: SourceContext; base: string; target: string | null }, selected: string): Promise<SourceCommitFile[]> {
+    const result = await this.runGit(this.issueDiffArguments(range, "--name-status", selected), this.commandOptions());
+    if (result.killed) throw domainError("source_diff_timeout");
+    if (result.code !== 0) throw domainError("source_diff_failed");
+    const files = this.parseChangedFiles(result.stdout, "invalid_source_diff_response");
+    if (range.target) return files;
+    return this.withUntrackedFiles(range.source, selected, files);
+  }
+
+  /** Line counts from Git for tracked files; untracked text files are counted directly within one read budget. */
+  private async issueLineCounts(range: { source: SourceContext; base: string; target: string | null }, files: SourceCommitFile[]) {
+    const counts = new Map<string, Pick<SourceIssueChange, "additions" | "deletions">>(files.map((file) => [file.path, { additions: null, deletions: null }]));
+    if (!files.length) return counts;
+    const result = await this.runGit(this.issueDiffArguments(range, "--numstat", ""), this.commandOptions());
+    if (result.killed) throw domainError("source_diff_timeout");
+    if (result.code !== 0) throw domainError("source_diff_failed");
+    const fields = result.stdout ? result.stdout.slice(0, -1).split("\0") : [];
+    for (let index = 0; index < fields.length;) {
+      const match = /^([0-9]+|-)\t([0-9]+|-)\t([\s\S]*)$/.exec(fields[index++]!);
+      if (!match) throw domainError("invalid_source_diff_response");
+      // A rename or copy leaves the path empty and lists the previous and new paths as the next two fields.
+      if (!match[3]) index++;
+      const rawPath = match[3] || fields[index++];
+      if (!rawPath) throw domainError("invalid_source_diff_response");
+      const filePath = sourcePath(normalizedRelativePath(rawPath));
+      if (counts.has(filePath)) counts.set(filePath, { additions: match[1] === "-" ? null : Number(match[1]), deletions: match[2] === "-" ? null : Number(match[2]) });
+    }
+    if (range.target) return counts;
+    const budget = { bytes: issuePilotConfig.limits.sourceBrowser.commandOutputBytes };
+    for (const file of files)
+      if (file.status === "added" && counts.get(file.path)!.additions === null) counts.set(file.path, { additions: await this.untrackedLineCount(range.source, file.path, budget), deletions: 0 });
+    return counts;
+  }
+
+  /** Counts a new text file's lines; a binary, irregular, vanished or over-budget file has no count. */
+  private async untrackedLineCount(context: SourceContext, relativePath: string, budget: { bytes: number }): Promise<number | null> {
+    let handle: FileHandle | undefined;
+    try {
+      const file = await this.resolvePath(context.root, relativePath);
+      handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      if ((await realpath(`/proc/self/fd/${handle.fd}`)) !== file) return null;
+      const metadata = await handle.stat();
+      if (!metadata.isFile() || metadata.size > budget.bytes) return null;
+      budget.bytes -= metadata.size;
+      const content = await handle.readFile();
+      if (content.subarray(0, 8192).includes(0)) return null;
+      let lines = 0;
+      for (const byte of content) if (byte === 10) lines++;
+      return content.length && content[content.length - 1] !== 10 ? lines + 1 : lines;
+    } catch (error) {
+      // The count is display-only: a file that vanished, moved out or became unreadable under the listing has none.
+      if (error instanceof Error && ("errno" in error || error.message === "source_path_not_found" || error.message === "source_path_outside_repository")) return null;
+      throw error;
+    } finally {
+      await handle?.close();
+    }
+  }
+
   private commandOptions(maxOutputBytes: number | null = issuePilotConfig.limits.sourceBrowser.commandOutputBytes) {
     return {
       timeout: issuePilotConfig.limits.sourceBrowser.commandMs,
@@ -810,7 +948,10 @@ export class SourceBrowser {
     );
     if (result.killed) throw domainError("source_diff_timeout");
     if (result.code !== 0) throw domainError("source_diff_failed");
-    const files = this.parseChangedFiles(result.stdout, "invalid_source_diff_response");
+    return this.withUntrackedFiles(context, selected, this.parseChangedFiles(result.stdout, "invalid_source_diff_response"));
+  }
+
+  private async withUntrackedFiles(context: SourceContext, selected: string, files: SourceCommitFile[]): Promise<SourceCommitFile[]> {
     const untracked = await this.runGit(["-C", context.root, "ls-files", "--others", "--exclude-standard", "-z", "--", ...(selected ? [selected] : [])], this.commandOptions());
     if (untracked.killed) throw domainError("source_diff_timeout");
     if (untracked.code !== 0) throw domainError("source_diff_failed");

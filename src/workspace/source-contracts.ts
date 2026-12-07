@@ -100,3 +100,25 @@ export interface SourceWorkspaceFileComparison {
   before: SourceWorkspaceFile | null;
   after: SourceWorkspaceFile | null;
 }
+
+/** One file of an Issue's cumulative change. Line counts are null for binary files or once the read budget is spent. */
+export interface SourceIssueChange extends SourceCommitFile {
+  additions: number | null;
+  deletions: number | null;
+}
+
+/** An Issue's cumulative change in one repository: its recorded base commit against the current code. */
+export interface SourceIssueChanges {
+  base: string;
+  files: SourceIssueChange[];
+  truncated: boolean;
+}
+
+export interface SourceIssueFileComparison {
+  file: SourceCommitFile;
+  base: string;
+  /** Content at the base commit; null for a file the Issue added. */
+  before: string | null;
+  /** Current content; null for a file the Issue deleted. */
+  after: string | null;
+}

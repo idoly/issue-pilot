@@ -19,6 +19,7 @@ import {
   loadSourceCommitFile,
   loadSourceDiff,
   loadSourceDiffFile,
+  loadSourceIssueDiff,
   loadSourceFile,
   planIssueScopeTransition,
   saveSourceFile,
@@ -393,6 +394,16 @@ describe("API client", () => {
     expect((fetch.mock.calls[0]![1]!.headers as Headers).has("X-Issue-Pilot-Staged")).toBe(false);
     fetch.mockResolvedValueOnce(Response.json({ ...response, after: { ...response.after, version: "index" } }));
     await expect(loadSourceDiffFile("ISSUE-20260810-001", "orders", "src/index.ts")).rejects.toThrow("source_diff_file_response_invalid");
+  });
+
+  it("reads an Issue's cumulative change and rejects invalid line counts", async () => {
+    const response = { base: "a".repeat(40), files: [{ status: "added", path: "logo.png", previousPath: null, additions: null, deletions: 0 }], truncated: false };
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json(response));
+    vi.stubGlobal("fetch", fetch);
+    await expect(loadSourceIssueDiff("ISSUE-20260810-001", "orders")).resolves.toEqual(response);
+    expect(fetch.mock.calls[0]![0]).toBe("/api/issues/ISSUE-20260810-001/source/issue-diff");
+    fetch.mockResolvedValueOnce(Response.json({ ...response, files: [{ ...response.files[0], additions: -1 }] }));
+    await expect(loadSourceIssueDiff("ISSUE-20260810-001", "orders")).rejects.toThrow("source_issue_diff_response_invalid");
   });
 
   it("rejects stale source commit response contracts", async () => {

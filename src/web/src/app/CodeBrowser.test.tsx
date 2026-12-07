@@ -16,6 +16,8 @@ const api = vi.hoisted(() => ({
   searchSource: vi.fn<typeof import("../data/client").searchSource>(),
   loadSourceDiff: vi.fn<typeof import("../data/client").loadSourceDiff>(),
   loadSourceDiffFile: vi.fn<typeof import("../data/client").loadSourceDiffFile>(),
+  loadSourceIssueDiff: vi.fn<typeof import("../data/client").loadSourceIssueDiff>(),
+  loadSourceIssueDiffFile: vi.fn<typeof import("../data/client").loadSourceIssueDiffFile>(),
   discardSourcePaths: vi.fn<typeof import("../data/client").discardSourcePaths>(),
   commitSourceChanges: vi.fn<typeof import("../data/client").commitSourceChanges>(),
   loadSourceHistory: vi.fn<typeof import("../data/client").loadSourceHistory>(),
@@ -52,6 +54,7 @@ describe("native code browser", () => {
     api.saveSourceFile.mockImplementation(async (_key: string, _repo: string, path: string, content: string) => ({ ...file(path, content), sha256: "b".repeat(64) }));
     api.searchSource.mockResolvedValue({ matches: [{ path: "b.txt", line: 1, column: 1, preview: "needle" }], truncated: false });
     api.loadSourceDiff.mockResolvedValue({ files: [], truncated: false });
+    api.loadSourceIssueDiff.mockResolvedValue({ base: "e".repeat(40), files: [], truncated: false });
     api.loadSourceDiffFile.mockResolvedValue({
       file: changedFile,
       before: { path: "a.txt", version: "head", content: "before" },
@@ -342,6 +345,36 @@ describe("native code browser", () => {
     await clickReady("放弃 new.txt");
     await waitFor(() => expect(api.discardSourcePaths).toHaveBeenCalledWith("ISSUE-20261017-001", "app", ["old.txt", "new.txt"]));
     expect(screen.queryByRole("button", { name: /暂存/ })).toBeNull();
+  });
+
+  it("lists the Issue's cumulative change with line counts and compares it with the base", async () => {
+    api.loadSourceIssueDiff.mockResolvedValue({
+      base: "e".repeat(40),
+      files: [
+        { status: "modified", path: "src/a.ts", previousPath: null, additions: 3, deletions: 1 },
+        { status: "added", path: "logo.png", previousPath: null, additions: null, deletions: 0 },
+      ],
+      truncated: false,
+    });
+    api.loadSourceIssueDiffFile.mockResolvedValue({ file: { status: "modified", path: "src/a.ts", previousPath: null }, base: "e".repeat(40), before: "base text", after: "issue text" });
+    mount({ environment: "dev" });
+    const section = await screen.findByRole("region", { name: "本工单改动" });
+    await waitFor(() => expect(section.textContent).toContain("+3"));
+    expect(section.textContent).toContain("−1");
+    expect(section.textContent).toContain("基线 eeeeeeee");
+    expect(within(section).getByRole("button", { name: "查看本工单改动 logo.png" }).closest(".source-change")?.textContent).not.toContain("+");
+    fireEvent.click(within(section).getByRole("button", { name: "查看本工单改动 src/a.ts" }));
+    expect(await screen.findByText("a.ts · 本工单改动（基线 eeeeeeee）")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "代码差异" }).querySelector('[data-side="original"]')?.textContent).toBe("base text");
+    expect(api.loadSourceIssueDiffFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "src/a.ts", expect.any(AbortSignal));
+  });
+
+  it("offers no Issue change for a prod or test snapshot", async () => {
+    mount({ environment: "prod" });
+    fireEvent.click(await screen.findByRole("button", { name: "Source Control" }));
+    await screen.findByRole("region", { name: "提交历史" });
+    expect(screen.queryByRole("region", { name: "本工单改动" })).toBeNull();
+    expect(api.loadSourceIssueDiff).not.toHaveBeenCalled();
   });
 
   it("keeps unchanged lines visible in a full-file comparison", async () => {

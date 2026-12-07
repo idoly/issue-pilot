@@ -16,6 +16,8 @@ import type {
   SourceFile,
   SourceHistoryCursor,
   SourceHistoryPage,
+  SourceIssueChanges,
+  SourceIssueFileComparison,
   SourceRepository,
   SourceRevisionFile,
   SourceSearchMatch,
@@ -30,6 +32,8 @@ export type {
   SourceCommitFileComparison,
   SourceFile,
   SourceHistoryCursor,
+  SourceIssueChange,
+  SourceIssueChanges,
   SourceRepository,
   SourceSearchMatch,
   SourceTree,
@@ -491,6 +495,26 @@ export async function loadSourceDiffFile(key: string, repository: string, path: 
   const after = sourceWorkspaceFile(response.after, code);
   if (!before && !after) throw new Error(code);
   return { file: sourceCommitFile(response.file, code), before, after };
+}
+const lineCount = (value: unknown) => value === null || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
+/** The Issue's cumulative change in one repository: its recorded base commit against the current code. */
+export async function loadSourceIssueDiff(key: string, repository: string, signal?: AbortSignal): Promise<SourceIssueChanges> {
+  const code = "source_issue_diff_response_invalid";
+  const response = sourceResponseRecord(await sourceRequest(key, "issue-diff", repository, {}, signal), code);
+  if (typeof response.base !== "string" || !Array.isArray(response.files) || typeof response.truncated !== "boolean") throw new Error(code);
+  const files = response.files.map((value: unknown) => {
+    const row = sourceResponseRecord(value, code);
+    if (!lineCount(row.additions) || !lineCount(row.deletions)) throw new Error(code);
+    return { ...sourceCommitFile(row, code), additions: row.additions as number | null, deletions: row.deletions as number | null };
+  });
+  return { base: response.base, files, truncated: response.truncated };
+}
+export async function loadSourceIssueDiffFile(key: string, repository: string, path: string, signal?: AbortSignal): Promise<SourceIssueFileComparison> {
+  const code = "source_issue_diff_file_response_invalid";
+  const response = sourceResponseRecord(await sourceRequest(key, "issue-diff-file", repository, { Path: path }, signal), code);
+  const text = (value: unknown) => value === null || typeof value === "string";
+  if (typeof response.base !== "string" || !text(response.before) || !text(response.after)) throw new Error(code);
+  return { file: sourceCommitFile(response.file, code), base: response.base, before: response.before as string | null, after: response.after as string | null };
 }
 
 const jsonRequest = <T>(path: string, method: "POST" | "PATCH" | "DELETE" | "PUT", body: unknown, signal?: AbortSignal) =>

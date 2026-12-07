@@ -754,6 +754,60 @@ test("reads history and commit changes for files deleted from the working tree",
   }
 });
 
+test("lists an Issue's cumulative change from its recorded base, committed or not, with line counts", async () => {
+  const f = await fixture();
+  try {
+    for (const [name, content] of [
+      ["kept.txt", "one\ntwo\n"],
+      ["old.txt", "moved\n"],
+      ["gone.txt", "gone\n"],
+    ] as const)
+      await writeFile(path.join(f.repository, name), content);
+    await f.git(["add", "."]);
+    await f.git(["commit", "-m", "Base content"]);
+    const base = await f.git(["rev-parse", "HEAD"]);
+    // The recorded base is what the comparison starts from, not the branch's first commit.
+    await f.database.db.update(issueRepositories).set({ commitBefore: base }).where(eq(issueRepositories.issueId, f.issue.id));
+    await f.git(["mv", "old.txt", "new.txt"]);
+    await f.git(["commit", "-m", "Rename"]);
+    await writeFile(path.join(f.repository, "kept.txt"), "one\nTWO\n");
+    await rm(path.join(f.repository, "gone.txt"));
+    await writeFile(path.join(f.repository, "notes.txt"), "first\nsecond");
+    await writeFile(path.join(f.repository, "image.bin"), Buffer.from([1, 0, 2]));
+    const changes = await f.browser.issueDiff(f.issue, "application");
+    assert.equal(changes.base, base);
+    assert.equal(changes.truncated, false);
+    assert.deepEqual(
+      [...changes.files].sort((left, right) => left.path.localeCompare(right.path)),
+      [
+        { status: "deleted", path: "gone.txt", previousPath: null, additions: 0, deletions: 1 },
+        { status: "added", path: "image.bin", previousPath: null, additions: null, deletions: 0 },
+        { status: "modified", path: "kept.txt", previousPath: null, additions: 1, deletions: 1 },
+        { status: "renamed", path: "new.txt", previousPath: "old.txt", additions: 0, deletions: 0 },
+        { status: "added", path: "notes.txt", previousPath: null, additions: 2, deletions: 0 },
+      ],
+    );
+    assert.deepEqual(await f.browser.issueDiffFile(f.issue, "application", "kept.txt"), {
+      file: { status: "modified", path: "kept.txt", previousPath: null },
+      base,
+      before: "one\ntwo\n",
+      after: "one\nTWO\n",
+    });
+    assert.equal((await f.browser.issueDiffFile(f.issue, "application", "new.txt")).before, "moved\n");
+    assert.equal((await f.browser.issueDiffFile(f.issue, "application", "notes.txt")).before, null);
+    assert.equal((await f.browser.issueDiffFile(f.issue, "application", "gone.txt")).after, null);
+    await assert.rejects(f.browser.issueDiffFile(f.issue, "application", "unchanged.txt"), /source_diff_file_not_found/);
+    // A base the local store does not hold is reported, never fetched.
+    await f.database.db
+      .update(issueRepositories)
+      .set({ commitBefore: "f".repeat(40) })
+      .where(eq(issueRepositories.issueId, f.issue.id));
+    await assert.rejects(f.browser.issueDiff(f.issue, "application"), /source_issue_base_unavailable/);
+  } finally {
+    await f.close();
+  }
+});
+
 test("lists and compares uncommitted changes from HEAD to the working tree, staged or not", async () => {
   const f = await fixture();
   try {

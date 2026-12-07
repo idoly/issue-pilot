@@ -374,6 +374,8 @@ test("browses only registered Issue repository content", async (context) => {
     await assert.rejects(browser.createFile(readOnlyIssue!, "application", "new.txt", "new\n"), /source_read_only/);
     await assert.rejects(browser.createCommit(readOnlyIssue!, "application", "Not allowed", { name: "Test User", email: "test@example.test" }), /source_read_only/);
     const realBrowser = new SourceBrowser(database.db, root);
+    // A prod/test snapshot records no Issue change to compare.
+    await assert.rejects(realBrowser.issueDiff(readOnlyIssue!, "application"), /source_issue_base_unavailable/);
     const snapshotTree = await realBrowser.tree(readOnlyIssue!, "application");
     const snapshotHistory = await realBrowser.history(readOnlyIssue!, "application");
     assert.equal(await worktrees.evictSharedCheckout({ checkout: readOnlyRepository, commonDirectory: cachePath, commit: baseCommit }), true);

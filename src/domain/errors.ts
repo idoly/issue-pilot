@@ -41,6 +41,7 @@ const categories = new Map<string, DomainErrorCategory>([
   ["source_commit_not_found", "not_found"],
   ["source_commit_file_not_found", "not_found"],
   ["source_diff_file_not_found", "not_found"],
+  ["source_issue_base_unavailable", "conflict"],
   ["source_browser_unavailable", "conflict"],
   ["source_repository_state_invalid", "conflict"],
   ["source_runtime_invalid", "conflict"],

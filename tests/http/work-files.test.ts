@@ -258,6 +258,10 @@ test("released source and work file routes work without per-Issue checkout links
     const source = await fixture.app.inject({ url: `${base}/source/file`, headers: { "x-issue-pilot-repository": "repo", "x-issue-pilot-path": "source.txt" } });
     assert.equal(source.statusCode, 200, source.body);
     assert.equal(source.json().content, "original code");
+    // The released snapshot compares its recorded base with the released commit.
+    const issueChanges = await fixture.app.inject({ url: `${base}/source/issue-diff`, headers: { "x-issue-pilot-repository": "repo" } });
+    assert.equal(issueChanges.statusCode, 200, issueChanges.body);
+    assert.deepEqual(issueChanges.json(), { base: prepared.baseCommit, files: [], truncated: false });
     const files = await fixture.app.inject({ url: `${base}/files` });
     assert.equal(files.statusCode, 200, files.body);
     assert.ok(files.json().some((entry: { path: string; kind: string }) => entry.path === "repo" && entry.kind === "directory"));

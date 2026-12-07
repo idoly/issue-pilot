@@ -23,6 +23,7 @@ import {
   loadSourceCommitFile,
   loadSourceDiffFile,
   loadSourceFile,
+  loadSourceIssueDiffFile,
   loadSourceRepositories,
   loadSourceTree,
   renameSourcePath,
@@ -350,19 +351,29 @@ export default function CodeBrowser(props: {
     setError("");
     setPanelLoading(true);
     try {
-      const result =
-        target.kind === "commit"
-          ? await loadSourceCommitFile(props.issueKey, target.repository, target.revision, target.path, request.signal)
-          : await loadSourceDiffFile(props.issueKey, target.repository, target.path, request.signal);
+      let sides: { before: string | null; after: string | null }, label: string;
+      if (target.kind === "commit") {
+        const result = await loadSourceCommitFile(props.issueKey, target.repository, target.revision, target.path, request.signal);
+        sides = { before: result.before?.content ?? null, after: result.after?.content ?? null };
+        label = `提交 ${target.revision.slice(0, 8)}`;
+      } else if (target.kind === "issue") {
+        const result = await loadSourceIssueDiffFile(props.issueKey, target.repository, target.path, request.signal);
+        sides = result;
+        label = `本工单改动（基线 ${result.base.slice(0, 8)}）`;
+      } else {
+        const result = await loadSourceDiffFile(props.issueKey, target.repository, target.path, request.signal);
+        sides = { before: result.before?.content ?? null, after: result.after?.content ?? null };
+        label = "未提交改动";
+      }
       if (!request.isCurrent()) return;
       setComparison({
         key: compareKey(target),
-        title: `${basename(target.path)} · ${target.kind === "commit" ? `提交 ${target.revision.slice(0, 8)}` : "未提交改动"}`,
+        title: `${basename(target.path)} · ${label}`,
         repository: target.repository,
         path: target.path,
-        canOpen: Boolean(result.after),
-        before: result.before?.content ?? "",
-        after: result.after?.content ?? "",
+        canOpen: sides.after !== null,
+        before: sides.before ?? "",
+        after: sides.after ?? "",
       });
     } catch (cause) {
       if (request.isCurrent() && !request.signal.aborted) report(cause);
@@ -761,6 +772,7 @@ export default function CodeBrowser(props: {
             repositories={repositories()}
             repository={repository()}
             visible={view() === "changes"}
+            development={props.environment === "dev"}
             writable={repoWritable(repository())}
             roleRestricted={roleRestricted() && repositories().find((row) => row.name === repository())?.access === "write"}
             agentRunning={Boolean(props.agentRunning)}
