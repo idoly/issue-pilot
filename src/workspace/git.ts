@@ -1096,10 +1096,11 @@ export class WorktreeManager {
   }
 
   /**
-   * The mirror's copy of a version branch, newest first, keeping only commits that carry an Issue trailer and leaving
-   * out those reachable from `exclude`. Null when the mirror has no such branch. Local only: nothing is fetched.
+   * The mirror's copy of a version branch: its tip and its commits newest first, keeping only commits that carry an
+   * Issue trailer and leaving out those reachable from `exclude`. Null when the mirror has no such branch. Local only:
+   * nothing is fetched.
    */
-  async versionBranchHistory(url: string, branch: string, exclude: readonly string[]): Promise<VersionBranchCommit[] | null> {
+  async versionBranchHistory(url: string, branch: string, exclude: readonly string[]): Promise<{ tip: string; commits: VersionBranchCommit[] } | null> {
     await this.assertBranchReference(branch);
     const store = repositoryStorePath(this.stateRoot, url);
     if (!(await managedGitDirectoryExists(store))) return null;
@@ -1112,7 +1113,7 @@ export class WorktreeManager {
       { maxOutputBytes: null },
     );
     const values = (field: string | undefined) => (field ? field.split(",").map((value) => value.trim()) : []).filter(Boolean);
-    return output
+    const commits = output
       .split("\x1e")
       .map((record) => record.trim())
       .filter(Boolean)
@@ -1121,6 +1122,7 @@ export class WorktreeManager {
         if (!commit || !/^[a-f0-9]{40}$/.test(commit)) throw new Error("version_branch_history_invalid");
         return { commit, issue: values(issue), source: values(source), reverts: values(reverts) };
       });
+    return { tip, commits };
   }
 
   private async trackingCommit(store: string, branch: string): Promise<string | null> {

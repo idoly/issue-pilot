@@ -227,9 +227,14 @@ export async function commitIssueTree(store: string, tree: string, parent: strin
   return (await runGit(["-C", store, "commit-tree", "--no-gpg-sign", tree, "-p", parent, ...paragraphs.flatMap((paragraph) => ["-m", paragraph])], { environment })).trim();
 }
 
-/** Commits on the Issue branch since its recorded baseline. */
-export async function countIssueCommits(store: string, base: string, tip: string): Promise<number> {
-  return Number(await git(["-C", store, "rev-list", "--count", `${base}..${tip}`, "--"]));
+/** Commits reachable from `tip` but from none of `exclude`; `noMerges` leaves out two-parent merges. */
+export async function countIssueCommits(store: string, tip: string, exclude: readonly string[], { noMerges = false } = {}): Promise<number> {
+  return Number(await git(["-C", store, "rev-list", "--count", ...(noMerges ? ["--no-merges"] : []), tip, "--not", ...exclude, "--"]));
+}
+
+/** The tree a commit or tree names. */
+export async function readIssueTree(store: string, revision: string): Promise<string> {
+  return git(["-C", store, "rev-parse", "--verify", "--end-of-options", `${revision}^{tree}`]);
 }
 
 export async function isIssueAncestor(store: string, ancestor: string, descendant: string): Promise<boolean> {

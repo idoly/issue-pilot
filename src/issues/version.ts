@@ -9,7 +9,7 @@ import { text } from "../domain/input.ts";
 import type { IssueVersion, VersionMergeState, VersionPushOutcome, VersionPushResult } from "../http/contracts.ts";
 import { developmentRepositoryStorePath, versionTrailers, WorktreeManager, type VersionBranchCommit } from "../workspace/git.ts";
 import { createPersonalGitEnvironment } from "../workspace/git-credentials.ts";
-import { commitIssueTree, countIssueCommits, isIssueAncestor, issueMergeBase, mergeIssueTrees, readIssueBranchCommit, readIssueMergeHead } from "../workspace/issue-git.ts";
+import { commitIssueTree, countIssueCommits, isIssueAncestor, issueMergeBase, mergeIssueTrees, readIssueBranchCommit, readIssueMergeHead, readIssueTree } from "../workspace/issue-git.ts";
 import { issueServiceIds } from "../workspace/issue-services.ts";
 import { classifyRepositoryState } from "../workspace/state.ts";
 
@@ -181,12 +181,16 @@ function historyBounds(rows: VersionRows, url: string): string[] {
   return rows.children.flatMap(({ repositories: rowsOfChild }) => rowsOfChild.filter((row) => row.url === url && row.baseBranch !== rows.branch && row.commitBefore).map((row) => row.commitBefore!));
 }
 
-function repositoryMergeState(history: readonly VersionBranchCommit[] | null, childKey: string, row: RepositoryRow, tip: string | null): RepositoryMergeState {
-  const merges = history ? unrevertedMerges(history, childKey) : [];
+/**
+ * `included` says that every non-merge commit of the tip is reachable from the version branch or from the tip of the
+ * child's newest merge: the child updated from the version branch (or fast-forwarded to it) without new work.
+ */
+function repositoryMergeState(merges: readonly VersionBranchCommit[], row: RepositoryRow, tip: string | null, included: boolean): RepositoryMergeState {
   if (tip !== null && merges.some(({ source }) => source.includes(tip))) return "merged";
   if (tip !== null && tip === row.commitBefore) return "unchanged";
   // An unreadable branch tip cannot be compared; the merges alone still say whether the child is in the version.
   if (tip === null) return merges.length ? "merged" : "unmerged";
+  if (included) return merges.length ? "merged" : "unchanged";
   return merges.length ? "outdated" : "unmerged";
 }
 
@@ -207,6 +211,15 @@ async function readDisplayTip(stateRoot: string, childKey: string, row: Reposito
   }
 }
 
+/** Whether a tip adds no commit of its own beyond the version branch and its newest merge; unknown counts as no. */
+async function includedInVersion(store: string, tip: string, versionTip: string, merges: readonly VersionBranchCommit[]): Promise<boolean> {
+  try {
+    return (await countIssueCommits(store, tip, [versionTip, ...(merges[0]?.source ?? [])], { noMerges: true })) === 0;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The version facts an Issue detail shows, from local Git only: the mirror's copy of the version branch and the
  * children's private branch tips. `subject` is a child of the version whose own merge facts are included.
@@ -214,7 +227,7 @@ async function readDisplayTip(stateRoot: string, childKey: string, row: Reposito
 export async function readVersionMerges(stateRoot: string, rows: VersionRows, subject?: { key: string; commitSubject: string; pushAs: string }): Promise<IssueVersion> {
   const worktrees = new WorktreeManager(stateRoot);
   const urls = [...new Set(rows.children.flatMap(({ repositories: rowsOfChild }) => rowsOfChild.map(({ url }) => url)))];
-  const histories = new Map<string, VersionBranchCommit[] | null>();
+  const histories = new Map<string, { tip: string; commits: VersionBranchCommit[] } | null>();
   for (const url of urls) histories.set(url, await worktrees.versionBranchHistory(url, rows.branch, historyBounds(rows, url)));
   const children: Record<string, VersionMergeState> = {};
   let merge: IssueVersion["merge"];
@@ -222,17 +235,21 @@ export async function readVersionMerges(stateRoot: string, rows: VersionRows, su
     const states: RepositoryMergeState[] = [];
     const details: NonNullable<IssueVersion["merge"]>["repositories"] = [];
     for (const row of child.repositories) {
+      const history = histories.get(row.url) ?? null;
+      const merges = history ? unrevertedMerges(history.commits, child.key) : [];
       const read = await readDisplayTip(stateRoot, child.key, row);
-      const state = repositoryMergeState(histories.get(row.url) ?? null, child.key, row, read?.tip ?? null);
+      const included = Boolean(read && history && (await includedInVersion(read.store, read.tip, history.tip, merges)));
+      const state = repositoryMergeState(merges, row, read?.tip ?? null, included);
       states.push(state);
       if (child.key === subject?.key)
         details.push({
           repository: rows.names.get(row.url) ?? row.url,
           baseBranch: row.baseBranch,
           baseCommit: row.commitBefore,
-          commits: read && row.commitBefore ? await countIssueCommits(read.store, row.commitBefore, read.tip) : null,
+          // Commits the child took in from the version branch are the version's, not its own.
+          commits: read && row.commitBefore ? await countIssueCommits(read.store, read.tip, [row.commitBefore, ...(history ? [history.tip] : [])]) : null,
           state,
-          createsBranch: histories.get(row.url) === null,
+          createsBranch: history === null,
         });
     }
     children[child.key] = childMergeState(states);
@@ -244,7 +261,7 @@ export async function readVersionMerges(stateRoot: string, rows: VersionRows, su
     children,
     branches: urls.map((url) => {
       const history = histories.get(url) ?? null;
-      return { repository: rows.names.get(url) ?? url, created: history !== null, merges: history ? childKeys.reduce((count, key) => count + unrevertedMerges(history, key).length, 0) : 0 };
+      return { repository: rows.names.get(url) ?? url, created: history !== null, merges: history ? childKeys.reduce((count, key) => count + unrevertedMerges(history.commits, key).length, 0) : 0 };
     }),
     ...(merge ? { merge } : {}),
   };
@@ -379,7 +396,7 @@ export async function pushVersionChild(
         const remote = await worktrees.fetchVersionBranch(row.url, rows.branch);
         // A baseline recorded on the version branch needs that branch; it is never recreated from production.
         if (!remote.tip && row.baseBranch === rows.branch) throw new DomainError("version_branch_missing", "conflict");
-        const merges = remote.tip ? unrevertedMerges((await worktrees.versionBranchHistory(row.url, rows.branch, historyBounds(rows, row.url))) ?? [], child.key) : [];
+        const merges = remote.tip ? unrevertedMerges((await worktrees.versionBranchHistory(row.url, rows.branch, historyBounds(rows, row.url)))?.commits ?? [], child.key) : [];
         let tree: string | null;
         let trailers: string[];
         if (operation === "merge") {
@@ -389,7 +406,7 @@ export async function pushVersionChild(
           }
           if (!remote.tip && !row.commitBefore) throw new DomainError("version_merge_not_allowed", "conflict");
           // Without the branch on origin, the first merge creates it on the child's own production baseline.
-          tree = remote.tip ? await mergeIssueTrees(store, remote.tip, tip, await remergeBase(store, remote.tip, tip, merges[0])) : `${tip}^{tree}`;
+          tree = remote.tip ? await mergeIssueTrees(store, remote.tip, tip, await remergeBase(store, remote.tip, tip, merges[0])) : await readIssueTree(store, tip);
           trailers = [`${versionTrailers.source}: ${tip}`];
         } else {
           if (!merges.length) {
@@ -401,8 +418,12 @@ export async function pushVersionChild(
           for (const merge of merges) if (tree) tree = await mergeIssueTrees(store, tree, `${merge.commit}^`, merge.commit);
           trailers = merges.map(({ commit }) => `${versionTrailers.reverts}: ${commit}`);
         }
+        const parent = remote.tip ?? row.commitBefore!;
         if (!tree) conflicts.push(repository);
-        else plans.push({ index, repository, row, store, tree, parent: remote.tip ?? row.commitBefore!, tracking: remote.tracking, trailers });
+        // A squash commit that changes nothing is never pushed: the child's work is already in the branch (it updated
+        // from it after merging), or it has none of its own (it only fast-forwarded to it).
+        else if (tree === (await readIssueTree(store, parent))) skip(operation === "merge" && merges.length ? "already_merged" : "unchanged");
+        else plans.push({ index, repository, row, store, tree, parent, tracking: remote.tracking, trailers });
       }
       if (conflicts.length) return { conflicts };
       let changed = false;

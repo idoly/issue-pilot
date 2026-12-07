@@ -318,6 +318,12 @@ function worktreeGit(root: string) {
   };
 }
 
+/** A child's workspace sync with source "version" in its first repository, as the workspace tool runs it. */
+function versionSync({ f, remotes }: Fixture, key: string, worktree: string) {
+  const repository = { stateRoot: f.root, root: worktree, store: issueRepositoryStorePath(f.root, key, remotes[0]!), branch: `feature-${key.toLowerCase()}`, remoteBranch: "dev-v1", url: remotes[0]! };
+  return (input: Parameters<typeof syncBoundBranch>[0]) => syncBoundBranch(input, repository, worktreeGit(worktree), new AbortController().signal);
+}
+
 test("a child updates from the version branch through the same sync and merge steps as its own branch", async () => {
   const fixture = await versionFixture();
   const { f, db, remotes, main, create } = fixture;
@@ -329,8 +335,7 @@ test("a child updates from the version branch through the same sync and merge st
     await commit(worktreeA!, "a.txt", "a1\n");
     await approve(f.app, a);
     await pushed(f.app, a);
-    const repository = { stateRoot: f.root, root: worktreeB!, store: issueRepositoryStorePath(f.root, b, remotes[0]!), branch: `feature-${b.toLowerCase()}`, remoteBranch: "dev-v1", url: remotes[0]! };
-    const sync = (input: Parameters<typeof syncBoundBranch>[0]) => syncBoundBranch(input, repository, worktreeGit(worktreeB!), new AbortController().signal);
+    const sync = versionSync(fixture, b, worktreeB!);
 
     // Behind and clean: the child fast-forwards to the version branch.
     const forwarded = await sync({ operation: "sync" });
@@ -361,6 +366,80 @@ test("a child updates from the version branch through the same sync and merge st
     await assert.rejects(
       tool.execute("sync", { operation: "sync", repository: project.repositories[0]!.name, source: "version" }, undefined, undefined, {} as never),
       /workspace_git_not_version_child/,
+    );
+  } finally {
+    await close(fixture);
+  }
+});
+
+test("merging a child again after it updated from the version branch is already merged and pushes nothing", async () => {
+  const fixture = await versionFixture();
+  const { f, remotes, main, create } = fixture;
+  const [remote] = remotes;
+  try {
+    const a = await create({ title: "Merged, then updated", parentIssueKey: main });
+    const b = await create({ title: "Sibling", parentIssueKey: main });
+    const [worktreeA] = await prepare(fixture, a);
+    const [worktreeB] = await prepare(fixture, b);
+    await commit(worktreeA!, "a.txt", "a1\n");
+    await approve(f.app, a);
+    assert.deepEqual(await pushed(f.app, a), [{ repository: "orders-1", result: "merged" }]);
+    await commit(worktreeB!, "b.txt", "b\n");
+    await approve(f.app, b);
+    assert.deepEqual(await pushed(f.app, b), [{ repository: "orders-1", result: "merged" }]);
+
+    // A takes in both squash commits with a two-parent merge; its tree is then exactly the version branch's.
+    const sync = versionSync(fixture, a, worktreeA!);
+    const diverged = await sync({ operation: "sync" });
+    assert.ok("remoteTip" in diverged);
+    assert.equal(diverged.status, "diverged");
+    assert.equal((await sync({ operation: "merge", localTip: diverged.localTip, remoteTip: diverged.remoteTip })).status, "ready_to_commit");
+    await git(["-C", worktreeA!, "commit", "--no-edit"]);
+    const before = await branchTip(remote!);
+    assert.deepEqual(await pushed(f.app, a), [{ repository: "orders-1", result: "already_merged" }]);
+    assert.equal(await branchTip(remote!), before, "no empty squash commit");
+
+    const childDetail = await detail(f.app, a);
+    assert.equal(childDetail.version?.children[a], "merged");
+    // Its own commit and the update's merge commit; the squash commits it took in belong to the version branch.
+    assert.deepEqual(
+      childDetail.version?.merge?.repositories.map(({ state, commits }) => ({ state, commits })),
+      [{ state: "merged", commits: 2 }],
+    );
+    assert.deepEqual((await f.app.inject({ url: "/api/version-merges" })).json(), { [a]: "merged", [b]: "merged" });
+    // New work after the update is outdated again and merges as usual.
+    await commit(worktreeA!, "a.txt", "a2\n");
+    assert.equal((await detail(f.app, a)).version?.children[a], "outdated");
+    assert.deepEqual(await pushed(f.app, a), [{ repository: "orders-1", result: "merged" }]);
+    assert.equal(await show(remote!, "a.txt"), "a2");
+    assert.equal(await show(remote!, "b.txt"), "b");
+  } finally {
+    await close(fixture);
+  }
+});
+
+test("a child that only fast-forwarded to the version branch has nothing to merge", async () => {
+  const fixture = await versionFixture();
+  const { f, remotes, main, create } = fixture;
+  const [remote] = remotes;
+  try {
+    const a = await create({ title: "Creates the branch", parentIssueKey: main });
+    const b = await create({ title: "No work yet", parentIssueKey: main });
+    const [worktreeA] = await prepare(fixture, a);
+    const [worktreeB] = await prepare(fixture, b);
+    await commit(worktreeA!, "a.txt", "a1\n");
+    await approve(f.app, a);
+    await pushed(f.app, a);
+    assert.equal((await versionSync(fixture, b, worktreeB!)({ operation: "sync" })).status, "fast_forwarded");
+    await approve(f.app, b);
+    const before = await branchTip(remote!);
+    assert.deepEqual(await pushed(f.app, b), [{ repository: "orders-1", result: "unchanged" }]);
+    assert.equal(await branchTip(remote!), before, "no empty squash commit");
+    const childDetail = await detail(f.app, b);
+    assert.equal(childDetail.version?.children[b], "unmerged");
+    assert.deepEqual(
+      childDetail.version?.merge?.repositories.map(({ state, commits }) => ({ state, commits })),
+      [{ state: "unchanged", commits: 0 }],
     );
   } finally {
     await close(fixture);
