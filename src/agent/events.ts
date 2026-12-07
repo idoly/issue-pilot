@@ -1,7 +1,7 @@
 import type { ImageContent, NestedToolCalls } from "@earendil-works/pi-ai";
 import type { AgentRunState } from "../domain/contracts.ts";
 import { sessionEntryToContextMessages, type JsonAgentSessionEvent, type SessionManager } from "@earendil-works/pi-coding-agent";
-import { agentDisplayEvent } from "./event-display.ts";
+import { agentDisplayEvent, mergeMessageUpdates, webAgentEvent } from "./event-display.ts";
 import { savedQueryCompletion, type QueryResultReference } from "./query-results.ts";
 
 type ToolCompletionEvent = Extract<JsonAgentSessionEvent, { type: "tool_execution_end" }>;
@@ -26,22 +26,6 @@ export interface RunEvent {
 }
 
 type RunEventListener = (event: RunEvent) => void;
-type MessageUpdateEvent = Extract<AgentWireEvent, { type: "message_update" }>;
-
-function mergeMessageUpdates(previous: RunEvent, next: RunEvent): RunEvent | undefined {
-  if (previous.event.type !== "message_update" || next.event.type !== "message_update") return undefined;
-  const previousUpdate = previous.event.assistantMessageEvent;
-  const nextUpdate = next.event.assistantMessageEvent;
-  if (!("delta" in previousUpdate) || !("delta" in nextUpdate) || typeof previousUpdate.delta !== "string" || typeof nextUpdate.delta !== "string") return undefined;
-  if (previousUpdate.type !== nextUpdate.type || previousUpdate.contentIndex !== nextUpdate.contentIndex) return undefined;
-  return {
-    ...next,
-    event: {
-      ...next.event,
-      assistantMessageEvent: { ...nextUpdate, delta: previousUpdate.delta + nextUpdate.delta },
-    } as MessageUpdateEvent,
-  };
-}
 
 export class AgentEventBus {
   private readonly listeners = new Map<string, Set<RunEventListener>>();
@@ -156,7 +140,7 @@ export class AgentEventBus {
   }
 }
 
-// Buffer display events between replay and live activation; raw model results stay with the event bus.
+// Buffer the Web's display events between replay and live activation; raw model results stay with the event bus.
 export function subscribeBufferedAgentDisplayEvents(bus: AgentEventBus, issueId: string, budget?: { maxPendingBytes: number; onFailure: (error: unknown) => void }) {
   let pending: Array<{ event: RunEvent; bytes: number }> = [];
   let pendingBytes = 0;
@@ -192,7 +176,8 @@ export function subscribeBufferedAgentDisplayEvents(bus: AgentEventBus, issueId:
     pending.push({ event, bytes });
   };
   const stop = bus.subscribe(issueId, (event) => {
-    if (closed) return;
+    // Events the Web does not read neither reach the socket nor count toward the pending budget.
+    if (closed || !webAgentEvent(event.event)) return;
     let displayed: RunEvent;
     try {
       displayed = agentDisplayEvent(event);
@@ -276,24 +261,8 @@ export function sessionTranscriptPage(manager: SessionManager, issueId: string, 
       if (message.role === "user" || message.role === "system" || (message.role === "custom" && !message.display) || !include()) continue;
       const createdAt = timestamp(entry.timestamp);
       const id = messages.length === 1 ? entry.id : `${entry.id}:${index}`;
-      if (message.role === "toolResult") {
-        const result = { content: message.content, details: message.details, ...(message.nestedCalls ? { nestedCalls: message.nestedCalls } : {}) };
-        events.push({
-          id,
-          issueId,
-          createdAt,
-          event: {
-            type: "tool_execution_end",
-            toolCallId: message.toolCallId,
-            toolName: message.toolName,
-            result,
-            ...(message.durationMs === undefined ? {} : { durationMs: message.durationMs }),
-            isError: message.isError,
-          },
-        });
-      } else {
-        events.push({ id, issueId, createdAt, event: { type: "message_end", message } });
-      }
+      // Tool results stay Pi messages; the Web reducer completes the call from them like a live message_end.
+      events.push({ id, issueId, createdAt, event: { type: "message_end", message } });
     }
   }
   return { events, nextOffset: more ? offset + limit : null };

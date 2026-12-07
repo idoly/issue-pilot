@@ -4,6 +4,7 @@ import { sharedConfig } from "../../issue-pilot.config.ts";
 import type { RunEvent } from "./events.ts";
 
 type ToolDisplayResult = { content: Array<TextContent | ImageContent>; displayTruncated?: boolean; structuredContent?: unknown };
+type AgentEvent = RunEvent["event"];
 
 export function boundedText(value: string, maximumCharacters: number): string {
   if (value.length <= maximumCharacters) return value;
@@ -33,6 +34,7 @@ export function displayToolResult<T extends ToolDisplayResult>(result: T): T {
   };
 }
 
+/** HTTP and MCP projection. The Web stream never carries turn_end/agent_end, but MCP issue_conversation replays them. */
 export function agentDisplayEvent(envelope: RunEvent): RunEvent {
   const event = envelope.event;
   if (event.type === "tool_execution_end") return { ...envelope, event: { ...event, result: displayToolResult(event.result) } };
@@ -41,4 +43,67 @@ export function agentDisplayEvent(envelope: RunEvent): RunEvent {
   if (event.type === "turn_end") return { ...envelope, event: { ...event, toolResults: event.toolResults.map(displayToolResult) } };
   if (event.type === "agent_end") return { ...envelope, event: { ...event, messages: event.messages.map((message) => (message.role === "toolResult" ? displayToolResult(message) : message)) } };
   return envelope;
+}
+
+/**
+ * Event types the Web conversation reads. Every type is classified, so a Pi upgrade that adds one fails
+ * typechecking until it is. The others repeat messages the Web already has (turn_end, agent_end) or are SDK
+ * state it does not show; the bus, the replay buffer and MCP still receive them.
+ */
+const webEventTypes: Record<AgentEvent["type"], boolean> = {
+  agent_start: true,
+  agent_end: false,
+  agent_settled: false,
+  turn_start: false,
+  turn_end: false,
+  message_start: true,
+  message_update: true,
+  message_end: true,
+  tool_execution_start: true,
+  tool_execution_update: true,
+  tool_execution_end: true,
+  queue_update: false,
+  compaction_start: true,
+  compaction_end: true,
+  entry_appended: true,
+  session_info_changed: false,
+  thinking_level_changed: false,
+  auto_retry_start: true,
+  auto_retry_end: true,
+  summarization_retry_scheduled: true,
+  summarization_retry_attempt_start: true,
+  summarization_retry_finished: true,
+  bash_execution_update: false,
+  session_reset: true,
+  issue_run_state: true,
+  issue_user: true,
+  issue_status: true,
+};
+
+/** Whether the Web Agent stream forwards an event: assistant text/thinking and visible messages only. */
+export function webAgentEvent(event: AgentEvent): boolean {
+  if (!webEventTypes[event.type]) return false;
+  if (event.type === "message_start") return event.message.role === "assistant";
+  if (event.type === "message_update") return event.assistantMessageEvent.type === "text_delta" || event.assistantMessageEvent.type === "thinking_delta";
+  // The visible input is its issue-pilot-user admission; prompts and hidden custom messages are model-facing copies.
+  if (event.type === "message_end") return event.message.role !== "user" && !(event.message.role === "custom" && !event.message.display);
+  return true;
+}
+
+type MessageUpdateEvent = Extract<AgentEvent, { type: "message_update" }>;
+
+/** Joins two deltas of one content block; the replay buffer and the Web's per-frame batch share it. */
+export function mergeMessageUpdates(previous: RunEvent, next: RunEvent): RunEvent | undefined {
+  if (previous.event.type !== "message_update" || next.event.type !== "message_update") return undefined;
+  const previousUpdate = previous.event.assistantMessageEvent;
+  const nextUpdate = next.event.assistantMessageEvent;
+  if (!("delta" in previousUpdate) || !("delta" in nextUpdate) || typeof previousUpdate.delta !== "string" || typeof nextUpdate.delta !== "string") return undefined;
+  if (previousUpdate.type !== nextUpdate.type || previousUpdate.contentIndex !== nextUpdate.contentIndex) return undefined;
+  return {
+    ...next,
+    event: {
+      ...next.event,
+      assistantMessageEvent: { ...nextUpdate, delta: previousUpdate.delta + nextUpdate.delta },
+    } as MessageUpdateEvent,
+  };
 }

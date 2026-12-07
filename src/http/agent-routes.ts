@@ -7,7 +7,7 @@ import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { loadGlobalAgentConfiguration, selectAgentConfiguration } from "../configuration/agent.ts";
 import { loadIssueCredentialOwner } from "../configuration/user-credentials.ts";
 import { sessionTranscript, sessionTranscriptPage, subscribeBufferedAgentDisplayEvents, type RunEvent } from "../agent/events.ts";
-import { agentDisplayEvent } from "../agent/event-display.ts";
+import { agentDisplayEvent, webAgentEvent } from "../agent/event-display.ts";
 import { assertBoundSessionPath, openBoundSession } from "../agent/session-file.ts";
 import { resetIssueSession, issueSessionHistory, readIssueSessionHistory } from "../agent/session-reset.ts";
 import { sessionFooterStats } from "../agent/footer.ts";
@@ -297,6 +297,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
       // Snapshot totals also include hidden entries, such as cache-warming usage.
       for (const entry of manager?.getEntries() ?? []) sentEntries.add(entry.id);
       for (const event of currentEvents) {
+        if (!webAgentEvent(event.event)) continue;
         send(agentDisplayEvent(event));
         await writer.drain();
         if (cleaned) return;

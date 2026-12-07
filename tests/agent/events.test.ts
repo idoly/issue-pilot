@@ -128,6 +128,48 @@ test("buffers live events until session replay is ready", () => {
   assert.equal(errors.length, 1);
 });
 
+test("forwards to the Web only the events its conversation reads, and keeps the rest on the bus", () => {
+  const bus = new AgentEventBus(),
+    forwarded: string[] = [],
+    observed: string[] = [],
+    failures: unknown[] = [];
+  const assistant = { role: "assistant" as const, api: "openai-responses" as const, provider: "fixture", model: "fixture", content: [], stopReason: "toolUse" as const, usage, timestamp: 1 };
+  const toolResult = { role: "toolResult" as const, toolCallId: "call", toolName: "read", content: [{ type: "text" as const, text: "x".repeat(4_096) }], isError: false, timestamp: 1 };
+  const prompt = { role: "user" as const, content: "model-facing prompt", timestamp: 1 };
+  const events: Array<[string, RunEvent["event"]]> = [
+    ["agent-start", { type: "agent_start" }],
+    ["turn-start", { type: "turn_start" }],
+    ["prompt-start", { type: "message_start", message: prompt }],
+    ["prompt-end", { type: "message_end", message: prompt }],
+    ["hidden-end", { type: "message_end", message: { role: "custom", customType: "issue-pilot-input", content: "pulled", display: false, timestamp: 1 } }],
+    ["assistant-start", { type: "message_start", message: assistant }],
+    ["text-delta", { type: "message_update", usage, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "a" } }],
+    ["toolcall-delta", { type: "message_update", usage, assistantMessageEvent: { type: "toolcall_delta", contentIndex: 1, delta: "{" } } as RunEvent["event"]],
+    ["assistant-end", { type: "message_end", message: assistant }],
+    ["result-start", { type: "message_start", message: toolResult }],
+    ["result-end", { type: "message_end", message: toolResult }],
+    ["turn-end", { type: "turn_end", message: assistant, toolResults: [toolResult] }],
+    ["queue", { type: "queue_update", steering: [], followUp: [] }],
+    ["agent-end", { type: "agent_end", messages: [assistant, toolResult], willRetry: false }],
+    ["settled", { type: "agent_settled", aborted: false } as RunEvent["event"]],
+    ["status", { type: "issue_status", status: "complete" }],
+  ];
+  const stop = bus.observe(({ id }) => observed.push(id));
+  // Ignored copies such as agent_end must not count toward the pending budget either.
+  const subscription = subscribeBufferedAgentDisplayEvents(bus, "issue-1", { maxPendingBytes: 8_192, onFailure: (error) => failures.push(error) });
+  for (const [id, event] of events.slice(0, -1)) bus.publish({ id, issueId: "issue-1", createdAt: "2026-08-08T00:00:00.000Z", event });
+  subscription.activate(({ id }) => forwarded.push(id));
+  for (const [id, event] of events.slice(-1)) bus.publish({ id, issueId: "issue-1", createdAt: "2026-08-08T00:00:00.000Z", event });
+  assert.deepEqual(failures, []);
+  assert.deepEqual(forwarded, ["agent-start", "assistant-start", "text-delta", "assistant-end", "result-end", "status"]);
+  assert.deepEqual(
+    observed,
+    events.map(([id]) => id),
+  );
+  subscription.unsubscribe();
+  stop();
+});
+
 test("keeps buffered events ahead of events published while replay is being delivered", () => {
   const bus = new AgentEventBus(),
     received: string[] = [];
@@ -414,7 +456,7 @@ test("replays the visible transcript from the active Pi session branch", () => {
   const transcript = sessionTranscript(manager, "issue-1");
   assert.deepEqual(
     transcript.map(({ event }) => event.type),
-    ["issue_user", "message_end", "tool_execution_end"],
+    ["issue_user", "message_end", "message_end"],
   );
   const userEvent = transcript[0]!.event;
   assert.ok("message" in userEvent);
@@ -429,16 +471,16 @@ test("replays the visible transcript from the active Pi session branch", () => {
   assert.deepEqual(shown(sessionTranscriptPage(manager, "issue-1", 0, 2).events), ["issue_user", "assistant"]);
   // A displayed custom message stays visible.
   manager.appendCustomMessageEntry("notice", "Shown context", true);
-  assert.deepEqual(shown(sessionTranscript(manager, "issue-1")), ["issue_user", "assistant", "tool_execution_end", "custom"]);
+  assert.deepEqual(shown(sessionTranscript(manager, "issue-1")), ["issue_user", "assistant", "toolResult", "custom"]);
   const assistantEvent = transcript[1]!.event;
   assert.ok("message" in assistantEvent);
   const assistant = assistantEvent.message as { content?: Array<{ type: string; arguments?: unknown }> };
   assert.deepEqual(assistant.content?.find((part) => part.type === "toolCall")?.arguments, { statement: "SELECT 1" });
+  // The saved result stays a Pi message; the Web reducer is the only place that turns it into a tool completion.
   const toolEvent = transcript[2]!.event;
-  assert.ok("result" in toolEvent);
-  assert.ok("durationMs" in toolEvent);
-  assert.equal(toolEvent.durationMs, 1234);
-  assert.deepEqual((toolEvent.result as { details?: unknown }).details, { runtime: "container" });
+  assert.ok(toolEvent.type === "message_end" && toolEvent.message.role === "toolResult");
+  assert.equal(toolEvent.message.durationMs, 1234);
+  assert.deepEqual(toolEvent.message.details, { runtime: "container" });
 });
 
 test("replays SDK nested-call metadata after reopening without changing the durable session", async () => {
@@ -473,10 +515,10 @@ test("replays SDK nested-call metadata after reopening without changing the dura
     const replay = sessionTranscript(reopened, "issue-1");
     assert.deepEqual(replay, sessionTranscript(manager, "issue-1"));
     const event = replay.at(-1)!.event;
-    assert.ok(event.type === "tool_execution_end");
-    assert.deepEqual(event.result.nestedCalls, nestedCalls);
-    assert.equal(event.durationMs, 42);
-    assert.equal(event.isError, true);
+    assert.ok(event.type === "message_end" && event.message.role === "toolResult");
+    assert.deepEqual(event.message.nestedCalls, nestedCalls);
+    assert.equal(event.message.durationMs, 42);
+    assert.equal(event.message.isError, true);
     assert.equal(await readFile(file, "utf8"), before);
   } finally {
     await rm(root, { recursive: true, force: true });

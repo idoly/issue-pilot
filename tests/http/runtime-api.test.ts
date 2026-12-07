@@ -220,7 +220,7 @@ test("counts snapshot usage once and deduplicates Pi entries appended during ses
     const entry = appendUsage("native_auxiliary", true);
     publish("new-usage", { type: "entry_appended", entry });
     publish("duplicate-usage", { type: "entry_appended", entry });
-    publish("live-barrier", { type: "queue_update", steering: [], followUp: [] });
+    publish("live-barrier", { type: "agent_start" });
     await readThrough("live-barrier");
     assert.equal(payload.includes("new-usage"), true);
     assert.equal(payload.includes("duplicate-usage"), false);
@@ -365,8 +365,8 @@ test("keeps SDK completions and merged deltas produced during snapshot preparati
         snapshotInput: snapshot.footer.input,
         snapshotCost: snapshot.footer.cost,
       },
-      // The saved tool result is replayed as one completion; its usage is in the snapshot footer.
-      { assistants: 3, identicalReplies: 2, toolEnds: 1, toolMessages: 0, partial: "alphabeta", snapshotInput: 0, snapshotCost: 0 },
+      // The saved tool result is replayed once as its Pi message; its usage is in the snapshot footer.
+      { assistants: 3, identicalReplies: 2, toolEnds: 0, toolMessages: 1, partial: "alphabeta", snapshotInput: 0, snapshotCost: 0 },
     );
   } finally {
     context.mock.restoreAll();

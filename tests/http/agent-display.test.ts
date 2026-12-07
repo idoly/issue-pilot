@@ -92,13 +92,15 @@ test("SSE replay, live results and history pages bound display text without rewr
       pending = pending.slice(end + 2);
       return frame;
     };
+    // Saved results replay as Pi toolResult messages, live completions as tool_execution_end; both are bounded.
     const assertBounded = (event: RunEvent) => {
-      assert.equal(event.event.type, "tool_execution_end");
-      if (event.event.type !== "tool_execution_end") return;
-      assert.equal(event.event.result.displayTruncated, true);
-      const content = event.event.result.content;
+      const result = event.event.type === "tool_execution_end" ? event.event.result : event.event.type === "message_end" && event.event.message.role === "toolResult" ? event.event.message : undefined;
+      assert.ok(result, event.event.type);
+      assert.equal(result.displayTruncated, true);
+      const content = result.content;
       assert.equal(content[0]?.type === "text" && content[0].text.length, maximum);
     };
+    const savedResult = (event: RunEvent) => event.event.type === "message_end" && event.event.message.role === "toolResult";
     let replayed = false;
     for (;;) {
       const frame = await readFrame();
@@ -109,7 +111,7 @@ test("SSE replay, live results and history pages bound display text without rewr
           .find((line) => line.startsWith("data: "))!
           .slice(6),
       ) as RunEvent;
-      if (event.event.type === "tool_execution_end") {
+      if (savedResult(event)) {
         assertBounded(event);
         replayed = true;
       }
@@ -129,9 +131,9 @@ test("SSE replay, live results and history pages bound display text without rewr
     assert.equal(live.event.type === "tool_execution_end" && live.event.result.content[0]?.type === "text" && live.event.result.content[0].text.length, maximum * 3 + 10);
     const history = await fixture.app.inject({ method: "GET", url: `/api/issues/${issue.id}/sessions/${manager.getSessionId()}` });
     assert.equal(history.statusCode, 200, history.body);
-    const savedResult = (history.json() as { events: RunEvent[] }).events.find((event) => event.event.type === "tool_execution_end");
-    assert.ok(savedResult);
-    assertBounded(savedResult);
+    const saved = (history.json() as { events: RunEvent[] }).events.find(savedResult);
+    assert.ok(saved);
+    assertBounded(saved);
     assert.equal(await readFile(file, "utf8"), original);
   } finally {
     await reader?.cancel();
