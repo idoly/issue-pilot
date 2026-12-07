@@ -1,11 +1,11 @@
 import { createEffect, createMemo, createSignal, For, Show, untrack } from "solid-js";
 import { Button } from "../ui";
 import { ChevronRight, Download, File, Folder, Repo, RefreshCw } from "../ui/icons";
-import { attachmentUrl, fetchAttachment, fetchIssueWorkFile, issueWorkFileUrl, listIssueWorkFiles, type IssueDetail, type IssueWorkFile } from "../data/client";
+import { fetchIssueWorkFile, issueWorkFileUrl, listIssueWorkFiles, type IssueDetail, type IssueWorkFile } from "../data/client";
 import { sharedConfig } from "../../../../issue-pilot.config.ts";
 import { AttachmentPreview, type PreviewAttachment } from "./AttachmentPreview";
 import { errorText } from "./error-text";
-import { attachmentPreviewKind, workingFileMediaType } from "./file-preview";
+import { workingFileMediaType } from "./file-preview";
 import { useApplicationResources } from "./ApplicationResources";
 
 export function IssueFiles(props: {
@@ -15,23 +15,13 @@ export function IssueFiles(props: {
   onOpenRepository?: (name: string) => void;
 }) {
   const { currentUser } = useApplicationResources();
-  const originalAttachment = (file: IssueWorkFile) => props.issue.attachments.find((attachment) => attachment.storedFileName === file.path);
-  const fileName = (file: IssueWorkFile) => originalAttachment(file)?.fileName ?? file.name;
   const [preview, setPreview] = createSignal<IssueWorkFile | null>(null);
-  // An original attachment previews through its own endpoint; any other working file by its path.
-  const previewAttachment = createMemo((): (PreviewAttachment & { workPath: string | null }) | null => {
+  // A working file previews by its path, which serves as its id.
+  const previewFile = createMemo((): PreviewAttachment | null => {
     const file = preview();
-    if (!file) return null;
-    const original = originalAttachment(file);
-    return original
-      ? { ...original, workPath: null }
-      : { id: file.path, fileName: file.name, mediaType: workingFileMediaType(file.name) ?? "application/octet-stream", size: file.size, workPath: file.path };
+    return file ? { id: file.path, fileName: file.name, mediaType: workingFileMediaType(file.name) ?? "application/octet-stream", size: file.size } : null;
   });
-  const canPreview = (file: IssueWorkFile) => {
-    if (file.kind !== "file" || file.size > sharedConfig.web.filePreviewBytes) return false;
-    const original = originalAttachment(file);
-    return original ? attachmentPreviewKind(original) !== "unsupported" : !file.managed && Boolean(workingFileMediaType(file.name));
-  };
+  const canPreview = (file: IssueWorkFile) => file.kind === "file" && file.size <= sharedConfig.web.filePreviewBytes && Boolean(workingFileMediaType(file.name));
   const [directory, setDirectory] = createSignal("");
   const [files, setFiles] = createSignal<IssueWorkFile[]>([]);
   const [error, setError] = createSignal("");
@@ -79,6 +69,9 @@ export function IssueFiles(props: {
       controller.abort();
     };
   });
+  // Application-managed entries (Git store, sessions, runtime files) and attachment originals, which 附件 already
+  // lists, are not working files.
+  const listedFiles = createMemo(() => files().filter((file) => !file.managed && !props.issue.attachments.some((attachment) => attachment.storedFileName === file.path)));
   const repositoryDirectory = (file: IssueWorkFile) => file.kind === "directory" && props.issue.repositories.some((repo) => repo.name === file.path);
   const parent = () => directory().split("/").slice(0, -1).join("/");
   return (
@@ -112,7 +105,7 @@ export function IssueFiles(props: {
       </Show>
       <Show when={!loading() && !error()}>
         <div class="issue-directory-list">
-          <For each={files()} fallback={<div class="empty-band">目录为空</div>}>
+          <For each={listedFiles()} fallback={<div class="empty-band">目录为空</div>}>
             {(file) => (
               <div class="issue-attachment-row" title={file.path}>
                 <Show when={file.kind === "directory"} fallback={<File size={15} />}>
@@ -127,13 +120,13 @@ export function IssueFiles(props: {
                       when={canPreview(file)}
                       fallback={
                         <span class="attachment-file-info">
-                          <strong>{fileName(file)}</strong>
+                          <strong>{file.name}</strong>
                         </span>
                       }
                     >
-                      <button type="button" class="attachment-preview-trigger" aria-label={`预览工作文件 ${fileName(file)}`} onClick={() => setPreview(file)}>
+                      <button type="button" class="attachment-preview-trigger" aria-label={`预览工作文件 ${file.name}`} onClick={() => setPreview(file)}>
                         <span class="attachment-file-info">
-                          <strong>{fileName(file)}</strong>
+                          <strong>{file.name}</strong>
                         </span>
                       </button>
                     </Show>
@@ -156,13 +149,8 @@ export function IssueFiles(props: {
                 <Show when={file.kind === "directory"}>
                   <ChevronRight class="directory-chevron" size={14} />
                 </Show>
-                <Show when={file.kind === "file" && (!file.managed || originalAttachment(file))}>
-                  <a
-                    class="attachment-download-link"
-                    href={originalAttachment(file) ? attachmentUrl(props.issue.id, originalAttachment(file)!.id) : issueWorkFileUrl(props.issue.id, file.path)}
-                    download={fileName(file)}
-                    aria-label={`下载工作文件 ${fileName(file)}`}
-                  >
+                <Show when={file.kind === "file"}>
+                  <a class="attachment-download-link" href={issueWorkFileUrl(props.issue.id, file.path)} download={file.name} aria-label={`下载工作文件 ${file.name}`}>
                     <Download size={15} />
                   </a>
                 </Show>
@@ -173,10 +161,9 @@ export function IssueFiles(props: {
       </Show>
       <AttachmentPreview
         issueKey={props.issue.id}
-        attachment={previewAttachment()}
+        attachment={previewFile()}
         loadFile={async (attachment, issueKey, signal) => {
-          if (attachment.workPath === null) return fetchAttachment(issueKey, attachment.id, signal);
-          const blob = await fetchIssueWorkFile(issueKey, attachment.workPath, signal);
+          const blob = await fetchIssueWorkFile(issueKey, attachment.id, signal);
           return new Blob([blob], { type: attachment.mediaType });
         }}
         onClose={() => setPreview(null)}

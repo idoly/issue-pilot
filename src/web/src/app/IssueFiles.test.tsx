@@ -70,24 +70,34 @@ it("previews supported working files only after a click and keeps binary files d
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
-it("keeps managed metadata private and previews original attachments through the attachment endpoint", async () => {
+it("hides managed entries and attachment originals, which the attachment band lists", async () => {
   const stored = ".attachment-original.txt",
     detailed = { ...issue, attachments: [{ id: "original", fileName: "input.txt", storedFileName: stored, mediaType: "text/plain", size: 8, sha256: "" }] } as IssueDetail;
   state.list.mockResolvedValue([
     { ...file(stored), managed: true },
+    { ...file(".issue-git", "directory"), managed: true },
+    { ...file(".session-private.jsonl"), managed: true },
+    { ...file(".issue-runtime.json"), managed: true },
+    { ...file(".runtime-proxy-1.sock", "special"), managed: true },
+    // An original under a name the server does not mark is still the attachment, not a working file.
+    file("legacy-original.txt"),
+    file("report.txt"),
+  ]);
+  render(() => <IssueFiles issue={{ ...detailed, attachments: [...detailed.attachments, { ...detailed.attachments[0]!, id: "legacy", storedFileName: "legacy-original.txt" }] }} />);
+  await screen.findByRole("button", { name: "预览工作文件 report.txt" });
+  const rows = [...document.querySelectorAll(".issue-directory-list .issue-attachment-row")].map((row) => row.getAttribute("title"));
+  expect(rows).toEqual(["report.txt"]);
+  expect(screen.queryByText("input.txt")).toBeNull();
+  expect(state.original).not.toHaveBeenCalled();
+});
+
+it("says the directory is empty when it holds only managed entries", async () => {
+  state.list.mockResolvedValue([
+    { ...file(".issue-git", "directory"), managed: true },
     { ...file(".session-private.jsonl"), managed: true },
   ]);
-  state.original.mockImplementation(() => new Response("original preview").blob());
-  render(() => <IssueFiles issue={detailed} />);
-  const preview = await screen.findByRole("button", { name: "预览工作文件 input.txt" });
-  expect(state.original).not.toHaveBeenCalled();
-  expect(screen.queryByRole("button", { name: "预览工作文件 .session-private.jsonl" })).toBeNull();
-  expect(screen.queryByRole("link", { name: "下载工作文件 .session-private.jsonl" })).toBeNull();
-  expect(screen.getByRole("link", { name: "下载工作文件 input.txt" }).getAttribute("href")).toBe(`/api/issues/${issue.id}/attachments/original`);
-  fireEvent.click(preview);
-  await screen.findByText("original preview");
-  expect(state.original).toHaveBeenCalledWith(issue.id, "original", expect.any(AbortSignal));
-  expect(state.read).not.toHaveBeenCalled();
+  render(() => <IssueFiles issue={issue} />);
+  expect(await screen.findByText("目录为空")).toBeTruthy();
 });
 
 it("cancels old identity reads and ignores their late results", async () => {
