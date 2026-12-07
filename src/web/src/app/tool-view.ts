@@ -330,7 +330,9 @@ export function describeTool(entry: ToolEntry, workspaceRoot?: string): ToolView
   const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
   if (mcp) {
     const { statement, ...rest } = input;
-    const firstString = Object.values(input).find((item): item is string => typeof item === "string" && item.trim() !== "");
+    // The statement or query says most about a call; otherwise its first text argument.
+    const preferred = ["statement", "sql", "query", "command", "path", "url"].map((key) => input[key]).find((item) => typeof item === "string" && item.trim() !== "");
+    const firstString = (preferred as string | undefined) ?? Object.values(input).find((item): item is string => typeof item === "string" && item.trim() !== "");
     view.verb = mcp[1]!;
     view.target = mcp[2]!;
     view.extra = firstString ? firstLine(firstString, 80) : "";

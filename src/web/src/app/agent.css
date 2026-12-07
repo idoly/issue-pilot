@@ -391,7 +391,9 @@ details[open] > summary.agent-tool-head > svg {
   color: var(--text);
   font: 12px / 1.6 var(--mono-font);
   tab-size: 4;
-  white-space: pre;
+  /* The column is narrow beside the queue and details; wrap rather than hide long lines behind a scroll. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .agent-tool-body.full .agent-code {
   max-height: none;

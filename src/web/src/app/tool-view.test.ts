@@ -147,7 +147,9 @@ describe("tool presentation from each tool's own arguments and details", () => {
 
   it("names MCP calls by server and tool, with exec_sql shown as SQL", () => {
     const view = describeTool(tool("mcp__dgate__exec_sql", { datasource: "warehouse", statement: "SELECT 1" }, { text: '{"rows":[[1]]}' }));
-    expect(view).toMatchObject({ verb: "dgate", target: "exec_sql", extra: "warehouse" });
+    // The statement says more about the call than the first argument does.
+    expect(view).toMatchObject({ verb: "dgate", target: "exec_sql", extra: "SELECT 1" });
+    expect(describeTool(tool("mcp__docs__search", { space: "eng", keyword: "timeout" }, { text: "" }))).toMatchObject({ extra: "eng" });
     expect(view.inputs).toEqual([
       { lang: "sql", text: "SELECT 1" },
       { lang: "json", text: '{\n  "datasource": "warehouse"\n}' },
