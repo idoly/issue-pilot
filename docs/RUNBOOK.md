@@ -167,7 +167,7 @@ PY
 
 ## 对话文件不完整或末行未写完
 
-发送消息、查看历史或 SSE 返回 `agent_session_file_incomplete`，或历史列表把某会话标为“文件不完整”，通常是 ENOSPC/OOM/SIGKILL 中断了 Pi 对工单根下 `.session-*.jsonl` 的追加，最后一行没有写完。不要自动重建空会话、改写 JSONL 或改会话绑定。
+发送消息、打开历史会话或 SSE 返回 `agent_session_file_incomplete`，或历史列表把某会话标为“文件不完整”，通常是 ENOSPC/OOM/SIGKILL 中断了 Pi 对工单根下 `.session-*.jsonl` 的追加，最后一行没有写完。不要自动重建空会话、改写 JSONL 或改会话绑定。
 
 1. 停止应用和所有写入者，保留当前绑定与文件。
 2. 只读确认范围：文件非空、首行是合法 session 头；记录大小和 SHA-256，并把原文件复制到状态根之外受控位置留证（不在 `data/` 内新增备份）。

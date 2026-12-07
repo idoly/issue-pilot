@@ -4,12 +4,12 @@ import type { JSX } from "@solidjs/web";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/solid/menu";
 import { Badge, Button, Modal } from "../ui";
 import { canUseIssueWorkMode } from "../../../domain/contracts";
-import { approveIssue, canApproveVersionChild, type IssueDetail, type IssueExecutionItem } from "../data/client";
+import { approveIssue, canApproveVersionChild, type IssueDetail, type IssueExecutionItem, type VersionMergeState } from "../data/client";
 import { CheckCircle2, DotsThree, GitBranch, Plus } from "../ui/icons";
 import { useApplicationResources } from "./ApplicationResources";
 import { errorText } from "./error-text";
 import { orderVersionChildren, type IssueListResource } from "./issue-list";
-import { dependencyHint, executionBadge, executionState, localDateTime, typeLabel, versionChildState, versionMergeLabel, type VersionChildMerge } from "./model";
+import { dependencyHint, executionBadge, executionState, localDateTime, typeLabel, versionChildState, versionMergeLabel } from "./model";
 import { VersionPushDialog, type VersionPushTarget } from "./VersionPushDialog";
 
 /** Opens another Issue in place for an unmodified primary click and leaves other clicks to the browser. */
@@ -55,7 +55,7 @@ export function VersionSections(props: {
     disposed = true;
   });
   const isDeveloper = () => canUseIssueWorkMode(currentUser()?.role ?? "product", "development_feature");
-  const merges = (): Readonly<Record<string, VersionChildMerge>> | undefined => props.issue.version?.children;
+  const merges = (): Readonly<Record<string, VersionMergeState>> | undefined => props.issue.version?.children;
   const branch = () => props.issue.version?.branch ?? "";
   // An approval names the content revision the user saw; a newer edit makes the server refuse it.
   const approve = async () => {
@@ -282,7 +282,7 @@ export function VersionSections(props: {
   );
 }
 
-function DependencyRow(props: { issueKey: string; issue: IssueExecutionItem | undefined; merge: VersionChildMerge | undefined; onOpenIssue: ((issueKey: string) => void) | undefined }) {
+function DependencyRow(props: { issueKey: string; issue: IssueExecutionItem | undefined; merge: VersionMergeState | undefined; onOpenIssue: ((issueKey: string) => void) | undefined }) {
   const state = () => (props.issue ? versionChildState(props.issue, props.merge) : { label: "未知", tone: "wait" as const });
   return (
     <div class="version-dependency-row">

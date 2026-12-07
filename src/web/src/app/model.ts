@@ -65,16 +65,10 @@ export function versionStatus(issue: Pick<IssueExecutionItem, "status" | "worksp
 }
 
 /**
- * A child's merge state as its version lists it. "unchanged" (no commits to merge) is joining the server contract; until
- * then the server reports such a child as unmerged.
- */
-export type VersionChildMerge = VersionMergeState | "unchanged";
-
-/**
  * A version child's one state label: resolved, then its merge into the version branch, then its approval. Running
  * state stays the execution badge. Before its merge state is known only the approval shows.
  */
-export function versionChildState(issue: Pick<IssueExecutionItem, "status" | "approval">, merge: VersionChildMerge | undefined): { label: string; tone: "done" | "wait" | "run" } {
+export function versionChildState(issue: Pick<IssueExecutionItem, "status" | "approval">, merge: VersionMergeState | undefined): { label: string; tone: "done" | "wait" | "run" } {
   if (issue.status === "resolved") return { label: statusLabel.resolved, tone: "done" };
   if (merge === "merged") return { label: "已合入", tone: "done" };
   if (merge === "outdated") return { label: "有新提交", tone: "wait" };
@@ -82,7 +76,7 @@ export function versionChildState(issue: Pick<IssueExecutionItem, "status" | "ap
 }
 
 /** What merging shows for each repository of a child. */
-export const versionMergeLabel: Record<VersionMergeState | "unchanged", string> = { merged: "已合入", outdated: "有新提交", unmerged: "未合入", unchanged: "无改动" };
+export const versionMergeLabel: Record<VersionMergeState, string> = { merged: "已合入", outdated: "有新提交", unmerged: "未合入", unchanged: "无改动" };
 
 /**
  * The dependency hint of a version child: upstream children not fully merged into the version branch. A hint only;
@@ -91,7 +85,7 @@ export const versionMergeLabel: Record<VersionMergeState | "unchanged", string> 
 export function dependencyHint(
   issue: Pick<IssueExecutionItem, "dependsOn">,
   lookup: (key: string) => Pick<IssueExecutionItem, "title"> | undefined,
-  merges: Readonly<Record<string, VersionChildMerge>> | undefined,
+  merges: Readonly<Record<string, VersionMergeState>> | undefined,
 ): { text: string; waiting: boolean } | undefined {
   if (!issue.dependsOn.length) return undefined;
   const names = (keys: readonly string[]) => keys.map((key) => lookup(key)?.title ?? key).join("、");
