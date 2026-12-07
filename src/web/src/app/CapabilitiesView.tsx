@@ -297,7 +297,7 @@ export function CapabilitiesView() {
         <section class="settings-card" aria-label="我的 MCP">
           <header class="settings-card-header">
             <h3>我的 MCP</h3>
-            <span>在你负责的工单（处理人；未分配时为报告人）中可用，正式、测试和开发环境都适用</span>
+            <span>在你负责的工单（处理人；未分配时为报告人）中可用，别人指派给你的工单也会使用；正式、测试和开发环境都适用</span>
             <Button size="small" onClick={() => open({ personal: true })}>
               添加
             </Button>
