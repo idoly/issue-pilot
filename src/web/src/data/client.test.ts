@@ -382,7 +382,7 @@ describe("API client", () => {
     expect(headers.get("X-Issue-Pilot-Sha256")).toBe("a".repeat(64));
   });
 
-  it("accepts HEAD-to-working-tree metadata and rejects the retired index version", async () => {
+  it("accepts HEAD, index and working-tree metadata", async () => {
     const response = {
       file: { status: "modified", path: "src/index.ts", previousPath: null },
       before: { path: "src/index.ts", version: "head", content: "head\n" },
@@ -391,9 +391,11 @@ describe("API client", () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json(response));
     vi.stubGlobal("fetch", fetch);
     await expect(loadSourceDiffFile("ISSUE-20260810-001", "orders", "src/index.ts")).resolves.toEqual(response);
-    expect((fetch.mock.calls[0]![1]!.headers as Headers).has("X-Issue-Pilot-Staged")).toBe(false);
-    fetch.mockResolvedValueOnce(Response.json({ ...response, after: { ...response.after, version: "index" } }));
-    await expect(loadSourceDiffFile("ISSUE-20260810-001", "orders", "src/index.ts")).rejects.toThrow("source_diff_file_response_invalid");
+    expect((fetch.mock.calls[0]![1]!.headers as Headers).get("X-Issue-Pilot-Staged")).toBe("false");
+    const staged = { ...response, after: { ...response.after, version: "index" } };
+    fetch.mockResolvedValueOnce(Response.json(staged));
+    await expect(loadSourceDiffFile("ISSUE-20260810-001", "orders", "src/index.ts", undefined, true)).resolves.toEqual(staged);
+    expect((fetch.mock.calls[1]![1]!.headers as Headers).get("X-Issue-Pilot-Staged")).toBe("true");
   });
 
   it("reads an Issue's cumulative change and rejects invalid line counts", async () => {

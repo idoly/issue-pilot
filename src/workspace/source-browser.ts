@@ -517,6 +517,16 @@ export class SourceBrowser {
     });
   }
 
+  async stage(issue: IssueReference, repositoryName: string, paths: string[]): Promise<void> {
+    const context = await this.writableContext(issue, repositoryName);
+    await this.gitMutation(context, ["add", "-A", "--", ...this.mutablePaths(paths)], "source_stage_failed");
+  }
+
+  async unstage(issue: IssueReference, repositoryName: string, paths: string[]): Promise<void> {
+    const context = await this.writableContext(issue, repositoryName);
+    await this.gitMutation(context, ["reset", "-q", "HEAD", "--", ...this.mutablePaths(paths)], "source_unstage_failed");
+  }
+
   async discard(issue: IssueReference, repositoryName: string, paths: string[]): Promise<void> {
     const context = await this.writableContext(issue, repositoryName);
     const selected = this.mutablePaths(paths);
@@ -747,11 +757,11 @@ export class SourceBrowser {
   }
 
   /** Uncommitted changes: HEAD compared with the working tree, staged or not, plus untracked files. */
-  async diff(issue: IssueReference, repositoryName: string, relativePath = ""): Promise<SourceChanges> {
+  async diff(issue: IssueReference, repositoryName: string, relativePath = "", staged = false): Promise<SourceChanges> {
     const context = await this.context(issue, repositoryName);
     const selected = normalizedRelativePath(relativePath);
     try {
-      const files = await this.workspaceChangedFiles(context, selected);
+      const files = await this.workspaceChangedFiles(context, selected, staged);
       const limit = issuePilotConfig.limits.sourceBrowser.changeFiles;
       return { files: files.slice(0, limit), truncated: files.length > limit };
     } catch (error) {
@@ -760,13 +770,13 @@ export class SourceBrowser {
     }
   }
 
-  async diffFile(issue: IssueReference, repositoryName: string, relativePath: string): Promise<SourceWorkspaceFileComparison> {
+  async diffFile(issue: IssueReference, repositoryName: string, relativePath: string, staged = false): Promise<SourceWorkspaceFileComparison> {
     const context = await this.context(issue, repositoryName);
     const selected = sourcePath(normalizedRelativePath(relativePath));
     if (!selected) throw domainError("invalid_source_path");
     let files: SourceCommitFile[];
     try {
-      files = await this.workspaceChangedFiles(context, "");
+      files = await this.workspaceChangedFiles(context, "", staged);
     } catch (error) {
       if (error instanceof Error && error.message === "command_output_too_large") throw domainError("source_diff_too_large");
       throw error;
@@ -774,8 +784,22 @@ export class SourceBrowser {
     const file = files.find((candidate) => candidate.path === selected);
     if (!file) throw domainError("source_diff_file_not_found");
     const beforePath = file.previousPath ?? file.path;
-    const before = file.status === "added" ? null : { path: beforePath, version: "head" as const, content: await this.revisionFile(context, "HEAD", beforePath) };
-    const after = file.status === "deleted" ? null : { path: file.path, version: "working-tree" as const, content: (await this.workingFile(context, file.path)).content };
+    const before =
+      file.status === "added"
+        ? null
+        : {
+            path: beforePath,
+            version: staged ? ("head" as const) : ("index" as const),
+            content: staged ? await this.revisionFile(context, "HEAD", beforePath) : await this.indexFile(context, beforePath),
+          };
+    const after =
+      file.status === "deleted"
+        ? null
+        : {
+            path: file.path,
+            version: staged ? ("index" as const) : ("working-tree" as const),
+            content: staged ? await this.indexFile(context, file.path) : (await this.workingFile(context, file.path)).content,
+          };
     return { file, before, after };
   }
 
@@ -951,14 +975,29 @@ export class SourceBrowser {
     return this.parseChangedFiles(result.stdout, "invalid_source_history_response");
   }
 
-  private async workspaceChangedFiles(context: SourceContext, selected: string): Promise<SourceCommitFile[]> {
+  private async workspaceChangedFiles(context: SourceContext, selected: string, staged: boolean): Promise<SourceCommitFile[]> {
     const result = await this.runGit(
-      ["-C", context.root, "diff", "HEAD", "--ignore-submodules=all", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", "-C", "--", ...(selected ? [selected] : [])],
+      [
+        "-C",
+        context.root,
+        "diff",
+        ...(staged ? ["--cached"] : []),
+        "--ignore-submodules=all",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--name-status",
+        "-z",
+        "-M",
+        "-C",
+        "--",
+        ...(selected ? [selected] : []),
+      ],
       this.commandOptions(),
     );
     if (result.killed) throw domainError("source_diff_timeout");
     if (result.code !== 0) throw domainError("source_diff_failed");
-    return this.withUntrackedFiles(context, selected, this.parseChangedFiles(result.stdout, "invalid_source_diff_response"));
+    const files = this.parseChangedFiles(result.stdout, "invalid_source_diff_response");
+    return staged ? files : this.withUntrackedFiles(context, selected, files);
   }
 
   private async withUntrackedFiles(context: SourceContext, selected: string, files: SourceCommitFile[]): Promise<SourceCommitFile[]> {
@@ -1002,6 +1041,11 @@ export class SourceBrowser {
 
   private revisionFile(context: SourceContext, revision: string, relativePath: string): Promise<string> {
     return this.gitFile(context, `${revision}:${relativePath}`, "source_history_timeout", "source_history_failed");
+  }
+
+  private indexFile(context: SourceContext, relativePath: string): Promise<string> {
+    // Explicit stage 0: a bare ":<path>" reads "0:x.txt" as stage 0 of "x.txt".
+    return this.gitFile(context, `:0:${relativePath}`, "source_diff_timeout", "source_diff_failed");
   }
 
   private async gitFile(context: SourceContext, object: string, timeoutError: string, commandError: string): Promise<string> {

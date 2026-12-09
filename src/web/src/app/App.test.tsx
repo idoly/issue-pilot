@@ -715,18 +715,18 @@ describe("issue pilot workspace", () => {
     fireEvent.click(await screen.findByRole("link", { name: `打开关联工单 ${target.id}` }));
     await screen.findByRole("heading", { name: target.title });
     fireEvent.click(await screen.findByRole("button", { name: "浏览工单代码" }));
-    const browser = await screen.findByRole("region", { name: `${target.id} code browser` });
+    const browser = await screen.findByRole("region", { name: `${target.id} 代码浏览器` });
     fireEvent.click(await within(browser).findByRole("button", { name: /README\.md/ }));
-    const editor = (await within(browser).findByLabelText("Code content README.md")) as HTMLTextAreaElement;
+    const editor = (await within(browser).findByLabelText("代码内容 README.md")) as HTMLTextAreaElement;
     await fireEvent.input(editor, { target: { value: "preserve draft on browser back" } });
-    await screen.findByText("● Unsaved");
+    await screen.findByText("等待自动保存");
     window.history.back();
     await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
     await waitFor(() => expect(new URLSearchParams(window.location.search).get("issue")).toBe(target.id));
     expect(browser.isConnected).toBe(true);
     expect(editor.value).toBe("preserve draft on browser back");
     confirm.mockReturnValue(true);
-    // The code browser is its own entry: Back closes it first and keeps the Issue.
+    // The 代码浏览器 is its own entry: Back closes it first and keeps the Issue.
     window.history.back();
     await waitFor(() => expect(browser.isConnected).toBe(false));
     expect(confirm).toHaveBeenCalledTimes(2);
@@ -737,10 +737,10 @@ describe("issue pilot workspace", () => {
     expect(new URLSearchParams(window.location.search).get("issue")).toBe(source.id);
   });
 
-  test("opens the code browser as a history entry that Back closes, Forward reopens and its close button leaves", async () => {
+  test("opens the 代码浏览器 as a history entry that Back closes, Forward reopens and its close button leaves", async () => {
     render(() => <App initialView="issues" />);
     await screen.findByRole("heading", { name: "结算页提交后订单状态未刷新" });
-    const browserName = "ISSUE-20260810-042 code browser";
+    const browserName = "ISSUE-20260810-042 代码浏览器";
     const entries = window.history.length;
     fireEvent.click(screen.getByRole("button", { name: "浏览工单代码" }));
     await screen.findByRole("region", { name: browserName });
@@ -752,7 +752,7 @@ describe("issue pilot workspace", () => {
     window.history.forward();
     await screen.findByRole("region", { name: browserName });
     // The browser's own close button also leaves its entry, so the next open pushes it again.
-    fireEvent.click(within(screen.getByRole("region", { name: browserName })).getByRole("button", { name: "Close code browser" }));
+    fireEvent.click(within(screen.getByRole("region", { name: browserName })).getByRole("button", { name: "关闭代码浏览器" }));
     await waitFor(() => expect(screen.queryByRole("region", { name: browserName })).toBeNull());
     await waitFor(() => expect(window.history.state?.issuePilotSource).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "浏览工单代码" }));
@@ -1136,18 +1136,18 @@ describe("issue pilot workspace", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(() => <App initialView="issues" />);
     fireEvent.click(await screen.findByRole("button", { name: "浏览工单代码" }));
-    const browser = await screen.findByRole("region", { name: "ISSUE-20260810-042 code browser" });
+    const browser = await screen.findByRole("region", { name: "ISSUE-20260810-042 代码浏览器" });
     fireEvent.click(await within(browser).findByRole("button", { name: /README\.md/ }));
-    const editor = (await within(browser).findByLabelText("Code content README.md")) as HTMLTextAreaElement;
+    const editor = (await within(browser).findByLabelText("代码内容 README.md")) as HTMLTextAreaElement;
     await fireEvent.input(editor, { target: { value: "keep unsaved code" } });
-    await screen.findByText("● Unsaved");
+    await screen.findByText("等待自动保存");
     fireEvent.click(screen.getByRole("radio", { name: "配置" }));
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("radio", { name: "工单" }).getAttribute("aria-checked")).toBe("true");
     await chooseIdentity("刘宜展");
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
     expect(accountTrigger().getAttribute("title")).toContain("owner@example.test");
-    fireEvent.click(within(browser).getByRole("button", { name: "Close code browser" }));
+    fireEvent.click(within(browser).getByRole("button", { name: "关闭代码浏览器" }));
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(3));
     fireEvent.click(screen.getByRole("link", { name: "打开关联工单 ISSUE-20260810-038" }));
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(4));
@@ -1188,7 +1188,7 @@ describe("issue pilot workspace", () => {
     const issueQueue = screen.getByLabelText("工单队列") as HTMLElement;
     const issueWorkspace = document.querySelector(".issue-workspace") as HTMLElement;
     fireEvent.click(screen.getByRole("button", { name: "浏览工单代码" }));
-    const sourceBrowser = await waitFor(() => screen.getByRole("region", { name: "ISSUE-20260810-042 code browser" }));
+    const sourceBrowser = await waitFor(() => screen.getByRole("region", { name: "ISSUE-20260810-042 代码浏览器" }));
     expect(issueQueue.hidden).toBe(true);
     expect(issueWorkspace.hidden).toBe(false);
     expect(issueWorkspace.classList.contains("source-detail-panel")).toBe(true);
@@ -1196,22 +1196,22 @@ describe("issue pilot workspace", () => {
     expect(issueQueue.isConnected && issueWorkspace.isConnected && agentRegion.isConnected).toBe(true);
     expect(sourceBrowser.querySelector("iframe")).toBeNull();
     fireEvent.click(await within(sourceBrowser).findByRole("button", { name: /README.md/ }));
-    expect(await within(sourceBrowser).findByLabelText("Code content README.md")).toHaveProperty("value", "# SRM source\n");
-    const viewToolbar = within(sourceBrowser).getByRole("toolbar", { name: "Code views" });
+    expect(await within(sourceBrowser).findByLabelText("代码内容 README.md")).toHaveProperty("value", "# SRM source\n");
+    const viewToolbar = within(sourceBrowser).getByRole("toolbar", { name: "代码视图" });
     expect(
       within(viewToolbar)
         .getAllByRole("button")
         .map((button) => button.getAttribute("aria-label")),
-    ).toEqual(["Explorer", "Search", "Source Control"]);
-    const searchToggle = within(viewToolbar).getByRole("button", { name: "Search" });
+    ).toEqual(["文件", "搜索", "变更"]);
+    const searchToggle = within(viewToolbar).getByRole("button", { name: "搜索" });
     fireEvent.click(searchToggle);
     await waitFor(() => expect(searchToggle.getAttribute("aria-pressed")).toBe("true"));
-    expect(within(viewToolbar).getByRole("button", { name: "Explorer" }).getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(within(viewToolbar).getByRole("button", { name: "Explorer" }));
+    expect(within(viewToolbar).getByRole("button", { name: "文件" }).getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(within(viewToolbar).getByRole("button", { name: "文件" }));
     await waitFor(() => expect(searchToggle.getAttribute("aria-pressed")).toBe("false"));
     fireEvent.click(searchToggle);
     await waitFor(() => expect(searchToggle.getAttribute("aria-pressed")).toBe("true"));
-    const agentToggle = within(sourceBrowser).getByRole("button", { name: "Agent panel" });
+    const agentToggle = within(sourceBrowser).getByRole("button", { name: "Agent面板" });
     expect(agentToggle.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(agentToggle);
     await waitFor(() => expect(agentToggle.getAttribute("aria-pressed")).toBe("false"));
@@ -1220,7 +1220,7 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(agentToggle.getAttribute("aria-pressed")).toBe("true"));
     expect(agentRegion.hidden).toBe(false);
 
-    const detailsToggle = within(sourceBrowser).getByRole("button", { name: "Issue details" });
+    const detailsToggle = within(sourceBrowser).getByRole("button", { name: "工单详情" });
     expect(detailsToggle.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(detailsToggle);
     await waitFor(() => expect(detailsToggle.getAttribute("aria-pressed")).toBe("false"));
@@ -1228,8 +1228,8 @@ describe("issue pilot workspace", () => {
     fireEvent.click(detailsToggle);
     await waitFor(() => expect(detailsToggle.getAttribute("aria-pressed")).toBe("true"));
     expect(issueWorkspace.classList.contains("details-open")).toBe(true);
-    fireEvent.click(within(sourceBrowser).getByRole("button", { name: "Close code browser" }));
-    await waitFor(() => expect(screen.queryByRole("region", { name: "ISSUE-20260810-042 code browser" })).toBeNull());
+    fireEvent.click(within(sourceBrowser).getByRole("button", { name: "关闭代码浏览器" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "ISSUE-20260810-042 代码浏览器" })).toBeNull());
     expect(screen.getByLabelText("工单队列")).toBe(issueQueue);
     expect(document.querySelector(".issue-workspace")).toBe(issueWorkspace);
     expect(issueWorkspace.classList.contains("source-detail-panel")).toBe(false);
@@ -1322,12 +1322,12 @@ describe("issue pilot workspace", () => {
     expect(within(developmentEditor).queryByLabelText("编辑工单类型")).toBeNull();
     fireEvent.click(within(developmentEditor).getByRole("button", { name: "取消" }));
     fireEvent.click(screen.getByRole("button", { name: "浏览工单代码" }));
-    const developmentSource = await waitFor(() => screen.getByRole("region", { name: "ISSUE-20260810-041 code browser" }));
+    const developmentSource = await waitFor(() => screen.getByRole("region", { name: "ISSUE-20260810-041 代码浏览器" }));
     expect(developmentSource.querySelector("iframe")).toBeNull();
-    expect(within(developmentSource).getByRole("button", { name: "Source Control" }).getAttribute("aria-pressed")).toBe("true");
-    expect(within(developmentSource).getByRole("button", { name: "Agent panel" }).getAttribute("aria-pressed")).toBe("true");
-    expect(within(developmentSource).getByRole("button", { name: "Issue details" }).getAttribute("aria-pressed")).toBe("true");
-    fireEvent.click(within(developmentSource).getByRole("button", { name: "Close code browser" }));
+    expect(within(developmentSource).getByRole("button", { name: "变更" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(developmentSource).getByRole("button", { name: "Agent面板" }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(developmentSource).getByRole("button", { name: "工单详情" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(within(developmentSource).getByRole("button", { name: "关闭代码浏览器" }));
     const switchAccount = vi.spyOn(window, "confirm").mockReturnValueOnce(true);
     await chooseIdentity("刘宜展");
     await waitFor(() => expect(accountTrigger().getAttribute("title")).toContain("lyz@example.test"));

@@ -130,8 +130,8 @@ test("repository-controlled fsmonitor never runs during trusted Git inspection",
     assert.equal((await f.browser.file(issue, "repo", "README.md")).content, "changed\n");
     assert.notEqual((await f.browser.blame(issue, "repo", "file.txt", 2)).commit, null);
     assert.ok((await f.browser.history(issue, "repo")).commits.length >= 1);
-    assert.ok((await f.browser.diff(issue, "repo")).files.some(({ path: file }) => file === "README.md"));
-    assert.equal((await f.browser.diffFile(issue, "repo", "README.md")).file.path, "README.md");
+    assert.ok((await f.browser.diff(issue, "repo", "", true)).files.some(({ path: file }) => file === "README.md"));
+    assert.equal((await f.browser.diffFile(issue, "repo", "README.md", true)).file.path, "README.md");
     await f.browser.commit(issue, "repo", f.prepared.baseCommit);
     assert.equal(await markerExists(f.marker), false, "source browser Git must not run a nested fsmonitor");
 

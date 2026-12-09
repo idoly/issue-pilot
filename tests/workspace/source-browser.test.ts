@@ -283,17 +283,17 @@ test("browses only registered Issue repository content", async (context) => {
       before: { path: "src/index.ts", revision: "a".repeat(40), content: "export const ready = false;\n" },
       after: { path: "src/index.ts", revision: "b".repeat(40), content: "export const ready = true;\n" },
     });
-    assert.deepEqual(await browser.diff(issue!, "application"), {
+    assert.deepEqual(await browser.diff(issue!, "application", "", true), {
       files: [
         { status: "modified", path: "src/index.ts", previousPath: null },
         { status: "renamed", path: "GUIDE.md", previousPath: "README.md" },
       ],
       truncated: false,
     });
-    assert.deepEqual(await browser.diffFile(issue!, "application", "src/index.ts"), {
+    assert.deepEqual(await browser.diffFile(issue!, "application", "src/index.ts", true), {
       file: { status: "modified", path: "src/index.ts", previousPath: null },
       before: { path: "src/index.ts", version: "head", content: "export const ready = false;\n" },
-      after: { path: "src/index.ts", version: "working-tree", content: "export const ready = true;\n" },
+      after: { path: "src/index.ts", version: "index", content: "export const ready = true;\n" },
     });
     const searchCommands = commands.filter(({ command }) => command === "rg");
     assert.equal(searchCommands[0]!.cwd, repository);
@@ -319,7 +319,7 @@ test("browses only registered Issue repository content", async (context) => {
     const workspaceDiffCommand = commands.find(({ args }) => args.includes("diff") && args.includes("--name-status") && !args.includes("a".repeat(40)))!;
     assert.ok(workspaceDiffCommand.args.includes("--no-ext-diff"));
     assert.ok(workspaceDiffCommand.args.includes("--no-textconv"));
-    assert.ok(workspaceDiffCommand.args.includes("HEAD"));
+    assert.ok(workspaceDiffCommand.args.includes("--cached"));
     assert.ok(commands.some(({ args }) => args.at(-1) === "HEAD:src/index.ts"));
     // A commit stages the whole working tree before committing it.
     assert.ok(commands.some(({ args }) => args.at(-2) === "add" && args.at(-1) === "-A"));

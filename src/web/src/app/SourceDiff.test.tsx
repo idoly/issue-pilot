@@ -9,44 +9,21 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 describe("Monaco comparison adapter", () => {
-  it("shows side by side, leaves narrow screens to Monaco's inline view and disposes its models", async () => {
+  it("changes split mode without replacing its models", async () => {
     const toolbar = document.createElement("div");
     document.body.append(toolbar);
     const view = render(() => <SourceDiff value={{ path: "main.ts", before: "original\n", after: "modified\n" }} toolbar={toolbar} disabled onOpen={() => {}} />);
     await screen.findByText("original");
     expect(monacoTestState.models).toHaveLength(2);
-    expect(monacoTestState.diffs[0]?.container.dataset.split).toBe("true");
-    expect(monacoTestState.diffs[0]?.container.dataset.inlineWhenNarrow).toBe("true");
-    expect(screen.queryByRole("button", { name: "并排" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "行内" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Open file" })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "并排" }));
+    await waitFor(() => expect(monacoTestState.diffs[0]?.container.dataset.split).toBe("true"));
+    fireEvent.click(screen.getByRole("button", { name: "行内" }));
+    await waitFor(() => expect(monacoTestState.diffs[0]?.container.dataset.split).toBe("false"));
+    expect(monacoTestState.models).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "打开文件" })).toHaveProperty("disabled", true);
     view.unmount();
     expect(monacoTestState.models.every((model) => model.disposed)).toBe(true);
     expect(monacoTestState.diffs[0]?.disposed).toBe(true);
-  });
-
-  it("opens at the first change, steps between changes and can show only changed regions", async () => {
-    const toolbar = document.createElement("div");
-    document.body.append(toolbar);
-    const [value, setValue] = createSignal({ path: "a.txt", before: "same", after: "same" });
-    render(() => <SourceDiff value={value()} toolbar={toolbar} disabled={false} onOpen={() => {}} />);
-    await screen.findAllByText("same");
-    const diff = monacoTestState.diffs[0]!;
-    // Without changes there is nothing to reveal or step through.
-    expect(diff.navigation).toEqual([]);
-    expect(screen.getByRole("button", { name: "Next" })).toHaveProperty("disabled", true);
-    expect(diff.container.dataset.changesOnly).toBe("true");
-    setValue({ path: "b.txt", before: "old", after: "new" });
-    await screen.findByText("new");
-    await waitFor(() => expect(diff.navigation).toEqual(["first"]));
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
-    expect(diff.navigation).toEqual(["first", "next", "previous"]);
-    fireEvent.click(screen.getByRole("button", { name: "Changes only" }));
-    await waitFor(() => expect(diff.container.dataset.changesOnly).toBe("false"));
-    expect(screen.getByRole("button", { name: "Changes only" }).getAttribute("aria-pressed")).toBe("false");
-    // Toggling the view keeps the position: only a new comparison reveals its first change again.
-    expect(diff.navigation).toEqual(["first", "next", "previous"]);
   });
 
   it("replaces both sides on a new comparison and disposes the old pair", async () => {

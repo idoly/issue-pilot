@@ -9,51 +9,39 @@ export function SourceDiff(props: { value: { path: string; before: string; after
   let container!: HTMLDivElement;
   let code: monaco.editor.IStandaloneDiffEditor | undefined, models: monaco.editor.IDiffEditorModel | undefined;
   let current: typeof props.value | undefined, changed: monaco.IDisposable | undefined;
-  const [counts, setCounts] = createSignal({ added: 0, removed: 0, changes: 0 });
-  // Only changed regions with a few lines of context by default; unchanged runs stay expandable in place.
-  const [changesOnly, setChangesOnly] = createSignal(true);
-  // A newly opened comparison starts at its first change once Monaco has computed the diff.
-  let revealFirst = false;
-  const hiddenRegions = (enabled: boolean) => ({ enabled, contextLineCount: 3, minimumLineCount: 3, revealLineCount: 20 });
+  const [split, setSplit] = createSignal(window.innerWidth > 1550);
+  const [counts, setCounts] = createSignal({ added: 0, removed: 0 });
   createEffect(
-    () => ({ value: props.value, changesOnly: changesOnly() }),
+    () => ({ value: props.value, split: split() }),
     (state) => {
       if (!code) {
         code = monaco.editor.createDiffEditor(container, {
           ...sourceEditorOptions,
           readOnly: true,
           originalEditable: false,
-          // Side by side where it fits; Monaco switches to the inline view on narrow screens.
-          renderSideBySide: true,
-          useInlineViewWhenSpaceIsLimited: true,
-          hideUnchangedRegions: hiddenRegions(state.changesOnly),
+          renderSideBySide: state.split,
+          useInlineViewWhenSpaceIsLimited: false,
+          hideUnchangedRegions: { enabled: false },
           maxComputationTime: sharedConfig.web.sourceDiffMs,
-          // The change counts and Previous/Next locate changes; the ruler only added a grey band.
-          renderOverviewRuler: false,
+          renderOverviewRuler: true,
           renderMarginRevertIcon: false,
-          ariaLabel: "Code diff",
+          ariaLabel: "代码差异",
         });
         changed = code.onDidUpdateDiff(() => {
           let added = 0,
             removed = 0;
-          const changes = code!.getLineChanges() ?? [];
-          for (const change of changes) {
+          for (const change of code!.getLineChanges() ?? []) {
             if (change.modifiedStartLineNumber) added += change.modifiedEndLineNumber - change.modifiedStartLineNumber + 1;
             if (change.originalStartLineNumber) removed += change.originalEndLineNumber - change.originalStartLineNumber + 1;
           }
-          setCounts({ added, removed, changes: changes.length });
-          if (revealFirst && changes.length) {
-            revealFirst = false;
-            code!.revealFirstDiff();
-          }
+          setCounts({ added, removed });
         });
       }
-      code.updateOptions({ hideUnchangedRegions: hiddenRegions(state.changesOnly) });
+      code.updateOptions({ renderSideBySide: state.split });
       if (current !== state.value) {
         const previous = models;
         models = { original: createSourceModel(state.value.path, state.value.before), modified: createSourceModel(state.value.path, state.value.after) };
         current = state.value;
-        revealFirst = true;
         code.setModel(models);
         previous?.original.dispose();
         previous?.modified.dispose();
@@ -67,23 +55,20 @@ export function SourceDiff(props: { value: { path: string; before: string; after
     models?.modified.dispose();
   });
   return (
-    <div class="source-monaco-diff" role="region" aria-label="Code diff">
+    <div class="source-monaco-diff" role="region" aria-label="代码差异">
       <Portal mount={props.toolbar}>
         <div class="source-diff-summary">
           <span class="added">+{counts().added}</span>
           <span class="removed">−{counts().removed}</span>
           <div>
-            <Button size="small" type="text" title="Previous change" disabled={!counts().changes} onClick={() => code?.goToDiff("previous")}>
-              Previous
+            <Button size="small" type="text" aria-pressed={split() ? "true" : "false"} onClick={() => setSplit(true)}>
+              并排
             </Button>
-            <Button size="small" type="text" title={`${counts().changes} changes`} disabled={!counts().changes} onClick={() => code?.goToDiff("next")}>
-              Next
-            </Button>
-            <Button size="small" type="text" aria-pressed={changesOnly() ? "true" : "false"} title="Collapse unchanged lines" onClick={() => setChangesOnly((value) => !value)}>
-              Changes only
+            <Button size="small" type="text" aria-pressed={split() ? "false" : "true"} onClick={() => setSplit(false)}>
+              行内
             </Button>
             <Button size="small" type="text" disabled={props.disabled} onClick={props.onOpen}>
-              Open file
+              打开文件
             </Button>
           </div>
         </div>

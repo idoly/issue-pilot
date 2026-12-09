@@ -810,7 +810,7 @@ test("lists an Issue's cumulative change from its recorded base, committed or no
   }
 });
 
-test("lists and compares uncommitted changes from HEAD to the working tree, staged or not", async () => {
+test("lists and compares unstaged and staged changes separately", async () => {
   const f = await fixture();
   try {
     await writeFile(path.join(f.repository, "versions.txt"), "head contents\n");
@@ -824,9 +824,13 @@ test("lists and compares uncommitted changes from HEAD to the working tree, stag
       { status: "modified", path: "versions.txt", previousPath: null },
       { status: "added", path: "new.txt", previousPath: null },
     ]);
+    assert.deepEqual((await f.browser.diff(f.issue, "application", "", true)).files, [{ status: "modified", path: "versions.txt", previousPath: null }]);
     const working = await f.browser.diffFile(f.issue, "application", "versions.txt");
-    assert.deepEqual(working.before, { path: "versions.txt", version: "head", content: "head contents\n" });
+    assert.deepEqual(working.before, { path: "versions.txt", version: "index", content: "index contents\n" });
     assert.deepEqual(working.after, { path: "versions.txt", version: "working-tree", content: "working contents\n" });
+    const staged = await f.browser.diffFile(f.issue, "application", "versions.txt", true);
+    assert.deepEqual(staged.before, { path: "versions.txt", version: "head", content: "head contents\n" });
+    assert.deepEqual(staged.after, { path: "versions.txt", version: "index", content: "index contents\n" });
   } finally {
     await f.close();
   }
@@ -842,13 +846,13 @@ test("reads literal Unicode replacement characters from Git and rejects malforme
     await writeFile(file, "after � text\n");
     await f.git(["add", "unicode.txt"]);
     assert.equal((await f.browser.file(f.issue, "application", "unicode.txt")).content, "after � text\n");
-    const compared = await f.browser.diffFile(f.issue, "application", "unicode.txt");
+    const compared = await f.browser.diffFile(f.issue, "application", "unicode.txt", true);
     assert.equal(compared.before?.content, "before � text\n");
     assert.equal(compared.after?.content, "after � text\n");
     for (const bytes of [Buffer.from([0xff]), Buffer.from([0xe4, 0xb8]), Buffer.from([0])]) {
       await writeFile(file, bytes);
       await f.git(["add", "unicode.txt"]);
-      await assert.rejects(f.browser.diffFile(f.issue, "application", "unicode.txt"), /source_file_binary/);
+      await assert.rejects(f.browser.diffFile(f.issue, "application", "unicode.txt", true), /source_file_binary/);
     }
   } finally {
     await f.close();
