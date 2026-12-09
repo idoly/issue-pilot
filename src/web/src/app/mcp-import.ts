@@ -87,8 +87,8 @@ export function parseMcpServers(text: string): McpImport {
         errors.push(`${name}：Authorization 必须是单行文本`);
         continue;
       }
-      // A bare token (no scheme) is sent as a Bearer token, the usual MCP scheme.
-      authorization = header && !/\s/.test(header) ? `Bearer ${header}` : (header ?? "");
+      // The header is stored as pasted; a scheme like Bearer is the user's to write.
+      authorization = header ?? "";
     }
     servers.push({ name: name.trim(), url: url.toString(), transport: transport as Transport, authorization });
   }

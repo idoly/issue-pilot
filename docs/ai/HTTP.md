@@ -205,6 +205,7 @@ Each import shares its start-time timeout signal, with client disconnect cancell
 | POST /api/mcp-services/:id/test | Developer for remote deployment rows, admin for global or stdio rows; connects, lists tools and closes → `{tools: [{name, readOnly}]}`; failures return stable `mcp_*` codes (502) |
 | GET /api/me/mcp-services | Active current user; their own personal rows, same projection, ordered by name |
 | POST /api/me/mcp-services | Active current user; `{name, transport: "streamable_http"\|"sse", url, enabled, credentialUpdate}` → 201; stdio is `mcp_stdio_not_allowed`. Names are unique per owner (`mcp_name_conflict`). Since the server itself connects, the URL may not name localhost or a loopback, link-local, multicast or cloud-metadata literal, including IPv4 inside IPv6 transition forms (`invalid_mcp_url`; the sandbox's automatic-grant rule `isHostControlTarget` in [issue-sandbox.ts](../../src/agent/issue-sandbox.ts)); private networks stay allowed |
+| GET /api/me/mcp-services/:id/configuration | The owner only; the stored configuration as `{mcpServers: {name: {url, type?, headers?.Authorization, enabled?}}}`, for editing in the Web. Other users get `mcp_service_not_found` and never see the credential; list projections still omit it |
 | PATCH / DELETE /api/me/mcp-services/:id | The owner only, with the same URL rule; another user's row is 404 |
 | POST /api/me/mcp-services/:id/test | The owner only; as the deployment test |
 

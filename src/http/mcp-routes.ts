@@ -218,6 +218,22 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
       .sort((left, right) => left.name.localeCompare(right.name))
       .map((row) => project(row));
   });
+  // The owner reads their own connection back, credential included, so editing shows what is stored.
+  app.get<{ Params: { id: string } }>("/api/me/mcp-services/:id/configuration", { logLevel: "silent" }, async (request) => {
+    const { subject } = await requireCurrentUser(database, request);
+    const [row] = database.db
+      .select()
+      .from(mcpServices)
+      .where(and(eq(mcpServices.id, request.params.id), eq(mcpServices.ownerSubject, subject)))
+      .limit(1)
+      .all();
+    if (!row) throw new DomainError("mcp_service_not_found", "not_found");
+    const configuration =
+      row.transport === "stdio"
+        ? { ...(row.stdio ?? { type: "stdio" }) }
+        : { url: row.url, ...(row.transport === "sse" ? { type: "sse" } : {}), ...(row.authorization ? { headers: { Authorization: row.authorization } } : {}) };
+    return { mcpServers: { [row.name]: { ...configuration, ...(!row.enabled ? { enabled: false } : {}) } } };
+  });
   app.post("/api/me/mcp-services", { logLevel: "silent" }, async (request, reply) => {
     const result = await runScopeExclusive(async () => {
       const { subject } = await requireCurrentUser(database, request);

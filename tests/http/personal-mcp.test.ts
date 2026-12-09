@@ -18,7 +18,7 @@ const remote = (name: string, url: string, authorization = "Bearer fixture-secre
   credentialUpdate: { mode: "replace", values: { authorization } },
 });
 
-test("every user manages only their own remote personal connections and never reads a credential back", async () => {
+test("every user manages only their own remote personal connections; only the owner reads a credential back", async () => {
   const f = await createApiFixture();
   const db = openDatabase(f.databaseFile);
   try {
@@ -29,6 +29,13 @@ test("every user manages only their own remote personal connections and never re
     assert.deepEqual([row.name, row.credentialConfigured, row.deploymentId], ["dgate", true, null]);
     assert.equal("dgate" in row, false);
     assert.equal(added.body.includes("fixture-secret"), false);
+    // The owner reads the stored configuration back, credential included, to edit it; nobody else can.
+    const own = await f.app.inject({ method: "GET", url: `/api/me/mcp-services/${row.id}/configuration`, headers: product });
+    assert.equal(own.statusCode, 200, own.body);
+    assert.deepEqual(own.json(), { mcpServers: { dgate: { url: "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate", headers: { Authorization: "Bearer fixture-secret" } } } });
+    const foreign = await f.app.inject({ method: "GET", url: `/api/me/mcp-services/${row.id}/configuration`, headers: admin });
+    assert.equal(foreign.statusCode, 404);
+    assert.equal(foreign.body.includes("fixture-secret"), false);
     const docs = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("docs", "https://mcp.example.test/mcp?key=fixture-query-key") });
     assert.equal(docs.statusCode, 201, docs.body);
     assert.equal(docs.body.includes("fixture-query-key"), false, "a query-string key is not projected");

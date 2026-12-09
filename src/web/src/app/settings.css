@@ -1030,20 +1030,55 @@
 .capabilities-view > .settings-page-header {
   margin-bottom: 0;
 }
-.capabilities-view .settings-card-header > span {
-  flex: 1 1 240px;
+.mcp-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.capability-table th[scope="row"] {
-  width: 30%;
+.mcp-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+.mcp-item:first-child {
+  border-top: 0;
+}
+.mcp-item-main {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+.mcp-item-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mcp-name {
+  color: var(--text);
+  font: 600 13px / 20px var(--app-font);
+}
+.mcp-url {
+  color: var(--text-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.mcp-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   white-space: nowrap;
 }
-.capability-name {
-  margin-right: 8px;
-}
-.capability-actions {
-  width: 1%;
-  white-space: nowrap;
-  text-align: right;
+.mcp-empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 36px 16px;
+  color: var(--text-3);
+  font-size: 13px;
 }
 .capability-enabled {
   display: inline-flex;
@@ -1054,12 +1089,11 @@
   font-size: 12px;
 }
 @media (max-width: 700px) {
-  .capability-table tr {
-    display: grid;
+  .mcp-item {
+    flex-wrap: wrap;
   }
-  .capability-table th[scope="row"],
-  .capability-actions {
-    width: auto;
-    text-align: left;
+  .mcp-item-actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 }

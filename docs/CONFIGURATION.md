@@ -61,7 +61,7 @@
 }
 ```
 
-按名称、`url` 和 `headers.Authorization` 创建已启用的连接；同名再次导入即更新，未填 Authorization 时保留原凭证。只填令牌时会自动加 `Bearer `。列表里的「编辑」打开同一个弹窗，预填该连接；「启用」勾选后立即保存；删除后各工单从下一轮对话起不再使用。不支持 stdio（带 `command` 的配置会明确提示），也不支持其他请求头。名称用英文，它会成为 Agent 工具名的前缀（如 `mcp__dgate__exec_sql`）。
+按名称、`url` 和 `headers.Authorization` 创建已启用的连接；同名再次导入即更新，未填 Authorization 时保留原凭证。Authorization 按填写的原样保存，需要写 `Bearer <令牌>` 时要自己加上。列表里的「编辑」打开同一个弹窗，预填该连接（含已保存的 Authorization）；「启用」勾选后立即保存；删除后各工单从下一轮对话起不再使用。不支持 stdio（带 `command` 的配置会明确提示），也不支持其他请求头。名称用英文，它会成为 Agent 工具名的前缀（如 `mcp__dgate__exec_sql`）。
 
 所有 MCP 一视同仁，包括阿里云 Dgate（地址形如 `https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate`，地域需与令牌一致）：应用不按服务限制工具或参数，服务端新增的工具也会直接提供给 Agent。Agent 能读写什么，由所填凭证在对方服务中的权限决定，因此请使用只读、最小权限的令牌；工具的只读提示只是说明。
 

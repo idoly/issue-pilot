@@ -225,6 +225,8 @@ const mcpPath = (personal: boolean, id = "") => `${personal ? "/api/me/mcp-servi
 export const loadPersonalMcpConnections = (signal?: AbortSignal) => request<McpConnection[]>(mcpPath(true), signal ? { signal } : undefined);
 export const loadServiceMcpConnections = (signal?: AbortSignal) => request<McpConnection[]>(mcpPath(false), signal ? { signal } : undefined);
 export const createMcpConnection = (personal: boolean, input: McpConnectionInput) => jsonRequest<McpConnection>(mcpPath(personal), "POST", input);
+/** The owner's own connection with its stored Authorization, for editing. */
+export const readPersonalMcpConfiguration = (id: string) => request<{ mcpServers: Record<string, unknown> }>(`/api/me/mcp-services/${encodeURIComponent(id)}/configuration`);
 export const updateMcpConnection = (personal: boolean, id: string, input: McpConnectionInput) => jsonRequest<McpConnection>(mcpPath(personal, id), "PATCH", input);
 export const deleteMcpConnection = (personal: boolean, id: string) => request<void>(mcpPath(personal, id), { method: "DELETE" });
 export const testMcpConnection = (personal: boolean, id: string) => jsonRequest<McpTestResult>(`${mcpPath(personal, id)}/test`, "POST", {});

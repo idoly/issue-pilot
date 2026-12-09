@@ -13,6 +13,7 @@ const client = vi.hoisted(() => ({
   loadPersonalMcpConnections: vi.fn<Client["loadPersonalMcpConnections"]>(async () => state.personal),
   loadServiceMcpConnections: vi.fn<Client["loadServiceMcpConnections"]>(async () => state.service),
   createMcpConnection: vi.fn<Client["createMcpConnection"]>(),
+  readPersonalMcpConfiguration: vi.fn<Client["readPersonalMcpConfiguration"]>(),
   updateMcpConnection: vi.fn<Client["updateMcpConnection"]>(),
   deleteMcpConnection: vi.fn<Client["deleteMcpConnection"]>(),
   testMcpConnection: vi.fn<Client["testMcpConnection"]>(),
@@ -66,6 +67,7 @@ test("lists the person's connections with enable, edit and delete, and no test a
 test("edits through the paste dialog and keeps the stored credential when no Authorization is given", async () => {
   state.personal = [row({ id: "docs", name: "docs", url: "https://mcp.example.test/mcp" })];
   client.updateMcpConnection.mockResolvedValue(row({}));
+  client.readPersonalMcpConfiguration.mockResolvedValue({ mcpServers: { docs: { url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer stored-token" } } } });
   render(() => <CapabilitiesView />);
   const list = await screen.findByRole("region", { name: "MCP" });
   await within(list).findByText("mcp.example.test/mcp");
@@ -74,7 +76,9 @@ test("edits through the paste dialog and keeps the stored credential when no Aut
   fireEvent.click(edit);
   const dialog = await screen.findByRole("dialog", { name: "粘贴导入 MCP" });
   const field = within(dialog).getByLabelText("mcpServers JSON") as HTMLTextAreaElement;
-  expect(JSON.parse(field.value)).toEqual({ mcpServers: { docs: { url: "https://mcp.example.test/mcp" } } });
+  // The stored Authorization is shown as it is, not masked or re-created.
+  expect(client.readPersonalMcpConfiguration).toHaveBeenCalledWith("docs");
+  expect(JSON.parse(field.value)).toEqual({ mcpServers: { docs: { url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer stored-token" } } } });
   fireEvent.input(field, { target: { value: JSON.stringify({ mcpServers: { docs: { url: "https://other.example.test/mcp", headers: { Authorization: "Bearer rotated" } } } }) } });
   flush();
   fireEvent.click(within(dialog).getByRole("button", { name: "导入" }));
@@ -87,8 +91,10 @@ test("edits through the paste dialog and keeps the stored credential when no Aut
       credentialUpdate: { mode: "replace", values: { authorization: "Bearer rotated" } },
     }),
   );
-  // No Authorization in a later import keeps the stored credential instead of clearing it.
+  // A document without headers keeps the stored credential instead of clearing it.
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   client.updateMcpConnection.mockClear();
+  client.readPersonalMcpConfiguration.mockResolvedValue({ mcpServers: { docs: { url: "https://mcp.example.test/mcp" } } });
   fireEvent.click(within(list).getByRole("button", { name: "编辑" }));
   const again = await screen.findByRole("dialog", { name: "粘贴导入 MCP" });
   fireEvent.click(within(again).getByRole("button", { name: "导入" }));

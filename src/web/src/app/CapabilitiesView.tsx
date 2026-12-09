@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
-import { Button, Checkbox, Modal, Skeleton, TextArea } from "../ui";
-import { createMcpConnection, deleteMcpConnection, loadPersonalMcpConnections, updateMcpConnection, type McpConnection } from "../data/client";
+import { Button, Checkbox, Modal, Skeleton, Tag, TextArea } from "../ui";
+import { createMcpConnection, deleteMcpConnection, loadPersonalMcpConnections, readPersonalMcpConfiguration, updateMcpConnection, type McpConnection } from "../data/client";
 import { createLatestTask } from "../data/latest";
 import { useApplicationResources } from "./ApplicationResources";
 import { errorText } from "./error-text";
@@ -55,10 +55,18 @@ export function CapabilitiesView() {
   );
   onCleanup(() => latest.cancel());
   const openImport = () => setImporting({ text: "", error: "" });
-  /** Editing is the same dialog: its document names the connection, so importing updates it; no Authorization keeps the stored one. */
-  const openEdit = (row: McpConnection) => {
-    const value = { url: row.url, ...(row.transport === "sse" ? { type: "sse" } : {}) };
-    setImporting({ text: JSON.stringify({ mcpServers: { [row.name]: value } }, null, 2), error: "" });
+  /**
+   * Editing is the same dialog: its document names the connection, so importing updates it. The stored configuration,
+   * Authorization included, is shown as it is; a failed read falls back to the address the list already shows.
+   */
+  const openEdit = async (row: McpConnection) => {
+    let document: unknown = { mcpServers: { [row.name]: { url: row.url } } };
+    try {
+      document = await readPersonalMcpConfiguration(row.id);
+    } catch {
+      // The dialog still opens; saving then keeps the stored credential unless a new header is pasted.
+    }
+    setImporting({ text: JSON.stringify(document, null, 2), error: "" });
   };
   const patchImport = (patch: Partial<{ text: string; error: string }>) => setImporting((current) => (current ? { ...current, ...patch } : current));
   const runImport = async () => {
@@ -138,26 +146,32 @@ export function CapabilitiesView() {
   );
   const Row = (props: { row: McpConnection }) => {
     return (
-      <tr>
-        <th scope="row">
-          <span class="capability-name">{props.row.name}</span>
-        </th>
-        <td>
-          <code>{hostAndPath(props.row.url)}</code>
-        </td>
-        <td class="capability-actions">
+      <li class="mcp-item">
+        <div class="mcp-item-main">
+          <div class="mcp-item-title">
+            <span class="mcp-name">{props.row.name}</span>
+            <Tag color={props.row.enabled ? "green" : undefined}>{props.row.enabled ? "已启用" : "已停用"}</Tag>
+            <Show when={props.row.credentialConfigured}>
+              <Tag color="blue">凭证</Tag>
+            </Show>
+          </div>
+          <code class="mcp-url" title={props.row.url}>
+            {hostAndPath(props.row.url)}
+          </code>
+        </div>
+        <div class="mcp-item-actions">
           <label class="capability-enabled">
             <Checkbox checked={props.row.enabled} disabled={busy() !== ""} onChange={(checked) => void toggle(props.row, checked)} />
             启用
           </label>
-          <Button size="small" type="text" disabled={busy() !== ""} onClick={() => openEdit(props.row)}>
+          <Button size="small" type="text" disabled={busy() !== ""} onClick={() => void openEdit(props.row)}>
             编辑
           </Button>
           <Button size="small" type="text" danger disabled={busy() !== ""} onClick={() => void remove(props.row)}>
             删除
           </Button>
-        </td>
-      </tr>
+        </div>
+      </li>
     );
   };
 
@@ -184,14 +198,20 @@ export function CapabilitiesView() {
           </header>
           <Show when={personal()} fallback={loading()}>
             {(rows) => (
-              <Show when={rows().length} fallback={<p class="settings-empty">还没有 MCP。</p>}>
-                <div class="settings-table-wrap">
-                  <table class="settings-table capability-table">
-                    <tbody>
-                      <For each={rows()}>{(row) => <Row row={row} />}</For>
-                    </tbody>
-                  </table>
-                </div>
+              <Show
+                when={rows().length}
+                fallback={
+                  <div class="mcp-empty">
+                    <span>还没有 MCP 连接</span>
+                    <Button size="small" onClick={openImport}>
+                      开始导入
+                    </Button>
+                  </div>
+                }
+              >
+                <ul class="mcp-list">
+                  <For each={rows()}>{(row) => <Row row={row} />}</For>
+                </ul>
               </Show>
             )}
           </Show>

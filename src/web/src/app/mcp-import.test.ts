@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { parseMcpServers } from "./mcp-import";
 
 describe("mcpServers import", () => {
-  it("reads one server from the standard shape, keeping a bare token as a Bearer authorization", () => {
+  it("reads one server from the standard shape and keeps the Authorization value as pasted", () => {
     const { servers, errors } = parseMcpServers(
       JSON.stringify({
         mcpServers: {
-          dgate: { url: "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate", headers: { Authorization: "d_sk_fixture" } },
+          dgate: { url: "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate", headers: { Authorization: "Bearer d_sk_fixture" } },
           docs: { type: "sse", url: "https://docs.example.test/mcp", headers: { authorization: "Bearer existing" } },
           public: { url: "https://public.example.test/mcp" },
+          bare: { url: "https://bare.example.test/mcp", headers: { Authorization: "d_sk_bare" } },
         },
       }),
     );
@@ -17,6 +18,8 @@ describe("mcpServers import", () => {
       { name: "dgate", url: "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate", transport: "streamable_http", authorization: "Bearer d_sk_fixture" },
       { name: "docs", url: "https://docs.example.test/mcp", transport: "sse", authorization: "Bearer existing" },
       { name: "public", url: "https://public.example.test/mcp", transport: "streamable_http", authorization: "" },
+      // No scheme is added: the stored header is exactly the pasted text.
+      { name: "bare", url: "https://bare.example.test/mcp", transport: "streamable_http", authorization: "d_sk_bare" },
     ]);
   });
 
