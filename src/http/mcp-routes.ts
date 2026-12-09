@@ -2,7 +2,6 @@ import { loadMcpConnections } from "../configuration/service-mcp.ts";
 import { and, eq } from "drizzle-orm";
 import { environments, mcpServices, serviceDeployments, services } from "../db/schema.ts";
 import { inspectMcp, type McpConfiguration } from "../mcp/client.ts";
-import { isDgateUrl } from "../mcp/dgate.ts";
 import { parseMcpConfiguration, parseMcpImport, publicMcpUrl } from "../configuration/mcp.ts";
 import { errorDiagnostic, isClassifiedOwnerFailure } from "../diagnostics.ts";
 import { constraintFailure } from "../db/constraints.ts";
@@ -22,8 +21,6 @@ const project = (row: McpRow, deployment?: DeploymentLabel) => ({
   deploymentId: row.deploymentId,
   // The service and environment a deployment row serves, named as configuration pages name them.
   service: deployment ?? null,
-  // Connections to an official Dgate host register only Dgate's read-only tools.
-  dgate: row.transport !== "stdio" && isDgateUrl(row.url),
 });
 const unchanged = (current: McpRow, input: ReturnType<typeof parseMcpConfiguration>) =>
   Object.entries(input).every(([key, value]) => (key === "stdio" ? JSON.stringify(current.stdio) === JSON.stringify(value) : current[key as keyof typeof input] === value));

@@ -185,14 +185,6 @@ export interface SlsScope {
   targets?: Array<{ region: string; project: string; logstores: string[] }>;
 }
 
-/** Regional Dgate MCP endpoints the Web offers as a preset; src/mcp/dgate.ts restricts any official Dgate host. */
-export const DGATE_ENDPOINTS = [
-  { region: "cn-hangzhou", url: "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate" },
-  { region: "cn-shanghai", url: "https://dgate-mcp-cn-shanghai.aliyuncs.com/mcp/dgate" },
-  { region: "cn-beijing", url: "https://dgate-mcp-cn-beijing.aliyuncs.com/mcp/dgate" },
-  { region: "cn-shenzhen", url: "https://dgate-mcp-cn-shenzhen.aliyuncs.com/mcp/dgate" },
-] as const;
-
 export interface CapabilityConfiguration {
   dbhub?: DatabaseTarget[];
   dms?: DmsScope & DmsCredentials;

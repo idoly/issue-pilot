@@ -15,7 +15,6 @@ import type { ManagedPiSession, PiSessionRuntime, StartPiSessionOptions } from "
 import { loadGlobalAgentConfiguration, loadGlobalAgentRevision, saveGlobalAgentConfiguration } from "../../src/configuration/agent.ts";
 import { applicationParameters, installApplicationParameters } from "../../src/configuration/parameters.ts";
 import { saveSharedCredentialUpdate } from "../../src/configuration/user-credentials.ts";
-import { DGATE_ENDPOINTS } from "../../src/domain/contracts.ts";
 import { openApplicationDatabase } from "../../src/db/bootstrap.ts";
 import {
   capabilitySwitches,
@@ -225,13 +224,18 @@ test("an idle development session is reused while its round inputs are unchanged
       [
         "owner's personal MCP connection",
         () =>
-          database.db
-            .insert(mcpServices)
-            .values({ ownerSubject: "owner", name: "dgate", url: DGATE_ENDPOINTS[0].url, transport: "streamable_http", authorization: "Bearer fixture-dgate-token", enabled: true }),
+          database.db.insert(mcpServices).values({
+            ownerSubject: "owner",
+            name: "dgate",
+            url: "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate",
+            transport: "streamable_http",
+            authorization: "Bearer fixture-dgate-token",
+            enabled: true,
+          }),
         (options) => {
           const dgate = options.mcpConfigurations?.find((configuration) => configuration.id === "dgate");
-          assert.equal(dgate?.url, DGATE_ENDPOINTS[0].url);
-          assert.match(options.systemPrompt, /Their exec_sql runs one read-only statement/);
+          assert.equal(dgate?.url, "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate");
+          assert.doesNotMatch(options.systemPrompt, /Dgate|exec_sql/);
         },
       ],
       [

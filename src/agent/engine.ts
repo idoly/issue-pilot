@@ -1,4 +1,3 @@
-import { isDgateUrl } from "../mcp/dgate.ts";
 import { readIssueMessageReceipt } from "./session-reset.ts";
 import { randomUUID } from "node:crypto";
 import { chmod, unlink } from "node:fs/promises";
@@ -620,7 +619,6 @@ export class AgentEngine implements AgentController {
         systemPrompt: agentSystemPrompt(context, {
           environmentKind,
           mcpTools: mcpConfigurations.length > 0,
-          dgateTools: mcpConfigurations.some((configuration) => configuration.transport !== "stdio" && isDgateUrl(configuration.url)),
           workMode: issueWorkMode(environmentKind, issue.type),
         }),
         pullInput: async () => (owner ? this.pullInput(issue.id, owner) : []),

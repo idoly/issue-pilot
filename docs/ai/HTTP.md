@@ -196,13 +196,13 @@ Each import shares its start-time timeout signal, with client disconnect cancell
 
 | Route | Access and behavior |
 | --- | --- |
-| GET /api/mcp-services | Global and deployment rows (never personal ones), without secrets: id, name, public URL (query removed), transport, enabled, credentialConfigured, deploymentId, `service` (`{serviceKey, serviceName, environmentKey}` or null), `generated`, `dgate` (official Dgate host) |
+| GET /api/mcp-services | Global and deployment rows (never personal ones), without secrets: id, name, public URL (query removed), transport, enabled, credentialConfigured, deploymentId, `service` (`{serviceKey, serviceName, environmentKey}` or null) |
 | GET /api/mcp-services/:id/configuration | Admin; private `mcpServers` entry including Authorization header or stdio command/args/env |
 | POST /api/mcp-services | `{name, transport, url, enabled, credentialUpdate, serviceKey?, environmentKey?}` → 201 projection. With serviceKey and environmentKey (developer) the row binds to that deployment and must be remote (`mcp_stdio_not_allowed`; unknown deployment `service_deployment_not_found`); without them it is a global row (admin; streamable_http, sse or stdio). HTTP transports need an https URL without user info or fragment; stdio uses `url: ""` |
 | POST /api/mcp-services/import | Admin; standard `{"mcpServers": {...}}` (`type` http/streamable_http/sse or `command` for stdio; only an Authorization header) inserted atomically as global rows, never executed → 201 projections |
 | PATCH /api/mcp-services/:id | Admin for global rows, developer for deployment rows; same body as POST (the scope never changes), or one `mcpServers` entry; unchanged input is a no-op |
 | DELETE /api/mcp-services/:id | Same access as PATCH; 204 |
-| POST /api/mcp-services/:id/test | Developer for remote deployment rows, admin for global or stdio rows; connects, lists tools and closes → `{tools: [{name, readOnly}]}` (a Dgate connection lists only its registered tools); failures return stable `mcp_*` codes (502) |
+| POST /api/mcp-services/:id/test | Developer for remote deployment rows, admin for global or stdio rows; connects, lists tools and closes → `{tools: [{name, readOnly}]}`; failures return stable `mcp_*` codes (502) |
 | GET /api/me/mcp-services | Active current user; their own personal rows, same projection, ordered by name |
 | POST /api/me/mcp-services | Active current user; `{name, transport: "streamable_http"\|"sse", url, enabled, credentialUpdate}` → 201; stdio is `mcp_stdio_not_allowed`. Names are unique per owner (`mcp_name_conflict`). Since the server itself connects, the URL may not name localhost or a loopback, link-local, multicast or cloud-metadata literal, including IPv4 inside IPv6 transition forms (`invalid_mcp_url`; the sandbox's automatic-grant rule `isHostControlTarget` in [issue-sandbox.ts](../../src/agent/issue-sandbox.ts)); private networks stay allowed |
 | PATCH / DELETE /api/me/mcp-services/:id | The owner only, with the same URL rule; another user's row is 404 |

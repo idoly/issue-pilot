@@ -41,7 +41,6 @@ const row = (overrides: Partial<McpConnection>): McpConnection => ({
   credentialConfigured: true,
   deploymentId: null,
   service: null,
-  dgate: true,
   ...overrides,
 });
 afterEach(() => {
@@ -52,32 +51,32 @@ afterEach(() => {
   state.service = [];
 });
 
-test("asks only for the fields the chosen type shows", async () => {
+test("one generic form asks for a name and an address", async () => {
   render(() => <CapabilitiesView />);
   const mine = await screen.findByRole("region", { name: "我的 MCP" });
   await within(mine).findByText(/还没有个人 MCP/);
   fireEvent.click(within(mine).getByRole("button", { name: "添加" }));
   const dialog = await screen.findByRole("dialog", { name: "添加我的 MCP" });
-  fireEvent.input(within(dialog).getByLabelText("MCP 名称"), { target: { value: "" } });
+  // One generic form: no connection type, region or vendor token field.
+  expect(within(dialog).queryByRole("radio", { name: "自定义" })).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+  expect((await within(dialog).findByRole("alert")).textContent).toBe("请填写名称和地址");
+  fireEvent.input(within(dialog).getByLabelText("MCP 地址"), { target: { value: "https://mcp.example.test/mcp" } });
   flush();
   fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
-  expect((await within(dialog).findByRole("alert")).textContent).toBe("请填写名称");
-  fireEvent.click(within(dialog).getByRole("radio", { name: "自定义" }));
-  flush();
-  fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
-  await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe("请填写名称和地址"));
+  await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe("请填写名称"));
   expect(client.createMcpConnection).not.toHaveBeenCalled();
 });
 
-test("adds a personal Dgate connection with a Bearer token and never shows credentials back", async () => {
+test("adds a personal connection, sends a bare token as Bearer and never shows credentials back", async () => {
   client.createMcpConnection.mockResolvedValue(row({}));
   render(() => <CapabilitiesView />);
   const mine = await screen.findByRole("region", { name: "我的 MCP" });
   await within(mine).findByText(/还没有个人 MCP/);
   fireEvent.click(within(mine).getByRole("button", { name: "添加" }));
   const dialog = await screen.findByRole("dialog", { name: "添加我的 MCP" });
-  fireEvent.click(within(dialog).getByRole("radio", { name: "上海" }));
-  flush();
+  fireEvent.input(within(dialog).getByLabelText("MCP 名称"), { target: { value: "dgate" } });
+  fireEvent.input(within(dialog).getByLabelText("MCP 地址"), { target: { value: "https://dgate-mcp-cn-shanghai.aliyuncs.com/mcp/dgate" } });
   fireEvent.input(within(dialog).getByLabelText("MCP 凭证"), { target: { value: "fixture-token" } });
   flush();
   fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
@@ -95,7 +94,7 @@ test("adds a personal Dgate connection with a Bearer token and never shows crede
 });
 
 test("edits keep the stored credential unless the target moves, and the switch saves at once", async () => {
-  state.personal = [row({ id: "docs", name: "docs", url: "https://mcp.example.test/mcp", dgate: false })];
+  state.personal = [row({ id: "docs", name: "docs", url: "https://mcp.example.test/mcp" })];
   client.updateMcpConnection.mockResolvedValue(row({}));
   client.testMcpConnection.mockResolvedValue({ tools: [{ name: "search", readOnly: true }] });
   render(() => <CapabilitiesView />);

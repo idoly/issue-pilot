@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { Button, Checkbox, Input, Modal, PasswordInput, Segmented, Skeleton, Tag } from "../ui";
+import { Button, Checkbox, Input, Modal, PasswordInput, Segmented, Skeleton } from "../ui";
 import { Select } from "../ui/Select";
-import { DGATE_ENDPOINTS, canManageDevelopmentConfiguration } from "../../../domain/contracts";
+import { canManageDevelopmentConfiguration } from "../../../domain/contracts";
 import {
   createMcpConnection,
   deleteMcpConnection,
@@ -17,15 +17,12 @@ import { createLatestTask } from "../data/latest";
 import { useApplicationResources } from "./ApplicationResources";
 import { errorText } from "./error-text";
 
-const dgateRegions: Record<(typeof DGATE_ENDPOINTS)[number]["region"], string> = { "cn-hangzhou": "杭州", "cn-shanghai": "上海", "cn-beijing": "北京", "cn-shenzhen": "深圳" };
-type Preset = "custom" | "dgate";
 type Transport = McpConnectionInput["transport"];
 /** Which list a dialog edits: the person's own connections or one service deployment's. */
 type Scope = { personal: true } | { personal: false; serviceKey: string; environmentKey: string };
 interface Draft {
   id: string | null;
   scope: Scope;
-  preset: Preset;
   name: string;
   url: string;
   transport: Transport;
@@ -48,8 +45,8 @@ const hostAndPath = (value: string) => {
 
 /**
  * 配置 → 能力: the MCP connections an Agent can use. Personal connections join every Issue the person owns as
- * credential owner (assignee, else reporter); service connections join that service deployment's Issues. Dgate is an
- * ordinary connection whose official host the server restricts to read-only tools. Saves apply from each Issue's next round.
+ * credential owner (assignee, else reporter); service connections join that service deployment's Issues. Every connection is
+ * an ordinary remote MCP whose own credential bounds what the Agent can do. Saves apply from each Issue's next round.
  */
 export function CapabilitiesView() {
   const { currentUser, configuration, configurationLoaded, refreshConfiguration } = useApplicationResources();
@@ -118,14 +115,12 @@ export function CapabilitiesView() {
   });
 
   const open = (scope: Scope, row?: McpConnection) => {
-    const dgate = row ? row.dgate : false;
     setSaveError("");
     setDraft({
       id: row?.id ?? null,
       scope,
-      preset: dgate ? "dgate" : row ? "custom" : "dgate",
-      name: row?.name ?? (scope.personal ? "dgate" : ""),
-      url: row?.url ?? DGATE_ENDPOINTS[0].url,
+      name: row?.name ?? "",
+      url: row?.url ?? "",
       transport: row?.transport === "sse" ? "sse" : "streamable_http",
       enabled: row?.enabled ?? true,
       secret: "",
@@ -143,20 +138,18 @@ export function CapabilitiesView() {
     if (!current || saving()) return;
     const name = current.name.trim();
     const url = current.url.trim();
-    // Name only the fields the chosen type shows: Dgate takes its address from the region.
-    const custom = current.preset === "custom";
-    if (!name) return setSaveError(custom && !url ? "请填写名称和地址" : "请填写名称");
-    if (!url) return setSaveError(custom ? "请填写地址" : "请选择地域");
+    if (!name) return setSaveError(url ? "请填写名称" : "请填写名称和地址");
+    if (!url) return setSaveError("请填写地址");
     if (!current.scope.personal && !current.scope.serviceKey) return setSaveError("请选择服务和环境");
     const targetChanged = current.id !== null && (url !== current.storedUrl || current.transport !== current.storedTransport);
     const secret = current.secret.trim();
     if (!secret && current.credentialConfigured && targetChanged) return setSaveError("更换地址或传输方式时请重新填写凭证");
-    if (!secret && current.preset === "dgate" && !current.credentialConfigured) return setSaveError("请填写 Dgate Access Token");
-    const authorization = current.preset === "dgate" && secret && !/^bearer\s/i.test(secret) ? `Bearer ${secret}` : secret;
+    // A header value names its scheme; a bare token (no space) is sent as a Bearer token, the usual MCP scheme.
+    const authorization = secret && !/\s/.test(secret) ? `Bearer ${secret}` : secret;
     const input: McpConnectionInput = {
       name,
       url,
-      transport: current.preset === "dgate" ? "streamable_http" : current.transport,
+      transport: current.transport,
       enabled: current.enabled,
       credentialUpdate: authorization ? { mode: "replace", values: { authorization } } : current.id && current.credentialConfigured ? { mode: "preserve" } : { mode: "clear" },
       ...(current.id === null && !current.scope.personal ? { serviceKey: current.scope.serviceKey, environmentKey: current.scope.environmentKey } : {}),
@@ -232,9 +225,6 @@ export function CapabilitiesView() {
       <tr>
         <th scope="row">
           <span class="capability-name">{props.row.name}</span>
-          <Show when={props.row.dgate}>
-            <Tag>Dgate 只读</Tag>
-          </Show>
         </th>
         <td>
           <code>{hostAndPath(props.row.url)}</code>
@@ -302,7 +292,7 @@ export function CapabilitiesView() {
           </header>
           <Show when={personal()} fallback={loading()}>
             {(rows) => (
-              <Show when={rows().length} fallback={<p class="settings-empty">还没有个人 MCP。可添加 Dgate 或任何 HTTPS MCP 服务。</p>}>
+              <Show when={rows().length} fallback={<p class="settings-empty">还没有个人 MCP。可添加任何 HTTPS 远程 MCP 服务。</p>}>
                 <div class="settings-table-wrap">
                   <table class="settings-table capability-table">
                     <tbody>
@@ -379,70 +369,37 @@ export function CapabilitiesView() {
                     />
                   </div>
                 </Show>
-                <Show when={current().id === null}>
-                  <div class="settings-form-field">
-                    <span>类型</span>
-                    <Segmented
-                      aria-label="MCP 类型"
-                      value={current().preset}
-                      options={[
-                        { value: "dgate", label: "Dgate 数据网关" },
-                        { value: "custom", label: "自定义" },
-                      ]}
-                      onChange={(preset) => patchDraft({ preset, url: preset === "dgate" ? DGATE_ENDPOINTS[0].url : "", name: current().name || (preset === "dgate" ? "dgate" : "") })}
-                    />
-                  </div>
-                </Show>
                 <label>
                   <span>名称</span>
-                  <Input aria-label="MCP 名称" value={current().name} placeholder="如 dgate、docs" onValueChange={(name) => patchDraft({ name })} />
+                  <Input aria-label="MCP 名称" value={current().name} placeholder="如 dgate、docs（英文，会成为工具名前缀）" onValueChange={(name) => patchDraft({ name })} />
                 </label>
-                <Show
-                  when={current().preset === "dgate"}
-                  fallback={
-                    <>
-                      <label>
-                        <span>地址</span>
-                        <Input aria-label="MCP 地址" value={current().url} placeholder="https://…" onValueChange={(url) => patchDraft({ url })} />
-                      </label>
-                      <div class="settings-form-field">
-                        <span>传输</span>
-                        <Segmented
-                          aria-label="MCP 传输"
-                          value={current().transport}
-                          options={[
-                            { value: "streamable_http", label: "Streamable HTTP" },
-                            { value: "sse", label: "SSE" },
-                          ]}
-                          onChange={(transport) => patchDraft({ transport })}
-                        />
-                      </div>
-                    </>
-                  }
-                >
-                  <div class="settings-form-field">
-                    <span>地域</span>
-                    <Segmented
-                      aria-label="Dgate 地域"
-                      value={DGATE_ENDPOINTS.some((endpoint) => endpoint.url === current().url) ? current().url : DGATE_ENDPOINTS[0].url}
-                      options={DGATE_ENDPOINTS.map((endpoint) => ({ value: endpoint.url, label: dgateRegions[endpoint.region] }))}
-                      onChange={(url) => patchDraft({ url })}
-                    />
-                  </div>
-                </Show>
                 <label>
-                  <span>{current().preset === "dgate" ? "Access Token" : "Authorization 请求头"}</span>
+                  <span>地址</span>
+                  <Input aria-label="MCP 地址" value={current().url} placeholder="https://…" onValueChange={(url) => patchDraft({ url })} />
+                </label>
+                <div class="settings-form-field">
+                  <span>传输</span>
+                  <Segmented
+                    aria-label="MCP 传输"
+                    value={current().transport}
+                    options={[
+                      { value: "streamable_http", label: "Streamable HTTP" },
+                      { value: "sse", label: "SSE" },
+                    ]}
+                    onChange={(transport) => patchDraft({ transport })}
+                  />
+                </div>
+                <label>
+                  <span>Authorization 请求头</span>
                   <PasswordInput
                     aria-label="MCP 凭证"
                     value={current().secret}
-                    placeholder={current().credentialConfigured ? "留空保留原值" : current().preset === "dgate" ? "" : "如 Bearer xxx，可留空"}
+                    placeholder={current().credentialConfigured ? "留空保留原值" : "如 Bearer xxx；只填令牌时自动加 Bearer，可留空"}
                     onValueChange={(secret) => patchDraft({ secret })}
                   />
                 </label>
                 <p class="settings-note">
-                  {current().preset === "dgate"
-                    ? "只填 Token，保存后不回显；地域需与 Token 一致。Agent 只能使用 Dgate 的只读工具，SQL 仅允许单条只读语句，能访问的数据由 Token 的 Dgate 权限决定。"
-                    : "仅支持 HTTPS 远程 MCP；凭证保存后不回显。能给你负责的工单发消息的人都能让 Agent 以此凭证调用工具，请使用只读、最小权限的令牌；只读提示仅作说明，实际权限由 MCP 服务自身控制。"}
+                  仅支持 HTTPS 远程 MCP；凭证保存后不回显。能给你负责的工单发消息的人都能让 Agent 以此凭证调用工具，Agent 能做什么由这个凭证在对方服务里的权限决定，请使用只读、最小权限的令牌。
                 </p>
               </div>
             )}

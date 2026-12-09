@@ -195,8 +195,7 @@ export const loadPersonalCredentials = () => request<PersonalCredentialStatus>("
 export const updatePersonalCredentials = (input: PersonalCredentialUpdate) => jsonRequest<PersonalCredentialStatus>("/api/me/credentials", "PUT", input);
 /**
  * An MCP connection as the server projects it: never the credential, and the URL without its query string. A personal
- * connection joins the Issues its owner owns; a deployment connection joins that service's Issues. `dgate` marks an
- * official Dgate host, whose connections register only Dgate's read-only tools.
+ * connection joins the Issues its owner owns; a deployment connection joins that service's Issues.
  */
 export interface McpConnection {
   id: string;
@@ -207,7 +206,6 @@ export interface McpConnection {
   credentialConfigured: boolean;
   deploymentId: string | null;
   service: { serviceKey: string; serviceName: string; environmentKey: string } | null;
-  dgate: boolean;
 }
 /** `preserve` keeps the stored credential (the target must not change), `replace` sets a new one, `clear` removes it. */
 export interface McpConnectionInput {

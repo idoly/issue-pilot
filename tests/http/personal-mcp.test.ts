@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { openDatabase } from "../../src/db/client.ts";
 import { mcpServices, serviceDeployments } from "../../src/db/schema.ts";
-import { DGATE_ENDPOINTS } from "../../src/domain/contracts.ts";
 import { createApiFixture, createService } from "./fixture.ts";
 
 const admin = { "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subject };
@@ -24,14 +23,14 @@ test("every user manages only their own remote personal connections and never re
   const db = openDatabase(f.databaseFile);
   try {
     await f.app.inject({ method: "POST", url: "/api/users", headers: admin, payload: { subject: "mcp-product", name: "Product", email: "product@example.test", role: "product" } });
-    const added = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("dgate", DGATE_ENDPOINTS[0].url) });
+    const added = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("dgate", "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate") });
     assert.equal(added.statusCode, 201, added.body);
     const row = JSON.parse(added.body);
-    assert.deepEqual([row.name, row.dgate, row.credentialConfigured, row.deploymentId], ["dgate", true, true, null]);
+    assert.deepEqual([row.name, row.credentialConfigured, row.deploymentId], ["dgate", true, null]);
+    assert.equal("dgate" in row, false);
     assert.equal(added.body.includes("fixture-secret"), false);
     const docs = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("docs", "https://mcp.example.test/mcp?key=fixture-query-key") });
     assert.equal(docs.statusCode, 201, docs.body);
-    assert.equal(JSON.parse(docs.body).dgate, false);
     assert.equal(docs.body.includes("fixture-query-key"), false, "a query-string key is not projected");
     // A trailing dot names the same Dgate host for TLS, so the URL is refused instead of escaping the Dgate policy.
     const qualified = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("qualified", "https://dgate-mcp-cn-hangzhou.aliyuncs.com./mcp/dgate") });
@@ -50,9 +49,9 @@ test("every user manages only their own remote personal connections and never re
     assert.equal((await f.app.inject({ method: "DELETE", url: `/api/me/mcp-services/${JSON.parse(privateNetwork.body).id}`, headers: product })).statusCode, 204);
 
     // Names are unique per owner only; another owner may reuse one.
-    const duplicate = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("dgate", DGATE_ENDPOINTS[1].url) });
+    const duplicate = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("dgate", "https://dgate-mcp-cn-shanghai.aliyuncs.com/mcp/dgate") });
     assert.equal(JSON.parse(duplicate.body).error, "mcp_name_conflict");
-    const adminsOwn = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: admin, payload: remote("dgate", DGATE_ENDPOINTS[1].url) });
+    const adminsOwn = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: admin, payload: remote("dgate", "https://dgate-mcp-cn-shanghai.aliyuncs.com/mcp/dgate") });
     assert.equal(adminsOwn.statusCode, 201, adminsOwn.body);
 
     // Personal connections cannot launch host processes.
@@ -74,17 +73,25 @@ test("every user manages only their own remote personal connections and never re
     const application = await f.app.inject({ method: "GET", url: "/api/mcp-services", headers: admin });
     assert.deepEqual(JSON.parse(application.body), []);
     for (const method of ["PATCH", "DELETE"] as const) {
-      const foreign = await f.app.inject({ method, url: `/api/me/mcp-services/${row.id}`, headers: admin, ...(method === "PATCH" ? { payload: remote("x", DGATE_ENDPOINTS[0].url) } : {}) });
+      const foreign = await f.app.inject({
+        method,
+        url: `/api/me/mcp-services/${row.id}`,
+        headers: admin,
+        ...(method === "PATCH" ? { payload: remote("x", "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate") } : {}),
+      });
       assert.equal(foreign.statusCode, 404, foreign.body);
     }
-    assert.equal((await f.app.inject({ method: "PATCH", url: `/api/mcp-services/${row.id}`, headers: admin, payload: remote("x", DGATE_ENDPOINTS[0].url) })).statusCode, 404);
+    assert.equal(
+      (await f.app.inject({ method: "PATCH", url: `/api/mcp-services/${row.id}`, headers: admin, payload: remote("x", "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate") })).statusCode,
+      404,
+    );
 
     // Disabling keeps the stored credential; moving the target requires a new one.
     const disabled = await f.app.inject({
       method: "PATCH",
       url: `/api/me/mcp-services/${row.id}`,
       headers: product,
-      payload: { name: "dgate", url: DGATE_ENDPOINTS[0].url, transport: "streamable_http", enabled: false, credentialUpdate: { mode: "preserve" } },
+      payload: { name: "dgate", url: "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate", transport: "streamable_http", enabled: false, credentialUpdate: { mode: "preserve" } },
     });
     assert.equal(disabled.statusCode, 200, disabled.body);
     assert.equal(JSON.parse(disabled.body).enabled, false);
@@ -94,7 +101,7 @@ test("every user manages only their own remote personal connections and never re
       method: "PATCH",
       url: `/api/me/mcp-services/${row.id}`,
       headers: product,
-      payload: { name: "dgate", url: DGATE_ENDPOINTS[2].url, transport: "streamable_http", enabled: true, credentialUpdate: { mode: "preserve" } },
+      payload: { name: "dgate", url: "https://dgate-mcp-cn-beijing.aliyuncs.com/mcp/dgate", transport: "streamable_http", enabled: true, credentialUpdate: { mode: "preserve" } },
     });
     assert.equal(JSON.parse(moved.body).error, "mcp_credentials_target_changed");
 
@@ -113,13 +120,13 @@ test("developers bind remote connections to a service deployment; global rows st
     await f.app.inject({ method: "POST", url: "/api/users", headers: admin, payload: { subject: "mcp-product", name: "Product", email: "product@example.test", role: "product" } });
     await createService(f.app, "Orders", ["prod"]);
     const [deployment] = db.db.select().from(serviceDeployments).all();
-    const bound = { ...remote("Orders Dgate", DGATE_ENDPOINTS[0].url), serviceKey: "orders", environmentKey: "prod" };
+    const bound = { ...remote("Orders Dgate", "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate"), serviceKey: "orders", environmentKey: "prod" };
     const refused = await f.app.inject({ method: "POST", url: "/api/mcp-services", headers: product, payload: bound });
     assert.equal(JSON.parse(refused.body).error, "developer_role_required");
     const created = await f.app.inject({ method: "POST", url: "/api/mcp-services", headers: admin, payload: bound });
     assert.equal(created.statusCode, 201, created.body);
     const row = JSON.parse(created.body);
-    assert.deepEqual([row.deploymentId, row.service, row.dgate], [deployment!.id, { serviceKey: "orders", serviceName: "Orders", environmentKey: "prod" }, true]);
+    assert.deepEqual([row.deploymentId, row.service], [deployment!.id, { serviceKey: "orders", serviceName: "Orders", environmentKey: "prod" }]);
     assert.equal("generated" in row, false);
     const stdio = await f.app.inject({
       method: "POST",
