@@ -24,62 +24,6 @@ export const compareKey = (target: CompareTarget) => `${target.kind}\0${target.r
 
 const changeLabel: Record<SourceCommitFile["status"], string> = { added: "Added", modified: "Modified", deleted: "Deleted", renamed: "Renamed", copied: "Copied" };
 const statusLetter: Record<SourceCommitFile["status"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R", copied: "C" };
-const graphLaneWidth = 12;
-const graphLanePadding = 7;
-const graphRowHeight = 28;
-const graphMaxLanes = 6;
-type SourceGraphRow = { commit: SourceCommit; lane: number; before: Array<string | null>; after: Array<string | null> };
-const graphLaneX = (lane: number) => graphLanePadding + lane * graphLaneWidth;
-const graphLaneColor = (lane: number) => `var(--cat-${(lane % 5) + 1})`;
-const graphDisplayLane = (lane: number) => Math.min(lane, graphMaxLanes - 1);
-/** Assigns each commit a lane and the lanes crossing its row, newest commit first. */
-function sourceGraphRows(commits: SourceCommit[]): SourceGraphRow[] {
-  // Parents outside this page will never appear here, so their lanes end instead of widening the graph.
-  const known = new Set(commits.map((commit) => commit.hash));
-  let lanes: Array<string | null> = [];
-  return commits.map((commit) => {
-    let lane = lanes.indexOf(commit.hash);
-    if (lane < 0) lane = lanes.indexOf(null);
-    if (lane < 0) lane = lanes.length;
-    const before = [...lanes];
-    const first = commit.parents[0];
-    lanes[lane] = first && known.has(first) ? first : null;
-    for (const parent of commit.parents.slice(1)) {
-      if (!known.has(parent) || lanes.includes(parent)) continue;
-      let target = lanes.indexOf(null);
-      if (target < 0) target = lanes.length;
-      lanes[target] = parent;
-    }
-    while (lanes.length && lanes[lanes.length - 1] === null) lanes.pop();
-    return { commit, lane, before, after: [...lanes] };
-  });
-}
-type GraphSegment = { path: string; color: string };
-/** Vertical lane lines plus a curved merge edge from the node to each parent waiting in another lane. */
-function graphSegments(row: SourceGraphRow): GraphSegment[] {
-  const segments: GraphSegment[] = [];
-  const count = Math.min(Math.max(row.before.length, row.after.length), graphMaxLanes);
-  for (let lane = 0; lane < count; lane += 1) {
-    const x = graphLaneX(lane);
-    const top = row.before[lane] != null;
-    const bottom = row.after[lane] != null;
-    if (top && bottom) segments.push({ path: `M ${x} 0 L ${x} ${graphRowHeight}`, color: graphLaneColor(lane) });
-    else if (top) segments.push({ path: `M ${x} 0 L ${x} ${graphRowHeight / 2}`, color: graphLaneColor(lane) });
-    else if (bottom) segments.push({ path: `M ${x} ${graphRowHeight / 2} L ${x} ${graphRowHeight}`, color: graphLaneColor(lane) });
-  }
-  const nodeLane = graphDisplayLane(row.lane);
-  for (let lane = 0; lane < Math.min(row.after.length, graphMaxLanes); lane += 1) {
-    const hash = row.after[lane];
-    if (lane === nodeLane || !hash || !row.commit.parents.includes(hash)) continue;
-    const x1 = graphLaneX(nodeLane),
-      x2 = graphLaneX(lane);
-    segments.push({
-      path: `M ${x1} ${graphRowHeight / 2} C ${x1} ${graphRowHeight / 2 + 5}, ${x2} ${graphRowHeight - 5}, ${x2} ${graphRowHeight}`,
-      color: graphLaneColor(nodeLane),
-    });
-  }
-  return segments;
-}
 const changedPaths = (files: SourceCommitFile[]) => [...new Set(files.flatMap((file) => (file.previousPath ? [file.previousPath, file.path] : [file.path])))];
 
 /** A short commit hash with a copy button; the full hash is what gets copied. */
@@ -302,11 +246,6 @@ export function SourceControlView(props: {
     await props.mutate(() => discardSourcePaths(issueKey, repository, changedPaths([file])), true);
   };
   const sortedChanges = createMemo(() => [...changes()].sort((left, right) => left.path.localeCompare(right.path)));
-  const graphRows = createMemo(() => sourceGraphRows(commits()));
-  const graphWidth = createMemo(() => {
-    const lanes = graphRows().reduce((max, row) => Math.max(max, row.lane, row.before.length - 1, row.after.length - 1), 0);
-    return graphLaneX(graphDisplayLane(lanes)) + graphLanePadding;
-  });
 
   return (
     <div class="source-control" hidden={!props.visible}>
@@ -399,71 +338,57 @@ export function SourceControlView(props: {
         </Show>
         <div>
           <For each={commits()} fallback={<p class="source-empty-list">No commits</p>}>
-            {(commit, index) => {
-              const graph = () => graphRows()[index()]!;
-              return (
-                <div class="source-history-commit">
-                  <button
-                    type="button"
-                    class="source-history-row"
-                    aria-label={`${commit.subject}, ${commit.author}`}
-                    aria-expanded={expanded()[commit.hash] ? "true" : "false"}
-                    title={`${commit.subject}\n${commit.author} · ${commit.hash}`}
-                    onClick={() => void toggleCommit(commit)}
-                  >
-                    <svg class="source-history-graph" width={graphWidth()} height={graphRowHeight} viewBox={`0 0 ${graphWidth()} ${graphRowHeight}`} aria-hidden="true">
-                      <For each={graphSegments(graph())}>{(segment) => <path d={segment.path} stroke={segment.color} fill="none" stroke-linecap="round" />}</For>
-                      <circle
-                        cx={graphLaneX(graphDisplayLane(graph().lane))}
-                        cy={graphRowHeight / 2}
-                        r="3"
-                        fill={graphLaneColor(graphDisplayLane(graph().lane))}
-                        stroke="var(--surface)"
-                        stroke-width="1.5"
-                      />
-                    </svg>
-                    <Codicon name={expanded()[commit.hash] ? "chevron-down" : "chevron-right"} size={14} />
-                    <span class="source-history-subject">{commit.subject}</span>
-                    <code class="source-history-hash" title={commit.hash}>
-                      {commit.shortHash}
-                    </code>
-                  </button>
-                  <Show when={expanded()[commit.hash]}>
-                    <div class="source-history-files" role="group" aria-label={`Files in ${commit.subject}`}>
-                      <div class="source-history-meta">
-                        Commit <CopyHash hash={commit.hash} /> · {commit.author} · {relativeTime(commit.date)}
-                      </div>
-                      <Show when={commitFiles()[commit.hash]} fallback={<p class="source-empty-list">Loading…</p>}>
-                        {(files) => (
-                          <For each={files()} fallback={<p class="source-empty-list">No file changes</p>}>
-                            {(file) => (
-                              <div
-                                class={{
-                                  "source-change": true,
-                                  selected: props.comparisonKey === compareKey({ kind: "commit", repository: props.repository, path: file.path, revision: commit.hash }),
-                                }}
-                              >
-                                <button
-                                  type="button"
-                                  aria-label={`Commit file ${file.path}`}
-                                  title={`${changeLabel[file.status]}：${file.previousPath ? `${file.previousPath} → ` : ""}${file.path}`}
-                                  onClick={() => props.onCompare({ kind: "commit", repository: props.repository, path: file.path, revision: commit.hash })}
-                                >
-                                  <EditorFileIcon path={file.path} />
-                                  <span class="source-change-name">{basename(file.path)}</span>
-                                  <span class="source-change-directory">{directoryName(file.path)}</span>
-                                </button>
-                                <StatusLetter file={file} />
-                              </div>
-                            )}
-                          </For>
-                        )}
-                      </Show>
+            {(commit) => (
+              <div class="source-history-commit">
+                <button
+                  type="button"
+                  class="source-history-row"
+                  aria-label={`${commit.subject}, ${commit.author}`}
+                  aria-expanded={expanded()[commit.hash] ? "true" : "false"}
+                  title={`${commit.subject}\n${commit.author} · ${commit.hash}`}
+                  onClick={() => void toggleCommit(commit)}
+                >
+                  <Codicon name={expanded()[commit.hash] ? "chevron-down" : "chevron-right"} size={14} />
+                  <span class="source-history-subject">{commit.subject}</span>
+                  <small>
+                    {commit.author} · {relativeTime(commit.date)} · {commit.shortHash}
+                  </small>
+                </button>
+                <Show when={expanded()[commit.hash]}>
+                  <div class="source-history-files" role="group" aria-label={`Files in ${commit.subject}`}>
+                    <div class="source-history-meta">
+                      Commit <CopyHash hash={commit.hash} />
                     </div>
-                  </Show>
-                </div>
-              );
-            }}
+                    <Show when={commitFiles()[commit.hash]} fallback={<p class="source-empty-list">Loading…</p>}>
+                      {(files) => (
+                        <For each={files()} fallback={<p class="source-empty-list">No file changes</p>}>
+                          {(file) => (
+                            <div
+                              class={{
+                                "source-change": true,
+                                selected: props.comparisonKey === compareKey({ kind: "commit", repository: props.repository, path: file.path, revision: commit.hash }),
+                              }}
+                            >
+                              <button
+                                type="button"
+                                aria-label={`Commit file ${file.path}`}
+                                title={`${changeLabel[file.status]}：${file.previousPath ? `${file.previousPath} → ` : ""}${file.path}`}
+                                onClick={() => props.onCompare({ kind: "commit", repository: props.repository, path: file.path, revision: commit.hash })}
+                              >
+                                <EditorFileIcon path={file.path} />
+                                <span class="source-change-name">{basename(file.path)}</span>
+                                <span class="source-change-directory">{directoryName(file.path)}</span>
+                              </button>
+                              <StatusLetter file={file} />
+                            </div>
+                          )}
+                        </For>
+                      )}
+                    </Show>
+                  </div>
+                </Show>
+              </div>
+            )}
           </For>
           <Show when={historyCursor()}>
             <Button class="source-history-more" loading={historyLoading()} onClick={() => void loadMoreHistory()}>

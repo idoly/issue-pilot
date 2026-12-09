@@ -579,8 +579,8 @@ describe("native code browser", () => {
     await waitFor(() => expect(copyText).toHaveBeenCalledWith(revision));
     expect(await within(files).findByText("Copied")).toBeTruthy();
     const row = screen.getByRole("button", { name: /Saved change/ });
+    expect(row.textContent).toContain("Fixture");
     expect(row.textContent).toContain("cccccccc");
-    expect(files.textContent).toContain("Fixture");
   });
 
   it("searches every repository and reveals the selected Unicode match", async () => {
