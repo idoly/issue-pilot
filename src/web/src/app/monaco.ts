@@ -75,36 +75,110 @@ export const sourceEditorOptions = {
   occurrencesHighlight: "off",
   ...sourceIndentation,
 } satisfies monaco.editor.IStandaloneEditorConstructionOptions;
-monaco.editor.defineTheme("issue-pilot", {
-  base: "vs-dark",
-  inherit: true,
-  rules: [
-    { token: "", foreground: "E6EDF3" },
-    { token: "comment", foreground: "8B949E" },
-    { token: "keyword", foreground: "FF7B72" },
-    { token: "string", foreground: "A5D6FF" },
-    { token: "number", foreground: "79C0FF" },
-    { token: "type", foreground: "FFA657" },
-    { token: "type.identifier", foreground: "FFA657" },
-    { token: "tag", foreground: "7EE787" },
-    { token: "attribute.name", foreground: "79C0FF" },
-  ],
-  colors: {
-    "editor.background": "#0d1117",
-    "editor.foreground": "#e6edf3",
-    "editorLineNumber.foreground": "#6e7681",
-    "editorLineNumber.activeForeground": "#e6edf3",
-    "editor.selectionBackground": "#264f7880",
-    "editor.lineHighlightBackground": "#6e76810d",
-    "editor.lineHighlightBorder": "#00000000",
-    "editorGutter.background": "#0d1117",
-    "editorWidget.background": "#161b22",
-    "editorWidget.border": "#30363d",
-    focusBorder: "#1f6feb",
-    "diffEditor.insertedLineBackground": "#172a24",
-    "diffEditor.removedLineBackground": "#2b161b",
-    "diffEditor.insertedTextBackground": "#2ea04340",
-    "diffEditor.removedTextBackground": "#f8514940",
-  },
-});
+// The design's five palettes drive the editor too: the sunken surface instead of a fixed dark
+// background, tertiary text for comments, and the categorical/status hues for syntax marks.
+const probe = document.createElement("span");
+probe.hidden = true;
+probe.style.color = "light-dark(rgb(0 0 0), rgb(255 255 255))";
+document.body.append(probe);
+const isDarkScheme = () => getComputedStyle(probe).color === "rgb(255, 255, 255)";
+// Chrome serializes the oklch tokens as lab(); a 1x1 canvas converts any CSS color to sRGB channels.
+const colorCanvas = document.createElement("canvas");
+colorCanvas.width = 1;
+colorCanvas.height = 1;
+const colorContext = colorCanvas.getContext("2d", { willReadFrequently: true });
+function tokenColor(name: string, dark: boolean): string | null {
+  if (!colorContext) return null;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  if (!raw) return null;
+  const value = raw.startsWith("light-dark(") ? raw.slice("light-dark(".length, -1).split(",")[dark ? 1 : 0]?.trim() : raw;
+  if (!value) return null;
+  colorContext.clearRect(0, 0, 1, 1);
+  colorContext.fillStyle = value;
+  colorContext.fillRect(0, 0, 1, 1);
+  const [red, green, blue, alpha] = colorContext.getImageData(0, 0, 1, 1).data;
+  return alpha ? `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}` : null;
+}
+const themeTokens = [
+  "canvas",
+  "surface",
+  "sunken",
+  "hover",
+  "border",
+  "border-strong",
+  "text",
+  "text-2",
+  "text-3",
+  "accent",
+  "accent-soft",
+  "accent-text",
+  "ok",
+  "ok-soft",
+  "fail",
+  "fail-soft",
+  "wait",
+  "wait-soft",
+  "cat-1",
+  "cat-2",
+  "cat-3",
+  "cat-4",
+  "cat-5",
+] as const;
+const applyEditorTheme = () => {
+  const dark = isDarkScheme();
+  const colors = {} as Record<(typeof themeTokens)[number], string>;
+  for (const name of themeTokens) {
+    const value = tokenColor(`--${name}`, dark);
+    // Without CSS custom properties (tests, an unsupported engine) keep Monaco's own readable themes.
+    if (!value) return monaco.editor.setTheme(dark ? "vs-dark" : "vs");
+    colors[name] = value;
+  }
+  monaco.editor.defineTheme("issue-pilot", {
+    base: dark ? "vs-dark" : "vs",
+    inherit: true,
+    rules: [
+      { token: "comment", foreground: colors["text-3"].slice(1), fontStyle: "italic" },
+      { token: "keyword", foreground: colors["cat-3"].slice(1) },
+      { token: "string", foreground: colors.ok.slice(1) },
+      { token: "number", foreground: colors["cat-5"].slice(1) },
+      { token: "constant", foreground: colors["cat-4"].slice(1) },
+      { token: "type", foreground: colors["cat-2"].slice(1) },
+      { token: "type.identifier", foreground: colors["cat-2"].slice(1) },
+      { token: "function", foreground: colors["accent-text"].slice(1) },
+      { token: "tag", foreground: colors.accent.slice(1) },
+      { token: "attribute.name", foreground: colors.wait.slice(1) },
+      { token: "regexp", foreground: colors["cat-1"].slice(1) },
+      { token: "operator", foreground: colors["text-2"].slice(1) },
+      { token: "delimiter", foreground: colors["text-2"].slice(1) },
+    ],
+    colors: {
+      "editor.background": colors.sunken,
+      "editor.foreground": colors.text,
+      "editorCursor.foreground": colors.accent,
+      "editor.lineHighlightBackground": colors.hover,
+      "editor.selectionBackground": colors["accent-soft"],
+      "editor.inactiveSelectionBackground": colors["accent-soft"],
+      "editorLineNumber.foreground": colors["text-3"],
+      "editorLineNumber.activeForeground": colors["text-2"],
+      "editorGutter.background": colors.sunken,
+      "editorIndentGuide.background1": colors.border,
+      "editorIndentGuide.activeBackground1": colors["border-strong"],
+      "editorWidget.background": colors.surface,
+      "editorWidget.border": colors.border,
+      "editorHoverWidget.background": colors.surface,
+      "editorHoverWidget.border": colors.border,
+      "editorOverviewRuler.border": colors.border,
+      "diffEditor.insertedTextBackground": colors["ok-soft"],
+      "diffEditor.removedTextBackground": colors["fail-soft"],
+      "diffEditor.insertedLineBackground": colors["ok-soft"],
+      "diffEditor.removedLineBackground": colors["fail-soft"],
+      "diffEditor.diagonalFill": colors.border,
+      "diffEditor.unchangedRegionBackground": colors.surface,
+    },
+  });
+  monaco.editor.setTheme("issue-pilot");
+};
+applyEditorTheme();
+new MutationObserver(applyEditorTheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-color-scheme", "data-brand"] });
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyEditorTheme);
 export { monaco };
