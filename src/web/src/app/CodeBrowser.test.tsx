@@ -42,7 +42,7 @@ const clickReady = async (name: string | RegExp) => {
 };
 const open = async (name = "a.txt") => {
   fireEvent.click(await screen.findByRole("button", { name: new RegExp(name.replaceAll(".", "\\.")) }));
-  return (await screen.findByLabelText(`代码内容 ${name}`)) as HTMLTextAreaElement;
+  return (await screen.findByLabelText(`Code content ${name}`)) as HTMLTextAreaElement;
 };
 
 describe("native code browser", () => {
@@ -84,17 +84,17 @@ describe("native code browser", () => {
   it("saves only on request, with Ctrl+S or the save button, using the read hash", async () => {
     mount();
     const editor = await open();
-    expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存");
+    expect(screen.getByLabelText("File save status").textContent).toBe("Saved");
     await fireEvent.input(editor, { target: { value: "edited" } });
-    expect(screen.getByLabelText("文件保存状态").textContent).toBe("● 未保存");
+    expect(screen.getByLabelText("File save status").textContent).toBe("● Unsaved");
     // No timer writes a draft: only an explicit request does.
     await settle();
     expect(api.saveSourceFile).not.toHaveBeenCalled();
     fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
     await waitFor(() => expect(api.saveSourceFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "a.txt", "edited", "a".repeat(64)));
-    await waitFor(() => expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存"));
+    await waitFor(() => expect(screen.getByLabelText("File save status").textContent).toBe("Saved"));
     await fireEvent.input(editor, { target: { value: "edited again" } });
-    await clickReady("保存");
+    await clickReady("Save");
     await waitFor(() => expect(api.saveSourceFile).toHaveBeenLastCalledWith("ISSUE-20261017-001", "app", "a.txt", "edited again", "b".repeat(64)));
     expect(api.saveSourceFile).toHaveBeenCalledTimes(2);
   });
@@ -105,14 +105,14 @@ describe("native code browser", () => {
     const editor = await open();
     expect(editor.readOnly).toBe(false);
     await fireEvent.input(editor, { target: { value: "draft during a run" } });
-    expect(screen.getByText("Agent 运行中，结束后可保存")).toBeTruthy();
-    expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Agent is running; save when it finishes")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
     await settle();
     expect(api.saveSourceFile).not.toHaveBeenCalled();
     setRunning(false);
-    await waitFor(() => expect(screen.queryByText("Agent 运行中，结束后可保存")).toBeNull());
-    await clickReady("保存");
+    await waitFor(() => expect(screen.queryByText("Agent is running; save when it finishes")).toBeNull());
+    await clickReady("Save");
     await waitFor(() => expect(api.saveSourceFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "a.txt", "draft during a run", "a".repeat(64)));
   });
 
@@ -127,7 +127,7 @@ describe("native code browser", () => {
     await waitFor(() => expect(editor.value).toBe("first\nsecond\nthird\n"));
     expect(editor.selectionStart).toBe(8);
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存");
+    expect(screen.getByLabelText("File save status").textContent).toBe("Saved");
   });
 
   it("keeps a dirty draft when the file changes on disk and offers diff, overwrite and discard", async () => {
@@ -139,43 +139,43 @@ describe("native code browser", () => {
     api.loadSourceFile.mockResolvedValue(disk);
     setActivity(1);
     const bar = await screen.findByRole("alert");
-    expect(bar.textContent).toContain("磁盘上的文件已被修改");
+    expect(bar.textContent).toContain("The file on disk changed");
     expect(editor.value).toBe("my draft");
-    fireEvent.click(within(bar).getByRole("button", { name: "查看差异" }));
-    const diff = await screen.findByRole("region", { name: "代码差异" });
+    fireEvent.click(within(bar).getByRole("button", { name: "View diff" }));
+    const diff = await screen.findByRole("region", { name: "Code diff" });
     expect(diff.querySelector('[data-side="original"]')?.textContent).toBe("agent version");
     expect(diff.querySelector('[data-side="modified"]')?.textContent).toBe("my draft");
-    fireEvent.click(screen.getByRole("button", { name: "关闭差异" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close diff" }));
     // Overwrite re-reads the disk hash, so the write still replaces exactly the version the user saw.
     api.loadSourceFile.mockResolvedValueOnce({ ...disk, sha256: "d".repeat(64) });
-    fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "用我的覆盖" }));
+    fireEvent.click(within(await screen.findByRole("alert")).getByRole("button", { name: "Overwrite with mine" }));
     await waitFor(() => expect(api.saveSourceFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "a.txt", "my draft", "d".repeat(64)));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 
-    await fireEvent.input(await screen.findByLabelText("代码内容 a.txt"), { target: { value: "second draft" } });
+    await fireEvent.input(await screen.findByLabelText("Code content a.txt"), { target: { value: "second draft" } });
     api.saveSourceFile.mockRejectedValueOnce(new Error("source_file_changed"));
     api.loadSourceFile.mockResolvedValue({ ...file("a.txt", "newer agent version"), sha256: "e".repeat(64) });
-    fireEvent.keyDown(screen.getByLabelText("代码内容 a.txt"), { key: "s", ctrlKey: true });
+    fireEvent.keyDown(screen.getByLabelText("Code content a.txt"), { key: "s", ctrlKey: true });
     const refused = await screen.findByRole("alert");
-    expect(refused.textContent).toContain("磁盘上的文件已被修改");
-    expect((screen.getByLabelText("代码内容 a.txt") as HTMLTextAreaElement).value).toBe("second draft");
-    fireEvent.click(within(refused).getByRole("button", { name: "放弃我的" }));
-    await waitFor(() => expect(screen.getByLabelText("代码内容 a.txt")).toHaveProperty("value", "newer agent version"));
+    expect(refused.textContent).toContain("The file on disk changed");
+    expect((screen.getByLabelText("Code content a.txt") as HTMLTextAreaElement).value).toBe("second draft");
+    fireEvent.click(within(refused).getByRole("button", { name: "Discard mine" }));
+    await waitFor(() => expect(screen.getByLabelText("Code content a.txt")).toHaveProperty("value", "newer agent version"));
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存");
+    expect(screen.getByLabelText("File save status").textContent).toBe("Saved");
   });
 
   it("shows why a file is read-only", async () => {
     api.loadSourceRepositories.mockResolvedValue([{ name: "app", url: "https://example.test/app.git", branch: "main", baseCommit: "f".repeat(40), access: "read" }]);
     const view = mount({ environment: "prod" });
     await open();
-    expect(screen.getByLabelText("只读原因").textContent).toBe("只读 · 生产快照 ffffffff");
-    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+    expect(screen.getByLabelText("Read-only reason").textContent).toBe("Read-only · Production snapshot ffffffff");
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     view.unmount();
     mount({ environment: "dev", resolved: true });
-    fireEvent.click(await screen.findByRole("button", { name: "资源管理器" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Explorer" }));
     await open();
-    expect(screen.getByLabelText("只读原因").textContent).toBe("只读 · 已解决");
+    expect(screen.getByLabelText("Read-only reason").textContent).toBe("Read-only · Resolved");
   });
 
   it("releases the editor when a comparison supersedes an in-flight save", async () => {
@@ -190,15 +190,15 @@ describe("native code browser", () => {
     const editor = await open();
     await fireEvent.input(editor, { target: { value: "edited" } });
     fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
-    await waitFor(() => expect(screen.getByLabelText("文件保存状态").textContent).toBe("保存中…"));
+    await waitFor(() => expect(screen.getByLabelText("File save status").textContent).toBe("Saving…"));
     // A read-only comparison owns the panel while the save is still in flight; the save must settle anyway.
-    fireEvent.click(screen.getByRole("button", { name: "源代码管理" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
     fireEvent.click(await screen.findByRole("button", { name: /Saved change/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /提交文件 a\.txt/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Commit file a\.txt/ }));
     await waitFor(() => expect(api.loadSourceCommitFile).toHaveBeenCalledTimes(1));
     finish({ ...file("a.txt", "edited"), sha256: "b".repeat(64) });
-    fireEvent.click(await screen.findByRole("button", { name: "关闭差异" }));
-    await waitFor(() => expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存"));
+    fireEvent.click(await screen.findByRole("button", { name: "Close diff" }));
+    await waitFor(() => expect(screen.getByLabelText("File save status").textContent).toBe("Saved"));
   });
 
   it("refreshes changes after Agent activity and keeps Changes visible when Graph history fails", async () => {
@@ -215,11 +215,11 @@ describe("native code browser", () => {
     modified = true;
     // Without Agent activity there is no background polling.
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(screen.queryByRole("button", { name: "查看差异 a.txt" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "View diff a.txt" })).toBeNull();
     setActivity(1);
     await vi.advanceTimersByTimeAsync(0);
-    expect(screen.getByRole("button", { name: "查看差异 a.txt" })).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toBe("读取提交历史失败，请稍后重试。");
+    expect(screen.getByRole("button", { name: "View diff a.txt" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Reading commit history failed; try again later.");
   });
 
   it("preserves existing CRLF line endings when saving", async () => {
@@ -227,7 +227,7 @@ describe("native code browser", () => {
     mount();
     const editor = await open();
     await fireEvent.input(editor, { target: { value: "first\nchanged\n" } });
-    await clickReady("保存");
+    await clickReady("Save");
     await waitFor(() => expect(api.saveSourceFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "a.txt", "first\r\nchanged\r\n", "a".repeat(64)));
   });
 
@@ -237,7 +237,7 @@ describe("native code browser", () => {
       mount();
       const editor = await open();
       expect(editor.readOnly).toBe(true);
-      expect(screen.getByLabelText("只读原因").textContent).toBe("只读 · 混合换行");
+      expect(screen.getByLabelText("Read-only reason").textContent).toBe("Read-only · Mixed line endings");
       expect(api.saveSourceFile).not.toHaveBeenCalled();
     });
 
@@ -256,11 +256,11 @@ describe("native code browser", () => {
     mount();
     const editor = await open();
     expect(editor.readOnly).toBe(true);
-    fireEvent.click(screen.getByLabelText("文件操作"));
-    const unavailable = await screen.findByRole("menuitem", { name: "新建文件" });
+    fireEvent.click(screen.getByLabelText("File actions"));
+    const unavailable = await screen.findByRole("menuitem", { name: "New File" });
     expect(unavailable.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(unavailable);
-    expect(screen.queryByLabelText("文件操作路径")).toBeNull();
+    expect(screen.queryByLabelText("File action path")).toBeNull();
     fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
     expect(api.saveSourceFile).not.toHaveBeenCalled();
   });
@@ -268,31 +268,31 @@ describe("native code browser", () => {
   it("searches through the Source API and opens the selected result", async () => {
     mount();
     await screen.findByRole("button", { name: /a\.txt/ });
-    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
-    await fireEvent.input(await screen.findByLabelText("代码搜索文字"), { target: { value: "needle" } });
-    fireEvent.submit(screen.getByLabelText("代码搜索文字").closest("form")!);
-    fireEvent.click(await screen.findByRole("button", { name: "打开搜索结果 app/b.txt:1" }));
-    const editor = (await screen.findByLabelText("代码内容 b.txt")) as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await fireEvent.input(await screen.findByLabelText("Code search text"), { target: { value: "needle" } });
+    fireEvent.submit(screen.getByLabelText("Code search text").closest("form")!);
+    fireEvent.click(await screen.findByRole("button", { name: "Open search result app/b.txt:1" }));
+    const editor = (await screen.findByLabelText("Code content b.txt")) as HTMLTextAreaElement;
     expect(editor.value).toBe("b.txt content");
     expect(api.searchSource).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "needle", { caseSensitive: false, wordMatch: false }, expect.any(AbortSignal));
     // A save neither clears nor repeats the visible search.
     await fireEvent.input(editor, { target: { value: "needle edited" } });
     fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
     await waitFor(() => expect(api.saveSourceFile).toHaveBeenCalled());
-    await waitFor(() => expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存"));
+    await waitFor(() => expect(screen.getByLabelText("File save status").textContent).toBe("Saved"));
     await settle();
     expect(api.searchSource).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "打开搜索结果 app/b.txt:1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open search result app/b.txt:1" })).toBeTruthy();
   });
 
   it("re-runs a visible search when the tree changes, keeping the old results meanwhile", async () => {
     const [contentVersion, setContentVersion] = createSignal("first");
     render(() => <CodeBrowser issueKey="ISSUE-20261017-001" contentVersion={contentVersion()} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />);
     await screen.findByRole("button", { name: /a\.txt/ });
-    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
-    await fireEvent.input(await screen.findByLabelText("代码搜索文字"), { target: { value: "needle" } });
-    fireEvent.submit(screen.getByLabelText("代码搜索文字").closest("form")!);
-    await screen.findByRole("button", { name: "打开搜索结果 app/b.txt:1" });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await fireEvent.input(await screen.findByLabelText("Code search text"), { target: { value: "needle" } });
+    fireEvent.submit(screen.getByLabelText("Code search text").closest("form")!);
+    await screen.findByRole("button", { name: "Open search result app/b.txt:1" });
     let finish!: (value: Awaited<ReturnType<typeof api.searchSource>>) => void;
     api.searchSource.mockImplementationOnce(
       () =>
@@ -302,12 +302,12 @@ describe("native code browser", () => {
     );
     setContentVersion("Agent updated");
     await waitFor(() => expect(api.searchSource).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole("button", { name: "打开搜索结果 app/b.txt:1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open search result app/b.txt:1" })).toBeTruthy();
     finish({ matches: [{ path: "c.txt", line: 3, column: 1, preview: "needle" }], truncated: false });
-    expect(await screen.findByRole("button", { name: "打开搜索结果 app/c.txt:3" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "打开搜索结果 app/b.txt:1" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Open search result app/c.txt:3" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open search result app/b.txt:1" })).toBeNull();
     // A hidden search keeps its results and does not search on tree changes.
-    fireEvent.click(screen.getByRole("button", { name: "资源管理器" }));
+    fireEvent.click(screen.getByRole("button", { name: "Explorer" }));
     setContentVersion("Agent updated again");
     await settle();
     expect(api.searchSource).toHaveBeenCalledTimes(2);
@@ -317,12 +317,12 @@ describe("native code browser", () => {
     api.searchSource.mockResolvedValue({ matches: Array.from({ length: 10_000 }, (_, index) => ({ path: "many.txt", line: index + 1, column: 1, preview: "AI detail main" })), truncated: false });
     mount();
     await screen.findByRole("button", { name: /a\.txt/ });
-    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
-    await fireEvent.input(await screen.findByLabelText("代码搜索文字"), { target: { value: "AI" } });
-    fireEvent.submit(screen.getByLabelText("代码搜索文字").closest("form")!);
-    const more = await screen.findByRole("button", { name: /显示更多结果/ });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await fireEvent.input(await screen.findByLabelText("Code search text"), { target: { value: "AI" } });
+    fireEvent.submit(screen.getByLabelText("Code search text").closest("form")!);
+    const more = await screen.findByRole("button", { name: /Show more results/ });
     expect(document.querySelectorAll(".source-search-match")).toHaveLength(issuePilotConfig.web.sourceSearchPageMatches);
-    expect(screen.getByText("结果达到上限，请缩小搜索范围。")).toBeTruthy();
+    expect(screen.getByText("Result limit reached; narrow the search.")).toBeTruthy();
     fireEvent.click(more);
     await waitFor(() => expect(document.querySelectorAll(".source-search-match")).toHaveLength(issuePilotConfig.web.sourceSearchPageMatches * 2));
     expect(api.searchSource).toHaveBeenCalledTimes(1);
@@ -338,43 +338,43 @@ describe("native code browser", () => {
     );
     mount();
     await screen.findByRole("button", { name: /a\.txt/ });
-    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
-    const input = await screen.findByLabelText("代码搜索文字");
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const input = await screen.findByLabelText("Code search text");
     await fireEvent.input(input, { target: { value: "AI" } });
     fireEvent.submit(input.closest("form")!);
     await waitFor(() => expect(api.searchSource).toHaveBeenCalledTimes(1));
     const signal = api.searchSource.mock.calls[0]![4] as AbortSignal;
     await fireEvent.input(input, { target: { value: "needle" } });
     fireEvent.submit(input.closest("form")!);
-    expect(await screen.findByRole("button", { name: "打开搜索结果 app/b.txt:1" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Open search result app/b.txt:1" })).toBeTruthy();
     expect(signal.aborted).toBe(true);
     finish({ matches: [{ path: "stale.txt", line: 1, column: 1, preview: "AI" }], truncated: false });
     await settle();
-    expect(screen.queryByRole("button", { name: /打开搜索结果.*stale/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Open search result.*stale/ })).toBeNull();
   });
 
   it("lists uncommitted changes once, compares them with HEAD and commits all of them", async () => {
     api.loadSourceDiff.mockResolvedValue({ files: [changedFile], truncated: false });
     mount({ environment: "dev" });
-    await clickReady("查看差异 a.txt");
+    await clickReady("View diff a.txt");
     expect(await screen.findByText("before")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "代码差异" }).querySelector('[data-side="original"]')?.textContent).toBe("before");
-    expect(screen.getByText("a.txt · 未提交改动")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Code diff" }).querySelector('[data-side="original"]')?.textContent).toBe("before");
+    expect(screen.getByText("a.txt · Uncommitted changes")).toBeTruthy();
     expect(api.loadSourceDiffFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "a.txt", expect.any(AbortSignal));
-    expect(screen.getByLabelText("提交说明").getAttribute("placeholder")).toBe("提交说明（Ctrl+Enter 提交）");
-    await fireEvent.input(screen.getByLabelText("提交说明"), { target: { value: "update text" } });
+    expect(screen.getByLabelText("Commit message").getAttribute("placeholder")).toBe("Commit message (Ctrl+Enter to commit)");
+    await fireEvent.input(screen.getByLabelText("Commit message"), { target: { value: "update text" } });
     api.loadSourceDiff.mockResolvedValue({ files: [], truncated: false });
-    await clickReady("提交全部");
+    await clickReady("Commit All");
     await waitFor(() => expect(api.commitSourceChanges).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "update text"));
-    await waitFor(() => expect(screen.getByText("没有未提交改动")).toBeTruthy());
-    expect((screen.getByLabelText("提交说明") as HTMLInputElement).value).toBe("");
+    await waitFor(() => expect(screen.getByText("No uncommitted changes")).toBeTruthy());
+    expect((screen.getByLabelText("Commit message") as HTMLInputElement).value).toBe("");
   });
 
   it("leaves the Ctrl+Enter hint out of the commit box on touch devices", async () => {
     const matchMedia = window.matchMedia;
     vi.spyOn(window, "matchMedia").mockImplementation((query: string) => Object.assign(matchMedia(query), { matches: query === "(pointer: coarse)" }));
     mount({ environment: "dev" });
-    expect((await screen.findByLabelText("提交说明")).getAttribute("placeholder")).toBe("提交说明");
+    expect((await screen.findByLabelText("Commit message")).getAttribute("placeholder")).toBe("Commit message");
   });
 
   it("discards one file after confirmation and refuses Git writes while the Agent runs", async () => {
@@ -382,14 +382,14 @@ describe("native code browser", () => {
     api.loadSourceDiff.mockResolvedValue({ files: [{ status: "renamed", path: "new.txt", previousPath: "old.txt" }], truncated: false });
     const [running, setRunning] = createSignal(true);
     render(() => <CodeBrowser issueKey="ISSUE-20261017-001" environment="dev" agentRunning={running()} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />);
-    await screen.findByRole("button", { name: "查看差异 new.txt" });
-    expect((screen.getByRole("button", { name: "放弃 new.txt" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("button", { name: "提交全部" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("Agent 运行中，结束后可提交")).toBeTruthy();
+    await screen.findByRole("button", { name: "View diff new.txt" });
+    expect((screen.getByRole("button", { name: "Discard new.txt" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Commit All" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Agent is running; commit when it finishes")).toBeTruthy();
     setRunning(false);
-    await clickReady("放弃 new.txt");
+    await clickReady("Discard new.txt");
     await waitFor(() => expect(api.discardSourcePaths).toHaveBeenCalledWith("ISSUE-20261017-001", "app", ["old.txt", "new.txt"]));
-    expect(screen.queryByRole("button", { name: /暂存/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Stage/ })).toBeNull();
   });
 
   it("lists the Issue's cumulative change with line counts and compares it with the base", async () => {
@@ -410,14 +410,14 @@ describe("native code browser", () => {
       after: "issue text",
     });
     mount({ environment: "dev" });
-    const section = await screen.findByRole("region", { name: "本工单改动" });
+    const section = await screen.findByRole("region", { name: "Issue changes" });
     await waitFor(() => expect(section.textContent).toContain("+3"));
     expect(section.textContent).toContain("−1");
-    expect(section.textContent).toContain("基线 eeeeeeee");
-    expect(within(section).getByRole("button", { name: "查看本工单改动 logo.png" }).closest(".source-change")?.textContent).not.toContain("+");
-    fireEvent.click(within(section).getByRole("button", { name: "查看本工单改动 src/a.ts" }));
-    expect(await screen.findByText("a.ts · 本工单改动（基线 eeeeeeee）")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "代码差异" }).querySelector('[data-side="original"]')?.textContent).toBe("base text");
+    expect(section.textContent).toContain("Baseline eeeeeeee");
+    expect(within(section).getByRole("button", { name: "View issue changes for logo.png" }).closest(".source-change")?.textContent).not.toContain("+");
+    fireEvent.click(within(section).getByRole("button", { name: "View issue changes for src/a.ts" }));
+    expect(await screen.findByText("a.ts · Issue changes (baseline eeeeeeee)")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Code diff" }).querySelector('[data-side="original"]')?.textContent).toBe("base text");
     expect(api.loadSourceIssueDiffFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "src/a.ts", expect.any(AbortSignal));
   });
 
@@ -436,18 +436,18 @@ describe("native code browser", () => {
       after: "child",
     });
     mount({ environment: "dev" });
-    const section = await screen.findByRole("region", { name: "本工单改动" });
-    await waitFor(() => expect(section.textContent).toContain("相对版本分支 ffffffff"));
-    expect(section.textContent).not.toContain("基线 ffffffff");
-    fireEvent.click(within(section).getByRole("button", { name: "查看本工单改动 src/a.ts" }));
-    expect(await screen.findByText("a.ts · 本工单改动（相对版本分支 ffffffff）")).toBeTruthy();
+    const section = await screen.findByRole("region", { name: "Issue changes" });
+    await waitFor(() => expect(section.textContent).toContain("Version branch ffffffff"));
+    expect(section.textContent).not.toContain("Baseline ffffffff");
+    fireEvent.click(within(section).getByRole("button", { name: "View issue changes for src/a.ts" }));
+    expect(await screen.findByText("a.ts · Issue changes (version branch ffffffff)")).toBeTruthy();
   });
 
   it("offers no Issue change for a prod or test snapshot", async () => {
     mount({ environment: "prod" });
-    fireEvent.click(await screen.findByRole("button", { name: "源代码管理" }));
-    await screen.findByRole("region", { name: "提交历史" });
-    expect(screen.queryByRole("region", { name: "本工单改动" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Source Control" }));
+    await screen.findByRole("region", { name: "Commit history" });
+    expect(screen.queryByRole("region", { name: "Issue changes" })).toBeNull();
     expect(api.loadSourceIssueDiff).not.toHaveBeenCalled();
   });
 
@@ -460,7 +460,7 @@ describe("native code browser", () => {
       after: { path: "a.txt", version: "working-tree", content: unchanged + "\nnew ending\n" },
     });
     mount({ environment: "dev" });
-    await clickReady("查看差异 a.txt");
+    await clickReady("View diff a.txt");
     await waitFor(() => expect(monacoTestState.models.at(-1)?.getValue()).toBe(unchanged + "\nnew ending\n"));
     expect(monacoTestState.models.at(-2)?.getValue()).toBe(unchanged + "\nold ending\n");
   });
@@ -468,8 +468,8 @@ describe("native code browser", () => {
   it("requires a message before committing", async () => {
     api.loadSourceDiff.mockResolvedValue({ files: [changedFile], truncated: false });
     mount({ environment: "dev" });
-    await clickReady("提交全部");
-    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "请填写提交说明");
+    await clickReady("Commit All");
+    expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Enter a commit message");
     expect(api.commitSourceChanges).not.toHaveBeenCalled();
   });
 
@@ -487,12 +487,12 @@ describe("native code browser", () => {
     });
     mount({ environment: "dev" });
     await clickReady(/Saved change/);
-    await screen.findByRole("button", { name: "提交文件 a.txt" });
-    await clickReady("加载更早提交");
+    await screen.findByRole("button", { name: "Commit file a.txt" });
+    await clickReady("Load earlier commits");
     expect(await screen.findByRole("button", { name: /Earlier change/ })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "提交文件 a.txt" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Commit file a.txt" })).toBeTruthy();
     expect(api.loadSourceHistory).toHaveBeenLastCalledWith("ISSUE-20261017-001", "app", "", expect.any(AbortSignal), cursor);
-    expect(screen.queryByRole("button", { name: "加载更早提交" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load earlier commits" })).toBeNull();
   });
 
   it("ignores older history arriving after the selected repository changes", async () => {
@@ -515,9 +515,9 @@ describe("native code browser", () => {
       nextCursor: null,
     });
     mount({ environment: "dev" });
-    await clickReady("加载更早提交");
+    await clickReady("Load earlier commits");
     await waitFor(() => expect(api.loadSourceHistory).toHaveBeenCalledTimes(2));
-    fireEvent.click(screen.getByRole("button", { name: "仓库 other" }));
+    fireEvent.click(screen.getByRole("button", { name: "Repository other" }));
     expect(await screen.findByRole("button", { name: /Other repository/ })).toBeTruthy();
     finish({ commits: [{ hash: "e".repeat(40), shortHash: "eeeeeeee", parents: [], author: "Fixture", date: "2026-10-17T00:00:00Z", subject: "Stale history" }], truncated: false, nextCursor: null });
     await settle();
@@ -529,10 +529,10 @@ describe("native code browser", () => {
     mount({ environment: "dev" });
     await clickReady(/Saved change/);
     expect(api.loadSourceCommitFile).not.toHaveBeenCalled();
-    await clickReady("提交文件 a.txt");
+    await clickReady("Commit file a.txt");
     expect(await screen.findByText("old revision")).toBeTruthy();
     expect(screen.getByText("new revision")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "代码差异" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Code diff" })).toBeTruthy();
     expect(api.loadSourceCommitFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", revision, "a.txt", expect.any(AbortSignal));
   });
 
@@ -548,15 +548,15 @@ describe("native code browser", () => {
     }));
     mount({ environment: "dev" });
     await clickReady(/Saved change/);
-    const files = await screen.findByRole("group", { name: "Saved change 涉及的文件" });
-    for (const path of ["a.txt", "new.txt", "gone.txt"]) expect(within(files).getByRole("button", { name: `提交文件 ${path}` })).toBeTruthy();
-    expect(within(files).getByRole("button", { name: "提交文件 new.txt" }).getAttribute("title")).toContain("old.txt → new.txt");
+    const files = await screen.findByRole("group", { name: "Files in Saved change" });
+    for (const path of ["a.txt", "new.txt", "gone.txt"]) expect(within(files).getByRole("button", { name: `Commit file ${path}` })).toBeTruthy();
+    expect(within(files).getByRole("button", { name: "Commit file new.txt" }).getAttribute("title")).toContain("old.txt → new.txt");
     expect(api.loadSourceCommitFile).not.toHaveBeenCalled();
-    await clickReady("提交文件 new.txt");
+    await clickReady("Commit file new.txt");
     expect(await screen.findByText("before new.txt")).toBeTruthy();
-    expect(screen.getAllByRole("region", { name: "代码差异" })).toHaveLength(1);
+    expect(screen.getAllByRole("region", { name: "Code diff" })).toHaveLength(1);
     await clickReady(/Saved change/);
-    await waitFor(() => expect(screen.queryByRole("group", { name: "Saved change 涉及的文件" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("group", { name: "Files in Saved change" })).toBeNull());
     expect(screen.getByText("before new.txt")).toBeTruthy();
   });
 
@@ -576,29 +576,29 @@ describe("native code browser", () => {
     mount({ environment: "dev" });
     await clickReady(/Newest/);
     await clickReady(/Older/);
-    expect(await screen.findByRole("button", { name: "提交文件 old.txt" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Commit file old.txt" })).toBeTruthy();
     const groups = document.querySelectorAll(".source-history-commit");
     expect(groups).toHaveLength(2);
-    expect(within(groups[0] as HTMLElement).getByRole("button", { name: "提交文件 new.txt" })).toBeTruthy();
-    expect(within(groups[1] as HTMLElement).getByRole("button", { name: "提交文件 old.txt" })).toBeTruthy();
+    expect(within(groups[0] as HTMLElement).getByRole("button", { name: "Commit file new.txt" })).toBeTruthy();
+    expect(within(groups[1] as HTMLElement).getByRole("button", { name: "Commit file old.txt" })).toBeTruthy();
   });
 
   it("shows an empty Graph commit without replacing the central editor", async () => {
     api.loadSourceCommit.mockResolvedValue({ files: [], truncated: false });
     mount({ environment: "dev" });
     await clickReady(/Saved change/);
-    expect((await screen.findByRole("group", { name: "Saved change 涉及的文件" })).textContent).toContain("没有文件改动");
-    expect(screen.queryByRole("region", { name: "代码差异" })).toBeNull();
+    expect((await screen.findByRole("group", { name: "Files in Saved change" })).textContent).toContain("No file changes");
+    expect(screen.queryByRole("region", { name: "Code diff" })).toBeNull();
     expect(api.loadSourceCommitFile).not.toHaveBeenCalled();
   });
 
   it("reads line information, history and a commit comparison", async () => {
     mount();
     await open();
-    await waitFor(() => expect(screen.getByLabelText("当前行归属").textContent).toContain("Fixture"));
-    fireEvent.click(screen.getByRole("button", { name: "源代码管理" }));
+    await waitFor(() => expect(screen.getByLabelText("Current line attribution").textContent).toContain("Fixture"));
+    fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
     fireEvent.click(await screen.findByRole("button", { name: /Saved change/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "提交文件 a.txt" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Commit file a.txt" }));
     expect(await screen.findByText("old revision")).toBeTruthy();
     expect(screen.getByText("new revision")).toBeTruthy();
     expect(api.loadSourceCommitFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", revision, "a.txt", expect.any(AbortSignal));
@@ -619,24 +619,24 @@ describe("native code browser", () => {
     await waitFor(() => expect(api.loadSourceBlame).toHaveBeenCalledTimes(1));
     editor.setSelectionRange(6, 6);
     fireEvent.click(editor);
-    await waitFor(() => expect(screen.getByLabelText("当前行归属").textContent).toContain("Second author"));
+    await waitFor(() => expect(screen.getByLabelText("Current line attribution").textContent).toContain("Second author"));
     expect(api.loadSourceBlame).toHaveBeenLastCalledWith("ISSUE-20261017-001", "app", "a.txt", 2, expect.any(AbortSignal));
     expect(api.loadSourceBlame.mock.calls[0]![4]?.aborted).toBe(true);
     finish({ path: "a.txt", line: 1, author: "Stale author", commit: revision, shortCommit: "cccccccc", date: "2026-10-17T00:00:00Z", subject: "Stale line" });
     await settle();
-    expect(screen.getByLabelText("当前行归属").textContent).toContain("Second author");
-    expect(screen.getByText("行 2，列 1")).toBeTruthy();
+    expect(screen.getByLabelText("Current line attribution").textContent).toContain("Second author");
+    expect(screen.getByText("Ln 2, Col 1")).toBeTruthy();
   });
 
   it("shows the short hash of an expanded commit and copies the full one", async () => {
     vi.mocked(copyText).mockResolvedValue();
     mount({ environment: "dev" });
     fireEvent.click(await screen.findByRole("button", { name: /Saved change/ }));
-    const files = await screen.findByRole("group", { name: "Saved change 涉及的文件" });
+    const files = await screen.findByRole("group", { name: "Files in Saved change" });
     expect(files.textContent).toContain("cccccccc");
-    fireEvent.click(within(files).getByRole("button", { name: "复制提交号 cccccccc" }));
+    fireEvent.click(within(files).getByRole("button", { name: "Copy commit hash cccccccc" }));
     await waitFor(() => expect(copyText).toHaveBeenCalledWith(revision));
-    expect(await within(files).findByText("已复制")).toBeTruthy();
+    expect(await within(files).findByText("Copied")).toBeTruthy();
     const row = screen.getByRole("button", { name: /Saved change/ });
     expect(row.textContent).toContain("Fixture");
     expect(row.textContent).toContain("cccccccc");
@@ -650,16 +650,16 @@ describe("native code browser", () => {
     }));
     api.loadSourceFile.mockImplementation(async (_key: string, _repo: string, path: string) => file(path, "first\n订单 needle\nlast"));
     mount();
-    await screen.findByRole("button", { name: "仓库 other" });
-    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
-    await fireEvent.input(await screen.findByLabelText("代码搜索文字"), { target: { value: "needle" } });
-    fireEvent.submit(screen.getByLabelText("代码搜索文字").closest("form")!);
-    fireEvent.click(await screen.findByRole("button", { name: "打开搜索结果 other/result.txt:2" }));
-    const editor = (await screen.findByLabelText("代码内容 result.txt")) as HTMLTextAreaElement;
+    await screen.findByRole("button", { name: "Repository other" });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await fireEvent.input(await screen.findByLabelText("Code search text"), { target: { value: "needle" } });
+    fireEvent.submit(screen.getByLabelText("Code search text").closest("form")!);
+    fireEvent.click(await screen.findByRole("button", { name: "Open search result other/result.txt:2" }));
+    const editor = (await screen.findByLabelText("Code content result.txt")) as HTMLTextAreaElement;
     await waitFor(() => expect(editor.value.slice(editor.selectionStart, editor.selectionEnd)).toBe("needle"));
     expect(api.searchSource.mock.calls.map((call) => call[1])).toEqual(["app", "other"]);
     expect(api.loadSourceFile).toHaveBeenLastCalledWith("ISSUE-20261017-001", "other", "result.txt", expect.any(AbortSignal));
-    expect(screen.getByText("行 2，列 10")).toBeTruthy();
+    expect(screen.getByText("Ln 2, Col 10")).toBeTruthy();
   });
 
   it("opens independent roots and single-child chains, preserving expansion after a save", async () => {
@@ -679,20 +679,20 @@ describe("native code browser", () => {
                 : [{ path: "src/main/code/value.ts", name: "value.ts", type: "file", size: 12 }],
     }));
     mount();
-    expect((await screen.findByRole("button", { name: "仓库 app" })).getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByRole("button", { name: "仓库 other" }).getAttribute("aria-expanded")).toBe("true");
+    expect((await screen.findByRole("button", { name: "Repository app" })).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "Repository other" }).getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(await screen.findByRole("button", { name: "src" }));
     fireEvent.click(await screen.findByRole("button", { name: "value.ts" }));
-    const editor = (await screen.findByLabelText("代码内容 src/main/code/value.ts")) as HTMLTextAreaElement;
+    const editor = (await screen.findByLabelText("Code content src/main/code/value.ts")) as HTMLTextAreaElement;
     await fireEvent.input(editor, { target: { value: "edited" } });
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    fireEvent.click(screen.getByRole("button", { name: "仓库 other" }));
+    fireEvent.click(screen.getByRole("button", { name: "Repository other" }));
     expect(editor.value).toBe("edited");
     expect(confirm).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "仓库 app" }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "Repository app" }).getAttribute("aria-expanded")).toBe("true");
     const reads = api.loadSourceTree.mock.calls.length;
-    await clickReady("保存");
-    await waitFor(() => expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存"));
+    await clickReady("Save");
+    await waitFor(() => expect(screen.getByLabelText("File save status").textContent).toBe("Saved"));
     // Saving an existing file changes no directory listing, so the tree is not read again.
     await settle();
     expect(api.loadSourceTree.mock.calls.length).toBe(reads);
@@ -709,7 +709,7 @@ describe("native code browser", () => {
     const moveTo = async (offset: number, line: number) => {
       editor.setSelectionRange(offset, offset);
       fireEvent.click(editor);
-      await screen.findByText(`行 ${line}，列 1`);
+      await screen.findByText(`Ln ${line}, Col 1`);
     };
     await moveTo(6, 2);
     await waitFor(() => expect(api.loadSourceBlame).toHaveBeenCalledTimes(2));
@@ -720,7 +720,7 @@ describe("native code browser", () => {
       setTimeout(resolve, issuePilotConfig.web.sourceBlameDebounceMs + 100);
     });
     expect(api.loadSourceBlame.mock.calls.map((call) => call[3])).toEqual([1, 2]);
-    expect(screen.getByLabelText("当前行归属").textContent).toContain("Fixture");
+    expect(screen.getByLabelText("Current line attribution").textContent).toContain("Fixture");
     // A saved version is a new file version: its lines are read again.
     await fireEvent.input(editor, { target: { value: "first\nsecond changed\nthird\n" } });
     fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
@@ -735,12 +735,12 @@ describe("native code browser", () => {
     mount();
     await open();
     fireEvent.click(screen.getByRole("button", { name: "b.txt" }));
-    const placeholder = await screen.findByText("二进制文件，无法在编辑器中显示，可下载查看。");
-    const link = within(placeholder.parentElement!).getByRole("link", { name: "下载 b.txt" });
+    const placeholder = await screen.findByText("Binary file; it cannot be shown in the editor but can be downloaded.");
+    const link = within(placeholder.parentElement!).getByRole("link", { name: "Download b.txt" });
     expect(link.getAttribute("href")).toBe("/api/issues/ISSUE-20261017-001/files/download?path=app%2Fb.txt");
     // The file bar offers the same download.
-    expect(screen.getAllByRole("link", { name: "下载 b.txt" })).toHaveLength(2);
-    expect(screen.queryByLabelText(/代码内容/)).toBeNull();
+    expect(screen.getAllByRole("link", { name: "Download b.txt" })).toHaveLength(2);
+    expect(screen.queryByLabelText(/Code content/)).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -750,12 +750,12 @@ describe("native code browser", () => {
     render(() => (
       <CodeBrowser issueKey="ISSUE-20261017-001" environment="dev" revealRepository={target()} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />
     ));
-    expect((await screen.findByRole("button", { name: "源代码管理" })).getAttribute("aria-pressed")).toBe("true");
+    expect((await screen.findByRole("button", { name: "Source Control" })).getAttribute("aria-pressed")).toBe("true");
     setTarget({ repository: "other" });
-    await waitFor(() => expect(screen.getByRole("button", { name: "资源管理器" }).getAttribute("aria-pressed")).toBe("true"));
-    expect(await screen.findByRole("button", { name: "仓库 other" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "源代码管理" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "仓库 other" }).getAttribute("aria-pressed")).toBe("true"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Explorer" }).getAttribute("aria-pressed")).toBe("true"));
+    expect(await screen.findByRole("button", { name: "Repository other" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Repository other" }).getAttribute("aria-pressed")).toBe("true"));
   });
 
   it("returns to a file's last cursor when it is opened again", async () => {
@@ -764,25 +764,25 @@ describe("native code browser", () => {
     const editor = await open();
     editor.setSelectionRange(8, 8);
     fireEvent.click(editor);
-    await screen.findByText("行 2，列 3");
+    await screen.findByText("Ln 2, Col 3");
     await open("b.txt");
-    await screen.findByText("行 1，列 1");
+    await screen.findByText("Ln 1, Col 1");
     await open("a.txt");
-    await screen.findByText("行 2，列 3");
-    expect((screen.getByLabelText("代码内容 a.txt") as HTMLTextAreaElement).selectionStart).toBe(8);
+    await screen.findByText("Ln 2, Col 3");
+    expect((screen.getByLabelText("Code content a.txt") as HTMLTextAreaElement).selectionStart).toBe(8);
   });
 
   it("moves focus into the editor only when a search result is clicked", async () => {
     mount();
     await screen.findByRole("button", { name: /a\.txt/ });
-    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
-    await fireEvent.input(await screen.findByLabelText("代码搜索文字"), { target: { value: "needle" } });
-    fireEvent.submit(screen.getByLabelText("代码搜索文字").closest("form")!);
-    const result = await screen.findByRole("button", { name: "打开搜索结果 app/b.txt:1" });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    await fireEvent.input(await screen.findByLabelText("Code search text"), { target: { value: "needle" } });
+    fireEvent.submit(screen.getByLabelText("Code search text").closest("form")!);
+    const result = await screen.findByRole("button", { name: "Open search result app/b.txt:1" });
     result.focus();
     // Keyboard activation reports no click count and keeps the results focused.
     fireEvent.click(result, { detail: 0 });
-    const editor = await screen.findByLabelText("代码内容 b.txt");
+    const editor = await screen.findByLabelText("Code content b.txt");
     await settle();
     expect(document.activeElement).toBe(result);
     fireEvent.click(result, { detail: 1 });
@@ -799,10 +799,10 @@ describe("native code browser", () => {
           finish = resolve;
         }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "刷新代码" }));
+    fireEvent.click(screen.getByRole("button", { name: "Refresh code" }));
     await waitFor(() => expect(finish).toBeTypeOf("function"));
     expect(screen.getByRole("button", { name: "a.txt" })).toBeTruthy();
-    expect(screen.queryByText("加载中…")).toBeNull();
+    expect(screen.queryByText("Loading…")).toBeNull();
     finish({ path: "", entries: [{ name: "c.txt", path: "c.txt", type: "file", size: 1 }], truncated: false });
     expect(await screen.findByRole("button", { name: "c.txt" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "a.txt" })).toBeNull();
@@ -812,16 +812,16 @@ describe("native code browser", () => {
     const matchMedia = window.matchMedia;
     vi.spyOn(window, "matchMedia").mockImplementation((query: string) => Object.assign(matchMedia(query), { matches: query === "(max-width: 700px)" }));
     mount();
-    const navigation = screen.getByRole("navigation", { name: "代码导航" });
+    const navigation = screen.getByRole("navigation", { name: "Code navigation" });
     expect(navigation.hasAttribute("data-open")).toBe(true);
     await open();
     // Opening a file hands the screen to the editor.
     await waitFor(() => expect(navigation.hasAttribute("data-open")).toBe(false));
-    fireEvent.click(screen.getByRole("button", { name: "资源管理器" }));
+    fireEvent.click(screen.getByRole("button", { name: "Explorer" }));
     await waitFor(() => expect(navigation.hasAttribute("data-open")).toBe(true));
-    fireEvent.click(screen.getByRole("button", { name: "资源管理器" }));
+    fireEvent.click(screen.getByRole("button", { name: "Explorer" }));
     await waitFor(() => expect(navigation.hasAttribute("data-open")).toBe(false));
-    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(navigation.hasAttribute("data-open")).toBe(true));
   });
 
@@ -838,10 +838,10 @@ describe("native code browser", () => {
     fireEvent.click(await screen.findByRole("button", { name: /a\.txt/ }));
     await waitFor(() => expect(api.loadSourceFile).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByRole("button", { name: /b\.txt/ }));
-    expect(await screen.findByLabelText("代码内容 b.txt")).toHaveProperty("value", "b.txt content");
+    expect(await screen.findByLabelText("Code content b.txt")).toHaveProperty("value", "b.txt content");
     finish(file("a.txt"));
     await settle();
-    expect(screen.getByLabelText("代码内容 b.txt")).toHaveProperty("value", "b.txt content");
+    expect(screen.getByLabelText("Code content b.txt")).toHaveProperty("value", "b.txt content");
   });
 
   it("a successful file save replaces an older changes refresh", async () => {
@@ -861,7 +861,7 @@ describe("native code browser", () => {
     mount();
     const editor = await open();
     vi.useFakeTimers();
-    fireEvent.click(screen.getByRole("button", { name: "源代码管理" }));
+    fireEvent.click(screen.getByRole("button", { name: "Source Control" }));
     await vi.advanceTimersByTimeAsync(0);
     expect(calls).toBe(1);
     fireEvent.focus(window);
@@ -869,15 +869,15 @@ describe("native code browser", () => {
     expect(calls).toBe(2);
     await fireEvent.input(editor, { target: { value: "edited" } });
     await vi.advanceTimersByTimeAsync(0);
-    expect((screen.getByRole("button", { name: "保存" }) as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await vi.advanceTimersByTimeAsync(0);
     expect(api.saveSourceFile).toHaveBeenCalledTimes(1);
-    expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存");
+    expect(screen.getByLabelText("File save status").textContent).toBe("Saved");
     expect(calls).toBe(3);
     releaseRefresh({ files: [], truncated: false });
     await vi.advanceTimersByTimeAsync(0);
-    expect(screen.getByRole("button", { name: "查看差异 a.txt" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "View diff a.txt" })).toBeTruthy();
   });
 
   it("lets a write supersede a refresh that started before it", async () => {
@@ -898,39 +898,39 @@ describe("native code browser", () => {
     });
     api.discardSourcePaths.mockResolvedValue({ ok: true });
     mount({ environment: "dev" });
-    await screen.findByRole("button", { name: "查看差异 a.txt" });
+    await screen.findByRole("button", { name: "View diff a.txt" });
     // A focus-driven refresh is now in flight and will answer with pre-write rows.
     fireEvent.focus(window);
     await waitFor(() => expect(calls).toBe(2));
-    fireEvent.click(screen.getByRole("button", { name: "放弃 a.txt" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard a.txt" }));
     await waitFor(() => expect(api.discardSourcePaths).toHaveBeenCalled());
     await waitFor(() => expect(calls).toBeGreaterThanOrEqual(3));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "查看差异 a.txt" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "View diff a.txt" })).toBeNull());
     releaseRefresh({ files: [changedFile], truncated: false });
     await settle();
-    expect(screen.queryByRole("button", { name: "查看差异 a.txt" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "View diff a.txt" })).toBeNull();
   });
 
   it("creates, renames and deletes paths through the existing API", async () => {
     mount();
     await screen.findByRole("button", { name: /a\.txt/ });
-    fireEvent.click(screen.getByLabelText("文件操作"));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "新建文件" }));
-    await fireEvent.input(await screen.findByLabelText("文件操作路径"), { target: { value: "new.txt" } });
-    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    fireEvent.click(screen.getByLabelText("File actions"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "New File" }));
+    await fireEvent.input(await screen.findByLabelText("File action path"), { target: { value: "new.txt" } });
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
     await waitFor(() => expect(api.createSourceFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "new.txt", ""));
-    expect(await screen.findByLabelText("代码内容 new.txt")).toHaveProperty("value", "");
-    fireEvent.click(screen.getByLabelText("文件操作"));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "重命名" }));
-    await fireEvent.input(await screen.findByLabelText("文件操作路径"), { target: { value: "renamed.txt" } });
-    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    expect(await screen.findByLabelText("Code content new.txt")).toHaveProperty("value", "");
+    fireEvent.click(screen.getByLabelText("File actions"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    await fireEvent.input(await screen.findByLabelText("File action path"), { target: { value: "renamed.txt" } });
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
     await waitFor(() => expect(api.renameSourcePath).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "new.txt", "renamed.txt", false));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await open();
-    fireEvent.click(screen.getByLabelText("文件操作"));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "删除" }));
-    const dialog = await screen.findByRole("dialog", { name: "删除路径" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    fireEvent.click(screen.getByLabelText("File actions"));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Path" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(api.deleteSourcePath).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "a.txt", false));
   });
   it("does not reset the browser or break a running save when the Issue object is replaced with identical content", async () => {
@@ -956,7 +956,7 @@ describe("native code browser", () => {
     await settle();
     expect(api.loadSourceRepositories).toHaveBeenCalledTimes(loads);
     finishSave({ ...file("a.txt", "edited"), sha256: "b".repeat(64) });
-    await waitFor(() => expect(screen.getByLabelText("文件保存状态").textContent).toBe("已保存"));
+    await waitFor(() => expect(screen.getByLabelText("File save status").textContent).toBe("Saved"));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -964,15 +964,15 @@ describe("native code browser", () => {
     const changes = render(() => (
       <CodeBrowser issueKey="ISSUE-20261017-001" environment="dev" codeWriteAllowed={false} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />
     ));
-    expect(await screen.findByText(/只有开发角色可以修改开发工单的代码/)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "提交全部" })).toBeNull();
+    expect(await screen.findByText(/Only developers can edit or commit code for development issues/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Commit All" })).toBeNull();
     changes.unmount();
 
     render(() => <CodeBrowser issueKey="ISSUE-20261017-001" codeWriteAllowed={false} agentOpen detailsOpen onClose={() => {}} onToggleAgent={() => {}} onToggleDetails={() => {}} />);
     const editor = await open();
     expect(editor.readOnly).toBe(true);
-    expect(screen.getByLabelText("只读原因").textContent).toBe("只读 · 非开发角色");
-    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+    expect(screen.getByLabelText("Read-only reason").textContent).toBe("Read-only · Not a developer");
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     await fireEvent.input(editor, { target: { value: "edited" } });
     expect(api.saveSourceFile).not.toHaveBeenCalled();
   });

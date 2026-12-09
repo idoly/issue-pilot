@@ -73,7 +73,7 @@ export function SourceText(props: {
         }
         const language = sourceLanguage(value.path, value.value);
         if (model.getLanguageId() !== language) monaco.editor.setModelLanguage(model, language);
-        code.updateOptions({ readOnly: value.readonly, ...(value.readOnlyMessage ? { readOnlyMessage: { value: value.readOnlyMessage } } : {}), ariaLabel: `代码内容 ${value.path}` });
+        code.updateOptions({ readOnly: value.readonly, ...(value.readOnlyMessage ? { readOnlyMessage: { value: value.readOnlyMessage } } : {}), ariaLabel: `Code content ${value.path}` });
         if (value.reveal && value.reveal !== reveal) {
           reveal = value.reveal;
           let line: number, column: number;

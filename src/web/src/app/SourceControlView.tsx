@@ -24,7 +24,7 @@ import { coarsePointer, relativeTime } from "./model";
 export type CompareTarget = { kind: "working" | "issue"; repository: string; path: string } | { kind: "commit"; repository: string; path: string; revision: string };
 export const compareKey = (target: CompareTarget) => `${target.kind}\0${target.repository}\0${target.kind === "commit" ? target.revision : ""}\0${target.path}`;
 
-const changeLabel: Record<SourceCommitFile["status"], string> = { added: "新增", modified: "修改", deleted: "删除", renamed: "重命名", copied: "复制" };
+const changeLabel: Record<SourceCommitFile["status"], string> = { added: "Added", modified: "Modified", deleted: "Deleted", renamed: "Renamed", copied: "Copied" };
 const statusLetter: Record<SourceCommitFile["status"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R", copied: "C" };
 const changedPaths = (files: SourceCommitFile[]) => [...new Set(files.flatMap((file) => (file.previousPath ? [file.previousPath, file.path] : [file.path])))];
 
@@ -42,16 +42,16 @@ export function CopyHash(props: { hash: string }) {
         type="text"
         size="small"
         icon={<Codicon name="copy" size={14} />}
-        aria-label={`复制提交号 ${props.hash.slice(0, 8)}`}
-        title="复制完整提交号"
+        aria-label={`Copy commit hash ${props.hash.slice(0, 8)}`}
+        title="Copy full commit hash"
         onClick={() => {
           const hash = props.hash;
           copyText(hash).then(
             () => {
-              if (!disposed && hash === props.hash) setNotice("已复制");
+              if (!disposed && hash === props.hash) setNotice("Copied");
             },
             () => {
-              if (!disposed && hash === props.hash) setNotice("复制失败，请选中后按 Ctrl+C");
+              if (!disposed && hash === props.hash) setNotice("Copy failed; select the hash and press Ctrl+C");
             },
           );
         }}
@@ -73,7 +73,7 @@ function StatusLetter(props: { file: SourceCommitFile }) {
   );
 }
 
-/** 源代码管理 for the selected repository: its uncommitted changes, commit-all and commit history. */
+/** Source Control for the selected repository: its uncommitted changes, commit-all and commit history. */
 export function SourceControlView(props: {
   issueKey: string;
   repositories: SourceRepository[];
@@ -131,7 +131,7 @@ export function SourceControlView(props: {
         result.files.some((file, index) => file.path !== current[index]!.path || file.previousPath !== current[index]!.previousPath || file.status !== current[index]!.status)
       )
         setChanges(result.files);
-      setChangesError(result.truncated ? "变更条目超过上限，请缩小范围" : "");
+      setChangesError(result.truncated ? "Too many changes; narrow the scope" : "");
     } catch (cause) {
       if (request.isCurrent() && !request.signal.aborted) setChangesError(errorText(cause));
     } finally {
@@ -144,7 +144,7 @@ export function SourceControlView(props: {
       const result = await loadSourceIssueDiff(issueKey, repository, request.signal);
       if (!request.isCurrent()) return;
       setIssueChanges(result);
-      setIssueChangesError(result.truncated ? "改动文件超过上限，只列出部分文件" : "");
+      setIssueChangesError(result.truncated ? "Too many changed files; showing a subset" : "");
     } catch (cause) {
       if (request.isCurrent() && !request.signal.aborted) setIssueChangesError(errorText(cause));
     } finally {
@@ -180,7 +180,7 @@ export function SourceControlView(props: {
       if (!request.isCurrent()) return;
       const existing = new Set(commits().map((commit) => commit.hash));
       const added = page.commits.filter((commit) => !existing.has(commit.hash));
-      if (!added.length && page.truncated) throw new Error("历史列表已变化，请刷新后重试。");
+      if (!added.length && page.truncated) throw new Error("The history changed; refresh and try again.");
       setCommits((value) => [...value, ...added]);
       setHistoryCursor(page.nextCursor);
     } catch (cause) {
@@ -200,7 +200,7 @@ export function SourceControlView(props: {
       const result = await loadSourceCommit(props.issueKey, repository, commit.hash, "", request.signal);
       if (!request.isCurrent()) return;
       setCommitFiles((value) => ({ ...value, [commit.hash]: result.files }));
-      if (result.truncated) setHistoryError("提交文件超过上限，只列出部分文件");
+      if (result.truncated) setHistoryError("Too many commit files; showing a subset");
     } catch (cause) {
       if (request.isCurrent() && !request.signal.aborted) {
         setHistoryError(errorText(cause));
@@ -256,7 +256,7 @@ export function SourceControlView(props: {
     event?.preventDefault();
     if (writeBlocked() || !changes().length) return;
     if (!message().trim()) {
-      setMessageError("请填写提交说明");
+      setMessageError("Enter a commit message");
       return;
     }
     setMessageError("");
@@ -266,7 +266,7 @@ export function SourceControlView(props: {
     if (await props.mutate(() => commitSourceChanges(issueKey, repository, text), false)) setMessage("");
   };
   const discard = async (file: SourceCommitFile) => {
-    if (writeBlocked() || !window.confirm(`放弃 ${file.path} 的未提交改动？`)) return;
+    if (writeBlocked() || !window.confirm(`Discard uncommitted changes in ${file.path}?`)) return;
     const issueKey = props.issueKey,
       repository = props.repository;
     await props.mutate(() => discardSourcePaths(issueKey, repository, changedPaths([file])), true);
@@ -275,14 +275,14 @@ export function SourceControlView(props: {
 
   return (
     <div class="source-control" hidden={!props.visible}>
-      <div class="source-section-title">仓库</div>
+      <div class="source-section-title">Repositories</div>
       <div class="source-repository-list">
         <For each={props.repositories}>
           {(row) => (
             <button
               type="button"
               class={{ selected: row.name === props.repository }}
-              aria-label={`仓库 ${row.name}`}
+              aria-label={`Repository ${row.name}`}
               aria-pressed={row.name === props.repository ? "true" : "false"}
               onClick={() => props.onSelectRepository(row.name)}
             >
@@ -293,21 +293,21 @@ export function SourceControlView(props: {
           )}
         </For>
       </div>
-      <section class="source-git-pane" aria-label="未提交改动">
+      <section class="source-git-pane" aria-label="Uncommitted changes">
         <div class="source-section-title">
-          <span>源代码管理</span>
+          <span>Source Control</span>
           <span class="source-change-count">{changes().length}</span>
         </div>
         <Show when={props.roleRestricted}>
           <div class="source-git-notice" role="status">
-            只有开发角色可以修改开发工单的代码或提交。
+            Only developers can edit or commit code for development issues.
           </div>
         </Show>
         <Show when={props.writable}>
           <form class="source-commit-form" onSubmit={(event) => void commit(event)}>
             <Input
-              aria-label="提交说明"
-              placeholder={coarsePointer() ? "提交说明" : "提交说明（Ctrl+Enter 提交）"}
+              aria-label="Commit message"
+              placeholder={coarsePointer() ? "Commit message" : "Commit message (Ctrl+Enter to commit)"}
               value={message()}
               onValueChange={setMessage}
               onKeyDown={(event) => {
@@ -315,10 +315,10 @@ export function SourceControlView(props: {
               }}
             />
             <Button htmlType="submit" type="primary" disabled={writeBlocked() || !changes().length}>
-              提交全部
+              Commit All
             </Button>
             <Show when={props.agentRunning}>
-              <span class="source-save-hint">Agent 运行中，结束后可提交</span>
+              <span class="source-save-hint">Agent is running; commit when it finishes</span>
             </Show>
             <Show when={messageError()}>
               <span class="source-git-error" role="alert">
@@ -332,12 +332,12 @@ export function SourceControlView(props: {
             {changesError()}
           </div>
         </Show>
-        <For each={sortedChanges()} fallback={<p class="source-empty-list">没有未提交改动</p>}>
+        <For each={sortedChanges()} fallback={<p class="source-empty-list">No uncommitted changes</p>}>
           {(file) => (
             <div class={{ "source-change": true, selected: props.comparisonKey === compareKey({ kind: "working", repository: props.repository, path: file.path }) }}>
               <button
                 type="button"
-                aria-label={`查看差异 ${file.path}`}
+                aria-label={`View diff ${file.path}`}
                 title={file.previousPath ? `${file.previousPath} → ${file.path}` : file.path}
                 onClick={() => props.onCompare({ kind: "working", repository: props.repository, path: file.path })}
               >
@@ -346,8 +346,8 @@ export function SourceControlView(props: {
                 <span class="source-change-directory">{directoryName(file.path)}</span>
               </button>
               <Show when={props.writable}>
-                <Button type="text" size="small" aria-label={`放弃 ${file.path}`} title="放弃改动" disabled={writeBlocked()} onClick={() => void discard(file)}>
-                  放弃
+                <Button type="text" size="small" aria-label={`Discard ${file.path}`} title="Discard changes" disabled={writeBlocked()} onClick={() => void discard(file)}>
+                  Discard
                 </Button>
               </Show>
               <StatusLetter file={file} />
@@ -356,13 +356,17 @@ export function SourceControlView(props: {
         </For>
       </section>
       <Show when={props.development}>
-        <section class="source-issue-changes" aria-label="本工单改动">
+        <section class="source-issue-changes" aria-label="Issue changes">
           <div class="source-section-title">
-            <span>本工单改动</span>
+            <span>Issue changes</span>
             <Show when={issueChanges()}>
               {(value) => (
-                <Show when={value().versionBranch} fallback={<small title={`基线提交 ${value().base}`}>基线 {value().base.slice(0, 8)}</small>}>
-                  {(branch) => <small title={`相对版本分支 ${branch()}：从本工单与它的合并基点 ${value().base} 比较，不含其他子工单已合入的改动`}>相对版本分支 {value().base.slice(0, 8)}</small>}
+                <Show when={value().versionBranch} fallback={<small title={`Baseline commit ${value().base}`}>Baseline {value().base.slice(0, 8)}</small>}>
+                  {(branch) => (
+                    <small title={`Against version branch ${branch()}: compared from this issue's merge base ${value().base}, excluding changes merged from other child issues`}>
+                      Version branch {value().base.slice(0, 8)}
+                    </small>
+                  )}
                 </Show>
               )}
             </Show>
@@ -373,12 +377,12 @@ export function SourceControlView(props: {
               {issueChangesError()}
             </div>
           </Show>
-          <For each={issueChanges()?.files ?? []} fallback={<p class="source-empty-list">{issueChanges() ? "相对基线没有改动" : ""}</p>}>
+          <For each={issueChanges()?.files ?? []} fallback={<p class="source-empty-list">{issueChanges() ? "No changes against the baseline" : ""}</p>}>
             {(file) => (
               <div class={{ "source-change": true, selected: props.comparisonKey === compareKey({ kind: "issue", repository: props.repository, path: file.path }) }}>
                 <button
                   type="button"
-                  aria-label={`查看本工单改动 ${file.path}`}
+                  aria-label={`View issue changes for ${file.path}`}
                   title={file.previousPath ? `${file.previousPath} → ${file.path}` : file.path}
                   onClick={() => props.onCompare({ kind: "issue", repository: props.repository, path: file.path })}
                 >
@@ -400,15 +404,15 @@ export function SourceControlView(props: {
           </For>
         </section>
       </Show>
-      <section class="source-history" aria-label="提交历史">
-        <div class="source-section-title">提交历史</div>
+      <section class="source-history" aria-label="Commit history">
+        <div class="source-section-title">Commit history</div>
         <Show when={historyError()}>
           <div class="source-git-error" role="alert">
             {historyError()}
           </div>
         </Show>
         <div>
-          <For each={commits()} fallback={<p class="source-empty-list">没有提交记录</p>}>
+          <For each={commits()} fallback={<p class="source-empty-list">No commits</p>}>
             {(commit) => (
               <div class="source-history-commit">
                 <button
@@ -426,20 +430,20 @@ export function SourceControlView(props: {
                   </small>
                 </button>
                 <Show when={expanded()[commit.hash]}>
-                  <div class="source-history-files" role="group" aria-label={`${commit.subject} 涉及的文件`}>
+                  <div class="source-history-files" role="group" aria-label={`Files in ${commit.subject}`}>
                     <div class="source-history-meta">
-                      提交 <CopyHash hash={commit.hash} />
+                      Commit <CopyHash hash={commit.hash} />
                     </div>
-                    <Show when={commitFiles()[commit.hash]} fallback={<p class="source-empty-list">读取中…</p>}>
+                    <Show when={commitFiles()[commit.hash]} fallback={<p class="source-empty-list">Loading…</p>}>
                       {(files) => (
-                        <For each={files()} fallback={<p class="source-empty-list">没有文件改动</p>}>
+                        <For each={files()} fallback={<p class="source-empty-list">No file changes</p>}>
                           {(file) => (
                             <div
                               class={{ "source-change": true, selected: props.comparisonKey === compareKey({ kind: "commit", repository: props.repository, path: file.path, revision: commit.hash }) }}
                             >
                               <button
                                 type="button"
-                                aria-label={`提交文件 ${file.path}`}
+                                aria-label={`Commit file ${file.path}`}
                                 title={`${changeLabel[file.status]}：${file.previousPath ? `${file.previousPath} → ` : ""}${file.path}`}
                                 onClick={() => props.onCompare({ kind: "commit", repository: props.repository, path: file.path, revision: commit.hash })}
                               >
@@ -460,7 +464,7 @@ export function SourceControlView(props: {
           </For>
           <Show when={historyCursor()}>
             <Button class="source-history-more" loading={historyLoading()} onClick={() => void loadMoreHistory()}>
-              加载更早提交
+              Load earlier commits
             </Button>
           </Show>
         </div>

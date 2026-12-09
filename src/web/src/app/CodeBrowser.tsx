@@ -64,7 +64,7 @@ function Directory(props: { issueKey: string; repository: string; path: string; 
       .then((tree) => {
         if (request.signal.aborted) return;
         setEntries(tree.entries);
-        setError(tree.truncated ? "目录条目超过上限，请进入子目录查看" : "");
+        setError(tree.truncated ? "Too many directory entries; open a subdirectory" : "");
       })
       .catch((cause) => {
         if (!request.signal.aborted) setError(errorText(cause));
@@ -75,9 +75,9 @@ function Directory(props: { issueKey: string; repository: string; path: string; 
   });
   onCleanup(() => controller?.abort());
   return (
-    <ul class="source-tree" aria-label={props.path || "仓库文件"}>
+    <ul class="source-tree" aria-label={props.path || "Repository files"}>
       <Show when={!loaded()}>
-        <li class="muted">加载中…</li>
+        <li class="muted">Loading…</li>
       </Show>
       <Show when={error()}>
         <li role="alert">{error()}</li>
@@ -143,7 +143,7 @@ export default function CodeBrowser(props: {
   agentRunning?: boolean;
   /** Mirrors the server role gate: a code-writable Issue's source belongs to developers. */
   codeWriteAllowed?: boolean;
-  /** Each new object reveals that repository in 资源管理器 (from the 工作目录 list). */
+  /** Each new object reveals that repository in Explorer (from the working directory list). */
   revealRepository?: { repository: string };
   agentOpen: boolean;
   detailsOpen: boolean;
@@ -154,7 +154,7 @@ export default function CodeBrowser(props: {
   onResize?: (panel: SourcePanel, size: number) => void;
 }) {
   const [repositories, setRepositories] = createSignal<SourceRepository[]>([], { name: "sourceRepositories" });
-  // The repository 源代码管理 shows and new paths default to; opening a file selects its repository.
+  // The repository Source Control shows and new paths default to; opening a file selects its repository.
   const [repository, setRepository] = createSignal("", { name: "sourceRepository" });
   const [view, setView] = createSignal<View>(untrack(() => props.environment) === "dev" ? "changes" : "files", { name: "sourceView" });
   const [selected, setSelected] = createSignal<{ repository: string; path: string; directory: boolean }>({ repository: "", path: "", directory: true });
@@ -175,7 +175,7 @@ export default function CodeBrowser(props: {
   const [panelLoading, setPanelLoading] = createSignal(false);
   const [mutating, setMutating] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
-  // treeVersion re-reads expanded directories; changesVersion re-reads 源代码管理's lists.
+  // treeVersion re-reads expanded directories; changesVersion re-reads Source Control's lists.
   const [treeVersion, setTreeVersion] = createSignal(0, { name: "sourceTreeVersion" });
   const [changesVersion, setChangesVersion] = createSignal(0, { name: "sourceChangesVersion" });
   const [cursor, setCursor] = createSignal({ line: 1, column: 1 });
@@ -216,11 +216,11 @@ export default function CodeBrowser(props: {
   const readOnlyReason = () => {
     const current = currentRepository();
     if (props.environment === "prod" || props.environment === "test")
-      return `${props.environment === "prod" ? "生产快照" : "测试快照"}${current?.baseCommit ? ` ${current.baseCommit.slice(0, 8)}` : ""}`;
-    if (props.resolved) return "已解决";
-    if (roleRestricted()) return "非开发角色";
-    if (current?.access !== "write") return "开发快照";
-    if (lineEndings(file()?.content ?? "") === "mixed") return "混合换行";
+      return `${props.environment === "prod" ? "Production snapshot" : "Test snapshot"}${current?.baseCommit ? ` ${current.baseCommit.slice(0, 8)}` : ""}`;
+    if (props.resolved) return "Resolved";
+    if (roleRestricted()) return "Not a developer";
+    if (current?.access !== "write") return "Development snapshot";
+    if (lineEndings(file()?.content ?? "") === "mixed") return "Mixed line endings";
     return "";
   };
   const canSave = () => editable() && dirty() && !props.agentRunning && !busy() && !fileLoading();
@@ -230,7 +230,7 @@ export default function CodeBrowser(props: {
   const report = (cause: unknown) => setError(errorText(cause));
   const mayLeave = () => {
     if (!dirty()) return true;
-    if (!window.confirm("文件有未保存修改，是否放弃这些修改？")) return false;
+    if (!window.confirm("This file has unsaved changes. Discard them?")) return false;
     setDraft(normalizedText(file()!.content));
     return true;
   };
@@ -288,7 +288,7 @@ export default function CodeBrowser(props: {
           const kept = (name: string) => rows.some((row) => row.name === name && row.url === (previousRows.find((old) => old.name === name)?.url ?? row.url));
           setRepositories(rows);
           if (file() && !kept(fileRepository())) {
-            if (dirty()) setError("当前仓库已变化，未保存内容仍在编辑区，请先复制或另存。");
+            if (dirty()) setError("The repository changed; your unsaved content is still in the editor. Copy or save it first.");
             else resetFile();
           }
           if (!kept(repository())) setRepository(rows[0]?.name ?? "");
@@ -313,7 +313,7 @@ export default function CodeBrowser(props: {
       setRepository(target.repository);
       setSelected({ repository: target.repository, path: "", directory: true });
       queueMicrotask(() =>
-        [...(rootElement?.querySelectorAll(".source-repository-root") ?? [])].find((root) => root.getAttribute("aria-label") === `仓库 ${target.repository}`)?.scrollIntoView({ block: "start" }),
+        [...(rootElement?.querySelectorAll(".source-repository-root") ?? [])].find((root) => root.getAttribute("aria-label") === `Repository ${target.repository}`)?.scrollIntoView({ block: "start" }),
       );
     },
   );
@@ -393,15 +393,15 @@ export default function CodeBrowser(props: {
       if (target.kind === "commit") {
         const result = await loadSourceCommitFile(props.issueKey, target.repository, target.revision, target.path, request.signal);
         sides = { before: result.before?.content ?? null, after: result.after?.content ?? null };
-        label = `提交 ${target.revision.slice(0, 8)}`;
+        label = `Commit ${target.revision.slice(0, 8)}`;
       } else if (target.kind === "issue") {
         const result = await loadSourceIssueDiffFile(props.issueKey, target.repository, target.path, request.signal);
         sides = result;
-        label = `本工单改动（${result.versionBranch ? "相对版本分支" : "基线"} ${result.base.slice(0, 8)}）`;
+        label = `Issue changes (${result.versionBranch ? "version branch" : "baseline"} ${result.base.slice(0, 8)})`;
       } else {
         const result = await loadSourceDiffFile(props.issueKey, target.repository, target.path, request.signal);
         sides = { before: result.before?.content ?? null, after: result.after?.content ?? null };
-        label = "未提交改动";
+        label = "Uncommitted changes";
       }
       if (!request.isCurrent()) return;
       if (narrowScreen()) setNavigationOpen(false);
@@ -461,7 +461,7 @@ export default function CodeBrowser(props: {
       const saved = await saveSourceFile(props.issueKey, name, current.path, current.content.includes("\r\n") ? content.replace(/\n/g, "\r\n") : content, sha256);
       // A comparison leaves this file open, so the saved content still owns the buffer.
       if (owner !== scope || file() !== current) return;
-      // Saving an existing file changes no directory listing; only 源代码管理 re-reads.
+      // Saving an existing file changes no directory listing; only Source Control re-reads.
       setFile(saved);
       setConflict(null);
       setChangesVersion((value) => value + 1);
@@ -520,7 +520,7 @@ export default function CodeBrowser(props: {
     panelTask.cancel();
     setComparison({
       key: "conflict",
-      title: `${basename(current.path)} · 磁盘版本 ↔ 我的草稿`,
+      title: `${basename(current.path)} · Disk version ↔ my draft`,
       repository: fileRepository(),
       path: current.path,
       canOpen: true,
@@ -590,7 +590,7 @@ export default function CodeBrowser(props: {
       return;
     }
     if (value.dirty) {
-      setBlameStatus("未保存的更改");
+      setBlameStatus("Unsaved changes");
       return;
     }
     const fileKey = JSON.stringify([value.issueKey, value.repository, value.file.path, value.file.sha256]);
@@ -603,7 +603,7 @@ export default function CodeBrowser(props: {
       setBlame(cached);
       return;
     }
-    setBlameStatus("读取行信息…");
+    setBlameStatus("Reading line info…");
     const request = new AbortController();
     const timer = setTimeout(() => {
       void loadSourceBlame(value.issueKey, value.repository, value.file!.path, value.line, request.signal)
@@ -613,7 +613,7 @@ export default function CodeBrowser(props: {
           setBlame(result);
         })
         .catch(() => {
-          if (!request.signal.aborted) setBlameStatus("暂无行信息");
+          if (!request.signal.aborted) setBlameStatus("No line info");
         });
     }, sharedConfig.web.sourceBlameDebounceMs);
     return () => {
@@ -670,9 +670,9 @@ export default function CodeBrowser(props: {
     else if (affectsFile && current.kind === "delete") resetFile();
   };
   const views = [
-    { value: "files" as const, label: "资源管理器", icon: File },
-    { value: "search" as const, label: "搜索", icon: Search },
-    { value: "changes" as const, label: "源代码管理", icon: GitBranch },
+    { value: "files" as const, label: "Explorer", icon: File },
+    { value: "search" as const, label: "Search", icon: Search },
+    { value: "changes" as const, label: "Source Control", icon: GitBranch },
   ];
   const activePath = () => comparison()?.path ?? file()?.path ?? unavailable()?.path ?? "";
   const closeFile = () => {
@@ -697,18 +697,18 @@ export default function CodeBrowser(props: {
   };
   window.addEventListener("keydown", keyboard);
   onCleanup(() => window.removeEventListener("keydown", keyboard));
-  const actionTitle = () => ({ file: "新建文件", directory: "新建目录", rename: "重命名", delete: "删除路径" })[action()?.kind ?? "file"];
+  const actionTitle = () => ({ file: "New File", directory: "New Directory", rename: "Rename", delete: "Delete Path" })[action()?.kind ?? "file"];
   const pathWritable = () => repoWritable(selected().repository || repository()) && !props.agentRunning;
 
   return (
-    <section ref={rootElement} class="source-browser" aria-label={`${props.issueKey} 代码浏览器`}>
+    <section ref={rootElement} class="source-browser" aria-label={`${props.issueKey} code browser`}>
       <header class="source-browser-header">
         <div class="source-browser-title">
           <Code2 size={16} />
-          <strong>代码</strong>
+          <strong>Code</strong>
           <small>{props.issueKey}</small>
         </div>
-        <Toolbar class="source-view-switcher" aria-label="代码视图" loop>
+        <Toolbar class="source-view-switcher" aria-label="Code views" loop>
           <For each={views}>
             {(item) => (
               <ToolbarButton
@@ -730,18 +730,18 @@ export default function CodeBrowser(props: {
             )}
           </For>
         </Toolbar>
-        <Button type="text" shape="circle" icon={<Codicon name="refresh" size={16} />} aria-label="刷新代码" title="刷新代码" onClick={refresh} />
-        <Toggle class="ui-button ui-button-circle" data-variant="text" aria-label="Agent面板" pressed={props.agentOpen} onPressedChange={props.onToggleAgent}>
+        <Button type="text" shape="circle" icon={<Codicon name="refresh" size={16} />} aria-label="Refresh code" title="Refresh code" onClick={refresh} />
+        <Toggle class="ui-button ui-button-circle" data-variant="text" aria-label="Agent panel" pressed={props.agentOpen} onPressedChange={props.onToggleAgent}>
           <PanelBottom size={16} />
         </Toggle>
-        <Toggle class="ui-button ui-button-circle" data-variant="text" aria-label="工单详情" pressed={props.detailsOpen} onPressedChange={props.onToggleDetails}>
+        <Toggle class="ui-button ui-button-circle" data-variant="text" aria-label="Issue details" pressed={props.detailsOpen} onPressedChange={props.onToggleDetails}>
           <PanelRight size={16} />
         </Toggle>
         <Button
           type="text"
           shape="circle"
           icon={<X size={16} />}
-          aria-label="关闭代码浏览器"
+          aria-label="Close code browser"
           onClick={() => {
             if (mayLeave()) props.onClose();
           }}
@@ -749,32 +749,32 @@ export default function CodeBrowser(props: {
       </header>
       <Show when={loading() || panelLoading() || fileLoading()}>
         <div class="source-loading" role="status">
-          代码加载中…
+          Loading…
         </div>
       </Show>
       <div class="source-body">
-        <nav class={`source-navigation source-nav-${view()}`} data-open={navigationOpen() ? "" : undefined} aria-label="代码导航">
+        <nav class={`source-navigation source-nav-${view()}`} data-open={navigationOpen() ? "" : undefined} aria-label="Code navigation">
           <div class="source-explorer" hidden={view() !== "files"}>
             <div class="source-view-actions">
               <Menu>
-                <MenuTrigger class="ui-button ui-button-small" data-variant="text" aria-label="文件操作" title="文件操作">
+                <MenuTrigger class="ui-button ui-button-small" data-variant="text" aria-label="File actions" title="File actions">
                   <Codicon name="ellipsis" size={14} />
                 </MenuTrigger>
                 <MenuContent class="source-path-menu" align="end">
                   <MenuItem value="file" disabled={!pathWritable() || busy()} onSelect={() => openAction("file")}>
                     <Plus size={13} />
-                    新建文件
+                    New File
                   </MenuItem>
                   <MenuItem value="directory" disabled={!pathWritable() || busy()} onSelect={() => openAction("directory")}>
-                    新建目录
+                    New Directory
                   </MenuItem>
                   <MenuItem value="rename" disabled={!pathWritable() || busy() || !selected().path} onSelect={() => openAction("rename")}>
                     <Pencil size={13} />
-                    重命名
+                    Rename
                   </MenuItem>
                   <MenuItem value="delete" class="source-delete-action" disabled={!pathWritable() || busy() || !selected().path} onSelect={() => openAction("delete")}>
                     <Trash2 size={13} />
-                    删除
+                    Delete
                   </MenuItem>
                 </MenuContent>
               </Menu>
@@ -787,7 +787,7 @@ export default function CodeBrowser(props: {
                   <section class="source-repository-tree">
                     <button
                       class="source-repository-root"
-                      aria-label={`仓库 ${row().name}`}
+                      aria-label={`Repository ${row().name}`}
                       aria-expanded={expanded() ? "true" : "false"}
                       onClick={(event) => {
                         const next = !expanded();
@@ -867,21 +867,21 @@ export default function CodeBrowser(props: {
               <Show
                 when={!editable()}
                 fallback={
-                  <span class={{ "source-save-status": true, dirty: dirty() }} aria-label="文件保存状态">
-                    {saving() ? "保存中…" : dirty() ? "● 未保存" : "已保存"}
+                  <span class={{ "source-save-status": true, dirty: dirty() }} aria-label="File save status">
+                    {saving() ? "Saving…" : dirty() ? "● Unsaved" : "Saved"}
                   </span>
                 }
               >
-                <span class="source-read-only" aria-label="只读原因">
-                  只读 · {readOnlyReason()}
+                <span class="source-read-only" aria-label="Read-only reason">
+                  Read-only · {readOnlyReason()}
                 </span>
               </Show>
               <Show when={editable() && props.agentRunning}>
-                <span class="source-save-hint">Agent 运行中，结束后可保存</span>
+                <span class="source-save-hint">Agent is running; save when it finishes</span>
               </Show>
               <Show when={editable()}>
                 <Button size="small" type="primary" disabled={!canSave() || Boolean(conflict())} onClick={save}>
-                  保存
+                  Save
                 </Button>
               </Show>
             </Show>
@@ -891,38 +891,38 @@ export default function CodeBrowser(props: {
                 data-variant="text"
                 href={issueWorkFileUrl(props.issueKey, `${fileRepository()}/${activePath()}`)}
                 download={basename(activePath())}
-                aria-label={`下载 ${activePath()}`}
-                title="下载文件"
+                aria-label={`Download ${activePath()}`}
+                title="Download file"
               >
                 <Download size={15} />
               </a>
             </Show>
             <div class="source-comparison-tools" ref={comparisonToolbar} />
-            <Button type="text" size="small" icon={<X size={14} />} aria-label={comparison() ? "关闭差异" : "关闭文件"} onClick={closeFile} />
+            <Button type="text" size="small" icon={<X size={14} />} aria-label={comparison() ? "Close diff" : "Close file"} onClick={closeFile} />
           </div>
           <Show when={error() && !action()}>
             <div class="source-error" role="alert">
               <span>{error()}</span>
-              <Button type="text" size="small" icon={<X size={14} />} aria-label="关闭提示" onClick={() => setError("")} />
+              <Button type="text" size="small" icon={<X size={14} />} aria-label="Dismiss" onClick={() => setError("")} />
             </div>
           </Show>
           <Show when={conflict() && file() && !comparison()}>
             <div class="source-conflict" role="alert">
-              <span>磁盘上的文件已被修改（可能来自 Agent），你的草稿尚未保存。</span>
+              <span>The file on disk changed (possibly by the Agent); your draft is unsaved.</span>
               <Button size="small" type="text" onClick={showConflict}>
-                查看差异
+                View diff
               </Button>
               <Button size="small" type="text" disabled={!canSave()} onClick={() => void overwriteDisk()}>
-                用我的覆盖
+                Overwrite with mine
               </Button>
               <Button size="small" type="text" disabled={busy()} onClick={() => void discardDraft()}>
-                放弃我的
+                Discard mine
               </Button>
             </div>
           </Show>
           <Show when={comparison()}>
             {(value) => (
-              <AsyncBoundary label="差异视图">
+              <AsyncBoundary label="Diff view">
                 <SourceDiff
                   value={value()}
                   toolbar={comparisonToolbar}
@@ -940,19 +940,19 @@ export default function CodeBrowser(props: {
             <Show
               when={file()}
               fallback={
-                <Show when={unavailable()} fallback={<div class="source-empty">从左侧选择文件</div>}>
+                <Show when={unavailable()} fallback={<div class="source-empty">Select a file on the left</div>}>
                   {(value) => (
                     <div class="source-empty source-unavailable" role="status">
                       <p>{value().message}</p>
                       <a href={issueWorkFileUrl(props.issueKey, `${value().repository}/${value().path}`)} download={basename(value().path)}>
-                        下载 {basename(value().path)}
+                        Download {basename(value().path)}
                       </a>
                     </div>
                   )}
                 </Show>
               }
             >
-              <AsyncBoundary label="编辑器">
+              <AsyncBoundary label="Editor">
                 <SourceText
                   path={file()!.path}
                   viewKey={`${fileRepository()}/${file()!.path}`}
@@ -960,7 +960,7 @@ export default function CodeBrowser(props: {
                   value={draft()}
                   reveal={reveal()}
                   readonly={!editable() || mutating() || fileLoading()}
-                  readOnlyMessage={readOnlyReason() ? `只读：${readOnlyReason()}` : "正在处理，请稍候"}
+                  readOnlyMessage={readOnlyReason() ? `Read-only: ${readOnlyReason()}` : "Working, please wait"}
                   onInput={setDraft}
                   onSave={save}
                   onPosition={(line, column) => {
@@ -979,7 +979,7 @@ export default function CodeBrowser(props: {
       </div>
       <Show when={props.detailsOpen}>
         <div class="source-details-caption">
-          <span>工单详情</span>
+          <span>Issue details</span>
         </div>
       </Show>
       <footer class="source-statusbar">
@@ -987,7 +987,7 @@ export default function CodeBrowser(props: {
           <Codicon name="repo" size={14} />
           <span>{fileRepository() || repository()}</span>
           <Show when={file() && !comparison()}>
-            <span class="source-status-blame" aria-label="当前行归属">
+            <span class="source-status-blame" aria-label="Current line attribution">
               {blameLabel()}
             </span>
             <Show when={blame()?.commit}>{(hash) => <CopyHash hash={hash()} />}</Show>
@@ -996,17 +996,23 @@ export default function CodeBrowser(props: {
         <div>
           <Show when={file() && !comparison()}>
             <span>
-              行 {cursor().line}，列 {cursor().column}
+              Ln {cursor().line}, Col {cursor().column}
             </span>
-            <span>{lineEndings(file()?.content ?? "") === "mixed" ? "混合换行" : lineEndings(file()?.content ?? "")}</span>
+            <span>{lineEndings(file()?.content ?? "") === "mixed" ? "Mixed line endings" : lineEndings(file()?.content ?? "")}</span>
             <span>{sourceLanguageName(activePath(), draft())}</span>
           </Show>
         </div>
       </footer>
-      <PanelResizeHandle name="调整左侧宽度" class="source-resize-navigation" orientation="vertical" range={() => panelRange("navigation")} onResize={(size) => props.onResize?.("navigation", size)} />
+      <PanelResizeHandle
+        name="Resize left panel"
+        class="source-resize-navigation"
+        orientation="vertical"
+        range={() => panelRange("navigation")}
+        onResize={(size) => props.onResize?.("navigation", size)}
+      />
       <Show when={props.detailsOpen}>
         <PanelResizeHandle
-          name="调整右侧宽度"
+          name="Resize right panel"
           class="source-resize-details"
           orientation="vertical"
           reverse
@@ -1016,7 +1022,7 @@ export default function CodeBrowser(props: {
       </Show>
       <Show when={props.agentOpen}>
         <PanelResizeHandle
-          name="调整下方面板高度"
+          name="Resize bottom panel"
           class="source-resize-agent"
           orientation="horizontal"
           reverse
@@ -1027,7 +1033,7 @@ export default function CodeBrowser(props: {
       <Modal
         open={action() !== null}
         title={actionTitle()}
-        okText={action()?.kind === "delete" ? "删除" : "确定"}
+        okText={action()?.kind === "delete" ? "Delete" : "OK"}
         confirmLoading={busy()}
         okButtonProps={{ danger: action()?.kind === "delete", disabled: action()?.kind !== "delete" && !pathDraft().trim() }}
         onCancel={() => setAction(null)}
@@ -1042,14 +1048,14 @@ export default function CodeBrowser(props: {
           when={action()?.kind === "delete"}
           fallback={
             <label>
-              相对仓库路径
-              <Input aria-label="文件操作路径" value={pathDraft()} onValueChange={setPathDraft} />
+              Path in repository
+              <Input aria-label="File action path" value={pathDraft()} onValueChange={setPathDraft} />
             </label>
           }
         >
           <p>
-            删除 {action()?.path}
-            {action()?.directory ? " 及其内容" : ""}？
+            Delete {action()?.path}
+            {action()?.directory ? " and its contents" : ""}?
           </p>
         </Show>
       </Modal>

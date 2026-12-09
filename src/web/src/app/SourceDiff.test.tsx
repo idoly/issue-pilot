@@ -19,7 +19,7 @@ describe("Monaco comparison adapter", () => {
     expect(monacoTestState.diffs[0]?.container.dataset.inlineWhenNarrow).toBe("true");
     expect(screen.queryByRole("button", { name: "并排" })).toBeNull();
     expect(screen.queryByRole("button", { name: "行内" })).toBeNull();
-    expect(screen.getByRole("button", { name: "打开文件" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Open file" })).toHaveProperty("disabled", true);
     view.unmount();
     expect(monacoTestState.models.every((model) => model.disposed)).toBe(true);
     expect(monacoTestState.diffs[0]?.disposed).toBe(true);
@@ -34,17 +34,17 @@ describe("Monaco comparison adapter", () => {
     const diff = monacoTestState.diffs[0]!;
     // Without changes there is nothing to reveal or step through.
     expect(diff.navigation).toEqual([]);
-    expect(screen.getByRole("button", { name: "下一处" })).toHaveProperty("disabled", true);
+    expect(screen.getByRole("button", { name: "Next" })).toHaveProperty("disabled", true);
     expect(diff.container.dataset.changesOnly).toBe("true");
     setValue({ path: "b.txt", before: "old", after: "new" });
     await screen.findByText("new");
     await waitFor(() => expect(diff.navigation).toEqual(["first"]));
-    fireEvent.click(screen.getByRole("button", { name: "下一处" }));
-    fireEvent.click(screen.getByRole("button", { name: "上一处" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
     expect(diff.navigation).toEqual(["first", "next", "previous"]);
-    fireEvent.click(screen.getByRole("button", { name: "只看改动" }));
+    fireEvent.click(screen.getByRole("button", { name: "Changes only" }));
     await waitFor(() => expect(diff.container.dataset.changesOnly).toBe("false"));
-    expect(screen.getByRole("button", { name: "只看改动" }).getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "Changes only" }).getAttribute("aria-pressed")).toBe("false");
     // Toggling the view keeps the position: only a new comparison reveals its first change again.
     expect(diff.navigation).toEqual(["first", "next", "previous"]);
   });

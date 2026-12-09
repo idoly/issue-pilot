@@ -106,7 +106,7 @@ export function SearchView(props: {
       setMatches(found);
       setSearched(true);
       setTruncated(cut);
-      if (failures) setError(`${failures} 个仓库搜索失败。`);
+      if (failures) setError(`${failures} repositories failed to search.`);
     } catch (cause) {
       if (run.isCurrent() && !run.signal.aborted) setError(errorText(cause));
     } finally {
@@ -155,21 +155,21 @@ export function SearchView(props: {
         }}
       >
         <div class="source-search-input" ref={input}>
-          <Input aria-label="代码搜索文字" placeholder="搜索" value={query()} onValueChange={setQuery} />
+          <Input aria-label="Code search text" placeholder="Search" value={query()} onValueChange={setQuery} />
           <div class="source-search-options">
             <Button
               type="text"
               icon={<Codicon name="case-sensitive" />}
-              aria-label="区分大小写"
-              title="区分大小写"
+              aria-label="Match case"
+              title="Match case"
               aria-pressed={caseSensitive() ? "true" : "false"}
               onClick={() => setCaseSensitive((value) => !value)}
             />
             <Button
               type="text"
               icon={<Codicon name="whole-word" />}
-              aria-label="匹配全字"
-              title="匹配全字"
+              aria-label="Match whole word"
+              title="Match whole word"
               aria-pressed={wholeWord() ? "true" : "false"}
               onClick={() => setWholeWord((value) => !value)}
             />
@@ -182,11 +182,11 @@ export function SearchView(props: {
         </div>
       </Show>
       <div class="source-search-summary" role="status">
-        {searching() && !searched() ? "搜索中…" : searched() ? (matches().length ? `在 ${files().length} 个文件中找到 ${matches().length} 条结果` : "没有搜索结果") : ""}
+        {searching() && !searched() ? "Searching…" : searched() ? (matches().length ? `${matches().length} results in ${files().length} files` : "No results") : ""}
       </div>
       <Show when={truncated()}>
         <div class="source-search-limit" role="status">
-          结果达到上限，请缩小搜索范围。
+          Result limit reached; narrow the search.
         </div>
       </Show>
       <div class="source-search-results">
@@ -216,7 +216,7 @@ export function SearchView(props: {
                         <button
                           type="button"
                           class={{ "source-search-match": true, selected: selection() === `${match.repository}/${match.path}:${match.line}:${match.column}` }}
-                          aria-label={`打开搜索结果 ${match.repository}/${match.path}:${match.line}`}
+                          aria-label={`Open search result ${match.repository}/${match.path}:${match.line}`}
                           onClick={(event) => {
                             setSelection(`${match.repository}/${match.path}:${match.line}:${match.column}`);
                             // Keyboard activation keeps focus in the results so the next match is one key away.
@@ -239,7 +239,7 @@ export function SearchView(props: {
         </For>
         <Show when={matches().length > visibleLimit()}>
           <Button class="source-search-more" onClick={() => setVisibleLimit((value) => value + sharedConfig.web.sourceSearchPageMatches)}>
-            显示更多结果（{matches().length - visibleLimit()}）
+            Show more results ({matches().length - visibleLimit()})
           </Button>
         </Show>
       </div>

@@ -11,10 +11,10 @@ describe("Monaco source adapter", () => {
     const [path, setPath] = createSignal("main.ts");
     const source = 'const markup = "<script>alert(1)</script>";\n';
     const view = render(() => <SourceText path={path()} value={source} readonly onInput={() => {}} onSave={() => {}} onPosition={() => {}} />);
-    expect(await screen.findByLabelText("代码内容 main.ts")).toHaveProperty("value", source);
+    expect(await screen.findByLabelText("Code content main.ts")).toHaveProperty("value", source);
     expect(monacoTestState.models[0]?.value).toBe(source);
     setPath("other.ts");
-    await screen.findByLabelText("代码内容 other.ts");
+    await screen.findByLabelText("Code content other.ts");
     expect(monacoTestState.models).toHaveLength(2);
     expect(monacoTestState.models[0]?.disposed).toBe(true);
     view.unmount();
@@ -40,7 +40,7 @@ describe("Monaco source adapter", () => {
         onPosition={position}
       />
     ));
-    const input = (await screen.findByLabelText("代码内容 notes.txt")) as HTMLTextAreaElement;
+    const input = (await screen.findByLabelText("Code content notes.txt")) as HTMLTextAreaElement;
     await fireEvent.input(input, { target: { value: "first\nchanged" } });
     await waitFor(() => expect(value()).toBe("first\nchanged"));
     expect(changed).toHaveBeenCalledTimes(1);
@@ -58,10 +58,10 @@ describe("Monaco source adapter", () => {
     const position = vi.fn<NonNullable<Parameters<typeof import("./SourceText").SourceText>[0]["onPosition"]>>();
     const [file, setFile] = createSignal({ path: "large.txt", value: "one\ntwo\nthree", reveal: { line: 3, column: 1, length: 0, focus: false } });
     render(() => <SourceText path={file().path} value={file().value} reveal={file().reveal} readonly={false} onInput={() => {}} onSave={() => {}} onPosition={position} />);
-    await screen.findByLabelText("代码内容 large.txt");
+    await screen.findByLabelText("Code content large.txt");
     expect(position).toHaveBeenLastCalledWith(3, 1);
     setFile({ path: "small.txt", value: "one", reveal: { line: 1, column: 1, length: 0, focus: false } });
-    await screen.findByLabelText("代码内容 small.txt");
+    await screen.findByLabelText("Code content small.txt");
     expect(position).toHaveBeenLastCalledWith(1, 1);
   });
 
@@ -78,7 +78,7 @@ describe("Monaco source adapter", () => {
         onPosition={() => {}}
       />
     ));
-    const input = (await screen.findByLabelText("代码内容 notes.txt")) as HTMLTextAreaElement;
+    const input = (await screen.findByLabelText("Code content notes.txt")) as HTMLTextAreaElement;
     expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe("needle");
     expect(input.readOnly).toBe(true);
     setReadonly(false);

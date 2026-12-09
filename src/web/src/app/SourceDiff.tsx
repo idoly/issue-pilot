@@ -28,10 +28,10 @@ export function SourceDiff(props: { value: { path: string; before: string; after
           useInlineViewWhenSpaceIsLimited: true,
           hideUnchangedRegions: hiddenRegions(state.changesOnly),
           maxComputationTime: sharedConfig.web.sourceDiffMs,
-          // The change counts and 上一处/下一处 locate changes; the ruler only added a grey band.
+          // The change counts and Previous/Next locate changes; the ruler only added a grey band.
           renderOverviewRuler: false,
           renderMarginRevertIcon: false,
-          ariaLabel: "代码差异",
+          ariaLabel: "Code diff",
         });
         changed = code.onDidUpdateDiff(() => {
           let added = 0,
@@ -67,23 +67,23 @@ export function SourceDiff(props: { value: { path: string; before: string; after
     models?.modified.dispose();
   });
   return (
-    <div class="source-monaco-diff" role="region" aria-label="代码差异">
+    <div class="source-monaco-diff" role="region" aria-label="Code diff">
       <Portal mount={props.toolbar}>
         <div class="source-diff-summary">
           <span class="added">+{counts().added}</span>
           <span class="removed">−{counts().removed}</span>
           <div>
-            <Button size="small" type="text" title="上一处改动" disabled={!counts().changes} onClick={() => code?.goToDiff("previous")}>
-              上一处
+            <Button size="small" type="text" title="Previous change" disabled={!counts().changes} onClick={() => code?.goToDiff("previous")}>
+              Previous
             </Button>
-            <Button size="small" type="text" title={`共 ${counts().changes} 处改动`} disabled={!counts().changes} onClick={() => code?.goToDiff("next")}>
-              下一处
+            <Button size="small" type="text" title={`${counts().changes} changes`} disabled={!counts().changes} onClick={() => code?.goToDiff("next")}>
+              Next
             </Button>
-            <Button size="small" type="text" aria-pressed={changesOnly() ? "true" : "false"} title="折叠未改动的行" onClick={() => setChangesOnly((value) => !value)}>
-              只看改动
+            <Button size="small" type="text" aria-pressed={changesOnly() ? "true" : "false"} title="Collapse unchanged lines" onClick={() => setChangesOnly((value) => !value)}>
+              Changes only
             </Button>
             <Button size="small" type="text" disabled={props.disabled} onClick={props.onOpen}>
-              打开文件
+              Open file
             </Button>
           </div>
         </div>
