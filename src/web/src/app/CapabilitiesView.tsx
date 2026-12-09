@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { Button, Checkbox, Input, Modal, PasswordInput, Segmented, Skeleton } from "../ui";
+import { Button, Checkbox, Input, Modal, PasswordInput, Skeleton } from "../ui";
 import { Select } from "../ui/Select";
 import { canManageDevelopmentConfiguration } from "../../../domain/contracts";
 import {
@@ -121,6 +121,7 @@ export function CapabilitiesView() {
       scope,
       name: row?.name ?? "",
       url: row?.url ?? "",
+      // New connections use Streamable HTTP; an existing connection keeps the transport it was saved with.
       transport: row?.transport === "sse" ? "sse" : "streamable_http",
       enabled: row?.enabled ?? true,
       secret: "",
@@ -377,18 +378,6 @@ export function CapabilitiesView() {
                   <span>地址</span>
                   <Input aria-label="MCP 地址" value={current().url} placeholder="https://…" onValueChange={(url) => patchDraft({ url })} />
                 </label>
-                <div class="settings-form-field">
-                  <span>传输</span>
-                  <Segmented
-                    aria-label="MCP 传输"
-                    value={current().transport}
-                    options={[
-                      { value: "streamable_http", label: "Streamable HTTP" },
-                      { value: "sse", label: "SSE" },
-                    ]}
-                    onChange={(transport) => patchDraft({ transport })}
-                  />
-                </div>
                 <label>
                   <span>Authorization 请求头</span>
                   <PasswordInput
