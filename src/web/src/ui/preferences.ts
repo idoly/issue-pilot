@@ -2,12 +2,13 @@ import { createColorScheme, createLocalStorage, createPreference } from "@ui-sdk
 
 // Appearance is a per-browser preference, kept in localStorage; identity switches do not change it.
 // theme.css styles by the data-color-scheme and data-brand attributes these put on <html>.
+// The five eye-friendly programming palettes from the first design draft.
 export const brands = [
-  { value: "ocean", label: "海青" },
-  { value: "green", label: "墨绿" },
-  { value: "graphite", label: "石墨" },
-  { value: "cobalt", label: "钴蓝" },
-  { value: "indigo", label: "靛紫" },
+  { value: "everforest", label: "松烟护眼绿" },
+  { value: "flexoki", label: "暖纸墨青" },
+  { value: "nord", label: "极光雾蓝" },
+  { value: "catppuccin", label: "拿铁暮紫" },
+  { value: "gruvbox", label: "琥珀松木" },
 ] as const;
 
 export const colorSchemes = [
@@ -20,7 +21,7 @@ export const colorScheme = createColorScheme({ global: true, storage: createLoca
 
 export const brand = createPreference({
   values: brands.map((entry) => entry.value),
-  defaultValue: "ocean",
+  defaultValue: "everforest",
   attribute: "data-brand",
   global: true,
   storage: createLocalStorage("issue-pilot.brand"),

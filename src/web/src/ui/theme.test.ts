@@ -17,11 +17,11 @@ function declarations(selector: string): Map<string, string> {
 }
 
 const base = declarations(":root");
-const brands = ["ocean", "green", "graphite", "cobalt", "indigo"] as const;
+const brands = ["everforest", "flexoki", "nord", "catppuccin", "gruvbox"] as const;
 
 function tokens(brand: (typeof brands)[number]): Map<string, string> {
   const merged = new Map(base);
-  if (brand !== "ocean") for (const [name, value] of declarations(`:root[data-brand="${brand}"]`)) merged.set(name, value);
+  if (brand !== "everforest") for (const [name, value] of declarations(`:root[data-brand="${brand}"]`)) merged.set(name, value);
   return merged;
 }
 

@@ -3,59 +3,62 @@
  *
  * Light and dark values live together in light-dark(); `color-scheme` on the root picks one. The
  * color-scheme preference sets data-color-scheme on <html>; without it the page follows the system.
- * The brand preference sets data-brand; a brand is its hue, how much of that hue the neutrals carry
- * (--brand-n, 0 for the neutral graphite brand), its accent pairs and the running-status hue.
+ * The brand preference sets data-brand. The five brands are the first design draft's eye-friendly
+ * programming palettes: no pure-white glare, mid-dark charcoal/slate in dark mode and desaturated
+ * matte accents, so long reading and editing sessions stay comfortable.
  * ui/theme.test.ts parses this file, so keep every color an oklch() literal or a
  * light-dark() pair of them.
  */
 :root {
   color-scheme: light dark;
 
-  --brand-h: 232;
+  /* Everforest (default) — warm parchment / forest slate + moss green. */
+  --brand-h: 150;
   --brand-n: 1;
-  --run-h: 263;
-  --accent: light-dark(oklch(0.467 0.09 232), oklch(0.53 0.1 231));
-  --accent-hover: light-dark(oklch(0.406 0.078 232), oklch(0.47 0.105 231));
-  --accent-soft: light-dark(oklch(0.943 0.018 224), oklch(0.271 0.043 240));
-  --accent-text: light-dark(oklch(0.467 0.09 232), oklch(0.768 0.096 227));
-  --on-accent: light-dark(oklch(1 0 0), oklch(1 0 0));
-  --accent-line: light-dark(oklch(0.85 calc(0.04 * var(--brand-n)) var(--brand-h)), oklch(0.42 calc(0.06 * var(--brand-n)) var(--brand-h)));
+  --run-h: 245;
 
-  --canvas: light-dark(oklch(0.968 calc(0.0045 * var(--brand-n)) var(--brand-h)), oklch(0.182 calc(0.011 * var(--brand-n)) var(--brand-h)));
-  --surface: light-dark(oklch(1 0 0), oklch(0.216 calc(0.015 * var(--brand-n)) var(--brand-h)));
-  --sunken: light-dark(oklch(0.978 calc(0.0035 * var(--brand-n)) var(--brand-h)), oklch(0.199 calc(0.013 * var(--brand-n)) var(--brand-h)));
-  --hover: light-dark(oklch(0.955 calc(0.007 * var(--brand-n)) var(--brand-h)), oklch(0.257 calc(0.019 * var(--brand-n)) var(--brand-h)));
-  --border: light-dark(oklch(0.921 calc(0.01 * var(--brand-n)) var(--brand-h)), oklch(0.301 calc(0.026 * var(--brand-n)) var(--brand-h)));
-  --border-strong: light-dark(oklch(0.861 calc(0.015 * var(--brand-n)) var(--brand-h)), oklch(0.371 calc(0.028 * var(--brand-n)) var(--brand-h)));
-  --text: light-dark(oklch(0.236 calc(0.02 * var(--brand-n)) var(--brand-h)), oklch(0.932 calc(0.011 * var(--brand-n)) var(--brand-h)));
-  --text-2: light-dark(oklch(0.48 calc(0.025 * var(--brand-n)) var(--brand-h)), oklch(0.76 calc(0.025 * var(--brand-n)) var(--brand-h)));
-  --text-3: light-dark(oklch(0.54 calc(0.021 * var(--brand-n)) var(--brand-h)), oklch(0.62 calc(0.027 * var(--brand-n)) var(--brand-h)));
+  --canvas: light-dark(oklch(0.95 0.015 96), oklch(0.232 0.012 198));
+  --surface: light-dark(oklch(0.976 0.012 96), oklch(0.27 0.013 198));
+  --sunken: light-dark(oklch(0.934 0.016 98), oklch(0.212 0.011 200));
+  --hover: light-dark(oklch(0.916 0.018 100), oklch(0.315 0.015 196));
+  --border: light-dark(oklch(0.875 0.018 98), oklch(0.352 0.015 196));
+  --border-strong: light-dark(oklch(0.815 0.02 100), oklch(0.425 0.017 192));
+  --text: light-dark(oklch(0.305 0.018 165), oklch(0.858 0.022 88));
+  --text-2: light-dark(oklch(0.465 0.02 162), oklch(0.742 0.02 105));
+  --text-3: light-dark(oklch(0.515 0.018 158), oklch(0.665 0.018 145));
 
-  --run: light-dark(oklch(0.509 0.2 var(--run-h)), oklch(0.74 0.14 var(--run-h)));
-  --run-soft: light-dark(oklch(0.955 0.025 var(--run-h)), oklch(0.29 0.06 var(--run-h)));
-  --wait: light-dark(oklch(0.54 0.12 66), oklch(0.79 0.125 77));
-  --wait-soft: light-dark(oklch(0.965 0.03 80), oklch(0.29 0.045 75));
-  --fail: light-dark(oklch(0.53 0.175 30), oklch(0.75 0.13 33));
-  --fail-soft: light-dark(oklch(0.955 0.022 30), oklch(0.285 0.055 30));
-  --fail-line: light-dark(oklch(0.84 0.07 28), oklch(0.45 0.1 30));
-  --ok: light-dark(oklch(0.515 0.11 158), oklch(0.78 0.124 158));
-  --ok-soft: light-dark(oklch(0.955 0.03 158), oklch(0.29 0.05 158));
+  --accent: light-dark(oklch(0.465 0.082 150), oklch(0.745 0.082 138));
+  --accent-hover: light-dark(oklch(0.41 0.08 150), oklch(0.79 0.086 138));
+  --accent-soft: light-dark(oklch(0.922 0.026 145), oklch(0.322 0.03 150));
+  --accent-text: light-dark(oklch(0.425 0.084 150), oklch(0.785 0.086 138));
+  --on-accent: light-dark(oklch(0.985 0.008 96), oklch(0.22 0.014 185));
+  --accent-line: light-dark(oklch(0.81 0.042 148), oklch(0.455 0.045 144));
+
+  --run: light-dark(oklch(0.475 0.105 255), oklch(0.765 0.075 232));
+  --run-soft: light-dark(oklch(0.928 0.022 255), oklch(0.32 0.032 232));
+  --wait: light-dark(oklch(0.495 0.105 72), oklch(0.795 0.095 82));
+  --wait-soft: light-dark(oklch(0.935 0.032 85), oklch(0.33 0.034 78));
+  --fail: light-dark(oklch(0.495 0.125 24), oklch(0.745 0.105 24));
+  --fail-soft: light-dark(oklch(0.935 0.024 24), oklch(0.32 0.036 24));
+  --fail-line: light-dark(oklch(0.82 0.055 24), oklch(0.465 0.068 24));
+  --ok: light-dark(oklch(0.455 0.095 148), oklch(0.765 0.085 142));
+  --ok-soft: light-dark(oklch(0.925 0.028 145), oklch(0.32 0.03 148));
 
   /* Categorical hues for series that need telling apart (thinking levels, done states). */
-  --cat-1: light-dark(oklch(0.55 0.1 190), oklch(0.78 0.1 190));
-  --cat-2: light-dark(oklch(0.53 0.15 250), oklch(0.76 0.11 250));
-  --cat-3: light-dark(oklch(0.52 0.17 300), oklch(0.76 0.12 300));
-  --cat-4: light-dark(oklch(0.55 0.2 345), oklch(0.76 0.15 345));
-  --cat-5: light-dark(oklch(0.58 0.14 60), oklch(0.8 0.13 70));
+  --cat-1: light-dark(oklch(0.5 0.08 188), oklch(0.76 0.075 185));
+  --cat-2: light-dark(oklch(0.49 0.1 245), oklch(0.76 0.08 238));
+  --cat-3: light-dark(oklch(0.5 0.1 310), oklch(0.76 0.08 315));
+  --cat-4: light-dark(oklch(0.51 0.11 22), oklch(0.75 0.095 24));
+  --cat-5: light-dark(oklch(0.52 0.1 72), oklch(0.8 0.092 82));
 
-  --shadow-color: light-dark(oklch(0.25 0.02 var(--brand-h)), oklch(0 0 0));
-  --overlay: light-dark(oklch(0.25 0.02 var(--brand-h) / 40%), oklch(0 0 0 / 60%));
+  --shadow-color: light-dark(oklch(0.32 0.02 100), oklch(0.1 0.01 198));
+  --overlay: light-dark(oklch(0.25 0.015 100 / 36%), oklch(0.08 0.01 198 / 58%));
   /* Controls laid over images: the image decides the backdrop, so neither scheme changes them. */
   --scrim: oklch(0 0 0 / 72%);
   --on-scrim: oklch(1 0 0);
-  --shadow-sm: 0 1px 2px color-mix(in oklab, var(--shadow-color) 8%, transparent);
-  --shadow-md: 0 1px 2px color-mix(in oklab, var(--shadow-color) 8%, transparent), 0 8px 24px color-mix(in oklab, var(--shadow-color) 10%, transparent);
-  --shadow-lg: 0 2px 4px color-mix(in oklab, var(--shadow-color) 10%, transparent), 0 18px 48px color-mix(in oklab, var(--shadow-color) 18%, transparent);
+  --shadow-sm: 0 1px 2px color-mix(in oklab, var(--shadow-color) 6%, transparent);
+  --shadow-md: 0 1px 2px color-mix(in oklab, var(--shadow-color) 7%, transparent), 0 8px 22px color-mix(in oklab, var(--shadow-color) 8%, transparent);
+  --shadow-lg: 0 2px 4px color-mix(in oklab, var(--shadow-color) 9%, transparent), 0 18px 42px color-mix(in oklab, var(--shadow-color) 15%, transparent);
 
   /* @ui-sdk components read these. */
   --ui-primary: var(--accent);
@@ -70,37 +73,132 @@
   color-scheme: dark;
 }
 
-:root[data-brand="green"] {
-  --brand-h: 177;
-  --accent: light-dark(oklch(0.475 0.081 177), oklch(0.53 0.09 175));
-  --accent-hover: light-dark(oklch(0.421 0.072 176), oklch(0.47 0.095 175));
-  --accent-soft: light-dark(oklch(0.943 0.016 173), oklch(0.286 0.035 177));
-  --accent-text: light-dark(oklch(0.475 0.081 177), oklch(0.751 0.094 177));
+/* Flexoki Paper — warm paper / warm charcoal + mineral cyan. */
+:root[data-brand="flexoki"] {
+  --brand-h: 196;
+  --canvas: light-dark(oklch(0.954 0.011 88), oklch(0.215 0.007 76));
+  --surface: light-dark(oklch(0.98 0.008 88), oklch(0.255 0.008 76));
+  --sunken: light-dark(oklch(0.936 0.012 86), oklch(0.195 0.006 76));
+  --hover: light-dark(oklch(0.916 0.014 86), oklch(0.302 0.01 76));
+  --border: light-dark(oklch(0.882 0.013 86), oklch(0.34 0.01 76));
+  --border-strong: light-dark(oklch(0.822 0.015 84), oklch(0.415 0.012 76));
+  --text: light-dark(oklch(0.265 0.01 78), oklch(0.865 0.014 84));
+  --text-2: light-dark(oklch(0.455 0.012 78), oklch(0.735 0.013 82));
+  --text-3: light-dark(oklch(0.515 0.011 78), oklch(0.655 0.012 80));
+
+  --accent: light-dark(oklch(0.465 0.078 196), oklch(0.73 0.082 195));
+  --accent-hover: light-dark(oklch(0.405 0.078 196), oklch(0.78 0.086 195));
+  --accent-soft: light-dark(oklch(0.925 0.022 195), oklch(0.312 0.032 198));
+  --accent-text: light-dark(oklch(0.425 0.082 196), oklch(0.775 0.086 195));
+  --on-accent: light-dark(oklch(0.985 0.006 88), oklch(0.205 0.008 76));
+  --accent-line: light-dark(oklch(0.815 0.036 196), oklch(0.455 0.044 196));
+
+  --ok: light-dark(oklch(0.46 0.098 135), oklch(0.765 0.092 135));
+  --ok-soft: light-dark(oklch(0.928 0.026 135), oklch(0.315 0.03 135));
+  --wait: light-dark(oklch(0.5 0.105 68), oklch(0.795 0.1 78));
+  --wait-soft: light-dark(oklch(0.938 0.032 82), oklch(0.325 0.034 76));
+  --fail: light-dark(oklch(0.49 0.13 26), oklch(0.745 0.115 26));
+  --fail-soft: light-dark(oklch(0.936 0.024 26), oklch(0.315 0.038 26));
+  --fail-line: light-dark(oklch(0.825 0.058 26), oklch(0.46 0.07 26));
+  --run: light-dark(oklch(0.475 0.115 265), oklch(0.765 0.088 265));
+  --run-soft: light-dark(oklch(0.93 0.024 265), oklch(0.315 0.036 265));
+  --shadow-color: light-dark(oklch(0.3 0.012 80), oklch(0.08 0.006 76));
 }
-:root[data-brand="graphite"] {
-  --brand-h: 286;
-  --brand-n: 0;
-  --accent: light-dark(oklch(0.241 0 0), oklch(0.944 0 0));
-  --accent-hover: light-dark(oklch(0.33 0 0), oklch(1 0 0));
-  --accent-soft: light-dark(oklch(0.944 0 0), oklch(0.29 0 0));
-  --accent-text: light-dark(oklch(0.241 0 0), oklch(0.944 0 0));
-  --on-accent: light-dark(oklch(1 0 0), oklch(0.2 0 0));
+
+/* Nord Frost — soft snow / polar night blue-grey + glacial blue. */
+:root[data-brand="nord"] {
+  --brand-h: 242;
+  --canvas: light-dark(oklch(0.954 0.007 242), oklch(0.242 0.017 254));
+  --surface: light-dark(oklch(0.98 0.005 242), oklch(0.282 0.019 254));
+  --sunken: light-dark(oklch(0.935 0.009 244), oklch(0.22 0.015 255));
+  --hover: light-dark(oklch(0.916 0.012 244), oklch(0.328 0.022 254));
+  --border: light-dark(oklch(0.884 0.012 246), oklch(0.368 0.022 254));
+  --border-strong: light-dark(oklch(0.822 0.016 248), oklch(0.44 0.024 252));
+  --text: light-dark(oklch(0.285 0.022 252), oklch(0.885 0.01 245));
+  --text-2: light-dark(oklch(0.46 0.024 252), oklch(0.76 0.016 248));
+  --text-3: light-dark(oklch(0.515 0.022 252), oklch(0.68 0.018 250));
+
+  --accent: light-dark(oklch(0.468 0.084 242), oklch(0.765 0.068 218));
+  --accent-hover: light-dark(oklch(0.412 0.084 242), oklch(0.81 0.072 218));
+  --accent-soft: light-dark(oklch(0.922 0.02 236), oklch(0.335 0.032 240));
+  --accent-text: light-dark(oklch(0.432 0.086 242), oklch(0.805 0.07 218));
+  --on-accent: light-dark(oklch(0.985 0.004 242), oklch(0.225 0.016 254));
+  --accent-line: light-dark(oklch(0.815 0.035 240), oklch(0.47 0.042 228));
+
+  --ok: light-dark(oklch(0.46 0.082 152), oklch(0.785 0.078 148));
+  --ok-soft: light-dark(oklch(0.928 0.022 152), oklch(0.332 0.028 150));
+  --wait: light-dark(oklch(0.5 0.098 70), oklch(0.825 0.088 82));
+  --wait-soft: light-dark(oklch(0.938 0.028 82), oklch(0.34 0.03 80));
+  --fail: light-dark(oklch(0.49 0.12 22), oklch(0.765 0.095 22));
+  --fail-soft: light-dark(oklch(0.936 0.022 22), oklch(0.332 0.034 22));
+  --fail-line: light-dark(oklch(0.825 0.052 22), oklch(0.475 0.064 22));
+  --run: light-dark(oklch(0.475 0.1 290), oklch(0.785 0.072 305));
+  --run-soft: light-dark(oklch(0.93 0.02 290), oklch(0.332 0.032 305));
+  --shadow-color: light-dark(oklch(0.28 0.022 252), oklch(0.1 0.015 254));
 }
-:root[data-brand="cobalt"] {
-  --brand-h: 265;
-  /* Running status would read as the brand; move it to violet. */
-  --run-h: 292;
-  --accent: light-dark(oklch(0.514 0.19 265), oklch(0.53 0.18 265));
-  --accent-hover: light-dark(oklch(0.443 0.171 265), oklch(0.47 0.18 265));
-  --accent-soft: light-dark(oklch(0.945 0.022 266), oklch(0.269 0.053 266));
-  --accent-text: light-dark(oklch(0.476 0.184 265), oklch(0.764 0.12 266));
+
+/* Catppuccin Latte / Frappe — soft latte mist / dusty grey-violet. */
+:root[data-brand="catppuccin"] {
+  --brand-h: 266;
+  --canvas: light-dark(oklch(0.948 0.008 265), oklch(0.246 0.02 272));
+  --surface: light-dark(oklch(0.976 0.005 265), oklch(0.285 0.022 272));
+  --sunken: light-dark(oklch(0.93 0.01 265), oklch(0.224 0.018 272));
+  --hover: light-dark(oklch(0.91 0.013 265), oklch(0.33 0.024 272));
+  --border: light-dark(oklch(0.878 0.013 266), oklch(0.372 0.024 272));
+  --border-strong: light-dark(oklch(0.818 0.016 266), oklch(0.445 0.026 270));
+  --text: light-dark(oklch(0.305 0.022 268), oklch(0.878 0.018 268));
+  --text-2: light-dark(oklch(0.462 0.022 268), oklch(0.762 0.02 268));
+  --text-3: light-dark(oklch(0.512 0.02 268), oklch(0.684 0.02 268));
+
+  --accent: light-dark(oklch(0.468 0.115 266), oklch(0.768 0.092 262));
+  --accent-hover: light-dark(oklch(0.415 0.115 266), oklch(0.812 0.096 262));
+  --accent-soft: light-dark(oklch(0.922 0.025 268), oklch(0.34 0.038 266));
+  --accent-text: light-dark(oklch(0.435 0.118 266), oklch(0.812 0.09 262));
+  --on-accent: light-dark(oklch(0.985 0.004 265), oklch(0.225 0.018 272));
+  --accent-line: light-dark(oklch(0.815 0.045 266), oklch(0.48 0.052 264));
+
+  --ok: light-dark(oklch(0.46 0.095 148), oklch(0.79 0.088 145));
+  --ok-soft: light-dark(oklch(0.926 0.024 148), oklch(0.336 0.03 145));
+  --wait: light-dark(oklch(0.5 0.105 68), oklch(0.825 0.092 82));
+  --wait-soft: light-dark(oklch(0.936 0.03 80), oklch(0.342 0.032 80));
+  --fail: light-dark(oklch(0.49 0.13 18), oklch(0.77 0.102 18));
+  --fail-soft: light-dark(oklch(0.934 0.024 18), oklch(0.336 0.036 18));
+  --fail-line: light-dark(oklch(0.822 0.056 18), oklch(0.478 0.068 18));
+  --run: light-dark(oklch(0.475 0.12 295), oklch(0.79 0.09 300));
+  --run-soft: light-dark(oklch(0.928 0.024 295), oklch(0.338 0.036 300));
+  --shadow-color: light-dark(oklch(0.3 0.022 268), oklch(0.1 0.018 272));
 }
-:root[data-brand="indigo"] {
-  --brand-h: 283;
-  --accent: light-dark(oklch(0.498 0.189 283), oklch(0.53 0.19 284));
-  --accent-hover: light-dark(oklch(0.43 0.17 283), oklch(0.47 0.19 284));
-  --accent-soft: light-dark(oklch(0.947 0.022 295), oklch(0.271 0.069 287));
-  --accent-text: light-dark(oklch(0.472 0.183 282), oklch(0.779 0.12 289));
+
+/* Gruvbox Material Soft — vintage parchment / warm pine + amber. */
+:root[data-brand="gruvbox"] {
+  --brand-h: 62;
+  --canvas: light-dark(oklch(0.944 0.02 92), oklch(0.236 0.01 74));
+  --surface: light-dark(oklch(0.968 0.017 92), oklch(0.275 0.011 74));
+  --sunken: light-dark(oklch(0.926 0.022 90), oklch(0.215 0.009 74));
+  --hover: light-dark(oklch(0.906 0.024 88), oklch(0.32 0.013 74));
+  --border: light-dark(oklch(0.868 0.023 88), oklch(0.36 0.014 74));
+  --border-strong: light-dark(oklch(0.806 0.025 84), oklch(0.432 0.016 74));
+  --text: light-dark(oklch(0.285 0.016 65), oklch(0.865 0.024 86));
+  --text-2: light-dark(oklch(0.452 0.02 68), oklch(0.752 0.022 82));
+  --text-3: light-dark(oklch(0.502 0.02 70), oklch(0.674 0.02 78));
+
+  --accent: light-dark(oklch(0.465 0.102 54), oklch(0.778 0.102 72));
+  --accent-hover: light-dark(oklch(0.408 0.098 52), oklch(0.822 0.105 74));
+  --accent-soft: light-dark(oklch(0.916 0.032 72), oklch(0.332 0.036 70));
+  --accent-text: light-dark(oklch(0.425 0.102 52), oklch(0.818 0.102 74));
+  --on-accent: light-dark(oklch(0.98 0.012 92), oklch(0.215 0.01 74));
+  --accent-line: light-dark(oklch(0.805 0.048 64), oklch(0.475 0.052 70));
+
+  --ok: light-dark(oklch(0.455 0.092 130), oklch(0.785 0.092 128));
+  --ok-soft: light-dark(oklch(0.92 0.028 128), oklch(0.328 0.032 128));
+  --wait: light-dark(oklch(0.49 0.105 74), oklch(0.82 0.102 84));
+  --wait-soft: light-dark(oklch(0.926 0.035 84), oklch(0.338 0.034 82));
+  --fail: light-dark(oklch(0.485 0.13 26), oklch(0.765 0.112 26));
+  --fail-soft: light-dark(oklch(0.926 0.026 28), oklch(0.328 0.038 26));
+  --fail-line: light-dark(oklch(0.812 0.058 28), oklch(0.47 0.068 26));
+  --run: light-dark(oklch(0.465 0.088 192), oklch(0.78 0.072 190));
+  --run-soft: light-dark(oklch(0.92 0.024 192), oklch(0.328 0.03 190));
+  --shadow-color: light-dark(oklch(0.3 0.018 72), oklch(0.09 0.008 74));
 }
 
 body {
@@ -112,18 +210,18 @@ body {
 }
 
 /* Fixed samples for the brand picker, one per brand regardless of the active one. */
-[data-brand-swatch="ocean"] {
-  --swatch: oklch(0.467 0.09 232);
+[data-brand-swatch="everforest"] {
+  --swatch: oklch(0.55 0.09 148);
 }
-[data-brand-swatch="green"] {
-  --swatch: oklch(0.475 0.081 177);
+[data-brand-swatch="flexoki"] {
+  --swatch: oklch(0.54 0.084 196);
 }
-[data-brand-swatch="graphite"] {
-  --swatch: oklch(0.241 0 0);
+[data-brand-swatch="nord"] {
+  --swatch: oklch(0.56 0.08 236);
 }
-[data-brand-swatch="cobalt"] {
-  --swatch: oklch(0.514 0.19 265);
+[data-brand-swatch="catppuccin"] {
+  --swatch: oklch(0.58 0.105 266);
 }
-[data-brand-swatch="indigo"] {
-  --swatch: oklch(0.498 0.189 283);
+[data-brand-swatch="gruvbox"] {
+  --swatch: oklch(0.6 0.105 62);
 }
