@@ -392,65 +392,6 @@ describe("native code browser", () => {
     expect(screen.queryByRole("button", { name: /Stage/ })).toBeNull();
   });
 
-  it("lists the Issue's cumulative change with line counts and compares it with the base", async () => {
-    api.loadSourceIssueDiff.mockResolvedValue({
-      base: "e".repeat(40),
-      versionBranch: null,
-      files: [
-        { status: "modified", path: "src/a.ts", previousPath: null, additions: 3, deletions: 1 },
-        { status: "added", path: "logo.png", previousPath: null, additions: null, deletions: 0 },
-      ],
-      truncated: false,
-    });
-    api.loadSourceIssueDiffFile.mockResolvedValue({
-      file: { status: "modified", path: "src/a.ts", previousPath: null },
-      base: "e".repeat(40),
-      versionBranch: null,
-      before: "base text",
-      after: "issue text",
-    });
-    mount({ environment: "dev" });
-    const section = await screen.findByRole("region", { name: "Issue changes" });
-    await waitFor(() => expect(section.textContent).toContain("+3"));
-    expect(section.textContent).toContain("−1");
-    expect(section.textContent).toContain("Baseline eeeeeeee");
-    expect(within(section).getByRole("button", { name: "View issue changes for logo.png" }).closest(".source-change")?.textContent).not.toContain("+");
-    fireEvent.click(within(section).getByRole("button", { name: "View issue changes for src/a.ts" }));
-    expect(await screen.findByText("a.ts · Issue changes (baseline eeeeeeee)")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Code diff" }).querySelector('[data-side="original"]')?.textContent).toBe("base text");
-    expect(api.loadSourceIssueDiffFile).toHaveBeenCalledWith("ISSUE-20261017-001", "app", "src/a.ts", expect.any(AbortSignal));
-  });
-
-  it("names the version branch when a version child's change is compared from it", async () => {
-    api.loadSourceIssueDiff.mockResolvedValue({
-      base: "f".repeat(40),
-      versionBranch: "dev-v1",
-      files: [{ status: "modified", path: "src/a.ts", previousPath: null, additions: 1, deletions: 0 }],
-      truncated: false,
-    });
-    api.loadSourceIssueDiffFile.mockResolvedValue({
-      file: { status: "modified", path: "src/a.ts", previousPath: null },
-      base: "f".repeat(40),
-      versionBranch: "dev-v1",
-      before: "base",
-      after: "child",
-    });
-    mount({ environment: "dev" });
-    const section = await screen.findByRole("region", { name: "Issue changes" });
-    await waitFor(() => expect(section.textContent).toContain("Version branch ffffffff"));
-    expect(section.textContent).not.toContain("Baseline ffffffff");
-    fireEvent.click(within(section).getByRole("button", { name: "View issue changes for src/a.ts" }));
-    expect(await screen.findByText("a.ts · Issue changes (version branch ffffffff)")).toBeTruthy();
-  });
-
-  it("offers no Issue change for a prod or test snapshot", async () => {
-    mount({ environment: "prod" });
-    fireEvent.click(await screen.findByRole("button", { name: "Source Control" }));
-    await screen.findByRole("region", { name: "Commit history" });
-    expect(screen.queryByRole("region", { name: "Issue changes" })).toBeNull();
-    expect(api.loadSourceIssueDiff).not.toHaveBeenCalled();
-  });
-
   it("keeps unchanged lines visible in a full-file comparison", async () => {
     const unchanged = Array.from({ length: 20 }, (_, index) => `unchanged line ${index + 1}`).join("\n");
     api.loadSourceDiff.mockResolvedValue({ files: [changedFile], truncated: false });

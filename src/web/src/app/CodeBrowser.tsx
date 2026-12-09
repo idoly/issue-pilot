@@ -23,7 +23,6 @@ import {
   loadSourceCommitFile,
   loadSourceDiffFile,
   loadSourceFile,
-  loadSourceIssueDiffFile,
   loadSourceRepositories,
   loadSourceTree,
   renameSourcePath,
@@ -394,10 +393,6 @@ export default function CodeBrowser(props: {
         const result = await loadSourceCommitFile(props.issueKey, target.repository, target.revision, target.path, request.signal);
         sides = { before: result.before?.content ?? null, after: result.after?.content ?? null };
         label = `Commit ${target.revision.slice(0, 8)}`;
-      } else if (target.kind === "issue") {
-        const result = await loadSourceIssueDiffFile(props.issueKey, target.repository, target.path, request.signal);
-        sides = result;
-        label = `Issue changes (${result.versionBranch ? "version branch" : "baseline"} ${result.base.slice(0, 8)})`;
       } else {
         const result = await loadSourceDiffFile(props.issueKey, target.repository, target.path, request.signal);
         sides = { before: result.before?.content ?? null, after: result.after?.content ?? null };
@@ -833,7 +828,6 @@ export default function CodeBrowser(props: {
             repositories={repositories()}
             repository={repository()}
             visible={view() === "changes"}
-            development={props.environment === "dev"}
             writable={repoWritable(repository())}
             roleRestricted={roleRestricted() && repositories().find((row) => row.name === repository())?.access === "write"}
             agentRunning={Boolean(props.agentRunning)}

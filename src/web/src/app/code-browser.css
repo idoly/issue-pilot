@@ -584,6 +584,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.source-history-graph {
+  flex: none;
+  margin-left: -4px;
+  overflow: visible;
+}
+.source-history-graph line {
+  stroke-width: 1.5;
+}
+.source-history-hash {
+  flex: none;
+  color: var(--text-3);
+  font: 11px var(--mono-font);
+}
 .source-history-files {
   padding-bottom: 4px;
   border-left: 1px solid var(--border);
