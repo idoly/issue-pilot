@@ -59,15 +59,12 @@ describe("service description", () => {
         {
           environmentKey: "prod",
           repositoryBranches: branches,
-          capabilities: ["dms", "sls"],
-          dms: { databases: [1, 2].map((index) => ({ instanceAlias: `db-${index}`, schemaName: "orders", instanceId: "", instanceHost: "", instancePort: "", databaseId: "" })) },
-          sls: { region: "cn-hangzhou", project: "order-prod", logstores: ["app", "access", "error"] },
+          capabilities: [],
         },
         {
           environmentKey: "test",
           repositoryBranches: [{ ...branches[0]!, baseBranch: "test" }],
           capabilities: [],
-          dbhub: [{ type: "mysql", host: "db.test", port: 3306, username: "reader", database: "orders", passwordConfigured: true }],
         },
       ],
     };
@@ -75,13 +72,7 @@ describe("service description", () => {
     const branchTable = screen.getByRole("region", { name: "仓库与环境分支" });
     expect(within(branchTable).getByText("同正式")).toBeTruthy();
     expect(screen.getByText("开发基线取自正式分支")).toBeTruthy();
-    const rows = within(screen.getByRole("region", { name: "查询能力" })).getAllByRole("row");
-    expect(rows.map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
-      ["环境", "DMS", "SLS", "数据库"],
-      ["prod", "2 个库", "order-prod · 3 个 logstore", "—"],
-      ["test", "—", "—", "1 个目标"],
-      ["dev", "继承正式和测试"],
-    ]);
+    expect(screen.queryByRole("region", { name: "查询能力" })).toBeNull();
     expect(screen.getByText(/暂无描述/)).toBeTruthy();
     view.unmount();
   });

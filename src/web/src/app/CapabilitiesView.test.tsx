@@ -51,98 +51,57 @@ afterEach(() => {
   state.service = [];
 });
 
-test("one generic form asks for a name and an address", async () => {
-  render(() => <CapabilitiesView />);
-  const mine = await screen.findByRole("region", { name: "我的 MCP" });
-  await within(mine).findByText(/还没有个人 MCP/);
-  fireEvent.click(within(mine).getByRole("button", { name: "添加" }));
-  const dialog = await screen.findByRole("dialog", { name: "添加我的 MCP" });
-  // One generic form: no connection type, region or vendor token field.
-  expect(within(dialog).queryByRole("radio", { name: "自定义" })).toBeNull();
-  fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
-  expect((await within(dialog).findByRole("alert")).textContent).toBe("请填写名称和地址");
-  fireEvent.input(within(dialog).getByLabelText("MCP 地址"), { target: { value: "https://mcp.example.test/mcp" } });
-  flush();
-  fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
-  await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe("请填写名称"));
-  expect(client.createMcpConnection).not.toHaveBeenCalled();
-});
-
-test("adds a personal connection, sends a bare token as Bearer and never shows credentials back", async () => {
-  client.createMcpConnection.mockResolvedValue(row({}));
-  render(() => <CapabilitiesView />);
-  const mine = await screen.findByRole("region", { name: "我的 MCP" });
-  await within(mine).findByText(/还没有个人 MCP/);
-  fireEvent.click(within(mine).getByRole("button", { name: "添加" }));
-  const dialog = await screen.findByRole("dialog", { name: "添加我的 MCP" });
-  fireEvent.input(within(dialog).getByLabelText("MCP 名称"), { target: { value: "dgate" } });
-  fireEvent.input(within(dialog).getByLabelText("MCP 地址"), { target: { value: "https://dgate-mcp-cn-shanghai.aliyuncs.com/mcp/dgate" } });
-  fireEvent.input(within(dialog).getByLabelText("MCP 凭证"), { target: { value: "fixture-token" } });
-  flush();
-  fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
-  await waitFor(() =>
-    expect(client.createMcpConnection).toHaveBeenCalledWith(true, {
-      name: "dgate",
-      url: "https://dgate-mcp-cn-shanghai.aliyuncs.com/mcp/dgate",
-      transport: "streamable_http",
-      enabled: true,
-      credentialUpdate: { mode: "replace", values: { authorization: "Bearer fixture-token" } },
-    }),
-  );
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(client.loadPersonalMcpConnections).toHaveBeenCalledTimes(2);
-});
-
-test("edits keep the stored credential unless the target moves, and the switch saves at once", async () => {
+test("lists the person's connections with enable, edit and delete, and no test action", async () => {
   state.personal = [row({ id: "docs", name: "docs", url: "https://mcp.example.test/mcp" })];
   client.updateMcpConnection.mockResolvedValue(row({}));
-  client.testMcpConnection.mockResolvedValue({ tools: [{ name: "search", readOnly: true }] });
   render(() => <CapabilitiesView />);
-  const mine = await screen.findByRole("region", { name: "我的 MCP" });
-  await within(mine).findByText("mcp.example.test/mcp");
-  fireEvent.click(within(mine).getByRole("button", { name: "测试" }));
-  expect(await within(mine).findByText("1 个工具：search")).toBeTruthy();
-  fireEvent.click(within(mine).getByRole("checkbox"));
+  const list = await screen.findByRole("region", { name: "MCP" });
+  await within(list).findByText("mcp.example.test/mcp");
+  expect(within(list).queryByRole("button", { name: "测试" })).toBeNull();
+  expect(within(list).queryByRole("button", { name: "添加" })).toBeNull();
+  fireEvent.click(within(list).getByRole("checkbox"));
   await waitFor(() => expect(client.updateMcpConnection).toHaveBeenLastCalledWith(true, "docs", expect.objectContaining({ enabled: false, credentialUpdate: { mode: "preserve" } })));
-  const edit = within(mine).getByRole("button", { name: "编辑" });
+});
+
+test("edits through the paste dialog and keeps the stored credential when no Authorization is given", async () => {
+  state.personal = [row({ id: "docs", name: "docs", url: "https://mcp.example.test/mcp" })];
+  client.updateMcpConnection.mockResolvedValue(row({}));
+  render(() => <CapabilitiesView />);
+  const list = await screen.findByRole("region", { name: "MCP" });
+  await within(list).findByText("mcp.example.test/mcp");
+  const edit = within(list).getByRole("button", { name: "编辑" });
   await waitFor(() => expect(edit.hasAttribute("disabled")).toBe(false));
   fireEvent.click(edit);
-  const dialog = await screen.findByRole("dialog", { name: "编辑 MCP 连接" });
-  fireEvent.input(within(dialog).getByLabelText("MCP 地址"), { target: { value: "https://other.example.test/mcp" } });
+  const dialog = await screen.findByRole("dialog", { name: "粘贴导入 MCP" });
+  const field = within(dialog).getByLabelText("mcpServers JSON") as HTMLTextAreaElement;
+  expect(JSON.parse(field.value)).toEqual({ mcpServers: { docs: { url: "https://mcp.example.test/mcp" } } });
+  fireEvent.input(field, { target: { value: JSON.stringify({ mcpServers: { docs: { url: "https://other.example.test/mcp", headers: { Authorization: "Bearer rotated" } } } }) } });
   flush();
-  fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
-  expect((await within(dialog).findByRole("alert")).textContent).toContain("重新填写凭证");
-  fireEvent.input(within(dialog).getByLabelText("MCP 地址"), { target: { value: "https://mcp.example.test/mcp" } });
-  flush();
-  fireEvent.input(within(dialog).getByLabelText("MCP 名称"), { target: { value: "docs2" } });
-  flush();
-  fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
-  await waitFor(() => expect(client.updateMcpConnection).toHaveBeenLastCalledWith(true, "docs", expect.objectContaining({ name: "docs2", credentialUpdate: { mode: "preserve" } })));
+  fireEvent.click(within(dialog).getByRole("button", { name: "导入" }));
+  await waitFor(() =>
+    expect(client.updateMcpConnection).toHaveBeenLastCalledWith(true, "docs", {
+      name: "docs",
+      url: "https://other.example.test/mcp",
+      transport: "streamable_http",
+      enabled: true,
+      credentialUpdate: { mode: "replace", values: { authorization: "Bearer rotated" } },
+    }),
+  );
+  // No Authorization in a later import keeps the stored credential instead of clearing it.
+  client.updateMcpConnection.mockClear();
+  fireEvent.click(within(list).getByRole("button", { name: "编辑" }));
+  const again = await screen.findByRole("dialog", { name: "粘贴导入 MCP" });
+  fireEvent.click(within(again).getByRole("button", { name: "导入" }));
+  await waitFor(() => expect(client.updateMcpConnection).toHaveBeenLastCalledWith(true, "docs", expect.objectContaining({ credentialUpdate: { mode: "preserve" } })));
 });
 
-test("groups service connections by deployment and lets only developers change them", async () => {
-  state.service = [
-    row({ id: "svc", name: "Orders Dgate", deploymentId: "d1", service: { serviceKey: "orders", serviceName: "Orders", environmentKey: "prod" } }),
-    row({ id: "svc-2", name: "Orders Docs", deploymentId: "d1", service: { serviceKey: "orders", serviceName: "Orders", environmentKey: "prod" } }),
-  ];
-  state.user = { subject: "bob", name: "Bob", role: "product" };
-  render(() => <CapabilitiesView />);
-  const services = await screen.findByRole("region", { name: "服务 MCP" });
-  await within(services).findByText("Orders · prod");
-  expect(within(services).getByText("Orders Dgate")).toBeTruthy();
-  expect(within(services).getByText("Orders Docs")).toBeTruthy();
-  expect(within(services).queryByRole("button")).toBeNull();
-  // Everyone still manages their own connections.
-  expect(within(screen.getByRole("region", { name: "我的 MCP" })).getByRole("button", { name: "添加" })).toBeTruthy();
-});
-
-test("pastes a standard mcpServers document to create connections in the chosen scope", async () => {
+test("pastes a standard mcpServers document to create connections", async () => {
   client.createMcpConnection.mockResolvedValue(row({}));
   render(() => <CapabilitiesView />);
-  const mine = await screen.findByRole("region", { name: "我的 MCP" });
-  await within(mine).findByText(/还没有个人 MCP/);
+  const mine = await screen.findByRole("region", { name: "MCP" });
+  await within(mine).findByText(/还没有 MCP/);
   fireEvent.click(within(mine).getByRole("button", { name: "粘贴导入" }));
-  const dialog = await screen.findByRole("dialog", { name: "粘贴导入到我的 MCP" });
+  const dialog = await screen.findByRole("dialog", { name: "粘贴导入 MCP" });
   const document = {
     mcpServers: {
       dgate: { url: "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate", headers: { Authorization: "Bearer fixture-token" } },
@@ -171,7 +130,7 @@ test("pastes a standard mcpServers document to create connections in the chosen 
 
   // stdio entries are reported, not created.
   fireEvent.click(within(mine).getByRole("button", { name: "粘贴导入" }));
-  const rejected = await screen.findByRole("dialog", { name: "粘贴导入到我的 MCP" });
+  const rejected = await screen.findByRole("dialog", { name: "粘贴导入 MCP" });
   fireEvent.input(within(rejected).getByLabelText("mcpServers JSON"), { target: { value: '{ "mcpServers": { "local": { "command": "npx" } } }' } });
   flush();
   fireEvent.click(within(rejected).getByRole("button", { name: "导入" }));

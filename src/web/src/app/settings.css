@@ -144,11 +144,6 @@
   color: var(--text-3);
   font-size: 12px;
 }
-.settings-card-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 .settings-error {
   display: flex;
   align-items: center;
@@ -1045,12 +1040,6 @@
 .capability-name {
   margin-right: 8px;
 }
-.capability-group > th {
-  background: var(--sunken);
-  color: var(--text-2);
-  font-size: 12px;
-  font-weight: 500;
-}
 .capability-actions {
   width: 1%;
   white-space: nowrap;
@@ -1063,16 +1052,6 @@
   margin-right: 8px;
   color: var(--text-2);
   font-size: 12px;
-}
-.capability-test {
-  margin: 4px 0 0;
-  color: var(--text-3);
-  font-size: 12px;
-  line-height: 18px;
-  overflow-wrap: anywhere;
-}
-.capability-test-error {
-  color: var(--fail);
 }
 @media (max-width: 700px) {
   .capability-table tr {

@@ -1763,11 +1763,10 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "编辑服务" })).toBeNull());
   });
 
-  test("能力 lists inbound MCP connections apart from the 端点 page, not the retired capability switches", async () => {
+  test("能力 lists MCP connections apart from the 端点 page, not the retired capability switches", async () => {
     render(() => <App initialView="configuration" />);
     fireEvent.click(await screen.findByRole("tab", { name: "能力" }));
-    expect(await screen.findByRole("region", { name: "我的 MCP" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "服务 MCP" })).toBeTruthy();
+    expect(await screen.findByRole("region", { name: "MCP" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "端点说明" })).toBeNull();
     expect(screen.queryByRole("region", { name: "能力管理" })).toBeNull();
   });

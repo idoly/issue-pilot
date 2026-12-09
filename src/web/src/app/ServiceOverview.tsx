@@ -1,20 +1,9 @@
 import { createEffect, For, Show } from "solid-js";
 import type { ManagedRepository, Service } from "../data/client";
-import { Tag } from "../ui";
 import { Markdown } from "../ui/Markdown";
 import { environmentName } from "./model";
 
-type Deployment = Service["deployments"][number];
 const environmentOrder = ["prod", "test", "dev"] as const;
-
-const dmsSummary = (deployment: Deployment) => (deployment.dms?.databases.length ? `${deployment.dms.databases.length} 个库` : "");
-const slsSummary = (deployment: Deployment) => {
-  const sls = deployment.sls;
-  if (!sls) return "";
-  const projects = sls.targets?.length ?? 1;
-  return `${sls.project} · ${sls.logstores.length} 个 logstore${projects > 1 ? ` 等 ${projects} 个 project` : ""}`;
-};
-const dbhubSummary = (deployment: Deployment) => (deployment.dbhub?.length ? `${deployment.dbhub.length} 个目标` : "");
 
 export function ServiceOverview(props: { service: Service; configurationDescription?: string | undefined; repositories: ManagedRepository[]; environments: Array<{ key: string; name: string }> }) {
   // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.
@@ -33,7 +22,6 @@ export function ServiceOverview(props: { service: Service; configurationDescript
   const branch = (id: string, environment: string) => deployment(environment)?.repositoryBranches.find((row) => row.repositoryId === id)?.baseBranch;
   // Development baselines derive from the production branch; say so instead of repeating it.
   const inheritsProduction = (id: string, environment: string) => environment === "dev" && branch(id, "dev") !== undefined && branch(id, "dev") === branch(id, "prod");
-  const capability = (summary: string) => (summary ? <Tag color="blue">{summary}</Tag> : <span class="settings-muted">—</span>);
   return (
     <article class="service-detail">
       <section class="settings-card service-card" aria-labelledby="service-branches-title">
@@ -69,47 +57,6 @@ export function ServiceOverview(props: { service: Service; configurationDescript
                         </td>
                       )}
                     </For>
-                  </tr>
-                )}
-              </For>
-            </tbody>
-          </table>
-        </div>
-      </section>
-      <section class="settings-card service-card" aria-labelledby="service-capabilities-title">
-        <header class="settings-card-header">
-          <h3 id="service-capabilities-title">查询能力</h3>
-          <Show when={deployment("dev")}>
-            <span>开发环境查询时显式选择正式或测试</span>
-          </Show>
-        </header>
-        <div class="settings-table-wrap">
-          <table class="settings-table service-capability-table">
-            <thead>
-              <tr>
-                <th scope="col">环境</th>
-                <th scope="col">DMS</th>
-                <th scope="col">SLS</th>
-                <th scope="col">数据库</th>
-              </tr>
-            </thead>
-            <tbody>
-              <For each={environments()}>
-                {(key) => (
-                  <tr>
-                    <th scope="row">{environmentName(props.environments, key)}</th>
-                    <Show
-                      when={key !== "dev"}
-                      fallback={
-                        <td colspan={3} class="settings-muted">
-                          继承正式和测试
-                        </td>
-                      }
-                    >
-                      <td>{capability(dmsSummary(deployment(key)!))}</td>
-                      <td>{capability(slsSummary(deployment(key)!))}</td>
-                      <td>{capability(dbhubSummary(deployment(key)!))}</td>
-                    </Show>
                   </tr>
                 )}
               </For>
