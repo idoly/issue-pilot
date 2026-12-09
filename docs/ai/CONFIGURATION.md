@@ -117,7 +117,7 @@ Root defaults below are not the installation's effective values:
 | sessionIdleMs | 10 minutes | Idle time after which a kept session is stopped with its stdio MCP processes, keyed model runtime and personal SSH material; read when the session becomes idle |
 | workspaceRetentionMs | 7 days | From resolvedAt, followed by safety checks |
 | workspaceHighWaterBytes / workspaceTargetBytes | 20 / 16 GiB | Issue-root capacity trigger, excluding shared Git; not a disk quota |
-| workspaceMaintenanceIntervalMs | 15 minutes | Delay from listen or from the end of the last pass; zero disables automatic passes |
+| workspaceMaintenanceIntervalMs | 60 minutes | Delay from listen or from the end of the last pass; zero disables automatic passes. Each pass measures every Issue root one at a time (root `workspace.taskConcurrency`), so a pass costs tens of seconds of disk work |
 | capabilityConnectionMs | 10 seconds | Future SLS CLI connect timeout, rounded up to seconds |
 | mcpExecutionMs | 120 seconds | Each new MCP tool/resource request |
 | dmsExecutionMs / slsExecutionMs | 120 / 30 seconds | New native queries |

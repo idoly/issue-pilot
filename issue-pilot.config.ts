@@ -128,7 +128,8 @@ export const issuePilotConfig = /* @__PURE__ */ deepFreeze({
   },
   web,
   workspace: {
-    taskConcurrency: 4,
+    // Issue roots measured (du) or inspected at once by maintenance and statistics; one keeps the shared disk responsive.
+    taskConcurrency: 1,
   },
   // Defaults for parameters admins change under 配置 → 参数; saved values live in SQLite and apply without restart.
   parameters: {
@@ -141,7 +142,7 @@ export const issuePilotConfig = /* @__PURE__ */ deepFreeze({
     workspaceRetentionMs: 7 * 24 * 60 * 60 * 1000,
     workspaceHighWaterBytes: 20 * gibibyte,
     workspaceTargetBytes: 16 * gibibyte,
-    workspaceMaintenanceIntervalMs: 15 * 60 * 1000,
+    workspaceMaintenanceIntervalMs: 60 * 60 * 1000,
     capabilityConnectionMs: 10_000,
     mcpExecutionMs: 120_000,
     dmsExecutionMs: 120_000,

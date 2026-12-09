@@ -87,8 +87,8 @@ test("uses the central Workspace lifecycle configuration", () => {
     retentionMs: 7 * 24 * 60 * 60 * 1000,
     highWaterBytes: 20 * 1024 ** 3,
     targetBytes: 16 * 1024 ** 3,
-    maintenanceIntervalMs: 15 * 60 * 1000,
-    taskConcurrency: 4,
+    maintenanceIntervalMs: 60 * 60 * 1000,
+    taskConcurrency: 1,
   });
 });
 
