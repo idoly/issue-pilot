@@ -13,7 +13,7 @@ test("service descriptions and executable MCP selection use deployment ownership
   const f = await createApiFixture(),
     database = openDatabase(f.databaseFile);
   try {
-    await createService(f.app, "Selected", ["test", "prod"]);
+    await createService(f.app, "Selected", ["test", "dev"]);
     await createService(f.app, "Other", ["test"]);
     const scopes = await database.db
       .select({ deployment: serviceDeployments, service: services.key, environment: environments.key })
@@ -21,10 +21,20 @@ test("service descriptions and executable MCP selection use deployment ownership
       .innerJoin(services, eq(services.id, serviceDeployments.serviceId))
       .innerJoin(environments, eq(environments.id, serviceDeployments.environmentId));
     const selected = scopes.find((row) => row.service === "selected" && row.environment === "test")!;
+    const dev = scopes.find((row) => row.service === "selected" && row.environment === "dev")!;
     const other = scopes.find((row) => row.service === "other")!;
     await database.db.insert(userPreferences).values({ subject: issuePilotConfig.bootstrapUser.subject, dingtalk: { source: { mcp: "imports-custom", url: "https://docs.example.test/record" } } });
     await database.db.insert(mcpServices).values([
       { id: "selected-tool", name: "Selected evidence", url: "https://selected.example.test/mcp", transport: "streamable_http", enabled: true, deploymentId: selected.deployment.id },
+      {
+        id: "dev-tool",
+        name: "Development evidence",
+        url: "https://dev.example.test/mcp?key=dev-url-fixture",
+        authorization: "Bearer dev-auth-fixture",
+        transport: "streamable_http",
+        enabled: true,
+        deploymentId: dev.deployment.id,
+      },
       { id: "other-tool", name: "Other evidence", url: "https://other.example.test/mcp", transport: "streamable_http", enabled: true, deploymentId: other.deployment.id },
       { id: "unowned", name: "Unowned evidence", url: "https://unowned.example.test/mcp", transport: "streamable_http", enabled: true },
       { id: "global-import", name: "dingtalk", url: "https://imports.example.test/mcp", transport: "streamable_http", enabled: true },
@@ -51,12 +61,19 @@ test("service descriptions and executable MCP selection use deployment ownership
     await database.db.update(serviceDeployments).set({ config: { dms } }).where(eq(serviceDeployments.id, selected.deployment.id));
     const config = (await f.app.inject({ method: "GET", url: "/api/config" })).json();
     const service = config.services.find((row: { key: string }) => row.key === "selected");
-    assert.match(service.context, /Selected evidence|configured_test/);
+    assert.match(service.context, /Selected evidence/);
+    assert.match(service.context, /configured_test/);
+    assert.match(service.context, /### 开发环境[\s\S]*?Development evidence/);
+    assert.doesNotMatch(service.context, /dev-auth-fixture|dev-url-fixture/);
     assert.match(service.context, /imports-custom/);
     assert.doesNotMatch(service.context, /Other evidence|Unowned evidence|imports\.example|MCP（全局）|private-fixture|SLS/);
     assert.deepEqual(service.deployments.find((row: { environmentKey: string }) => row.environmentKey === "test").capabilities, ["dms"]);
     const description = await f.app.inject({ method: "GET", url: "/api/services/selected/configuration-description", headers: { "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subject } });
+    assert.equal(description.statusCode, 200);
     assert.match(description.json().context, /Selected evidence/);
+    assert.match(description.json().context, /Development evidence/);
+    assert.match(description.json().context, /Bearer dev-auth-fixture/);
+    assert.doesNotMatch(description.json().context, /dev-url-fixture/);
     assert.match(description.json().context, /imports-custom/);
     assert.doesNotMatch(description.body, /Other evidence|Unowned evidence|imports\.example|MCP（全局）/);
     // Configuration controls availability, irrespective of a test/prod label.

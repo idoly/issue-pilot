@@ -17,12 +17,13 @@ test("shared DMS credentials are private, versioned, developer-only and reserve 
     await db.db.insert(applicationSettings).values({ id: 1, sharedSlsCredentials: { accessKeyId: "other-id", accessKeySecret: "other-secret" } });
     const get = () => f.app.inject({ method: "GET", url: "/api/config/shared-dms-credentials", headers });
     const put = (payload: Record<string, unknown>, selected = headers) => f.app.inject({ method: "PUT", url: "/api/config/shared-dms-credentials", headers: selected, payload });
-    assert.deepEqual((await get()).json(), { configured: false, url: "", revision: 0 });
+    assert.deepEqual((await get()).json(), { configured: false, url: "", authorization: "", revision: 0 });
     const saved = await put({ mode: "replace", expectedRevision: 0, ...shared });
     assert.equal(saved.statusCode, 200, saved.body);
-    assert.deepEqual(saved.json(), { configured: true, url: shared.url, revision: 1 });
+    assert.deepEqual(saved.json(), { configured: true, url: shared.url, authorization: shared.authorization, revision: 1 });
     assert.equal(saved.headers["cache-control"], "private, no-store");
-    assert.doesNotMatch(saved.body + (await get()).body + (await f.app.inject({ method: "GET", url: "/api/config" })).body, /shared-dms-secret|other-secret/);
+    assert.equal((await get()).json().authorization, shared.authorization);
+    assert.doesNotMatch((await f.app.inject({ method: "GET", url: "/api/config" })).body, /shared-dms-secret|other-secret/);
     assert.equal((await db.db.select().from(applicationSettings))[0]!.sharedSlsCredentials!.accessKeyId, "other-id");
     assert.equal((await put({ mode: "replace", expectedRevision: 0, ...shared })).statusCode, 409);
     for (const payload of [
@@ -38,7 +39,7 @@ test("shared DMS credentials are private, versioned, developer-only and reserve 
     await createService(f.app, "Busy");
     await createIssue(f.app, "busy");
     // A running Issue neither blocks the change nor has its session closed; its next round sees the new revision.
-    assert.deepEqual((await put({ mode: "clear", expectedRevision: 1 })).json(), { configured: false, url: "", revision: 2 });
+    assert.deepEqual((await put({ mode: "clear", expectedRevision: 1 })).json(), { configured: false, url: "", authorization: "", revision: 2 });
     const [row] = await db.db.select().from(applicationSettings);
     assert.equal(row!.sharedDmsCredentials, null);
     assert.equal(row!.sharedSlsCredentials!.accessKeySecret, "other-secret");

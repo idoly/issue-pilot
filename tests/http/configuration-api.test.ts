@@ -213,7 +213,7 @@ test("projects bootstrap user, environments, models, repositories, and deploymen
       config.environments.some((environment) => "id" in environment || "kind" in environment),
       false,
     );
-    assert.deepEqual(config.agent, { provider: "enterprise-ai", model: "engineering-model", thinkingLevel: "medium", codemode: "on", runtime: {}, apiKeyConfigured: false, revision: 0 });
+    assert.deepEqual(config.agent, { provider: "enterprise-ai", model: "engineering-model", thinkingLevel: "medium", codemode: "on", runtime: {}, apiKey: "", apiKeyConfigured: false, revision: 0 });
     assert.deepEqual(Object.keys(config.agentModels[0]!).sort(), ["id", "provider", "thinkingLevels"]);
     const service = config.services[0]!;
     assert.equal(service.key, "alpha");
@@ -506,14 +506,14 @@ test("updates the single global model while an Issue runs, without reserving or 
     assert.equal(fixture.engine.reservations.size, 0);
     assert.equal(fixture.engine.isRunning(issueId), true);
     const config = (await fixture.app.inject({ method: "GET", url: "/api/config" }).then((response) => JSON.parse(response.body))) as { agent: unknown };
-    assert.deepEqual(config.agent, { ...testAgent, apiKeyConfigured: false, revision: 1 });
+    assert.deepEqual(config.agent, { ...testAgent, apiKey: "", apiKeyConfigured: false, revision: 1 });
 
     // A second administrator's draft read before that save cannot overwrite it.
     const stale = await fixture.app.inject({ method: "PUT", url: "/api/config/agent", payload: { ...testAgent, codemode: "only", expectedRevision: 0 } });
     assert.equal(stale.statusCode, 409, stale.body);
     assert.equal((await json(stale)).error, "configuration_changed");
     const unchanged = (await fixture.app.inject({ method: "GET", url: "/api/config" }).then((response) => JSON.parse(response.body))) as { agent: unknown };
-    assert.deepEqual(unchanged.agent, { ...testAgent, apiKeyConfigured: false, revision: 1 });
+    assert.deepEqual(unchanged.agent, { ...testAgent, apiKey: "", apiKeyConfigured: false, revision: 1 });
   } finally {
     await fixture.cleanup();
   }

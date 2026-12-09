@@ -40,7 +40,7 @@ test("database targets parse engines, default ports, unique names and retained p
   assert.throws(() => parseDatabaseTargets([{ ...target, host: "other.example.test", password: "" }], [target]), /invalid_database_password/);
 });
 
-test("deployment database targets are stored once, project without passwords and generate no MCP connections", async () => {
+test("deployment database targets are stored once, project with stored passwords and generate no MCP connections", async () => {
   const f = await createApiFixture();
   const database = await openApplicationDatabase(f.databaseFile);
   try {
@@ -54,13 +54,13 @@ test("deployment database targets are stored once, project without passwords and
     const save = await f.app.inject({ method: "PATCH", url: `/api/services/${service.key}`, headers, payload: { expectedRevision: 1, ...withTargets } });
     assert.equal(save.statusCode, 200, save.body);
     const publicConfig = await f.app.inject({ method: "GET", url: "/api/config" });
-    assert.doesNotMatch(publicConfig.body, /p@ss/);
+    assert.match(publicConfig.body, /p@ss/);
     const projected = publicConfig
       .json()
       .services.find((row: { key: string }) => row.key === service.key)
       .deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod");
-    // Editing needs the identity only, which this projection carries; the password never leaves the server and an omitted value keeps it.
-    assert.equal(projected.dbhub[0].password, undefined);
+    // Configuration GET returns the stored password for internal use; an omitted value on save keeps the stored one.
+    assert.equal(projected.dbhub[0].password, target.password);
     assert.equal(projected.dbhub[0].passwordConfigured, true);
     assert.deepEqual(await loadMcpConnections(database.db), []);
 

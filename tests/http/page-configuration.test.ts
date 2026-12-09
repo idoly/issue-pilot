@@ -54,7 +54,7 @@ test("page configuration persists across restart and old files never overwrite i
       payload: { expectedRevision: 0, model: { mode: "replace", provider: "enterprise-ai", model: "engineering-model", thinkingLevel: "high", codemode: "off", apiKey: "page-owned-key" } },
     });
     assert.equal(credentials.statusCode, 200, credentials.body);
-    assert.doesNotMatch(credentials.body, /page-owned-key/);
+    assert.equal(credentials.json().model.apiKey, "page-owned-key");
   } finally {
     await restarted?.close();
     await f.cleanup();
@@ -116,7 +116,7 @@ test("database targets save atomically with their service and never become MCP c
     const created = await f.app.inject({ method: "POST", url: "/api/services", headers, payload: withDbHub });
     assert.equal(created.statusCode, 201, created.body);
     const publicConfig = await f.app.inject({ method: "GET", url: "/api/config" });
-    assert.doesNotMatch(publicConfig.body, /private mysql password/);
+    assert.equal(publicConfig.json().services[0].deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].password, password);
     assert.equal(publicConfig.json().services[0].deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].passwordConfigured, true);
     const connection = openDatabase(f.databaseFile);
     try {
@@ -213,9 +213,9 @@ test("a prod database target edit, including a password-only rotation, changes t
     const config = await f.app.inject({ url: "/api/config" });
     const selected = config.json().services.find((row: { key: string }) => row.key === "mysql");
     assert.equal(selected.revision, revision);
-    assert.equal(selected.deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].password, undefined);
+    assert.equal(selected.deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].password, "fixture-rotated");
     assert.equal(selected.deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].passwordConfigured, true);
-    assert.equal(config.body.includes("fixture-rotated"), false);
+    assert.equal(config.body.includes("fixture-rotated"), true);
     before = after;
     assert.equal((await patch(base, revision)).statusCode, 200);
     after = inputs();
@@ -290,7 +290,8 @@ test("stale configuration revisions refuse repository and credential replacement
     assert.equal(stale.json().error, "configuration_changed");
     const read = await f.app.inject({ method: "GET", url: "/api/me/credentials", headers });
     assert.equal(read.json().revision, 1);
-    assert.doesNotMatch(read.body, /private-key/);
+    // The stale write was refused, so the first key remains the stored and projected value.
+    assert.equal(read.json().model.apiKey, "first-private-key");
   } finally {
     await f.cleanup();
   }

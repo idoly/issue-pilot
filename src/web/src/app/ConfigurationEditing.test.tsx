@@ -33,10 +33,10 @@ vi.mock("../data/client", async (original) => ({
 import { ConfigurationView } from "./ConfigurationView";
 import { settle } from "../test-settle";
 
-const mysqlSummary = { host: "db.example.test", port: 3306, username: "reader", database: "orders", passwordConfigured: true };
+const mysqlSummary = { host: "db.example.test", port: 3306, username: "reader", database: "orders", password: "fixture-password", passwordConfigured: true };
 function configuration(): Config {
   return {
-    agent: { provider: "fixture", model: "model", thinkingLevel: "medium", codemode: "off", runtime: {}, apiKeyConfigured: false, revision: 0 },
+    agent: { provider: "fixture", model: "model", thinkingLevel: "medium", codemode: "off", runtime: {}, apiKey: "", apiKeyConfigured: false, revision: 0 },
     agentModels: [],
     environments: [
       { key: "dev", name: "开发" },
@@ -56,7 +56,19 @@ function configuration(): Config {
           capabilities: [],
           repositoryBranches: [{ repositoryId: "repo", repositoryAlias: "app", baseBranch: "main" }],
           ...(environmentKey === "prod"
-            ? { dbhub: [{ type: "mysql" as const, host: mysqlSummary.host, port: mysqlSummary.port, username: mysqlSummary.username, database: mysqlSummary.database, passwordConfigured: true }] }
+            ? {
+                dbhub: [
+                  {
+                    type: "mysql" as const,
+                    host: mysqlSummary.host,
+                    port: mysqlSummary.port,
+                    username: mysqlSummary.username,
+                    database: mysqlSummary.database,
+                    password: mysqlSummary.password,
+                    passwordConfigured: true,
+                  },
+                ],
+              }
             : {}),
         })),
       },

@@ -20,6 +20,7 @@ const agent = {
   thinkingLevel: "high" as const,
   codemode: "on" as const,
   runtime: { networkAllowedDomains: ["maven.aliyun.com:443"] },
+  apiKey: "",
   apiKeyConfigured: true,
   revision: 4,
 };
@@ -52,20 +53,25 @@ import { settle } from "../test-settle";
 
 const status: PersonalCredentialStatus = {
   revision: 2,
-  model: { provider: "personal", model: "personal-model", thinkingLevel: "low", codemode: "off" },
+  model: { provider: "personal", model: "personal-model", thinkingLevel: "low", codemode: "off", apiKey: "" },
   gitSshConfigured: false,
+  gitPrivateKey: "",
   productionDmsConfigured: true,
   productionDmsUrl: "https://personal.example.test/sse",
+  productionDmsAuthorization: "",
+  productionSlsConfigured: false,
+  productionSlsAccessKeyId: "",
+  productionSlsAccessKeySecret: "",
 };
 const admin = { subject: "alice", name: "Alice", role: "developer", isAdmin: true };
 beforeEach(() => {
   state.user = () => admin;
   state.load.mockResolvedValue(status);
   state.savePersonal.mockResolvedValue({ ...status, revision: 3 });
-  state.loadDms.mockResolvedValue({ configured: true, url: "https://shared.example.test/sse", revision: 5 });
-  state.saveDms.mockResolvedValue({ configured: true, url: "https://new.example.test/sse", revision: 6 });
-  state.loadSls.mockResolvedValue({ configured: true, revision: 7 });
-  state.saveSls.mockResolvedValue({ configured: false, revision: 8 });
+  state.loadDms.mockResolvedValue({ configured: true, url: "https://shared.example.test/sse", authorization: "", revision: 5 });
+  state.saveDms.mockResolvedValue({ configured: true, url: "https://new.example.test/sse", authorization: "", revision: 6 });
+  state.loadSls.mockResolvedValue({ configured: true, accessKeyId: "", accessKeySecret: "", revision: 7 });
+  state.saveSls.mockResolvedValue({ configured: false, accessKeyId: "", accessKeySecret: "", revision: 8 });
   state.saveAgent.mockResolvedValue({ ok: true, revision: 6 });
   state.refresh.mockResolvedValue({ agent: { ...agent, runtime: {}, apiKeyConfigured: true, revision: 5 }, agentModels: [], environments: [], services: [] });
 });
@@ -203,7 +209,7 @@ test("admins without the developer role keep their own API key entry but have no
 });
 
 test("a shared key draft never reaches the personal dialog and entries stay disabled during save", async () => {
-  state.load.mockResolvedValue({ ...status, model: { provider: agent.provider, model: agent.model, thinkingLevel: agent.thinkingLevel, codemode: agent.codemode } });
+  state.load.mockResolvedValue({ ...status, model: { provider: agent.provider, model: agent.model, thinkingLevel: agent.thinkingLevel, codemode: agent.codemode, apiKey: "" } });
   let finish!: () => void;
   state.savePersonal.mockImplementationOnce(
     () =>
@@ -236,22 +242,22 @@ for (const group of ["dms", "sls"] as const)
       state.saveDms.mockImplementationOnce(
         () =>
           new Promise((resolve) => {
-            finish = () => resolve({ configured: true, url: "https://old-response.example.test/sse", revision: 6 });
+            finish = () => resolve({ configured: true, url: "https://old-response.example.test/sse", authorization: "", revision: 6 });
           }),
       );
     else
       state.saveSls.mockImplementationOnce(
         () =>
           new Promise((resolve) => {
-            finish = () => resolve({ configured: false, revision: 8 });
+            finish = () => resolve({ configured: false, accessKeyId: "", accessKeySecret: "", revision: 8 });
           }),
       );
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const dialog = await openEntry(group === "dms" ? "编辑共享 DMS" : "编辑共享 SLS");
     fireEvent.click(within(dialog).getByRole("button", { name: "清除凭证" }));
     await waitFor(() => expect(finish).toBeTypeOf("function"));
-    state.loadDms.mockResolvedValue({ configured: true, url: "https://bob.example.test/sse", revision: 20 });
-    state.loadSls.mockResolvedValue({ configured: true, revision: 20 });
+    state.loadDms.mockResolvedValue({ configured: true, url: "https://bob.example.test/sse", authorization: "", revision: 20 });
+    state.loadSls.mockResolvedValue({ configured: true, accessKeyId: "", accessKeySecret: "", revision: 20 });
     setUser({ ...admin, subject: "bob", name: "Bob" });
     await waitFor(() => expect(state.load).toHaveBeenCalledTimes(2));
     await screen.findByText("模型 API Key");

@@ -40,8 +40,8 @@ test("stores private stdio configuration, preserves it and treats repeated repla
     const row = added.json();
     assert.equal(row.transport, "stdio");
     assert.equal(row.credentialConfigured, true);
-    assert.equal(added.body.includes("private-env-token"), false);
-    assert.equal("stdio" in row, false);
+    assert.equal(added.body.includes("private-env-token"), true);
+    assert.equal("stdio" in row, true);
     const tested = await f.app.inject({ method: "POST", url: `/api/mcp-services/${row.id}/test`, headers });
     assert.equal(tested.statusCode, 200, tested.body);
     assert.equal(tested.json().tools.length, 6);
@@ -56,8 +56,8 @@ test("stores private stdio configuration, preserves it and treats repeated repla
     const [stored] = await database.db.select().from(mcpServices).where(eq(mcpServices.id, row.id));
     assert.deepEqual(stored!.stdio, launch);
     const listing = await f.app.inject({ method: "GET", url: "/api/mcp-services" });
-    assert.equal(listing.body.includes("private-env-token"), false);
-    assert.equal(listing.body.includes(server), false);
+    assert.equal(listing.body.includes("private-env-token"), true);
+    assert.equal(listing.body.includes(server), true);
     const invalidClear = await f.app.inject({ method: "PATCH", url: `/api/mcp-services/${row.id}`, headers, payload: { ...input, credentialUpdate: { mode: "clear" } } });
     assert.equal(invalidClear.statusCode, 400);
     const cleared = await f.app.inject({ method: "PATCH", url: `/api/mcp-services/${row.id}`, headers, payload: { ...input, enabled: false, credentialUpdate: { mode: "clear" } } });
@@ -81,8 +81,8 @@ test("imports standard mcpServers atomically and never executes an import", asyn
     const added = await f.app.inject({ method: "POST", url: "/api/mcp-services/import", headers, payload });
     assert.equal(added.statusCode, 201, added.body);
     assert.equal(added.json().length, 2);
-    assert.equal(added.body.includes("private-import-token"), false);
-    assert.equal(added.body.includes("private-http-token"), false);
+    assert.equal(added.body.includes("private-import-token"), true);
+    assert.equal(added.body.includes("private-http-token"), true);
     assert.deepEqual(
       added
         .json()
@@ -110,7 +110,7 @@ test("imports standard mcpServers atomically and never executes an import", asyn
         .sort(),
       ["playwright", "remote"],
     );
-    assert.equal(listing.body.includes("private-import-token"), false);
+    assert.equal(listing.body.includes("private-import-token"), true);
   } finally {
     await f.cleanup();
   }

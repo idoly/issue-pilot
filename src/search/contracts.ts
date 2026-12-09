@@ -7,7 +7,7 @@ export interface IssueSearchSettings {
   apiToken: string;
 }
 
-export type IssueSearchConfiguration = Omit<IssueSearchSettings, "apiToken"> & { tokenConfigured: boolean };
+export type IssueSearchConfiguration = IssueSearchSettings & { tokenConfigured: boolean };
 export type IssueSearchConfigurationUpdate = Pick<IssueSearchSettings, "enabled" | "accountId"> & { expectedRevision: number; apiToken?: string | null };
 export interface IssueSearchHit {
   key: string;

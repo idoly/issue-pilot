@@ -42,7 +42,7 @@ const parameterState = (overrides: Partial<typeof defaults> = {}, revision = 0):
   overrides,
   values: { ...defaults, ...overrides },
   defaults,
-  issueSearch: { enabled: false, accountId: "", tokenConfigured: false, revision: 0 },
+  issueSearch: { enabled: false, accountId: "", apiToken: "", tokenConfigured: false, revision: 0 },
   bounds: {
     numbers: Object.fromEntries(
       Object.keys(defaults)
@@ -395,7 +395,7 @@ test("revoking management access removes the form and ignores an in-flight save 
 
 test("a search setting saved after leaving parameters still refreshes application availability", async () => {
   state.user = () => admin;
-  const previous = { ...parameterState(), issueSearch: { enabled: true, accountId: "a".repeat(32), tokenConfigured: true, revision: 1 } };
+  const previous = { ...parameterState(), issueSearch: { enabled: true, accountId: "a".repeat(32), apiToken: "fixture-token", tokenConfigured: true, revision: 1 } };
   state.load.mockResolvedValue(previous);
   let finish!: () => void;
   state.save.mockImplementationOnce(

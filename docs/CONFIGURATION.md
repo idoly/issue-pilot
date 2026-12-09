@@ -40,6 +40,8 @@
 
 凭证缺失或失效不会自动换身份重试。原生查询的凭证不能增加服务或查询目标权限。
 
+配置类和凭证类 GET 接口会返回已保存的凭证原值（模型 Key、SSH 私钥、DMS/SLS、数据库密码、MCP Authorization），仅供内部使用；模型提示词、服务描述和日志仍不包含原生能力凭证与数据库密码。
+
 “我的凭证”表格中，“我的”一列维护个人设置，“共享”一列仅管理员可编辑；SSH Key 一行只对开发人员显示。保存表单时未改的秘密由页面保留；直接调用 API 不能把空字符串当作“保留原值”。
 
 共享模型适用于所有服务和环境，不在每个部署上重复选择。宿主用户的 Pi 登录不替代应用数据库中的模型密钥。
@@ -91,7 +93,7 @@ Codemode 脚本由 Pi SDK 的进程级 worker 池统一调度，默认并发 2�
 
 ### 工单语义搜索
 
-在「配置 → 参数 → 运行参数」中，将「工单搜索」选为「启用」，填写 Cloudflare Account ID 和具有 Workers AI Read 权限的 API Token，然后点击「保存参数」。未配置凭证时默认关闭。Token 只在后端保存，留空保留已存值；更换账号需填写新 Token。选为「关闭」后可清除已存 Token。
+在「配置 → 参数 → 运行参数」中，将「工单搜索」选为「启用」，填写 Cloudflare Account ID 和具有 Workers AI Read 权限的 API Token，然后点击「保存参数」。未配置凭证时默认关闭。Token 由后端保存，页面不回显；留空保留已存值，更换账号需填写新 Token。选为「关闭」后可清除已存 Token。
 
 [Cloudflare Workers AI 免费额度](https://developers.cloudflare.com/workers-ai/platform/pricing/)为每个账号每天 10,000 Neurons，UTC 00:00 重置。只用免费额度请保持 Workers Free，超额时 Cloudflare 会拒绝请求；Workers Paid 超额会计费。
 

@@ -2,7 +2,7 @@ import { loadMcpConnections } from "../configuration/service-mcp.ts";
 import { and, eq } from "drizzle-orm";
 import { environments, mcpServices, serviceDeployments, services } from "../db/schema.ts";
 import { inspectMcp, type McpConfiguration } from "../mcp/client.ts";
-import { parseMcpConfiguration, parseMcpImport, publicMcpUrl } from "../configuration/mcp.ts";
+import { parseMcpConfiguration, parseMcpImport } from "../configuration/mcp.ts";
 import { errorDiagnostic, isClassifiedOwnerFailure } from "../diagnostics.ts";
 import { constraintFailure } from "../db/constraints.ts";
 import { DomainError } from "../domain/errors.ts";
@@ -14,10 +14,12 @@ type DeploymentLabel = { serviceKey: string; serviceName: string; environmentKey
 const project = (row: McpRow, deployment?: DeploymentLabel) => ({
   id: row.id,
   name: row.name,
-  url: publicMcpUrl(row.url),
+  url: row.url,
   transport: row.transport,
   enabled: row.enabled,
   credentialConfigured: row.transport === "stdio" ? Boolean(row.stdio) : Boolean(row.authorization || new URL(row.url).search),
+  authorization: row.authorization,
+  stdio: row.stdio,
   deploymentId: row.deploymentId,
   // The service and environment a deployment row serves, named as configuration pages name them.
   service: deployment ?? null,
@@ -132,7 +134,6 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
             .values({ ...input, deploymentId })
             .returning()
             .all();
-          loadMcpConnections(transaction);
           return project(row!, deploymentId ? deploymentLabels().get(deploymentId) : undefined);
         }),
       );
@@ -147,7 +148,6 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
       return mutate(() =>
         database.db.transaction((transaction) => {
           const rows = transaction.insert(mcpServices).values(inputs).returning().all();
-          loadMcpConnections(transaction);
           return rows.map((row) => project(row));
         }),
       );
@@ -171,7 +171,6 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
             .where(eq(mcpServices.id, current.id))
             .returning()
             .all();
-          loadMcpConnections(transaction);
           return project(row!, label);
         }),
       );
@@ -210,17 +209,13 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
   };
   app.get("/api/me/mcp-services", async (request, _reply) => {
     const { subject } = await requireCurrentUser(database, request);
-    return (
-      database.db
-        .select()
-        .from(mcpServices)
-        .where(eq(mcpServices.ownerSubject, subject))
-        .all()
-        .sort((left, right) => left.name.localeCompare(right.name))
-        // These rows are the caller's own connections: the list carries each stored URL and Authorization so the Web can
-        // show them when editing. Projections for every other list keep both out.
-        .map((row) => ({ ...project(row), url: row.url, authorization: row.authorization }))
-    );
+    return database.db
+      .select()
+      .from(mcpServices)
+      .where(eq(mcpServices.ownerSubject, subject))
+      .all()
+      .sort((left, right) => left.name.localeCompare(right.name))
+      .map((row) => project(row));
   });
   app.post("/api/me/mcp-services", { logLevel: "silent" }, async (request, reply) => {
     const result = await runScopeExclusive(async () => {

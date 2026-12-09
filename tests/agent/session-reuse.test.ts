@@ -115,6 +115,7 @@ async function fixture(t: TestContext) {
   const starts: StartPiSessionOptions[] = [];
   const stopped: number[] = [];
   let promptHook: (() => Promise<void>) | undefined;
+  let stopHook: (() => Promise<void>) | undefined;
   t.mock.method(internal.piRuntime, "start", async (options: StartPiSessionOptions) => {
     const index = starts.push(options) - 1;
     const managed: ManagedPiSession = {
@@ -126,6 +127,7 @@ async function fixture(t: TestContext) {
       },
       async stop() {
         stopped.push(index);
+        await stopHook?.();
       },
     };
     return managed;
@@ -146,6 +148,9 @@ async function fixture(t: TestContext) {
     reported,
     setPromptHook(hook: (() => Promise<void>) | undefined) {
       promptHook = hook;
+    },
+    setStopHook(hook: () => Promise<void>) {
+      stopHook = hook;
     },
     /** One admitted message and the round it schedules. */
     async round(message: string) {
@@ -412,6 +417,47 @@ test("an idle session is released after the idle time, never while work uses it,
     await f.cleanup();
   }
 });
+
+for (const disposalFails of [false, true]) {
+  test(`closing waits for an idle retirement that ${disposalFails ? "fails" : "succeeds"}`, async (t) => {
+    const f = await fixture(t);
+    const original = applicationParameters();
+    installApplicationParameters({ ...original, sessionIdleMs: 50 });
+    const started = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const failure = new Error("fixture_idle_disposal_failure");
+    f.setStopHook(async () => {
+      started.resolve();
+      await finish.promise;
+      if (disposalFails) throw failure;
+    });
+    try {
+      await f.round("first");
+      await Promise.race([
+        started.promise,
+        delay(2000, undefined, { ref: false }).then(() => {
+          throw new Error("idle retirement did not start");
+        }),
+      ]);
+      let closed = false;
+      const closing = f.engine.close().then(() => {
+        closed = true;
+      });
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+      assert.equal(closed, false);
+      finish.resolve();
+      await closing;
+      assert.deepEqual(f.stopped, [0]);
+      assert.deepEqual(f.reported, disposalFails ? [failure] : []);
+    } finally {
+      finish.resolve();
+      installApplicationParameters(original);
+      await f.cleanup();
+    }
+  });
+}
 
 test("closing the engine cancels idle timers and stops kept sessions once", async (t) => {
   const f = await fixture(t);

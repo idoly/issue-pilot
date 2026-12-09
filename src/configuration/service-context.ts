@@ -24,9 +24,10 @@ export function deploymentContext(
   mcpCredentials: readonly { id: string; authorization: string }[] = [],
 ): string {
   const sections = [`### ${environment.name}环境`];
-  if (isDevelopmentEnvironment(environment.kind)) return [...sections, "代码基线继承正式分支，不单独设置；查询能力继承正式和测试环境，来源保持只读。"].join("\n\n");
-  if (configuration.dbhub)
-    for (const target of configuration.dbhub)
+  const native = isDevelopmentEnvironment(environment.kind) ? undefined : configuration;
+  if (!native) sections.push("代码基线继承正式分支，不单独设置；原生查询能力继承正式和测试环境，来源保持只读。");
+  if (native?.dbhub)
+    for (const target of native.dbhub)
       sections.push(
         section("数据库", [
           ["数据库类型", target.type],
@@ -36,7 +37,7 @@ export function deploymentContext(
           ["database", target.database],
         ]),
       );
-  const value = projectCapabilityConfiguration(configuration);
+  const value = native ? projectCapabilityConfiguration(native) : {};
   if (value.dms) {
     const databases = value.dms.databases;
     for (const database of databases) {

@@ -82,7 +82,7 @@ test("first refresh publishes the index only after committing its first page", a
   }
 });
 
-test("optional global search projects no secret and refreshes only new or edited documents", async (t) => {
+test("optional global search returns its token only to the admin parameters editor and refreshes only new or edited documents", async (t) => {
   const calls: EmbeddingInput[] = [];
   const f = await createApiFixture({
     issueSearchFetch: async (url, init) => {
@@ -109,8 +109,8 @@ test("optional global search projects no secret and refreshes only new or edited
   assert.equal((await f.app.inject({ method: "PUT", url: config, headers: reader, payload: parameterInput({ enabled: true, accountId, apiToken: token, expectedRevision: 0 }) })).statusCode, 403);
   const saved = await f.app.inject({ method: "PUT", url: config, headers: admin, payload: parameterInput({ enabled: true, accountId, apiToken: token, expectedRevision: 0 }) });
   assert.equal(saved.statusCode, 200, saved.body);
-  assert.deepEqual(saved.json().issueSearch, { enabled: true, accountId, tokenConfigured: true, revision: 1 });
-  for (const url of [`${config}?include=issueSearch`, "/api/catalog", "/api/config", "/api/me/credentials"]) {
+  assert.deepEqual(saved.json().issueSearch, { enabled: true, accountId, apiToken: token, tokenConfigured: true, revision: 1 });
+  for (const url of ["/api/catalog", "/api/config", "/api/me/credentials"]) {
     const response = await f.app.inject({ url, headers: admin });
     assert.equal(response.statusCode, 200, response.body);
     assert.ok(!response.body.includes(token));
@@ -181,7 +181,7 @@ test("optional global search projects no secret and refreshes only new or edited
 
   assert.equal((await f.app.inject({ method: "PUT", url: config, headers: admin, payload: parameterInput({ enabled: false, accountId, expectedRevision: 0 }) })).statusCode, 409);
   const disabled = await f.app.inject({ method: "PUT", url: config, headers: admin, payload: parameterInput({ enabled: false, accountId, expectedRevision: 1 }) });
-  assert.deepEqual(disabled.json().issueSearch, { enabled: false, accountId, tokenConfigured: true, revision: 2 });
+  assert.deepEqual(disabled.json().issueSearch, { enabled: false, accountId, apiToken: token, tokenConfigured: true, revision: 2 });
   assert.equal((await json(await f.app.inject({ url: "/api/catalog" }))).issueSearchEnabled, undefined);
   const callsBeforeDisable = calls.length;
   const blocked = await f.app.inject({ method: "POST", url: search, headers: reader, payload: { query: "扣款后未更新" } });
@@ -364,7 +364,7 @@ test("credential changes reuse the index, invalid responses keep existing vector
   });
   assert.equal(disabled.statusCode, 200, disabled.body);
   assert.equal(disabled.json().revision, 0);
-  assert.deepEqual(disabled.json().issueSearch, { enabled: false, accountId: secondAccount, tokenConfigured: false, revision: 3 });
+  assert.deepEqual(disabled.json().issueSearch, { enabled: false, accountId: secondAccount, apiToken: "", tokenConfigured: false, revision: 3 });
   assert.deepEqual(f.engine.concurrencyUpdates, []);
   const cancelled = await pending;
   assert.equal(cancelled.statusCode, 408, cancelled.body);

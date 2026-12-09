@@ -12,17 +12,17 @@ const input = {
   credentialUpdate: { mode: "replace", values: { authorization: "Bearer secret-token" } },
 };
 
-test("manages MCP configs without returning credentials and never reserves running sessions", async () => {
+test("manages MCP configs returning stored credentials and never reserves running sessions", async () => {
   const f = await createApiFixture();
   try {
     const added = await f.app.inject({ method: "POST", url: "/api/mcp-services", headers, payload: input });
     assert.equal(added.statusCode, 201, added.body);
     const row = JSON.parse(added.body);
     assert.equal(row.credentialConfigured, true);
-    assert.equal(added.body.includes("secret-token"), false);
+    assert.equal(row.authorization, "Bearer secret-token");
     const list = await f.app.inject({ method: "GET", url: "/api/mcp-services" });
     assert.equal(list.headers["cache-control"], "private, no-store");
-    assert.equal(list.body.includes("secret-token"), false);
+    assert.equal(list.json()[0].authorization, "Bearer secret-token");
     const duplicate = await f.app.inject({ method: "POST", url: "/api/mcp-services", headers, payload: input });
     assert.equal(duplicate.statusCode, 409, duplicate.body);
     assert.equal(JSON.parse(duplicate.body).error, "mcp_name_conflict");
@@ -34,7 +34,7 @@ test("manages MCP configs without returning credentials and never reserves runni
     const saved = await f.app.inject({ method: "PATCH", url: `/api/mcp-services/${row.id}`, headers, payload: enable });
     assert.equal(saved.statusCode, 200, saved.body);
     assert.equal(JSON.parse(saved.body).enabled, true);
-    assert.equal(saved.body.includes("secret-token"), false);
+    assert.equal(JSON.parse(saved.body).authorization, "Bearer secret-token");
     const moved = await f.app.inject({ method: "PATCH", url: `/api/mcp-services/${row.id}`, headers, payload: { ...enable, url: "https://other.example.test/mcp" } });
     assert.equal(moved.statusCode, 400);
     assert.equal(JSON.parse(moved.body).error, "mcp_credentials_target_changed");
@@ -79,14 +79,14 @@ test("unowned MCP entries stay out of service descriptions, deployments refuse M
   }
 });
 
-test("keeps query credentials private and preserves them when toggling a projected MCP URL", async () => {
+test("returns query credentials and preserves them when toggling a projected MCP URL", async () => {
   const f = await createApiFixture();
   try {
     const added = await f.app.inject({ method: "POST", url: "/api/mcp-services", payload: { ...input, url: "https://mcp.example.test/mcp?key=private-query-key" } });
     assert.equal(added.statusCode, 201, added.body);
     const row = added.json();
-    assert.equal(row.url, "https://mcp.example.test/mcp");
-    assert.doesNotMatch(added.body, /private-query-key/);
+    assert.equal(row.url, "https://mcp.example.test/mcp?key=private-query-key");
+    assert.match(added.body, /private-query-key/);
     const toggled = await f.app.inject({
       method: "PATCH",
       url: `/api/mcp-services/${row.id}`,

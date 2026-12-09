@@ -134,7 +134,6 @@ test("parameter editor protects the search configuration and saves both revision
   const read = async () => {
     const response = await f.app.inject({ url: editorUrl, headers });
     assert.equal(response.statusCode, 200, response.body);
-    assert.ok(!response.body.includes(token));
     return response.json();
   };
   const put = (payload: object, actor: Record<string, string> = headers) => f.app.inject({ method: "PUT", url, headers: actor, payload });
@@ -168,10 +167,10 @@ test("parameter editor protects the search configuration and saves both revision
 
     const saved = await put({ expectedRevision: 0, overrides, issueSearch });
     assert.equal(saved.statusCode, 200, saved.body);
-    assert.ok(!saved.body.includes(token));
+    assert.equal(saved.json().issueSearch.apiToken, token);
     assert.equal(saved.json().revision, 1);
     assert.deepEqual(saved.json().overrides, overrides);
-    assert.deepEqual(saved.json().issueSearch, { enabled: true, accountId, tokenConfigured: true, revision: 1 });
+    assert.deepEqual(saved.json().issueSearch, { enabled: true, accountId, apiToken: token, tokenConfigured: true, revision: 1 });
     assert.deepEqual(await read(), saved.json());
     const ordinary = await f.app.inject({ url, headers: reader });
     assert.equal(ordinary.statusCode, 200);

@@ -61,10 +61,15 @@ const users: ManagedUser[] = [
   { ...alice, subject: "inactive", name: "Inactive", email: "inactive@example.test", revision: 0, active: false, isAdmin: false, createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z" },
 ];
 const status: PersonalCredentialStatus = {
-  model: { provider: "fixture", model: "model", thinkingLevel: "medium", codemode: "off" },
+  model: { provider: "fixture", model: "model", thinkingLevel: "medium", codemode: "off", apiKey: "" },
   gitSshConfigured: true,
+  gitPrivateKey: "",
   productionDmsConfigured: false,
+  productionDmsUrl: "",
+  productionDmsAuthorization: "",
   productionSlsConfigured: false,
+  productionSlsAccessKeyId: "",
+  productionSlsAccessKeySecret: "",
   revision: 3,
 };
 beforeEach(() => {
@@ -82,7 +87,7 @@ beforeEach(() => {
   state.removeRepository.mockResolvedValue(undefined);
   state.refreshPeople.mockResolvedValue([]);
   state.refreshConfiguration.mockResolvedValue({
-    agent: { provider: "fixture", model: "model", thinkingLevel: "medium", codemode: "off", runtime: {}, apiKeyConfigured: false, revision: 0 },
+    agent: { provider: "fixture", model: "model", thinkingLevel: "medium", codemode: "off", runtime: {}, apiKey: "", apiKeyConfigured: false, revision: 0 },
     agentModels: [],
     environments: [],
     services: [],
@@ -240,7 +245,8 @@ test("personal model preserves its key and cannot save a stale draft until reloa
   const reopened = await screen.findByRole("dialog", { name: "更新 API Key" });
   await waitFor(() => expect(within(reopened).getByLabelText("Codemode").closest(".ui-select")?.textContent).toContain("on"));
   fireEvent.click(within(reopened).getByRole("button", { name: "保存" }));
-  await waitFor(() => expect(state.saveCredentials).toHaveBeenLastCalledWith({ expectedRevision: 4, model: { mode: "replace", ...latest.model } }));
+  const { apiKey: _storedKey, ...latestModel } = latest.model!;
+  await waitFor(() => expect(state.saveCredentials).toHaveBeenLastCalledWith({ expectedRevision: 4, model: { mode: "replace", ...latestModel } }));
 });
 
 test("a new personal group starts from the shared model and switching providers requires a key", async () => {

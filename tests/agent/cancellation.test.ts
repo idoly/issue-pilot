@@ -66,9 +66,18 @@ test("cancels queued rounds without waiting for another Issue's slot, keeps inpu
 
 test("a cancelled preparation with a failed rollback is a failed workspace, not a clean stop", async () => {
   const f = await createApiFixture();
-  const db = openDatabase(f.databaseFile),
-    errors: unknown[] = [];
-  const engine = new AgentEngine(db.db, f.root, undefined, (error) => errors.push(error));
+  const db = openDatabase(f.databaseFile);
+  const errors: unknown[] = [];
+  const statuses: string[] = [];
+  const engine = new AgentEngine(
+    db.db,
+    f.root,
+    ({ event }) => {
+      if (event.type === "issue_status") statuses.push(event.status);
+    },
+    (error) => errors.push(error),
+  );
+  let closed = 0;
   const failure = new WorktreeRollbackFailure(new Error("fixture_restore_failure"));
   const internal = engine as unknown as { run(id: string): Promise<void>; roundSignal(id: string): AbortSignal };
   const started = Promise.withResolvers<void>();
@@ -85,9 +94,17 @@ test("a cancelled preparation with a failed rollback is a failed workspace, not 
     await createService(f.app, "Rollback");
     await createIssue(f.app, "rollback", "test");
     const id = f.engine.enqueued[0]!;
+    await db.db.update(issueWorkspaces).set({ status: "preparing" }).where(eq(issueWorkspaces.issueId, id));
+    agentRecord(engine, id).personalGit = {
+      async close() {
+        closed++;
+      },
+    };
     engine.enqueue(id);
     await started.promise;
     await assert.rejects(engine.abort(id), (error) => error instanceof AggregateError && error.errors.includes(failure));
+    assert.equal(closed, 1);
+    assert.deepEqual(statuses, ["error"]);
     const [workspace] = await db.db.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, id));
     assert.equal(workspace?.status, "failed");
     assert.equal(workspace.lastError, "worktree_rollback_failed");

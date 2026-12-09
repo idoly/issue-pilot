@@ -10,8 +10,8 @@ export function loadIssueSearchSettings(database: Pick<Database, "select">): Iss
   return row?.search ?? { revision: 0, enabled: false, accountId: "", apiToken: "" };
 }
 
-export function projectIssueSearchSettings({ apiToken, ...state }: IssueSearchSettings): IssueSearchConfiguration {
-  return { ...state, tokenConfigured: Boolean(apiToken) };
+export function projectIssueSearchSettings(settings: IssueSearchSettings): IssueSearchConfiguration {
+  return { ...settings, tokenConfigured: Boolean(settings.apiToken) };
 }
 
 /** The caller owns the configuration scope and cancels active searches after commit. */

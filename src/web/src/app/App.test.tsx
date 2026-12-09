@@ -58,7 +58,7 @@ vi.mock("../data/client", async (importOriginal) => {
     { subject: "second-user", name: "刘宜展", email: "lyz@example.test", role: "developer", active: true, createdAt: now, updatedAt: now },
   ];
   const configuration: import("../data/client").Config = {
-    agent: { provider: "enterprise-ai", model: "engineering-model", thinkingLevel: "medium", codemode: "on", runtime: {}, apiKeyConfigured: false, revision: 0 },
+    agent: { provider: "enterprise-ai", model: "engineering-model", thinkingLevel: "medium", codemode: "on", runtime: {}, apiKey: "", apiKeyConfigured: false, revision: 0 },
     agentModels: [{ provider: "enterprise-ai", id: "engineering-model", thinkingLevels: ["low", "medium", "high"] }],
     environments: [
       { key: "test", name: "测试" },
@@ -107,9 +107,20 @@ vi.mock("../data/client", async (importOriginal) => {
       role: "developer",
       identityLocked: false,
     })),
-    loadSharedDmsCredentials: vi.fn<typeof import("../data/client").loadSharedDmsCredentials>(async () => ({ configured: true, revision: 0, url: "https://dms.example.test/sse" })),
-    loadSharedSlsCredentials: vi.fn<typeof import("../data/client").loadSharedSlsCredentials>(async () => ({ configured: true, revision: 0 })),
-    loadPersonalCredentials: vi.fn<typeof import("../data/client").loadPersonalCredentials>(async () => ({ revision: 0, model: null, gitSshConfigured: false })),
+    loadSharedDmsCredentials: vi.fn<typeof import("../data/client").loadSharedDmsCredentials>(async () => ({ configured: true, revision: 0, url: "https://dms.example.test/sse", authorization: "" })),
+    loadSharedSlsCredentials: vi.fn<typeof import("../data/client").loadSharedSlsCredentials>(async () => ({ configured: true, revision: 0, accessKeyId: "", accessKeySecret: "" })),
+    loadPersonalCredentials: vi.fn<typeof import("../data/client").loadPersonalCredentials>(async () => ({
+      revision: 0,
+      model: null,
+      gitSshConfigured: false,
+      gitPrivateKey: "",
+      productionDmsConfigured: false,
+      productionDmsUrl: "",
+      productionDmsAuthorization: "",
+      productionSlsConfigured: false,
+      productionSlsAccessKeyId: "",
+      productionSlsAccessKeySecret: "",
+    })),
     loadCatalog: vi.fn<typeof import("../data/client").loadCatalog>(async () => ({
       environments: structuredClone(configuration.environments),
       services: configuration.services.map(({ key, name, deployments }) => ({ key, name, deployments: deployments.map(({ environmentKey }) => ({ environmentKey })) })),
@@ -120,7 +131,7 @@ vi.mock("../data/client", async (importOriginal) => {
       values: applicationParameterDefaults,
       defaults: applicationParameterDefaults,
       bounds: applicationParameterBounds,
-      issueSearch: { enabled: false, accountId: "", tokenConfigured: false, revision: 0 },
+      issueSearch: { enabled: false, accountId: "", apiToken: "", tokenConfigured: false, revision: 0 },
     })),
     updateApplicationParameters: vi.fn<typeof actual.updateApplicationParameters>(),
     searchIssues: vi.fn<typeof actual.searchIssues>(),
@@ -131,7 +142,6 @@ vi.mock("../data/client", async (importOriginal) => {
     })),
     importDingtalkRecords: vi.fn<typeof actual.importDingtalkRecords>(),
     loadPersonalMcpConnections: vi.fn<typeof actual.loadPersonalMcpConnections>(async () => []),
-    loadServiceMcpConnections: vi.fn<typeof actual.loadServiceMcpConnections>(async () => []),
     loadApplicationEndpoints: vi.fn<typeof import("../data/client").loadApplicationEndpoints>(async () => ({
       endpoints: [
         {
@@ -388,7 +398,7 @@ describe("issue pilot workspace", () => {
       ...originalParameters,
       revision: 1,
       values: { ...originalParameters.values, dingtalkAttachmentHosts: savedHosts },
-      issueSearch: { enabled: true, accountId, tokenConfigured: true, revision: 1 },
+      issueSearch: { enabled: true, accountId, apiToken: "fixture-token", tokenConfigured: true, revision: 1 },
     });
     const issue = { key: "ISSUE-20260810-038", title: "批量审批偶发超时", status: "open" as const, assignee: "刘宜展" };
     vi.mocked(client.searchIssues).mockResolvedValueOnce([issue]);

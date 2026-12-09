@@ -18,11 +18,12 @@ test("shared SLS credentials are private, versioned and reserve active Issues", 
     const put = (payload: Record<string, unknown>, selected = headers) => f.app.inject({ method: "PUT", url: "/api/config/shared-sls-credentials", headers: selected, payload });
     const initial = await get();
     assert.equal(initial.headers["cache-control"], "private, no-store");
-    assert.deepEqual(initial.json(), { configured: false, revision: 0 });
+    assert.deepEqual(initial.json(), { configured: false, accessKeyId: "", accessKeySecret: "", revision: 0 });
     const save = await put({ mode: "replace", expectedRevision: 0, ...shared });
     assert.equal(save.statusCode, 200, save.body);
-    assert.deepEqual(save.json(), { configured: true, revision: 1 });
-    assert.doesNotMatch(save.body + (await get()).body + (await f.app.inject({ method: "GET", url: "/api/config" })).body, /shared-fixture/);
+    assert.deepEqual(save.json(), { configured: true, accessKeyId: shared.accessKeyId, accessKeySecret: shared.accessKeySecret, revision: 1 });
+    assert.equal((await get()).json().accessKeySecret, shared.accessKeySecret);
+    assert.doesNotMatch((await f.app.inject({ method: "GET", url: "/api/config" })).body, /shared-fixture/);
     assert.equal((await db.db.select().from(applicationSettings))[0]!.dingtalkFields.description, "保留");
     assert.equal((await put({ mode: "replace", expectedRevision: 0, ...shared })).statusCode, 409);
     assert.equal((await put({ mode: "replace", expectedRevision: 1, accessKeyId: "partial" })).statusCode, 400);
@@ -35,7 +36,7 @@ test("shared SLS credentials are private, versioned and reserve active Issues", 
     // A running Issue neither blocks the change nor has its session closed; its next round sees the new revision.
     const cleared = await put({ mode: "clear", expectedRevision: 1 });
     assert.equal(cleared.statusCode, 200, cleared.body);
-    assert.deepEqual(cleared.json(), { configured: false, revision: 2 });
+    assert.deepEqual(cleared.json(), { configured: false, accessKeyId: "", accessKeySecret: "", revision: 2 });
     assert.equal((await db.db.select().from(applicationSettings))[0]!.sharedSlsCredentials, null);
     assert.equal(f.engine.running.size, 1);
     assert.deepEqual(f.engine.closedSessions, []);

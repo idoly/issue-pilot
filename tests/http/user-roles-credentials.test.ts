@@ -48,7 +48,7 @@ test("only developers can create development Issues and plan development convers
   }
 });
 
-test("personal credentials are private, independently updated and never returned", async () => {
+test("personal credentials are private, independently updated and returned only to their owner", async () => {
   const f = await createApiFixture();
   const inject = (input: InjectOptions) => f.app.inject({ ...input, headers: { "x-issue-pilot-subject": owner, ...input.headers } });
   try {
@@ -73,16 +73,19 @@ test("personal credentials are private, independently updated and never returned
       payload: { expectedRevision: 0, model: { ...personalModel, apiKey: "second-secret" } },
     });
     assert.equal(saveSecond.statusCode, 200, saveSecond.body);
-    for (const url of ["/api/me/credentials", "/api/users", "/api/users/manage", "/api/me", "/api/catalog", "/api/config"]) {
+    for (const url of ["/api/users", "/api/users/manage", "/api/me", "/api/catalog", "/api/config"]) {
       const response = await inject({ method: "GET", url });
       assert.equal(response.statusCode, 200, response.body);
       assert.equal(response.body.includes("first-secret") || response.body.includes("second-secret") || response.body.includes("fixture-private-key"), false);
     }
+    // The owner's own credential response carries that owner's values and never another user's.
+    const own = await inject({ method: "GET", url: "/api/me/credentials" });
+    assert.equal(JSON.parse(own.body).model.apiKey, "first-secret");
+    assert.doesNotMatch(own.body, /second-secret/);
     // The same provider preserves the stored key while the model settings change.
     const preserved = await inject({ method: "PUT", url: "/api/me/credentials", payload: { expectedRevision: 1, model: { ...personalModel, thinkingLevel: "medium" } } });
     assert.equal(preserved.statusCode, 200, preserved.body);
-    assert.deepEqual(JSON.parse(preserved.body).model, { provider: "enterprise-ai", model: "engineering-model", thinkingLevel: "medium", codemode: "off" });
-    assert.doesNotMatch(preserved.body, /first-secret/);
+    assert.deepEqual(JSON.parse(preserved.body).model, { provider: "enterprise-ai", model: "engineering-model", thinkingLevel: "medium", codemode: "off", apiKey: "first-secret" });
     const unavailable = await inject({ method: "PUT", url: "/api/me/credentials", payload: { expectedRevision: 2, model: { ...personalModel, model: "missing-model", apiKey: "x" } } });
     assert.equal(unavailable.statusCode, 400);
     assert.equal(JSON.parse(unavailable.body).error, "agent_model_not_available");
@@ -104,7 +107,7 @@ test("personal credentials are private, independently updated and never returned
     const nonDeveloperModel = await inject({ method: "PUT", url: "/api/me/credentials", payload: { expectedRevision: 3, model: { ...personalModel, apiKey: "product-secret" } } });
     assert.equal(nonDeveloperModel.statusCode, 200, nonDeveloperModel.body);
     assert.equal(JSON.parse(nonDeveloperModel.body).model.provider, "enterprise-ai");
-    assert.doesNotMatch(nonDeveloperModel.body, /product-secret/);
+    assert.equal(JSON.parse(nonDeveloperModel.body).model.apiKey, "product-secret");
     assert.equal(
       (
         await inject({

@@ -40,6 +40,9 @@ export interface SharedCredentialStatus {
   configured: boolean;
   /** DMS connections expose their URL; SLS has no displayable field. */
   url?: string;
+  authorization?: string;
+  accessKeyId?: string;
+  accessKeySecret?: string;
   revision: number;
 }
 
@@ -55,8 +58,13 @@ export async function loadSharedCredentialStatus(database: Pick<Database, "selec
     .limit(1);
   const revision = row?.revision ?? 0;
   return kind === "dms"
-    ? { configured: Boolean(row?.dms?.url && row.dms.authorization), url: row?.dms?.url ?? "", revision }
-    : { configured: Boolean(row?.sls?.accessKeyId && row.sls.accessKeySecret), revision };
+    ? { configured: Boolean(row?.dms?.url && row.dms.authorization), url: row?.dms?.url ?? "", authorization: row?.dms?.authorization ?? "", revision }
+    : {
+        configured: Boolean(row?.sls?.accessKeyId && row.sls.accessKeySecret),
+        accessKeyId: row?.sls?.accessKeyId ?? "",
+        accessKeySecret: row?.sls?.accessKeySecret ?? "",
+        revision,
+      };
 }
 
 type SharedCredentialValues = Pick<typeof applicationSettings.$inferInsert, "sharedDmsCredentials" | "sharedSlsCredentials">;
@@ -157,13 +165,16 @@ export function resolveIssueCapabilities(configuration: ConfiguredCapabilities, 
 
 export function credentialStatus(credentials?: PersonalCredentials) {
   const model = credentials?.modelCredentials;
-  const dms = credentials ? dmsCredentialGroup(credentials) : undefined;
-  const sls = credentials ? slsCredentialGroup(credentials) : undefined;
   return {
-    model: model ? { provider: model.provider, model: model.model, thinkingLevel: model.thinkingLevel, codemode: model.codemode } : null,
+    model: model ? { ...model } : null,
     gitSshConfigured: Boolean(credentials?.gitPrivateKey),
+    gitPrivateKey: credentials?.gitPrivateKey ?? "",
     // Status uses the same completeness rule as selection, so both views cannot drift.
-    ...(dms?.ok ? { productionDmsConfigured: true, productionDmsUrl: dms.value.url } : {}),
-    ...(sls?.ok ? { productionSlsConfigured: true } : {}),
+    productionDmsConfigured: Boolean(credentials?.productionDmsUrl && credentials.productionDmsAuthorization),
+    productionDmsUrl: credentials?.productionDmsUrl ?? "",
+    productionDmsAuthorization: credentials?.productionDmsAuthorization ?? "",
+    productionSlsConfigured: Boolean(credentials?.productionSlsAccessKeyId && credentials.productionSlsAccessKeySecret),
+    productionSlsAccessKeyId: credentials?.productionSlsAccessKeyId ?? "",
+    productionSlsAccessKeySecret: credentials?.productionSlsAccessKeySecret ?? "",
   };
 }

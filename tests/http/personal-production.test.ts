@@ -7,7 +7,7 @@ import { userCredentials } from "../../src/db/schema.ts";
 import { resolveIssueCapabilities } from "../../src/configuration/user-credentials.ts";
 import type { DeploymentConfig } from "../../src/domain/contracts.ts";
 
-test("personal production credentials are private and override each configured production capability independently", async () => {
+test("personal production credentials are returned to their owner and override each configured production capability independently", async () => {
   const f = await createApiFixture();
   const db = openDatabase(f.databaseFile);
   const headers = { "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subject };
@@ -25,7 +25,8 @@ test("personal production credentials are private and override each configured p
       },
     });
     assert.equal(saved.statusCode, 200, saved.body);
-    assert.doesNotMatch(saved.body, /personal-token|personal-id|personal-secret/);
+    assert.equal(JSON.parse(saved.body).productionDmsAuthorization, "Bearer personal-token");
+    assert.equal(JSON.parse(saved.body).productionSlsAccessKeySecret, "personal-secret");
     assert.equal(JSON.parse(saved.body).productionDmsUrl, "https://personal.example.test/sse");
     const [credentials] = await db.db.select().from(userCredentials);
     const config: DeploymentConfig = {
@@ -68,11 +69,16 @@ test("personal production credentials are private and override each configured p
       });
       assert.equal(response.statusCode, 200, response.body);
       assert.equal(JSON.parse(response.body).productionSlsConfigured, true);
-      assert.doesNotMatch(response.body, new RegExp(`${role}-secret|${role}-id`));
+      assert.equal(JSON.parse(response.body).productionSlsAccessKeyId, `${role}-id`);
+      assert.equal(JSON.parse(response.body).productionSlsAccessKeySecret, `${role}-secret`);
       assert.equal((await f.app.inject({ method: "PUT", url: "/api/me/credentials", headers: personalHeaders, payload: { expectedRevision: 1, git: { mode: "clear" } } })).statusCode, 403);
     }
     const read = await f.app.inject({ method: "GET", url: "/api/me/credentials", headers });
-    assert.doesNotMatch(read.body, /personal-token|personal-id|personal-secret/);
+    // The owner's earlier DMS clear left the personal SLS group in place.
+    assert.equal(JSON.parse(read.body).productionDmsConfigured, false);
+    assert.equal(JSON.parse(read.body).productionDmsAuthorization, "");
+    assert.equal(JSON.parse(read.body).productionSlsAccessKeyId, "personal-id");
+    assert.equal(JSON.parse(read.body).productionSlsAccessKeySecret, "personal-secret");
   } finally {
     await db.close();
     await f.cleanup();

@@ -137,7 +137,7 @@ export class AgentEngine implements AgentController {
       this.sessionQueue
         .run(issueId, async () => {
           const current = this.agents.get(issueId);
-          if (current?.session !== managed || current.activity || current.rounds.size || current.abort || current.reserved || current.scheduledMessages.size) return;
+          if (this.closing || current?.session !== managed || current.activity || current.rounds.size || current.abort || current.reserved || current.scheduledMessages.size) return;
           await this.stopSessionLocked(issueId, managed);
         })
         .catch((error: unknown) => this.reportError(error, issueId));
@@ -343,6 +343,8 @@ export class AgentEngine implements AgentController {
       agent.idleTimer = undefined;
     }
     await this.waitForIdle();
+    // Idle retirement detaches handles before disposing them, so the scan below cannot see it.
+    await this.sessionQueue.idle();
     const failures: unknown[] = [];
     for (const [issueId] of [...this.agents].filter(([, agent]) => agent.session || agent.personalGit)) {
       try {
@@ -466,10 +468,7 @@ export class AgentEngine implements AgentController {
         controller.signal.throwIfAborted();
         await operation();
       } catch (error) {
-        if (controller.signal.aborted && error instanceof WorktreeRollbackFailure) {
-          // A stop request does not settle a failed Git rollback. Fail the workspace and the waiting caller.
-          agent.abort?.failures.push(error);
-        } else if (controller.signal.aborted) {
+        if (controller.signal.aborted && !(error instanceof WorktreeRollbackFailure)) {
           // Cancellation is not a successful conclusion or a failed workspace; preserve a reusable dev session.
           if (error !== controller.signal.reason) this.reportError(error, issueId);
           try {
@@ -491,6 +490,8 @@ export class AgentEngine implements AgentController {
           }
           return;
         }
+        // A stop request does not settle a failed Git rollback. Fail the workspace and the waiting caller.
+        if (controller.signal.aborted) agent.abort?.failures.push(error);
         const cleanupFailures: unknown[] = [];
         try {
           await this.stopSession(issueId);

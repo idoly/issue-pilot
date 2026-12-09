@@ -7,7 +7,7 @@ import { globalAgentConfiguration } from "../../src/db/schema.ts";
 
 const headers: Record<string, string> = { "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subject };
 
-test("the shared API key is saved with the global model, hidden, bound to its provider and admin-only", async () => {
+test("the shared API key is saved with the global model, returned to internal configuration, bound to its provider and admin-only", async () => {
   const f = await createApiFixture();
   const db = openDatabase(f.databaseFile);
   try {
@@ -23,7 +23,7 @@ test("the shared API key is saved with the global model, hidden, bound to its pr
     assert.equal(await stored(), "shared-model-secret");
     const configuration = await f.app.inject({ method: "GET", url: "/api/config", headers });
     assert.equal(configuration.json().agent.apiKeyConfigured, true);
-    assert.doesNotMatch(saved.body + configuration.body, /shared-model-secret/);
+    assert.equal(configuration.json().agent.apiKey, "shared-model-secret");
 
     assert.equal((await put({ ...testAgent, codemode: "on" })).statusCode, 200);
     assert.equal(await stored(), "shared-model-secret", "an omitted key update preserves the key");

@@ -22,10 +22,15 @@ test("shows exactly four personal credential groups without revealing secret val
   state.user = () => ({ subject: "alice", name: "Alice", role: "developer" });
   state.load.mockResolvedValue({
     revision: 0,
-    model: { provider: "fixture", model: "model", thinkingLevel: "medium", codemode: "on" },
+    model: { provider: "fixture", model: "model", thinkingLevel: "medium", codemode: "on", apiKey: "" },
     gitSshConfigured: true,
+    gitPrivateKey: "",
     productionDmsConfigured: true,
+    productionDmsUrl: "https://personal.example.test/sse",
+    productionDmsAuthorization: "",
     productionSlsConfigured: true,
+    productionSlsAccessKeyId: "",
+    productionSlsAccessKeySecret: "",
   });
   render(() => <PersonalCredentials />);
   const region = screen.getByRole("region", { name: "我的凭证" });
@@ -53,12 +58,34 @@ test("ignores a credential response belonging to the previously selected user", 
           finish = resolve;
         }),
     )
-    .mockResolvedValue({ revision: 0, model: null, gitSshConfigured: false });
+    .mockResolvedValue({
+      revision: 0,
+      model: null,
+      gitSshConfigured: false,
+      gitPrivateKey: "",
+      productionDmsConfigured: false,
+      productionDmsUrl: "",
+      productionDmsAuthorization: "",
+      productionSlsConfigured: false,
+      productionSlsAccessKeyId: "",
+      productionSlsAccessKeySecret: "",
+    });
   render(() => <PersonalCredentials />);
   await waitFor(() => expect(state.load).toHaveBeenCalledOnce());
   setUser({ subject: "bob", name: "Bob" });
   await screen.findByText("模型 API Key");
-  finish({ revision: 0, model: { provider: "fixture", model: "model", thinkingLevel: "medium", codemode: "on" }, gitSshConfigured: true });
+  finish({
+    revision: 0,
+    model: { provider: "fixture", model: "model", thinkingLevel: "medium", codemode: "on", apiKey: "" },
+    gitSshConfigured: true,
+    gitPrivateKey: "",
+    productionDmsConfigured: false,
+    productionDmsUrl: "",
+    productionDmsAuthorization: "",
+    productionSlsConfigured: false,
+    productionSlsAccessKeyId: "",
+    productionSlsAccessKeySecret: "",
+  });
   // Bob has no role, so only the three groups anyone may hold are listed, and none is configured.
   await waitFor(() => expect(screen.getAllByRole("button", { name: /^设置我的 / })).toHaveLength(3));
   expect(screen.queryByRole("button", { name: /^更新我的 / })).toBeNull();
@@ -76,7 +103,18 @@ test("reports credential status failures without showing false configuration sta
 
 test("flags a model the catalog no longer offers in both columns", async () => {
   state.user = () => ({ subject: "alice", name: "Alice", role: "developer" });
-  state.load.mockResolvedValue({ revision: 0, model: { provider: "fixture", model: "retired", thinkingLevel: "medium", codemode: "on" }, gitSshConfigured: false });
+  state.load.mockResolvedValue({
+    revision: 0,
+    model: { provider: "fixture", model: "retired", thinkingLevel: "medium", codemode: "on", apiKey: "" },
+    gitSshConfigured: false,
+    gitPrivateKey: "",
+    productionDmsConfigured: false,
+    productionDmsUrl: "",
+    productionDmsAuthorization: "",
+    productionSlsConfigured: false,
+    productionSlsAccessKeyId: "",
+    productionSlsAccessKeySecret: "",
+  });
   render(() => <PersonalCredentials />);
   const row = (await screen.findByText("模型 API Key")).closest("tr")!;
   // The fixture catalog is empty, so neither the personal "retired" model nor the shared "model" can run.

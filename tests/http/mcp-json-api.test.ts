@@ -29,7 +29,7 @@ test("edits MCP JSON while preserving omitted credentials and requiring explicit
     const saved = await f.app.inject({ method: "PATCH", url: endpoint, headers, payload: { mcpServers: { Renamed: { type: "http", url: "https://docs.example.test/mcp", enabled: false } } } });
     assert.equal(saved.statusCode, 200, saved.body);
     assert.equal(saved.json().name, "Renamed");
-    assert.equal(saved.body.includes("private-json-token"), false);
+    assert.equal(saved.json().authorization, "Bearer private-json-token");
     const [stored] = await database.db.select().from(mcpServices).where(eq(mcpServices.id, id));
     assert.equal(stored!.authorization, "Bearer private-json-token");
     assert.equal(stored!.enabled, false);
@@ -63,14 +63,14 @@ test("stdio JSON edits preserve hidden process configuration or replace it compl
     assert.equal(configuration.statusCode, 200, configuration.body);
     assert.deepEqual(configuration.json(), { mcpServers: { Local: processConfig } });
     const listing = await f.app.inject({ method: "GET", url: "/api/mcp-services" });
-    assert.doesNotMatch(listing.body, /private-env|private-argument|fixture-directory/);
+    assert.match(listing.body, /private-env|private-argument|fixture-directory/);
     await f.app.inject({ method: "POST", url: "/api/users", headers, payload: { subject: "product@example.test", name: "Product", email: "product@example.test", role: "product" } });
     const forbidden = await f.app.inject({ method: "GET", url: `${endpoint}/configuration`, headers: { "x-issue-pilot-subject": "product@example.test" } });
     assert.equal(forbidden.statusCode, 403);
     assert.doesNotMatch(forbidden.body, /private-env|private-argument|fixture-directory/);
     const preserved = await f.app.inject({ method: "PATCH", url: endpoint, headers, payload: { mcpServers: { Renamed: { type: "stdio", enabled: false } } } });
     assert.equal(preserved.statusCode, 200, preserved.body);
-    assert.doesNotMatch(preserved.body, /private-env|private-argument|fixture-directory/);
+    assert.match(preserved.body, /private-env|private-argument|fixture-directory/);
     const [stored] = await database.db.select().from(mcpServices).where(eq(mcpServices.id, id));
     assert.deepEqual(stored!.stdio, processConfig);
     const partial = await f.app.inject({ method: "PATCH", url: endpoint, headers, payload: { mcpServers: { Renamed: { type: "stdio", args: ["partial"] } } } });

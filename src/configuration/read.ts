@@ -8,7 +8,6 @@ import { configuredCapabilities, ENVIRONMENT_KINDS, isDevelopmentEnvironment, ty
 import type { Configuration, ConfigurationCatalog } from "./contracts.ts";
 import { deploymentContext } from "./service-context.ts";
 import { serviceMcpConnections } from "./service-mcp.ts";
-import { projectCapabilityConfiguration } from "./credentials.ts";
 
 const descriptionEnvironmentOrder: readonly EnvironmentKind[] = ["dev", "test", "prod"];
 
@@ -122,7 +121,7 @@ function projectConfiguration(database: DatabaseReader, agentModels: AgentModelD
     branchesByDeploymentId.set(branch.deploymentId, grouped);
   }
   return {
-    agent: { ...agent, apiKeyConfigured: Boolean(apiKey), revision: agentRevision },
+    agent: { ...agent, apiKey, apiKeyConfigured: Boolean(apiKey), revision: agentRevision },
     agentModels: agentModels.map(({ provider, id, thinkingLevels }) => ({ provider, id, thinkingLevels })),
     environments: environmentRows.map(({ key, name }) => ({ key, name })),
     services: serviceRows.map((service) => {
@@ -150,9 +149,11 @@ function projectConfiguration(database: DatabaseReader, agentModels: AgentModelD
           const branchByRepositoryId = branchesByDeploymentId.get(branchDeployment.id) ?? new Map<string, string>();
           if (repositories.some((repository) => !branchByRepositoryId.has(repository.id)) || branchByRepositoryId.size !== repositories.length)
             throw new Error("deployment_repository_branches_invalid");
+          const { dms, sls, dbhub } = deploymentConfig;
           return {
-            ...projectCapabilityConfiguration(deploymentConfig),
-            ...(deploymentConfig.dbhub ? { dbhub: deploymentConfig.dbhub.map(({ password, ...target }) => ({ ...target, passwordConfigured: Boolean(password) })) } : {}),
+            ...(dms ? { dms } : {}),
+            ...(sls ? { sls } : {}),
+            ...(dbhub ? { dbhub: dbhub.map((target) => ({ ...target, passwordConfigured: Boolean(target.password) })) } : {}),
             environmentKey,
             repositoryBranches: repositories.map((repository) => ({ repositoryId: repository.id, repositoryAlias: repository.alias, baseBranch: branchByRepositoryId.get(repository.id)! })),
             capabilities: configuredCapabilities(deploymentConfig),

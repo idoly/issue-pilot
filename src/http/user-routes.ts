@@ -62,7 +62,7 @@ export function registerUserRoutes(context: Pick<ApiRouteContext, "app" | "datab
   const { app, database, modelCatalog, runScopeExclusive } = context;
   const personalStatus = (role: UserRole | undefined, credentials?: typeof userCredentials.$inferSelect) => {
     const status = { ...credentialStatus(credentials), revision: credentials?.revision ?? 0 };
-    return hasPersonalGitIdentity(role) ? status : { ...status, gitSshConfigured: false };
+    return hasPersonalGitIdentity(role) ? status : { ...status, gitSshConfigured: false, gitPrivateKey: "" };
   };
 
   // A user's role, activity, identity and personal credentials are round inputs of the Issues they own. Running rounds
@@ -93,8 +93,18 @@ export function registerUserRoutes(context: Pick<ApiRouteContext, "app" | "datab
         checkRevision(input.expectedRevision, loadSharedCredentialRevision(database.db, kind));
         const revision = await saveSharedCredentialUpdate(database.db, kind, update);
         return kind === "dms"
-          ? { configured: Boolean(update.sharedDmsCredentials), url: update.sharedDmsCredentials?.url ?? "", revision }
-          : { configured: Boolean(update.sharedSlsCredentials), revision };
+          ? {
+              configured: Boolean(update.sharedDmsCredentials),
+              url: update.sharedDmsCredentials?.url ?? "",
+              authorization: update.sharedDmsCredentials?.authorization ?? "",
+              revision,
+            }
+          : {
+              configured: Boolean(update.sharedSlsCredentials),
+              accessKeyId: update.sharedSlsCredentials?.accessKeyId ?? "",
+              accessKeySecret: update.sharedSlsCredentials?.accessKeySecret ?? "",
+              revision,
+            };
       });
     });
   }

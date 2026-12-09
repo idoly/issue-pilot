@@ -49,7 +49,7 @@ test("DMS scope resolution selects the caller's personal credentials and never f
     await db.db.update(userCredentials).set({ productionDmsAuthorization: "Bearer orphaned" }).where(eq(userCredentials.subject, issuePilotConfig.bootstrapUser.subject));
     const status = await f.app.inject({ method: "GET", url: "/api/me/credentials", headers });
     assert.equal(status.statusCode, 200, status.body);
-    assert.equal(status.json().productionDmsConfigured, undefined);
+    assert.equal(status.json().productionDmsConfigured, false);
   } finally {
     await db.close();
     await f.cleanup();

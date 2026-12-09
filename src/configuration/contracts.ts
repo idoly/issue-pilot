@@ -1,5 +1,5 @@
 import type { DingtalkColumns } from "../mcp/dingtalk-contracts.ts";
-import type { AgentConfiguration, AgentModelDefinition, CapabilityConfiguration, CapabilityName, DmsScope, SlsScope } from "../domain/contracts.ts";
+import type { AgentConfiguration, AgentModelDefinition, CapabilityConfiguration, CapabilityName, DatabaseTarget, DmsScope, SlsScope, StoredDeploymentConfig } from "../domain/contracts.ts";
 import type { IssueSearchConfiguration, IssueSearchConfigurationUpdate } from "../search/contracts.ts";
 
 export const CAPABILITY_CREDENTIAL_FIELDS = {
@@ -31,8 +31,8 @@ export interface ConfigurationCatalog {
   services: ServiceCatalogItem[];
 }
 
-interface ServiceDeployment extends ProjectedCapabilityConfiguration {
-  dbhub?: Array<Omit<NonNullable<CapabilityConfiguration["dbhub"]>[number], "password"> & { passwordConfigured: boolean }>;
+interface ServiceDeployment extends Pick<StoredDeploymentConfig, "dms" | "sls"> {
+  dbhub?: Array<DatabaseTarget & { passwordConfigured: boolean }>;
   environmentKey: string;
   repositoryBranches: Array<{ repositoryId: string; repositoryAlias: string; baseBranch: string }>;
   capabilities: CapabilityName[];
@@ -54,7 +54,7 @@ export interface DingtalkUserSettings {
 }
 
 export interface Configuration extends ConfigurationCatalog {
-  agent: AgentConfiguration & { apiKeyConfigured: boolean; revision: number };
+  agent: AgentConfiguration & { apiKey: string; apiKeyConfigured: boolean; revision: number };
   agentModels: AgentModelOption[];
   services: ServiceConfiguration[];
 }

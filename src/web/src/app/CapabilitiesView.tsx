@@ -1,6 +1,14 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { Button, Checkbox, Modal, Skeleton, Tag, TextArea } from "../ui";
-import { createMcpConnection, deleteMcpConnection, loadPersonalMcpConnections, updateMcpConnection, type McpConnection } from "../data/client";
+import {
+  createPersonalMcpConnection,
+  currentUserSubject,
+  deletePersonalMcpConnection,
+  loadPersonalMcpConnections,
+  updatePersonalMcpConnection,
+  type McpConnection,
+  type McpConnectionInput,
+} from "../data/client";
 import { createLatestTask } from "../data/latest";
 import { useApplicationResources } from "./ApplicationResources";
 import { errorText } from "./error-text";
@@ -11,7 +19,7 @@ const hostAndPath = (value: string) => {
     const url = new URL(value);
     return `${url.host}${url.pathname === "/" ? "" : url.pathname}`;
   } catch {
-    return value;
+    return "无效地址";
   }
 };
 
@@ -22,23 +30,24 @@ const hostAndPath = (value: string) => {
  */
 export function CapabilitiesView() {
   const { currentUser } = useApplicationResources();
-  const [personal, setPersonal] = createSignal<McpConnection[] | null>(null);
-  const [error, setError] = createSignal("");
-  const [saving, setSaving] = createSignal(false);
-  /** A pasted standard mcpServers document. */
-  const [importing, setImporting] = createSignal<{ text: string; error: string } | null>(null);
-  const [busy, setBusy] = createSignal("");
-  const latest = createLatestTask();
+  const [personal, setPersonal] = createSignal<McpConnection[] | null>(null, { name: "personalMcpConnections" });
+  const [error, setError] = createSignal("", { name: "personalMcpError" });
+  const [busy, setBusy] = createSignal<"import" | "row" | null>(null, { name: "personalMcpMutation" });
+  const saving = () => busy() === "import";
+  const [importing, setImporting] = createSignal<{ text: string; error: string } | null>(null, { name: "personalMcpImport" });
+  const reads = createLatestTask();
+  const writes = createLatestTask();
 
-  const load = async () => {
-    const request = latest.begin();
+  const load = async (subject: string | undefined) => {
+    if (!subject || currentUserSubject() !== subject) return;
+    const request = reads.begin();
+    const isCurrent = () => request.isCurrent() && currentUserSubject() === subject;
     setError("");
     try {
       const mine = await loadPersonalMcpConnections(request.signal);
-      if (!request.isCurrent()) return;
-      setPersonal(mine);
+      if (isCurrent()) setPersonal(mine);
     } catch (cause) {
-      if (request.isCurrent()) setError(errorText(cause));
+      if (isCurrent()) setError(errorText(cause));
     } finally {
       request.finish();
     }
@@ -47,13 +56,39 @@ export function CapabilitiesView() {
     () => currentUser()?.subject ?? "",
     (subject, previous) => {
       if (subject === previous) return;
-      latest.cancel();
+      reads.cancel();
+      writes.cancel();
       setPersonal(null);
       setImporting(null);
-      if (subject) void load();
+      setBusy(null);
+      setError("");
+      if (subject) void load(subject);
     },
+    { name: "loadCurrentUsersMcpConnections" },
   );
-  onCleanup(() => latest.cancel());
+  onCleanup(() => {
+    reads.cancel();
+    writes.cancel();
+  });
+
+  const mutate = async (kind: "import" | "row", operation: (isCurrent: () => boolean) => Promise<void>) => {
+    const subject = currentUser()?.subject;
+    if (busy() || !subject || currentUserSubject() !== subject) return;
+    const request = writes.begin();
+    // Requests already submitted can commit. Only cancel unsent writes and ignore stale results.
+    const isCurrent = () => request.isCurrent() && currentUserSubject() === subject;
+    setBusy(kind);
+    setError("");
+    try {
+      await operation(isCurrent);
+      if (isCurrent()) await load(subject);
+    } catch (cause) {
+      if (isCurrent()) setError(errorText(cause));
+    } finally {
+      if (isCurrent()) setBusy(null);
+      request.finish();
+    }
+  };
   const openImport = () => setImporting({ text: "", error: "" });
   /** Editing is the same dialog: its document names the connection, so importing updates it. */
   const openEdit = (row: McpConnection) => {
@@ -63,71 +98,50 @@ export function CapabilitiesView() {
   const patchImport = (patch: Partial<{ text: string; error: string }>) => setImporting((current) => (current ? { ...current, ...patch } : current));
   const runImport = async () => {
     const current = importing();
-    if (!current || saving()) return;
+    const rows = personal();
+    if (!current || !rows || busy()) return;
     const parsed = parseMcpServers(current.text);
     if (parsed.errors.length) return patchImport({ error: parsed.errors.join("\n") });
-    setSaving(true);
-    patchImport({ error: "" });
-    const failures: string[] = [];
-    let saved = 0;
-    for (const server of parsed.servers) {
-      try {
-        // A connection with the same name in this scope is updated in place; a new name is created enabled.
-        const existing = (personal() ?? []).find((row) => row.name === server.name);
-        const input = {
+    await mutate("import", async (isCurrent) => {
+      patchImport({ error: "" });
+      const failures: string[] = [];
+      let saved = 0;
+      for (const server of parsed.servers) {
+        if (!isCurrent()) return;
+        const existing = rows.find((row) => row.name === server.name);
+        const input: McpConnectionInput = {
           name: server.name,
           url: server.url,
           transport: server.transport,
           enabled: existing?.enabled ?? true,
-          credentialUpdate: server.authorization
-            ? { mode: "replace" as const, values: { authorization: server.authorization } }
-            : existing?.credentialConfigured
-              ? { mode: "preserve" as const }
-              : { mode: "clear" as const },
+          credentialUpdate: server.authorization ? { mode: "replace", values: { authorization: server.authorization } } : existing?.credentialConfigured ? { mode: "preserve" } : { mode: "clear" },
         };
-        if (existing) await updateMcpConnection(true, existing.id, input);
-        else await createMcpConnection(true, input);
-        saved += 1;
-      } catch (cause) {
-        failures.push(`${server.name}：${errorText(cause)}`);
+        try {
+          if (existing) await updatePersonalMcpConnection(existing.id, input);
+          else await createPersonalMcpConnection(input);
+          saved += 1;
+        } catch (cause) {
+          failures.push(`${server.name}：${errorText(cause)}`);
+        }
       }
-    }
-    setSaving(false);
-    await load();
-    if (failures.length) patchImport({ text: "", error: `已保存 ${saved} 条\n${failures.join("\n")}` });
-    else setImporting(null);
+      if (!isCurrent()) return;
+      if (failures.length) patchImport({ text: "", error: `已保存 ${saved} 条\n${failures.join("\n")}` });
+      else setImporting(null);
+    });
   };
-  const toggle = async (row: McpConnection, enabled: boolean) => {
-    if (busy()) return;
-    setBusy(row.id);
-    setError("");
-    try {
-      await updateMcpConnection(true, row.id, {
+  const toggle = (row: McpConnection, enabled: boolean) =>
+    mutate("row", async () => {
+      await updatePersonalMcpConnection(row.id, {
         name: row.name,
         url: row.url,
-        transport: row.transport === "sse" ? "sse" : "streamable_http",
+        transport: row.transport,
         enabled,
         credentialUpdate: row.credentialConfigured ? { mode: "preserve" } : { mode: "clear" },
       });
-      await load();
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy("");
-    }
-  };
-  const remove = async (row: McpConnection) => {
+    });
+  const remove = (row: McpConnection) => {
     if (busy() || !window.confirm(`删除 MCP 连接「${row.name}」？相关工单从下一轮对话起不再使用它。`)) return;
-    setBusy(row.id);
-    setError("");
-    try {
-      await deleteMcpConnection(true, row.id);
-      await load();
-    } catch (cause) {
-      setError(errorText(cause));
-    } finally {
-      setBusy("");
-    }
+    void mutate("row", () => deletePersonalMcpConnection(row.id));
   };
   const loading = () => (
     <Show when={!error()}>
@@ -147,19 +161,19 @@ export function CapabilitiesView() {
               <Tag color="blue">凭证</Tag>
             </Show>
           </div>
-          <code class="mcp-url" title={props.row.url}>
+          <code class="mcp-url" title={hostAndPath(props.row.url)}>
             {hostAndPath(props.row.url)}
           </code>
         </div>
         <div class="mcp-item-actions">
           <label class="capability-enabled">
-            <Checkbox checked={props.row.enabled} disabled={busy() !== ""} onChange={(checked) => void toggle(props.row, checked)} />
+            <Checkbox checked={props.row.enabled} disabled={Boolean(busy())} onChange={(checked) => void toggle(props.row, checked)} />
             启用
           </label>
-          <Button size="small" type="text" disabled={busy() !== ""} onClick={() => openEdit(props.row)}>
+          <Button size="small" type="text" disabled={Boolean(busy())} onClick={() => openEdit(props.row)}>
             编辑
           </Button>
-          <Button size="small" type="text" danger disabled={busy() !== ""} onClick={() => void remove(props.row)}>
+          <Button size="small" type="text" danger disabled={Boolean(busy())} onClick={() => void remove(props.row)}>
             删除
           </Button>
         </div>
@@ -176,7 +190,7 @@ export function CapabilitiesView() {
         <Show when={error()}>
           <div role="alert" class="settings-error">
             {error()}
-            <Button size="small" onClick={() => void load()}>
+            <Button size="small" disabled={Boolean(busy())} onClick={() => void load(currentUser()?.subject)}>
               重新加载
             </Button>
           </div>
@@ -184,7 +198,7 @@ export function CapabilitiesView() {
         <section class="settings-card" aria-label="MCP">
           <header class="settings-card-header">
             <h3>MCP</h3>
-            <Button size="small" onClick={openImport}>
+            <Button size="small" disabled={!personal() || Boolean(busy())} onClick={openImport}>
               粘贴导入
             </Button>
           </header>
@@ -195,7 +209,7 @@ export function CapabilitiesView() {
                 fallback={
                   <div class="mcp-empty">
                     <span>还没有 MCP 连接</span>
-                    <Button size="small" onClick={openImport}>
+                    <Button size="small" disabled={Boolean(busy())} onClick={openImport}>
                       开始导入
                     </Button>
                   </div>
@@ -233,6 +247,7 @@ export function CapabilitiesView() {
                   <TextArea
                     aria-label="mcpServers JSON"
                     rows={8}
+                    disabled={saving()}
                     value={current().text}
                     placeholder={
                       '{\n  "mcpServers": {\n    "dgate": {\n      "url": "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate",\n      "headers": { "Authorization": "Bearer <令牌>" }\n    }\n  }\n}'
