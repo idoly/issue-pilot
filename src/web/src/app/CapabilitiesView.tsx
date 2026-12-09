@@ -1,6 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { Button, Checkbox, Modal, Skeleton, Tag, TextArea } from "../ui";
-import { createMcpConnection, deleteMcpConnection, loadPersonalMcpConnections, readPersonalMcpConfiguration, updateMcpConnection, type McpConnection } from "../data/client";
+import { createMcpConnection, deleteMcpConnection, loadPersonalMcpConnections, updateMcpConnection, type McpConnection } from "../data/client";
 import { createLatestTask } from "../data/latest";
 import { useApplicationResources } from "./ApplicationResources";
 import { errorText } from "./error-text";
@@ -55,18 +55,10 @@ export function CapabilitiesView() {
   );
   onCleanup(() => latest.cancel());
   const openImport = () => setImporting({ text: "", error: "" });
-  /**
-   * Editing is the same dialog: its document names the connection, so importing updates it. The stored configuration,
-   * Authorization included, is shown as it is; a failed read falls back to the address the list already shows.
-   */
-  const openEdit = async (row: McpConnection) => {
-    let document: unknown = { mcpServers: { [row.name]: { url: row.url } } };
-    try {
-      document = await readPersonalMcpConfiguration(row.id);
-    } catch {
-      // The dialog still opens; saving then keeps the stored credential unless a new header is pasted.
-    }
-    setImporting({ text: JSON.stringify(document, null, 2), error: "" });
+  /** Editing is the same dialog: its document names the connection, so importing updates it. */
+  const openEdit = (row: McpConnection) => {
+    const value = { url: row.url, ...(row.transport === "sse" ? { type: "sse" } : {}), ...(row.authorization ? { headers: { Authorization: row.authorization } } : {}) };
+    setImporting({ text: JSON.stringify({ mcpServers: { [row.name]: value } }, null, 2), error: "" });
   };
   const patchImport = (patch: Partial<{ text: string; error: string }>) => setImporting((current) => (current ? { ...current, ...patch } : current));
   const runImport = async () => {
@@ -164,7 +156,7 @@ export function CapabilitiesView() {
             <Checkbox checked={props.row.enabled} disabled={busy() !== ""} onChange={(checked) => void toggle(props.row, checked)} />
             启用
           </label>
-          <Button size="small" type="text" disabled={busy() !== ""} onClick={() => void openEdit(props.row)}>
+          <Button size="small" type="text" disabled={busy() !== ""} onClick={() => openEdit(props.row)}>
             编辑
           </Button>
           <Button size="small" type="text" danger disabled={busy() !== ""} onClick={() => void remove(props.row)}>

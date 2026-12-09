@@ -29,12 +29,13 @@ test("every user manages only their own remote personal connections; only the ow
     assert.deepEqual([row.name, row.credentialConfigured, row.deploymentId], ["dgate", true, null]);
     assert.equal("dgate" in row, false);
     assert.equal(added.body.includes("fixture-secret"), false);
-    // The owner reads the stored configuration back, credential included, to edit it; nobody else can.
-    const own = await f.app.inject({ method: "GET", url: `/api/me/mcp-services/${row.id}/configuration`, headers: product });
-    assert.equal(own.statusCode, 200, own.body);
-    assert.deepEqual(own.json(), { mcpServers: { dgate: { url: "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate", headers: { Authorization: "Bearer fixture-secret" } } } });
-    const foreign = await f.app.inject({ method: "GET", url: `/api/me/mcp-services/${row.id}/configuration`, headers: admin });
-    assert.equal(foreign.statusCode, 404);
+    // The owner's own list carries the stored URL and Authorization so the Web can edit them; nobody else sees the row.
+    const own = await f.app.inject({ method: "GET", url: "/api/me/mcp-services", headers: product });
+    assert.deepEqual(
+      own.json().map((entry: { name: string; url: string; authorization: string }) => [entry.name, entry.url, entry.authorization]),
+      [["dgate", "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate", "Bearer fixture-secret"]],
+    );
+    const foreign = await f.app.inject({ method: "GET", url: "/api/me/mcp-services", headers: admin });
     assert.equal(foreign.body.includes("fixture-secret"), false);
     const docs = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("docs", "https://mcp.example.test/mcp?key=fixture-query-key") });
     assert.equal(docs.statusCode, 201, docs.body);
@@ -76,7 +77,8 @@ test("every user manages only their own remote personal connections; only the ow
       JSON.parse(mine.body).map((entry: { name: string }) => entry.name),
       ["dgate", "docs"],
     );
-    assert.equal(mine.body.includes("fixture-secret"), false);
+    // The owner's list carries their own stored credential for editing; every other list projection omits it.
+    assert.equal(mine.body.includes("fixture-secret"), true);
     const application = await f.app.inject({ method: "GET", url: "/api/mcp-services", headers: admin });
     assert.deepEqual(JSON.parse(application.body), []);
     for (const method of ["PATCH", "DELETE"] as const) {

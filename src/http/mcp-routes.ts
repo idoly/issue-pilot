@@ -210,29 +210,17 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
   };
   app.get("/api/me/mcp-services", async (request, _reply) => {
     const { subject } = await requireCurrentUser(database, request);
-    return database.db
-      .select()
-      .from(mcpServices)
-      .where(eq(mcpServices.ownerSubject, subject))
-      .all()
-      .sort((left, right) => left.name.localeCompare(right.name))
-      .map((row) => project(row));
-  });
-  // The owner reads their own connection back, credential included, so editing shows what is stored.
-  app.get<{ Params: { id: string } }>("/api/me/mcp-services/:id/configuration", { logLevel: "silent" }, async (request) => {
-    const { subject } = await requireCurrentUser(database, request);
-    const [row] = database.db
-      .select()
-      .from(mcpServices)
-      .where(and(eq(mcpServices.id, request.params.id), eq(mcpServices.ownerSubject, subject)))
-      .limit(1)
-      .all();
-    if (!row) throw new DomainError("mcp_service_not_found", "not_found");
-    const configuration =
-      row.transport === "stdio"
-        ? { ...(row.stdio ?? { type: "stdio" }) }
-        : { url: row.url, ...(row.transport === "sse" ? { type: "sse" } : {}), ...(row.authorization ? { headers: { Authorization: row.authorization } } : {}) };
-    return { mcpServers: { [row.name]: { ...configuration, ...(!row.enabled ? { enabled: false } : {}) } } };
+    return (
+      database.db
+        .select()
+        .from(mcpServices)
+        .where(eq(mcpServices.ownerSubject, subject))
+        .all()
+        .sort((left, right) => left.name.localeCompare(right.name))
+        // These rows are the caller's own connections: the list carries each stored URL and Authorization so the Web can
+        // show them when editing. Projections for every other list keep both out.
+        .map((row) => ({ ...project(row), url: row.url, authorization: row.authorization }))
+    );
   });
   app.post("/api/me/mcp-services", { logLevel: "silent" }, async (request, reply) => {
     const result = await runScopeExclusive(async () => {
