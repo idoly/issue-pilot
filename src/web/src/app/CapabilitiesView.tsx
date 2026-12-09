@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
-import { Button, Checkbox, Input, Modal, PasswordInput, Skeleton } from "../ui";
+import { Button, Checkbox, Input, Modal, PasswordInput, Skeleton, TextArea } from "../ui";
 import { Select } from "../ui/Select";
 import { canManageDevelopmentConfiguration } from "../../../domain/contracts";
 import {
@@ -16,6 +16,7 @@ import {
 import { createLatestTask } from "../data/latest";
 import { useApplicationResources } from "./ApplicationResources";
 import { errorText } from "./error-text";
+import { parseMcpServers } from "./mcp-import";
 
 type Transport = McpConnectionInput["transport"];
 /** Which list a dialog edits: the person's own connections or one service deployment's. */
@@ -56,6 +57,8 @@ export function CapabilitiesView() {
   const [draft, setDraft] = createSignal<Draft | null>(null);
   const [saveError, setSaveError] = createSignal("");
   const [saving, setSaving] = createSignal(false);
+  /** A pasted standard mcpServers document and the scope that receives its connections. */
+  const [importing, setImporting] = createSignal<{ scope: Scope; text: string; error: string } | null>(null);
   const [busy, setBusy] = createSignal("");
   const [results, setResults] = createSignal<Record<string, { tools?: McpTestResult["tools"]; error?: string }>>({});
   const latest = createLatestTask();
@@ -131,6 +134,42 @@ export function CapabilitiesView() {
     });
   };
   const patchDraft = (patch: Partial<Draft>) => setDraft((current) => (current ? { ...current, ...patch } : current));
+  const openImport = (scope: Scope) => {
+    setDraft(null);
+    setImporting({ scope, text: "", error: "" });
+  };
+  const patchImport = (patch: Partial<{ scope: Scope; text: string; error: string }>) => setImporting((current) => (current ? { ...current, ...patch } : current));
+  const runImport = async () => {
+    const current = importing();
+    if (!current || saving()) return;
+    const { scope } = current;
+    if (!scope.personal && !scope.serviceKey) return patchImport({ error: "请选择服务和环境" });
+    const parsed = parseMcpServers(current.text);
+    if (parsed.errors.length) return patchImport({ error: parsed.errors.join("\n") });
+    setSaving(true);
+    patchImport({ error: "" });
+    const failures: string[] = [];
+    let created = 0;
+    for (const server of parsed.servers) {
+      try {
+        await createMcpConnection(scope.personal, {
+          name: server.name,
+          url: server.url,
+          transport: server.transport,
+          enabled: true,
+          credentialUpdate: server.authorization ? { mode: "replace", values: { authorization: server.authorization } } : { mode: "clear" },
+          ...(!scope.personal ? { serviceKey: scope.serviceKey, environmentKey: scope.environmentKey } : {}),
+        });
+        created += 1;
+      } catch (cause) {
+        failures.push(`${server.name}：${errorText(cause)}`);
+      }
+    }
+    setSaving(false);
+    await load();
+    if (failures.length) patchImport({ text: "", error: `已导入 ${created} 条\n${failures.join("\n")}` });
+    else setImporting(null);
+  };
   const close = () => {
     if (!saving()) setDraft(null);
   };
@@ -287,9 +326,14 @@ export function CapabilitiesView() {
           <header class="settings-card-header">
             <h3>我的 MCP</h3>
             <span>在你负责的工单（处理人；未分配时为报告人）中可用，别人指派给你的工单也会使用；正式、测试和开发环境都适用</span>
-            <Button size="small" onClick={() => open({ personal: true })}>
-              添加
-            </Button>
+            <div class="settings-card-actions">
+              <Button size="small" onClick={() => open({ personal: true })}>
+                添加
+              </Button>
+              <Button size="small" onClick={() => openImport({ personal: true })}>
+                粘贴导入
+              </Button>
+            </div>
           </header>
           <Show when={personal()} fallback={loading()}>
             {(rows) => (
@@ -310,9 +354,14 @@ export function CapabilitiesView() {
             <h3>服务 MCP</h3>
             <span>按服务和环境提供给该服务的工单（入口或协作服务）</span>
             <Show when={developer()}>
-              <Button size="small" onClick={() => open({ personal: false, serviceKey: "", environmentKey: "" })}>
-                添加
-              </Button>
+              <div class="settings-card-actions">
+                <Button size="small" onClick={() => open({ personal: false, serviceKey: "", environmentKey: "" })}>
+                  添加
+                </Button>
+                <Button size="small" onClick={() => openImport({ personal: false, serviceKey: "", environmentKey: "" })}>
+                  粘贴导入
+                </Button>
+              </div>
             </Show>
           </header>
           <Show when={service()} fallback={loading()}>
@@ -390,6 +439,59 @@ export function CapabilitiesView() {
                 <p class="settings-note">
                   仅支持 HTTPS 远程 MCP；凭证保存后不回显。能给你负责的工单发消息的人都能让 Agent 以此凭证调用工具，Agent 能做什么由这个凭证在对方服务里的权限决定，请使用只读、最小权限的令牌。
                 </p>
+              </div>
+            )}
+          </Show>
+        </Modal>
+        <Modal
+          width={520}
+          open={importing() !== null}
+          title={importing()?.scope.personal === false ? "粘贴导入到服务 MCP" : "粘贴导入到我的 MCP"}
+          okText="导入"
+          cancelText="取消"
+          confirmLoading={saving()}
+          onCancel={() => {
+            if (!saving()) setImporting(null);
+          }}
+          onOk={() => void runImport()}
+        >
+          <Show when={importing()}>
+            {(current) => (
+              <div class="settings-form">
+                <Show when={current().error}>
+                  <div role="alert" class="settings-error" style={{ "white-space": "pre-wrap" }}>
+                    {current().error}
+                  </div>
+                </Show>
+                <Show when={!current().scope.personal}>
+                  <div class="settings-form-field">
+                    <span>服务和环境</span>
+                    <Select
+                      aria-label="服务和环境"
+                      showSearch
+                      placeholder="选择服务部署"
+                      options={deployments()}
+                      value={selectedDeployment(current().scope)}
+                      onChange={(value) => {
+                        const choice = deployments().find((option) => option.value === value);
+                        if (choice) patchImport({ scope: { personal: false, serviceKey: choice.serviceKey, environmentKey: choice.environmentKey } });
+                      }}
+                    />
+                  </div>
+                </Show>
+                <label>
+                  <span>mcpServers JSON</span>
+                  <TextArea
+                    aria-label="mcpServers JSON"
+                    rows={8}
+                    value={current().text}
+                    placeholder={
+                      '{\n  "mcpServers": {\n    "dgate": {\n      "url": "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate",\n      "headers": { "Authorization": "Bearer <令牌>" }\n    }\n  }\n}'
+                    }
+                    onValueChange={(text) => patchImport({ text })}
+                  />
+                </label>
+                <p class="settings-note">粘贴其他 MCP 客户端的配置。按名称、url 和 Authorization 头创建已启用的连接；不支持 stdio 和其他请求头。</p>
               </div>
             )}
           </Show>

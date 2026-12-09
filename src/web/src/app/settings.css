@@ -144,6 +144,11 @@
   color: var(--text-3);
   font-size: 12px;
 }
+.settings-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .settings-error {
   display: flex;
   align-items: center;

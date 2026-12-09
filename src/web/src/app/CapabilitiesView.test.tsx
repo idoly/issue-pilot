@@ -135,3 +135,46 @@ test("groups service connections by deployment and lets only developers change t
   // Everyone still manages their own connections.
   expect(within(screen.getByRole("region", { name: "我的 MCP" })).getByRole("button", { name: "添加" })).toBeTruthy();
 });
+
+test("pastes a standard mcpServers document to create connections in the chosen scope", async () => {
+  client.createMcpConnection.mockResolvedValue(row({}));
+  render(() => <CapabilitiesView />);
+  const mine = await screen.findByRole("region", { name: "我的 MCP" });
+  await within(mine).findByText(/还没有个人 MCP/);
+  fireEvent.click(within(mine).getByRole("button", { name: "粘贴导入" }));
+  const dialog = await screen.findByRole("dialog", { name: "粘贴导入到我的 MCP" });
+  const document = {
+    mcpServers: {
+      dgate: { url: "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate", headers: { Authorization: "Bearer fixture-token" } },
+      docs: { url: "https://docs.example.test/mcp" },
+    },
+  };
+  fireEvent.input(within(dialog).getByLabelText("mcpServers JSON"), { target: { value: JSON.stringify(document) } });
+  flush();
+  fireEvent.click(within(dialog).getByRole("button", { name: "导入" }));
+  await waitFor(() => expect(client.createMcpConnection).toHaveBeenCalledTimes(2));
+  expect(client.createMcpConnection).toHaveBeenNthCalledWith(1, true, {
+    name: "dgate",
+    url: "https://dgate-mcp-cn-hangzhou.aliyuncs.com/mcp/dgate",
+    transport: "streamable_http",
+    enabled: true,
+    credentialUpdate: { mode: "replace", values: { authorization: "Bearer fixture-token" } },
+  });
+  expect(client.createMcpConnection).toHaveBeenNthCalledWith(2, true, {
+    name: "docs",
+    url: "https://docs.example.test/mcp",
+    transport: "streamable_http",
+    enabled: true,
+    credentialUpdate: { mode: "clear" },
+  });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  // stdio entries are reported, not created.
+  fireEvent.click(within(mine).getByRole("button", { name: "粘贴导入" }));
+  const rejected = await screen.findByRole("dialog", { name: "粘贴导入到我的 MCP" });
+  fireEvent.input(within(rejected).getByLabelText("mcpServers JSON"), { target: { value: '{ "mcpServers": { "local": { "command": "npx" } } }' } });
+  flush();
+  fireEvent.click(within(rejected).getByRole("button", { name: "导入" }));
+  expect((await within(rejected).findByRole("alert")).textContent).toContain("不支持 stdio");
+  expect(client.createMcpConnection).toHaveBeenCalledTimes(2);
+});
