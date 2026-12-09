@@ -136,6 +136,8 @@ export const issuePilotConfig = /* @__PURE__ */ deepFreeze({
     maxConcurrentIssues: 4,
     modelResponseIdleMs: 5 * 60 * 1000,
     modelCompactionTimeoutMs: 3 * 60 * 1000,
+    // A kept session holds stdio MCP processes such as DBHub; release it after this much idle time.
+    sessionIdleMs: 10 * 60 * 1000,
     workspaceRetentionMs: 7 * 24 * 60 * 60 * 1000,
     workspaceHighWaterBytes: 20 * gibibyte,
     workspaceTargetBytes: 16 * gibibyte,

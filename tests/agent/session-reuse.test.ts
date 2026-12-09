@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { eq, sql } from "drizzle-orm";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
@@ -368,6 +369,54 @@ test("configuration writes during a round succeed without touching it, reach the
   } finally {
     release.resolve();
     await app.close();
+    installApplicationParameters(original);
+    await f.cleanup();
+  }
+});
+
+test("an idle session is released after the idle time, never while work uses it, and the next round prepares afresh", async (t) => {
+  const f = await fixture(t);
+  const original = applicationParameters();
+  installApplicationParameters({ ...original, sessionIdleMs: 40 });
+  try {
+    await f.round("first");
+    await f.round("second");
+    assert.equal(f.starts.length, 1, "a round within the idle time reuses the live session");
+
+    // The timer armed by the previous round fires while this round runs; the running round keeps its session.
+    f.setPromptHook(async () => {
+      await delay(150);
+      assert.deepEqual(f.stopped, []);
+    });
+    await f.round("long");
+    f.setPromptHook(undefined);
+    assert.equal(f.starts.length, 1);
+
+    // Idle again: the session and its processes are released, and the next round starts a new one from the same file.
+    await waitFor(() => f.stopped.length === 1, { attempts: 400 });
+    assert.deepEqual(f.stopped, [0]);
+    await f.round("after idle");
+    assert.equal(f.starts.length, 2);
+    assert.equal(f.starts[1]!.manager.getSessionFile(), f.starts[0]!.manager.getSessionFile());
+    assert.deepEqual(f.reported, []);
+  } finally {
+    installApplicationParameters(original);
+    await f.cleanup();
+  }
+});
+
+test("closing the engine cancels idle timers and stops kept sessions once", async (t) => {
+  const f = await fixture(t);
+  const original = applicationParameters();
+  installApplicationParameters({ ...original, sessionIdleMs: 60_000 });
+  try {
+    await f.round("first");
+    await f.engine.close();
+    assert.deepEqual(f.stopped, [0]);
+    await delay(20);
+    assert.deepEqual(f.stopped, [0]);
+    assert.deepEqual(f.reported, []);
+  } finally {
     installApplicationParameters(original);
     await f.cleanup();
   }

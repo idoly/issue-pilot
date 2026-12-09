@@ -62,6 +62,8 @@ interface IssueAgent {
   /** Admitted entries whose round is still queued; a continuation must not schedule a second one. */
   scheduledMessages: Set<string>;
   session?: ManagedPiSession | undefined;
+  /** Stops a live session that no work has used for the configured idle time. */
+  idleTimer?: ReturnType<typeof setTimeout> | undefined;
   personalGit?: PersonalGitEnvironment | undefined;
   /** Developer Issues commit with the credential owner's identity; a sender's identity must not override it. */
   personalIdentity: boolean;
@@ -113,10 +115,35 @@ export class AgentEngine implements AgentController {
     return agent;
   }
 
-  /** Drop an Issue's record once nothing refers to it. */
+  /** Drop an Issue's record once nothing refers to it; a live session left idle restarts its idle timer. */
   private release(issueId: string): void {
     const agent = this.agents.get(issueId);
-    if (agent && !agent.activity && !agent.rounds.size && !agent.abort && !agent.reserved && !agent.scheduledMessages.size && !agent.session && !agent.personalGit) this.agents.delete(issueId);
+    if (!agent) return;
+    clearTimeout(agent.idleTimer);
+    agent.idleTimer = undefined;
+    if (agent.activity || agent.rounds.size || agent.abort || agent.reserved || agent.scheduledMessages.size) return;
+    if (agent.session) {
+      if (!this.closing) this.armIdleRetirement(issueId, agent, agent.session);
+    } else if (!agent.personalGit) this.agents.delete(issueId);
+  }
+
+  /**
+   * A kept session holds its stdio MCP processes, keyed model runtime and personal SSH material. Stop it after the idle
+   * time; the next round reopens the session file and prepares afresh. Work that began since the timer was armed
+   * decides about the session itself, and the check and detach run in one step of the session queue.
+   */
+  private armIdleRetirement(issueId: string, agent: IssueAgent, managed: ManagedPiSession): void {
+    agent.idleTimer = setTimeout(() => {
+      agent.idleTimer = undefined;
+      this.sessionQueue
+        .run(issueId, async () => {
+          const current = this.agents.get(issueId);
+          if (current?.session !== managed || current.activity || current.rounds.size || current.abort || current.reserved || current.scheduledMessages.size) return;
+          await this.stopSessionLocked(issueId, managed);
+        })
+        .catch((error: unknown) => this.reportError(error, issueId));
+    }, applicationParameters().sessionIdleMs);
+    agent.idleTimer.unref();
   }
 
   enqueue(issueId: string, latestMessage?: string): void {
@@ -312,6 +339,10 @@ export class AgentEngine implements AgentController {
 
   private async closeLocked(): Promise<void> {
     this.closing = true;
+    for (const agent of this.agents.values()) {
+      clearTimeout(agent.idleTimer);
+      agent.idleTimer = undefined;
+    }
     await this.waitForIdle();
     const failures: unknown[] = [];
     for (const [issueId] of [...this.agents].filter(([, agent]) => agent.session || agent.personalGit)) {

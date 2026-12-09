@@ -23,6 +23,7 @@ const defaults: ApplicationParameters = {
   maxConcurrentIssues: 10,
   modelResponseIdleMs: 300_000,
   modelCompactionTimeoutMs: 180_000,
+  sessionIdleMs: 600_000,
   workspaceRetentionMs: 168 * 3_600_000,
   workspaceHighWaterBytes: 20 * 1024 ** 3,
   workspaceTargetBytes: 16 * 1024 ** 3,
@@ -68,7 +69,7 @@ test("groups numeric parameters by what they affect and shows each field in its 
   await screen.findByLabelText("同时运行的工单");
   const groups = ["执行", "查询超时", "工作区回收"].map((name) => [name, [...screen.getByRole("region", { name }).querySelectorAll("input")].map((input) => input.getAttribute("aria-label"))]);
   expect(groups).toEqual([
-    ["执行", ["同时运行的工单", "模型响应超时", "上下文压缩超时"]],
+    ["执行", ["同时运行的工单", "模型响应超时", "上下文压缩超时", "闲置会话释放"]],
     ["查询超时", ["SLS 连接超时", "MCP 调用超时", "DMS 查询超时", "SLS 查询超时"]],
     ["工作区回收", ["工作区保留时长", "磁盘高水位", "回收目标", "维护周期"]],
   ]);

@@ -33,6 +33,7 @@ const numberFields: Array<{ key: NumberKey; label: string; unit: keyof typeof un
   { key: "maxConcurrentIssues", label: "同时运行的工单", unit: "count", note: "调高放行队列，调低不中断运行" },
   { key: "modelResponseIdleMs", label: "模型响应超时", unit: "seconds", note: "等待助手输出，不含工具执行和上下文压缩" },
   { key: "modelCompactionTimeoutMs", label: "上下文压缩超时", unit: "seconds", note: "单次压缩总时限，含分段和重试；下次压缩生效" },
+  { key: "sessionIdleMs", label: "闲置会话释放", unit: "minutes", note: "释放进程和内存，下一轮从会话记录继续" },
   { key: "workspaceRetentionMs", label: "工作区保留时长", unit: "hours", note: "已解决工单到期可回收" },
   { key: "workspaceHighWaterBytes", label: "磁盘高水位", unit: "mib", note: "超限按占用回收，0 关闭", minimum: 0 },
   { key: "workspaceTargetBytes", label: "回收目标", unit: "mib", note: "回收到此值以下，须低于高水位", minimum: 0 },
@@ -50,7 +51,7 @@ const numberField = (key: NumberKey) => {
   return field;
 };
 const numberGroups = {
-  execution: { title: "执行", fields: (["maxConcurrentIssues", "modelResponseIdleMs", "modelCompactionTimeoutMs"] as const).map(numberField) },
+  execution: { title: "执行", fields: (["maxConcurrentIssues", "modelResponseIdleMs", "modelCompactionTimeoutMs", "sessionIdleMs"] as const).map(numberField) },
   queries: { title: "查询超时", fields: (["capabilityConnectionMs", "mcpExecutionMs", "dmsExecutionMs", "slsExecutionMs"] as const).map(numberField) },
   workspaces: { title: "工作区回收", fields: (["workspaceRetentionMs", "workspaceHighWaterBytes", "workspaceTargetBytes", "workspaceMaintenanceIntervalMs"] as const).map(numberField) },
 };

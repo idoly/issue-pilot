@@ -80,6 +80,7 @@ export interface ApplicationParameters {
   maxConcurrentIssues: number;
   modelResponseIdleMs: number;
   modelCompactionTimeoutMs: number;
+  sessionIdleMs: number;
   workspaceRetentionMs: number;
   workspaceHighWaterBytes: number;
   workspaceTargetBytes: number;
