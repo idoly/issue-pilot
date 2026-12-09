@@ -1,5 +1,5 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
-import { Button, Input, PasswordInput, Modal, Skeleton, Tag, TextArea } from "../ui";
+import { Button, Input, Modal, Skeleton, Tag, TextArea } from "../ui";
 import { createLatestTask } from "../data/latest";
 import { hasAdministratorAccess, hasPersonalGitIdentity } from "../../../domain/contracts";
 import {
@@ -72,8 +72,20 @@ export function PersonalCredentials() {
   const dmsUrl = (sharedTarget = shared()) => (sharedTarget ? (sharedDms()?.url ?? "") : (status()?.productionDmsUrl ?? ""));
   // Signal writes are not readable until the next flush, so callers pass the new group and target explicitly.
   const resetDrafts = (group: Group | null, sharedTarget: boolean) => {
-    setSecret("");
-    setAccessKeyId("");
+    setSecret(
+      group === "git"
+        ? (status()?.gitPrivateKey ?? "")
+        : group === "dms"
+          ? sharedTarget
+            ? (sharedDms()?.authorization ?? "")
+            : (status()?.productionDmsAuthorization ?? "")
+          : group === "sls"
+            ? sharedTarget
+              ? (sharedSls()?.accessKeySecret ?? "")
+              : (status()?.productionSlsAccessKeySecret ?? "")
+            : "",
+    );
+    setAccessKeyId(group === "sls" ? (sharedTarget ? (sharedSls()?.accessKeyId ?? "") : (status()?.productionSlsAccessKeyId ?? "")) : "");
     setUrl(group === "dms" ? dmsUrl(sharedTarget) : "");
     setSaveError("");
     setConflict(false);
@@ -337,6 +349,7 @@ export function PersonalCredentials() {
           title={title("model")}
           models={configuration().agentModels}
           initial={modelInitial()}
+          initialKey={shared() ? configuration().agent.apiKey : (status()?.model?.apiKey ?? "")}
           keyConfigured={targetConfigured("model")}
           onClose={close}
           onReload={conflict() ? reloadCredentials : undefined}
@@ -376,14 +389,14 @@ export function PersonalCredentials() {
             <Show when={selected() === "sls"}>
               <label>
                 <span>AccessKey ID</span>
-                <PasswordInput aria-label="AccessKey ID" value={accessKeyId()} placeholder={selected() && targetConfigured(selected()!) ? "留空保留原值" : ""} onValueChange={setAccessKeyId} />
+                <Input aria-label="AccessKey ID" value={accessKeyId()} placeholder={selected() && targetConfigured(selected()!) ? "留空保留原值" : ""} onValueChange={setAccessKeyId} />
               </label>
             </Show>
             <label>
               <span>{selected() === "git" ? "SSH 私钥" : selected() === "dms" ? "Authorization" : "AccessKey Secret"}</span>
               <Show
                 when={selected() === "git"}
-                fallback={<PasswordInput aria-label="新凭证" value={secret()} placeholder={selected() && targetConfigured(selected()!) ? "留空保留原值" : ""} onValueChange={setSecret} />}
+                fallback={<Input aria-label="新凭证" value={secret()} placeholder={selected() && targetConfigured(selected()!) ? "留空保留原值" : ""} onValueChange={setSecret} />}
               >
                 <TextArea data-agent-secret="" aria-label="SSH 私钥" value={secret()} placeholder="留空保留原值" onValueChange={setSecret} autoSize={{ minRows: 5, maxRows: 10 }} />
               </Show>

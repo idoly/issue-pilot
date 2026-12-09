@@ -78,9 +78,9 @@ export function DatabaseTargetsEditor(props: { value: DatabaseTarget[]; environm
                     <span>{key}</span>
                     <Input
                       aria-label={`database ${props.environment} ${index + 1} ${key}`}
-                      type={key === "port" ? "number" : key === "password" ? "password" : "text"}
+                      type={key === "port" ? "number" : "text"}
                       data-agent-secret={key === "password" ? "" : undefined}
-                      placeholder={key === "password" ? "已配置时留空保持不变" : undefined}
+                      placeholder={key === "password" ? "留空保持不变" : undefined}
                       value={target()[key]}
                       onValueChange={(value) => {
                         Object.assign(target(), { [key]: key === "port" ? Number(value) : value });

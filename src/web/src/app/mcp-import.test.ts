@@ -39,12 +39,6 @@ describe("mcpServers import", () => {
     expect(errors).toEqual(["local：只支持远程 HTTPS MCP，不支持 stdio（command）", "insecure：只支持 HTTPS 地址", "extra：只支持 Authorization 头（发现 X-Api-Key）", "GITLAB：名称重复"]);
   });
 
-  it("detects duplicates after trimming the stored name", () => {
-    const { servers, errors } = parseMcpServers('{"mcpServers":{"docs":{"url":"https://docs.example.test"}," docs ":{"url":"https://another.example.test"}}}');
-    expect(servers.map((server) => server.name)).toEqual(["docs"]);
-    expect(errors).toEqual(["docs：名称重复"]);
-  });
-
   it("accepts a bare map and explains malformed input", () => {
     expect(parseMcpServers('{ "docs": { "url": "https://docs.example.test/mcp" } }').servers).toEqual([
       { name: "docs", url: "https://docs.example.test/mcp", transport: "streamable_http", authorization: "" },

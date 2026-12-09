@@ -307,7 +307,7 @@ test("a database target changes from MySQL to PostgreSQL with the selected defau
   fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
   await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
   const deployment = state.save.mock.calls[0]![1].deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod");
-  expect(deployment?.dbhub).toEqual([{ host: mysqlSummary.host, port: 5432, username: mysqlSummary.username, password: "", database: mysqlSummary.database, type: "postgres" }]);
+  expect(deployment?.dbhub).toEqual([{ host: mysqlSummary.host, port: 5432, username: mysqlSummary.username, password: mysqlSummary.password, database: mysqlSummary.database, type: "postgres" }]);
   expect(deployment).not.toHaveProperty("mysql");
 });
 

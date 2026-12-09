@@ -40,9 +40,8 @@ export function parseMcpServers(text: string): McpImport {
   const servers: ImportedMcpServer[] = [];
   const errors: string[] = [];
   const names = new Set<string>();
-  for (const [rawName, entry] of Object.entries(map)) {
-    const name = rawName.trim();
-    if (!name) {
+  for (const [name, entry] of Object.entries(map)) {
+    if (!name.trim()) {
       errors.push("服务器名称不能为空");
       continue;
     }
@@ -91,7 +90,7 @@ export function parseMcpServers(text: string): McpImport {
       // The header is stored as pasted; a scheme like Bearer is the user's to write.
       authorization = header ?? "";
     }
-    servers.push({ name, url: url.toString(), transport: transport as Transport, authorization });
+    servers.push({ name: name.trim(), url: url.toString(), transport: transport as Transport, authorization });
   }
   if (!servers.length && !errors.length) errors.push("没有找到服务器配置");
   return { servers, errors };

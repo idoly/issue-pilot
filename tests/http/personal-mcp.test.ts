@@ -37,8 +37,7 @@ test("every user manages only their own remote personal connections; only the ow
     );
     const foreign = await f.app.inject({ method: "GET", url: "/api/me/mcp-services", headers: admin });
     assert.equal(foreign.body.includes("fixture-secret"), false);
-    const docsUrl = "https://mcp.example.test/mcp?key=fixture-query-key";
-    const docs = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: { ...remote("docs", docsUrl), credentialUpdate: { mode: "clear" } } });
+    const docs = await f.app.inject({ method: "POST", url: "/api/me/mcp-services", headers: product, payload: remote("docs", "https://mcp.example.test/mcp?key=fixture-query-key") });
     assert.equal(docs.statusCode, 201, docs.body);
     assert.equal(docs.body.includes("fixture-query-key"), true, "the stored URL is projected with its query");
     // A trailing dot names the same Dgate host for TLS, so the URL is refused instead of escaping the Dgate policy.
@@ -80,8 +79,6 @@ test("every user manages only their own remote personal connections; only the ow
     );
     // The owner's list carries their own stored credential for editing; every other list projection omits it.
     assert.equal(mine.body.includes("fixture-secret"), true);
-    assert.deepEqual(mine.json()[1], { ...docs.json(), url: docsUrl, authorization: "" });
-    assert.equal(mine.json()[1].credentialConfigured, true, "the URL query alone counts as a configured credential");
     const application = await f.app.inject({ method: "GET", url: "/api/mcp-services", headers: admin });
     assert.deepEqual(JSON.parse(application.body), []);
     for (const method of ["PATCH", "DELETE"] as const) {

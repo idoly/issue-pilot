@@ -94,7 +94,7 @@ function serviceDeploymentDraft(deployment: Service["deployments"][number]): Ser
     repositoryBranches: deployment.repositoryBranches.map((branch) => ({ repositoryKey: branch.repositoryId, baseBranch: branch.baseBranch })),
     capabilities: [...deployment.capabilities],
     ...(deployment.dms ? { dms: { databases: deployment.dms.databases.map((database) => ({ ...database })) } } : {}),
-    ...(dbhub ? { dbhub: dbhub.map(({ passwordConfigured: _configured, ...target }) => ({ ...target, password: "" })) } : {}),
+    ...(dbhub ? { dbhub: dbhub.map(({ passwordConfigured: _configured, ...target }) => ({ ...target })) } : {}),
     ...(deployment.sls
       ? {
           sls: {

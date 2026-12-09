@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js";
-import { Button, Modal, PasswordInput, Select } from "../ui";
+import { Button, Input, Modal, Select } from "../ui";
 import { AGENT_CODEMODE_MODES, type AgentModelOption, type AgentModelSelection } from "../data/client";
 import { createLatestTask } from "../data/latest";
 import { errorText } from "./error-text";
@@ -16,6 +16,8 @@ export function ModelCredentialDialog(props: {
   title: string;
   models: AgentModelOption[];
   initial: AgentModelSelection;
+  /** The stored key for this group, shown so the editor is not masked. */
+  initialKey: string;
   /** A key is stored for `initial.provider`; it is preserved only while that provider stays selected. */
   keyConfigured: boolean;
   onClose: () => void;
@@ -43,14 +45,22 @@ export function ModelCredentialDialog(props: {
       if (!props.open) return undefined;
       // Track the primitive values: the caller rebuilds `initial`, so object identity changes on every render.
       const initial = props.initial;
-      return { draftKey: props.draftKey, provider: initial.provider, model: initial.model, thinkingLevel: initial.thinkingLevel, codemode: initial.codemode, keyConfigured: props.keyConfigured };
+      return {
+        draftKey: props.draftKey,
+        provider: initial.provider,
+        model: initial.model,
+        thinkingLevel: initial.thinkingLevel,
+        codemode: initial.codemode,
+        keyConfigured: props.keyConfigured,
+        initialKey: props.initialKey,
+      };
     },
     (target, previous) => {
       // Only a real target or initial-value change resets the draft.
       if (target && previous && Object.keys(target).every((key) => target[key as keyof typeof target] === previous[key as keyof typeof previous])) return;
       if (!target && !previous) return;
       latest.cancel();
-      setApiKey("");
+      setApiKey(target?.initialKey ?? "");
       setError("");
       setSaving(false);
       props.onSavingChange(false);
@@ -160,12 +170,7 @@ export function ModelCredentialDialog(props: {
           </label>
           <label>
             <span>API Key</span>
-            <PasswordInput
-              aria-label="API Key"
-              value={apiKey()}
-              placeholder={keyPreserved() ? "留空保留原值" : props.keyConfigured ? "更换 provider 需填写新的 API Key" : ""}
-              onValueChange={setApiKey}
-            />
+            <Input aria-label="API Key" value={apiKey()} placeholder={keyPreserved() ? "留空保留原值" : props.keyConfigured ? "更换 provider 需填写新的 API Key" : ""} onValueChange={setApiKey} />
           </label>
         </Show>
         <Show when={props.keyConfigured}>

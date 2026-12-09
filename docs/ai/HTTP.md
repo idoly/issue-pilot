@@ -192,7 +192,7 @@ Each import shares its start-time timeout signal, with client disconnect cancell
 
 ## MCP connections
 
-配置 → 能力 edits personal rows only (配置 → 端点 is the inbound /mcp page). Deployment and global rows have no Web editor. Scopes and their Agent use are in [Configuration](CONFIGURATION.md#mcp-connections).
+配置 → 能力 edits personal and deployment rows (配置 → 端点 is the inbound /mcp page); global rows have no Web editor. Scopes and their Agent use are in [Configuration](CONFIGURATION.md#mcp-connections). Generated DBHub rows are deployment-bound and refuse PATCH/DELETE with mcp_managed_by_service (409).
 
 | Route | Access and behavior |
 | --- | --- |
@@ -203,7 +203,7 @@ Each import shares its start-time timeout signal, with client disconnect cancell
 | PATCH /api/mcp-services/:id | Admin for global rows, developer for deployment rows; same body as POST (the scope never changes), or one `mcpServers` entry; unchanged input is a no-op |
 | DELETE /api/mcp-services/:id | Same access as PATCH; 204 |
 | POST /api/mcp-services/:id/test | Developer for remote deployment rows, admin for global or stdio rows; connects, lists tools and closes → `{tools: [{name, readOnly}]}`; failures return stable `mcp_*` codes (502) |
-| GET /api/me/mcp-services | Active current user; their own personal rows ordered by name, with the stored `url` and `authorization` so the Web can edit them; the same projection as the other lists |
+| GET /api/me/mcp-services | Active current user; their own personal rows ordered by name, with the same projection as the other lists (stored `url` and `authorization`) |
 | POST /api/me/mcp-services | Active current user; `{name, transport: "streamable_http"\|"sse", url, enabled, credentialUpdate}` → 201; stdio is `mcp_stdio_not_allowed`. Names are unique per owner (`mcp_name_conflict`). Since the server itself connects, the URL may not name localhost or a loopback, link-local, multicast or cloud-metadata literal, including IPv4 inside IPv6 transition forms (`invalid_mcp_url`; the sandbox's automatic-grant rule `isHostControlTarget` in [issue-sandbox.ts](../../src/agent/issue-sandbox.ts)); private networks stay allowed |
 | PATCH / DELETE /api/me/mcp-services/:id | The owner only, with the same URL rule; another user's row is 404 |
 | POST /api/me/mcp-services/:id/test | The owner only; as the deployment test |

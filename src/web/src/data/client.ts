@@ -200,17 +200,19 @@ export interface PersonalCredentialStatus {
 }
 export const loadPersonalCredentials = () => request<PersonalCredentialStatus>("/api/me/credentials");
 export const updatePersonalCredentials = (input: PersonalCredentialUpdate) => jsonRequest<PersonalCredentialStatus>("/api/me/credentials", "PUT", input);
-/** A personal MCP connection; credential projections return the stored Authorization and full URL. */
+/** An MCP connection as the server projects it, including the stored Authorization and full URL. */
 export interface McpConnection {
   id: string;
   name: string;
   url: string;
-  transport: "streamable_http" | "sse";
+  transport: "streamable_http" | "sse" | "stdio";
   enabled: boolean;
   credentialConfigured: boolean;
   authorization: string | null;
-  /** Present for stdio rows (global scope only); null for remote connections. */
+  /** Present for stdio rows; null for remote connections. */
   stdio?: Record<string, unknown> | null;
+  deploymentId: string | null;
+  service: { serviceKey: string; serviceName: string; environmentKey: string } | null;
 }
 /** `preserve` keeps the stored credential (the target must not change), `replace` sets a new one, `clear` removes it. */
 export interface McpConnectionInput {
@@ -219,12 +221,20 @@ export interface McpConnectionInput {
   transport: "streamable_http" | "sse";
   enabled: boolean;
   credentialUpdate: { mode: "preserve" } | { mode: "clear" } | { mode: "replace"; values: { authorization: string } };
+  /** Binds a new application-level row to this service deployment (developers); ignored on updates. */
+  serviceKey?: string;
+  environmentKey?: string;
 }
-const personalMcpPath = (id?: string) => `/api/me/mcp-services${id ? `/${encodeURIComponent(id)}` : ""}`;
-export const loadPersonalMcpConnections = (signal?: AbortSignal) => request<McpConnection[]>(personalMcpPath(), { signal });
-export const createPersonalMcpConnection = (input: McpConnectionInput) => jsonRequest<McpConnection>(personalMcpPath(), "POST", input);
-export const updatePersonalMcpConnection = (id: string, input: McpConnectionInput) => jsonRequest<McpConnection>(personalMcpPath(id), "PATCH", input);
-export const deletePersonalMcpConnection = (id: string) => request<void>(personalMcpPath(id), { method: "DELETE" });
+export interface McpTestResult {
+  tools: Array<{ name: string; readOnly: boolean }>;
+}
+const mcpPath = (personal: boolean, id = "") => `${personal ? "/api/me/mcp-services" : "/api/mcp-services"}${id ? `/${encodeURIComponent(id)}` : ""}`;
+export const loadPersonalMcpConnections = (signal?: AbortSignal) => request<McpConnection[]>(mcpPath(true), signal ? { signal } : undefined);
+export const loadServiceMcpConnections = (signal?: AbortSignal) => request<McpConnection[]>(mcpPath(false), signal ? { signal } : undefined);
+export const createMcpConnection = (personal: boolean, input: McpConnectionInput) => jsonRequest<McpConnection>(mcpPath(personal), "POST", input);
+export const updateMcpConnection = (personal: boolean, id: string, input: McpConnectionInput) => jsonRequest<McpConnection>(mcpPath(personal, id), "PATCH", input);
+export const deleteMcpConnection = (personal: boolean, id: string) => request<void>(mcpPath(personal, id), { method: "DELETE" });
+export const testMcpConnection = (personal: boolean, id: string) => jsonRequest<McpTestResult>(`${mcpPath(personal, id)}/test`, "POST", {});
 type AgentConfigurationUpdate = AgentConfiguration & { expectedRevision: number; apiKey?: { mode: "replace"; value: string } | { mode: "clear" } };
 export const updateAgentConfiguration = (input: AgentConfigurationUpdate) => jsonRequest<{ ok: true; revision: number }>("/api/config/agent", "PUT", input);
 export const loadManagedUsers = (signal?: AbortSignal) => request<ManagedUser[]>("/api/users/manage", signal ? { signal } : undefined);

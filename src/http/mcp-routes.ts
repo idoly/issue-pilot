@@ -134,6 +134,7 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
             .values({ ...input, deploymentId })
             .returning()
             .all();
+          loadMcpConnections(transaction);
           return project(row!, deploymentId ? deploymentLabels().get(deploymentId) : undefined);
         }),
       );
@@ -148,6 +149,7 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
       return mutate(() =>
         database.db.transaction((transaction) => {
           const rows = transaction.insert(mcpServices).values(inputs).returning().all();
+          loadMcpConnections(transaction);
           return rows.map((row) => project(row));
         }),
       );
@@ -171,6 +173,7 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
             .where(eq(mcpServices.id, current.id))
             .returning()
             .all();
+          loadMcpConnections(transaction);
           return project(row!, label);
         }),
       );

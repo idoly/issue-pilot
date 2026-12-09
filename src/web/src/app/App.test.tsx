@@ -142,6 +142,7 @@ vi.mock("../data/client", async (importOriginal) => {
     })),
     importDingtalkRecords: vi.fn<typeof actual.importDingtalkRecords>(),
     loadPersonalMcpConnections: vi.fn<typeof actual.loadPersonalMcpConnections>(async () => []),
+    loadServiceMcpConnections: vi.fn<typeof actual.loadServiceMcpConnections>(async () => []),
     loadApplicationEndpoints: vi.fn<typeof import("../data/client").loadApplicationEndpoints>(async () => ({
       endpoints: [
         {

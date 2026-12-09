@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { loadMcpConnections } from "./service-mcp.ts";
 import { parseDatabaseTargets } from "./database-targets.ts";
 import { and, or, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { resolveConfiguredCapabilitySections } from "./credentials.ts";
@@ -249,6 +250,7 @@ export function applyServiceConfiguration(options: { executor: DatabaseExecutor;
   }
   for (const deployment of removed) executor.delete(serviceDeployments).where(eq(serviceDeployments.id, deployment.id)).run();
   const configurationChanged = rebuild || writes.length > 0 || removed.length > 0;
+  if (configurationChanged) loadMcpConnections(executor);
   if (configurationChanged && !serviceUpdate)
     executor
       .update(services)
