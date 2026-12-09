@@ -24,22 +24,28 @@ export const compareKey = (target: CompareTarget) => `${target.kind}\0${target.r
 
 const changeLabel: Record<SourceCommitFile["status"], string> = { added: "Added", modified: "Modified", deleted: "Deleted", renamed: "Renamed", copied: "Copied" };
 const statusLetter: Record<SourceCommitFile["status"], string> = { added: "A", modified: "M", deleted: "D", renamed: "R", copied: "C" };
-const graphLaneWidth = 14;
+const graphLaneWidth = 12;
+const graphLanePadding = 7;
 const graphRowHeight = 28;
+const graphMaxLanes = 6;
 type SourceGraphRow = { commit: SourceCommit; lane: number; before: Array<string | null>; after: Array<string | null> };
-const graphLaneX = (lane: number) => 7 + lane * graphLaneWidth;
+const graphLaneX = (lane: number) => graphLanePadding + lane * graphLaneWidth;
 const graphLaneColor = (lane: number) => `var(--cat-${(lane % 5) + 1})`;
+const graphDisplayLane = (lane: number) => Math.min(lane, graphMaxLanes - 1);
 /** Assigns each commit a lane and the lanes crossing its row, newest commit first. */
 function sourceGraphRows(commits: SourceCommit[]): SourceGraphRow[] {
+  // Parents outside this page will never appear here, so their lanes end instead of widening the graph.
+  const known = new Set(commits.map((commit) => commit.hash));
   let lanes: Array<string | null> = [];
   return commits.map((commit) => {
     let lane = lanes.indexOf(commit.hash);
     if (lane < 0) lane = lanes.indexOf(null);
     if (lane < 0) lane = lanes.length;
     const before = [...lanes];
-    lanes[lane] = commit.parents[0] ?? null;
+    const first = commit.parents[0];
+    lanes[lane] = first && known.has(first) ? first : null;
     for (const parent of commit.parents.slice(1)) {
-      if (lanes.includes(parent)) continue;
+      if (!known.has(parent) || lanes.includes(parent)) continue;
       let target = lanes.indexOf(null);
       if (target < 0) target = lanes.length;
       lanes[target] = parent;
@@ -48,23 +54,29 @@ function sourceGraphRows(commits: SourceCommit[]): SourceGraphRow[] {
     return { commit, lane, before, after: [...lanes] };
   });
 }
-type GraphSegment = { x1: number; y1: number; x2: number; y2: number; color: string };
-/** Vertical lane lines plus a merge edge from the node to each parent waiting in another lane. */
+type GraphSegment = { path: string; color: string };
+/** Vertical lane lines plus a curved merge edge from the node to each parent waiting in another lane. */
 function graphSegments(row: SourceGraphRow): GraphSegment[] {
   const segments: GraphSegment[] = [];
-  const count = Math.max(row.before.length, row.after.length);
+  const count = Math.min(Math.max(row.before.length, row.after.length), graphMaxLanes);
   for (let lane = 0; lane < count; lane += 1) {
     const x = graphLaneX(lane);
     const top = row.before[lane] != null;
     const bottom = row.after[lane] != null;
-    if (top && bottom) segments.push({ x1: x, y1: 0, x2: x, y2: graphRowHeight, color: graphLaneColor(lane) });
-    else if (top) segments.push({ x1: x, y1: 0, x2: x, y2: graphRowHeight / 2, color: graphLaneColor(lane) });
-    else if (bottom) segments.push({ x1: x, y1: graphRowHeight / 2, x2: x, y2: graphRowHeight, color: graphLaneColor(lane) });
+    if (top && bottom) segments.push({ path: `M ${x} 0 L ${x} ${graphRowHeight}`, color: graphLaneColor(lane) });
+    else if (top) segments.push({ path: `M ${x} 0 L ${x} ${graphRowHeight / 2}`, color: graphLaneColor(lane) });
+    else if (bottom) segments.push({ path: `M ${x} ${graphRowHeight / 2} L ${x} ${graphRowHeight}`, color: graphLaneColor(lane) });
   }
-  for (let lane = 0; lane < row.after.length; lane += 1) {
+  const nodeLane = graphDisplayLane(row.lane);
+  for (let lane = 0; lane < Math.min(row.after.length, graphMaxLanes); lane += 1) {
     const hash = row.after[lane];
-    if (lane !== row.lane && hash && row.commit.parents.includes(hash))
-      segments.push({ x1: graphLaneX(row.lane), y1: graphRowHeight / 2, x2: graphLaneX(lane), y2: graphRowHeight, color: graphLaneColor(row.lane) });
+    if (lane === nodeLane || !hash || !row.commit.parents.includes(hash)) continue;
+    const x1 = graphLaneX(nodeLane),
+      x2 = graphLaneX(lane);
+    segments.push({
+      path: `M ${x1} ${graphRowHeight / 2} C ${x1} ${graphRowHeight / 2 + 5}, ${x2} ${graphRowHeight - 5}, ${x2} ${graphRowHeight}`,
+      color: graphLaneColor(nodeLane),
+    });
   }
   return segments;
 }
@@ -291,7 +303,10 @@ export function SourceControlView(props: {
   };
   const sortedChanges = createMemo(() => [...changes()].sort((left, right) => left.path.localeCompare(right.path)));
   const graphRows = createMemo(() => sourceGraphRows(commits()));
-  const graphWidth = createMemo(() => graphLaneX(Math.max(0, ...graphRows().map((row) => Math.max(row.lane, row.before.length - 1, row.after.length - 1)))) + 7);
+  const graphWidth = createMemo(() => {
+    const lanes = graphRows().reduce((max, row) => Math.max(max, row.lane, row.before.length - 1, row.after.length - 1), 0);
+    return graphLaneX(graphDisplayLane(lanes)) + graphLanePadding;
+  });
 
   return (
     <div class="source-control" hidden={!props.visible}>
@@ -397,14 +412,18 @@ export function SourceControlView(props: {
                     onClick={() => void toggleCommit(commit)}
                   >
                     <svg class="source-history-graph" width={graphWidth()} height={graphRowHeight} viewBox={`0 0 ${graphWidth()} ${graphRowHeight}`} aria-hidden="true">
-                      <For each={graphSegments(graph())}>{(segment) => <line x1={segment.x1} y1={segment.y1} x2={segment.x2} y2={segment.y2} stroke={segment.color} />}</For>
-                      <circle cx={graphLaneX(graph().lane)} cy={graphRowHeight / 2} r="3.5" fill={graphLaneColor(graph().lane)} />
+                      <For each={graphSegments(graph())}>{(segment) => <path d={segment.path} stroke={segment.color} fill="none" stroke-linecap="round" />}</For>
+                      <circle
+                        cx={graphLaneX(graphDisplayLane(graph().lane))}
+                        cy={graphRowHeight / 2}
+                        r="3"
+                        fill={graphLaneColor(graphDisplayLane(graph().lane))}
+                        stroke="var(--surface)"
+                        stroke-width="1.5"
+                      />
                     </svg>
                     <Codicon name={expanded()[commit.hash] ? "chevron-down" : "chevron-right"} size={14} />
                     <span class="source-history-subject">{commit.subject}</span>
-                    <small>
-                      {commit.author} · {relativeTime(commit.date)}
-                    </small>
                     <code class="source-history-hash" title={commit.hash}>
                       {commit.shortHash}
                     </code>
@@ -412,7 +431,7 @@ export function SourceControlView(props: {
                   <Show when={expanded()[commit.hash]}>
                     <div class="source-history-files" role="group" aria-label={`Files in ${commit.subject}`}>
                       <div class="source-history-meta">
-                        Commit <CopyHash hash={commit.hash} />
+                        Commit <CopyHash hash={commit.hash} /> · {commit.author} · {relativeTime(commit.date)}
                       </div>
                       <Show when={commitFiles()[commit.hash]} fallback={<p class="source-empty-list">Loading…</p>}>
                         {(files) => (
