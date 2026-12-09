@@ -41,7 +41,6 @@ const row = (overrides: Partial<McpConnection>): McpConnection => ({
   credentialConfigured: true,
   deploymentId: null,
   service: null,
-  generated: false,
   dgate: true,
   ...overrides,
 });
@@ -125,23 +124,14 @@ test("edits keep the stored credential unless the target moves, and the switch s
 test("groups service connections by deployment and lets only developers change them", async () => {
   state.service = [
     row({ id: "svc", name: "Orders Dgate", deploymentId: "d1", service: { serviceKey: "orders", serviceName: "Orders", environmentKey: "prod" } }),
-    row({
-      id: "dbhub-1",
-      name: "DBHub-mysql-1",
-      transport: "stdio",
-      url: "",
-      deploymentId: "d1",
-      generated: true,
-      dgate: false,
-      service: { serviceKey: "orders", serviceName: "Orders", environmentKey: "prod" },
-    }),
+    row({ id: "svc-2", name: "Orders Docs", deploymentId: "d1", service: { serviceKey: "orders", serviceName: "Orders", environmentKey: "prod" } }),
   ];
   state.user = { subject: "bob", name: "Bob", role: "product" };
   render(() => <CapabilitiesView />);
   const services = await screen.findByRole("region", { name: "服务 MCP" });
   await within(services).findByText("Orders · prod");
   expect(within(services).getByText("Orders Dgate")).toBeTruthy();
-  expect(within(services).getByText("在「服务」中按部署配置数据库")).toBeTruthy();
+  expect(within(services).getByText("Orders Docs")).toBeTruthy();
   expect(within(services).queryByRole("button")).toBeNull();
   // Everyone still manages their own connections.
   expect(within(screen.getByRole("region", { name: "我的 MCP" })).getByRole("button", { name: "添加" })).toBeTruthy();

@@ -11,6 +11,7 @@ import {
   type DeploymentConfig,
   type EnvironmentKind,
   type IssueType,
+  type QueryCapability,
 } from "../domain/contracts.ts";
 
 export interface AgentSessionContext {
@@ -19,7 +20,7 @@ export interface AgentSessionContext {
   environmentKey: string;
   codemode: AgentCodemodeMode;
   model: { provider: string; modelId: string; thinkingLevel: AgentThinkingLevel };
-  capabilities: ReturnType<typeof configuredCapabilities>;
+  capabilities: QueryCapability[];
   canModifyCode: boolean;
 }
 
@@ -33,6 +34,8 @@ export function createAgentSessionContext(input: {
   enabledCapabilities: readonly CapabilityName[];
   additionalDeploymentConfigs?: DeploymentConfig[];
   deploymentConfig: DeploymentConfig;
+  /** Whether a deployment in query scope has database targets; they carry their own accounts and have no switch. */
+  databaseTargets?: boolean;
   agentConfiguration: AgentConfiguration;
   serviceKey: string;
   environmentKey: string;
@@ -48,9 +51,12 @@ export function createAgentSessionContext(input: {
     environmentKey: input.environmentKey,
     model: { provider: agent.provider, modelId: agent.model, thinkingLevel: agent.thinkingLevel },
     codemode: agent.codemode,
-    capabilities: CAPABILITY_KEYS.filter(
-      (key) => input.enabledCapabilities.includes(key) && [input.deploymentConfig, ...(input.additionalDeploymentConfigs ?? [])].some((config) => configuredCapabilities(config).includes(key)),
-    ),
+    capabilities: [
+      ...CAPABILITY_KEYS.filter(
+        (key) => input.enabledCapabilities.includes(key) && [input.deploymentConfig, ...(input.additionalDeploymentConfigs ?? [])].some((config) => configuredCapabilities(config).includes(key)),
+      ),
+      ...(input.databaseTargets ? (["database"] as const) : []),
+    ],
     canModifyCode: writableIssue && input.repositoryAccess.length > 0 && input.repositoryAccess.every((access) => access === "write"),
   };
 }

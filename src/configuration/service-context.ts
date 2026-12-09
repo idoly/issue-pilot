@@ -1,7 +1,6 @@
 import { isDevelopmentEnvironment, type EnvironmentKind, type StoredDeploymentConfig } from "../domain/contracts.ts";
 import { publicMcpUrl } from "./mcp.ts";
 import { projectCapabilityConfiguration } from "./credentials.ts";
-import { isGeneratedDbHubConnection } from "./dbhub.ts";
 
 type Field = readonly [string, string | number | readonly string[] | undefined];
 
@@ -29,7 +28,7 @@ export function deploymentContext(
   if (configuration.dbhub)
     for (const target of configuration.dbhub)
       sections.push(
-        section("DBHub", [
+        section("数据库", [
           ["数据库类型", target.type],
           ["host", target.host],
           ["port", target.port],
@@ -69,7 +68,7 @@ export function deploymentContext(
         ]),
       );
   }
-  for (const row of mcp.filter((row) => row.enabled && !isGeneratedDbHubConnection(row)))
+  for (const row of mcp.filter((row) => row.enabled))
     sections.push(
       section("MCP", [
         ["名称", row.name],

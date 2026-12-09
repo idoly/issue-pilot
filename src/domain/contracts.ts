@@ -70,6 +70,8 @@ export interface McpStdioConfiguration {
 
 export const CAPABILITY_KEYS = ["dms", "sls"] as const;
 export type CapabilityName = (typeof CAPABILITY_KEYS)[number];
+/** service_query capabilities: credentialed DMS/SLS plus database targets, which carry their own account. */
+export type QueryCapability = CapabilityName | "database";
 
 // Queued work remains active for reservations, but has not acquired an execution slot.
 export const AGENT_RUN_STATES = ["idle", "queued", "running"] as const;
@@ -148,16 +150,16 @@ export interface AgentFooterStats {
   autoCompact: boolean;
 }
 
-export const DBHUB_DATABASES = [
-  { value: "postgres", label: "PostgreSQL", port: 5432 },
+/** Engines the native database capability queries in process; MySQL-protocol and PostgreSQL-protocol services use these. */
+export const DATABASE_ENGINES = [
   { value: "mysql", label: "MySQL", port: 3306 },
   { value: "mariadb", label: "MariaDB", port: 3306 },
-  { value: "sqlserver", label: "SQL Server", port: 1433 },
-  { value: "oracle", label: "Oracle", port: 1521 },
+  { value: "postgres", label: "PostgreSQL", port: 5432 },
 ] as const;
-export type DbHubDatabaseType = (typeof DBHUB_DATABASES)[number]["value"];
-export interface DbHubTarget {
-  type: DbHubDatabaseType;
+export type DatabaseEngine = (typeof DATABASE_ENGINES)[number]["value"];
+/** A deployment's database target. Stored under the historical `dbhub` key of the deployment configuration. */
+export interface DatabaseTarget {
+  type: DatabaseEngine;
   host: string;
   port: number;
   username: string;
@@ -192,7 +194,7 @@ export const DGATE_ENDPOINTS = [
 ] as const;
 
 export interface CapabilityConfiguration {
-  dbhub?: DbHubTarget[];
+  dbhub?: DatabaseTarget[];
   dms?: DmsScope & DmsCredentials;
   sls?: SlsScope & SlsCredentials;
 }

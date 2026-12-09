@@ -34,6 +34,7 @@ export const applicationParameterBounds: ApplicationParameterBounds = Object.fre
     capabilityConnectionMs: { minimum: 1_000, maximum: 120_000 },
     mcpExecutionMs: { minimum: 1_000, maximum: 30 * 60 * 1000 },
     dmsExecutionMs: { minimum: 1_000, maximum: 30 * 60 * 1000 },
+    databaseExecutionMs: { minimum: 1_000, maximum: 30 * 60 * 1000 },
     slsExecutionMs: { minimum: 1_000, maximum: 30 * 60 * 1000 },
   }),
   listEntries: 100,

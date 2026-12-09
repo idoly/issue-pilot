@@ -119,7 +119,8 @@ test("developers bind remote connections to a service deployment; global rows st
     const created = await f.app.inject({ method: "POST", url: "/api/mcp-services", headers: admin, payload: bound });
     assert.equal(created.statusCode, 201, created.body);
     const row = JSON.parse(created.body);
-    assert.deepEqual([row.deploymentId, row.service, row.dgate, row.generated], [deployment!.id, { serviceKey: "orders", serviceName: "Orders", environmentKey: "prod" }, true, false]);
+    assert.deepEqual([row.deploymentId, row.service, row.dgate], [deployment!.id, { serviceKey: "orders", serviceName: "Orders", environmentKey: "prod" }, true]);
+    assert.equal("generated" in row, false);
     const stdio = await f.app.inject({
       method: "POST",
       url: "/api/mcp-services",

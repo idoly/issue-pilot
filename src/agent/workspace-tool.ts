@@ -7,7 +7,7 @@ import { publicMcpUrl } from "../configuration/mcp.ts";
 import { deploymentContext } from "../configuration/service-context.ts";
 import { issues, issueRepositories, issueWorkspaces, repositories as repositoryCatalog } from "../db/schema.ts";
 import { capabilityTextResult, structuredJsonResult } from "../capabilities/contracts.ts";
-import { canModifyIssueCode, configuredCapabilities, isDevelopmentEnvironment, isSshRepositoryUrl, versionBranchName, type EnvironmentKind } from "../domain/contracts.ts";
+import { canModifyIssueCode, configuredCapabilities, isDevelopmentEnvironment, isSshRepositoryUrl, versionBranchName, type EnvironmentKind, type QueryCapability } from "../domain/contracts.ts";
 import { issueCommandEnvironment, issueLocalCommands } from "./native-tools.ts";
 import { objectToolParameters } from "./tool-schema.ts";
 import { currentIssueScope, issueServiceIds, listEnvironmentServices, loadServiceRepositorySet, proposedServiceIds, setServiceIncluded, type ServiceScopeChange } from "../workspace/issue-services.ts";
@@ -178,7 +178,8 @@ export async function createWorkspaceTool(database: Database, issue: Issue, envi
   const { runtimeRoot, personalGit, onScopeChanged } = options;
   const available = listEnvironmentServices(database, issue.environmentId);
   // Development environments carry no investigation capability configuration of their own.
-  const investigationCapabilities = (row: (typeof available)[number]) => configuredCapabilities(isDevelopmentEnvironment(row.environment.kind) ? {} : row.deployment.config);
+  const investigationCapabilities = (row: (typeof available)[number]): QueryCapability[] =>
+    isDevelopmentEnvironment(row.environment.kind) ? [] : [...configuredCapabilities(row.deployment.config), ...(row.deployment.config.dbhub?.length ? (["database"] as const) : [])];
   const keys = available.filter((row) => row.environment.id === issue.environmentId).map((row) => row.service.key);
   const schema = objectToolParameters(
     structuredClone(

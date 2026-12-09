@@ -119,6 +119,35 @@ const dmsQueryProperties = {
   }),
   logic: opt(bool({ description: "Whether DMS should execute the statement as a logical database query." })),
 };
+const databaseSqlSchema = str({
+  minLength: 1,
+  maxLength: limits.database.sqlChars,
+  description:
+    "One read-only SELECT, SHOW, DESCRIBE, or EXPLAIN statement without comments, in the target engine's own SQL dialect; information_schema and system catalogs are readable. Backtick- or double-quote identifiers that match SQL keywords. Add LIMIT or narrower filters, or use export, for large results.",
+});
+const databaseExportSchema = obj({
+  fileName: str({
+    minLength: 1,
+    maxLength: issuePilotConfig.limits.filesystemNameBytes,
+    pattern: "\\.(?:[cC][sS][vV]|[jJ][sS][oO][nN])$",
+    description:
+      "Stream every result row into this Issue work file (.csv with a header row, or .json with columns and rows) instead of returning rows inline. An existing file is replaced only after the query succeeds.",
+  }),
+});
+/** Database targets are selected by their configured database name; the engine is a property of the target. */
+export function databaseToolInputSchema(targets: ReadonlyArray<{ database: string; type: string }>): Schema {
+  return structuredClone(
+    obj({
+      database: oneOf(
+        targets.map(({ database }) => database),
+        { description: `Exact configured database: ${targets.map(({ database, type }) => `${database} (${type})`).join(", ")}.` },
+      ),
+      sql: databaseSqlSchema,
+      export: opt(databaseExportSchema),
+    }),
+  );
+}
+
 export const capabilityInputSchemas = {
   dms: obj({ schema: str({ minLength: 1, maxLength: 255, description: "Exact configured schema for the selected deployment." }), ...dmsQueryProperties, export: opt(dmsExportSchema) }),
   sls: obj({
@@ -127,6 +156,7 @@ export const capabilityInputSchemas = {
     logstore: str({ maxLength: 63, pattern: SLS_LOGSTORE.source }),
     ...slsQueryProperties,
   }),
+  database: obj({ database: str({ minLength: 1, maxLength: 255 }), sql: databaseSqlSchema, export: opt(databaseExportSchema) }),
 } as const;
 export type CapabilityInputs = { [Key in keyof typeof capabilityInputSchemas]: Static<(typeof capabilityInputSchemas)[Key]> };
 export function capabilityToolInputSchema<Key extends CapabilityName>(key: Key, configuration: CapabilityConfig<Key>, options: { exportEnabled?: boolean } = {}): Schema {

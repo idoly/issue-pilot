@@ -87,6 +87,8 @@ const limits = deepFreeze({
     dingtalk: { tableFields: 200, descriptionCharacters: 8000, labelCharacters: 512 },
     mcp: { tools: 200 },
     dms: { databases: 20, scriptChars: 64 * 1024, firstHandshakeMs: 12_000, retryDelayMs: 1_000, maxRetryDelayMs: 5_000 },
+    // In-process MySQL/PostgreSQL queries: each holds its own connection; an export streams into one Issue work file.
+    database: { sqlChars: 64 * 1024, exportBytes: 32 * 1024 * 1024, concurrentQueries: 4, messageChars: 500 },
     sls: {
       pageResults: 100,
       queryChars: 4096,
@@ -137,7 +139,7 @@ export const issuePilotConfig = /* @__PURE__ */ deepFreeze({
     maxConcurrentIssues: 4,
     modelResponseIdleMs: 5 * 60 * 1000,
     modelCompactionTimeoutMs: 3 * 60 * 1000,
-    // A kept session holds stdio MCP processes such as DBHub; release it after this much idle time.
+    // A kept session holds stdio MCP processes, a model runtime and personal SSH material; release it after this much idle time.
     sessionIdleMs: 10 * 60 * 1000,
     workspaceRetentionMs: 7 * 24 * 60 * 60 * 1000,
     workspaceHighWaterBytes: 20 * gibibyte,
@@ -146,6 +148,7 @@ export const issuePilotConfig = /* @__PURE__ */ deepFreeze({
     capabilityConnectionMs: 10_000,
     mcpExecutionMs: 120_000,
     dmsExecutionMs: 120_000,
+    databaseExecutionMs: 120_000,
     slsExecutionMs: 30_000,
     dingtalkAttachmentHosts: ["alidocs2.oss-cn-zhangjiakou.aliyuncs.com"],
     networkMode: "open" as const,

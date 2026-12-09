@@ -308,7 +308,7 @@ export function describeTool(entry: ToolEntry, workspaceRoot?: string): ToolView
     return view;
   }
   if (name === "service_query") {
-    const capability = value("capability") || (details.provider === "aliyun-dms-mcp" ? "dms" : details.provider === "aliyun-sls-cli" ? "sls" : "");
+    const capability = value("capability") || (details.provider === "aliyun-dms-mcp" ? "dms" : details.provider === "aliyun-sls-cli" ? "sls" : details.provider === "database" ? "database" : "");
     const scope = [value("environment") || details.environment, value("service") || details.service].filter((part) => typeof part === "string" && part).join("/");
     if (capability === "dms") {
       const script = value("script");
@@ -316,6 +316,13 @@ export function describeTool(entry: ToolEntry, workspaceRoot?: string): ToolView
       view.target = scope;
       view.extra = [value("schema"), firstLine(script, 80)].filter(Boolean).join(" · ");
       if (script) view.inputs.push({ lang: "sql", text: script });
+      if (typeof details.fileName === "string") view.file = { path: details.fileName, label: `导出文件 ${details.fileName}` };
+    } else if (capability === "database") {
+      const sql = value("sql");
+      view.verb = "数据库";
+      view.target = scope;
+      view.extra = [value("database"), firstLine(sql, 80)].filter(Boolean).join(" · ");
+      if (sql) view.inputs.push({ lang: "sql", text: sql });
       if (typeof details.fileName === "string") view.file = { path: details.fileName, label: `导出文件 ${details.fileName}` };
     } else {
       const query = value("query") || value("trace_id");

@@ -44,7 +44,7 @@ test("keeps application paths and workspace defaults in the project configuratio
   assert.equal(applicationConfig.limits.relatedIssues, 20);
   assert.deepEqual(applicationConfig.limits.agentImage, { fileBytes: 20 * 1024 * 1024, requestBytes: 40 * 1024 * 1024, files: 20 });
   assert.equal(applicationConfig.parameters.capabilityConnectionMs, 10_000);
-  assert.equal("database" in applicationConfig.limits.capability, false);
+  assert.deepEqual(applicationConfig.limits.capability.database, { sqlChars: 64 * 1024, exportBytes: 32 * 1024 * 1024, concurrentQueries: 4, messageChars: 500 });
   assert.equal("dms" in applicationConfig.defaults, false);
   assert.deepEqual(applicationConfig.limits.capability.dms, { databases: 20, scriptChars: 64 * 1024, firstHandshakeMs: 12_000, retryDelayMs: 1_000, maxRetryDelayMs: 5_000 });
   assert.equal(applicationConfig.state.sqliteBusyTimeoutMs, 5_000);

@@ -207,7 +207,6 @@ export interface McpConnection {
   credentialConfigured: boolean;
   deploymentId: string | null;
   service: { serviceKey: string; serviceName: string; environmentKey: string } | null;
-  generated: boolean;
   dgate: boolean;
 }
 /** `preserve` keeps the stored credential (the target must not change), `replace` sets a new one, `clear` removes it. */

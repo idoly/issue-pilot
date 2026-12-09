@@ -1,6 +1,6 @@
 import { createSignal, For, untrack } from "solid-js";
 import { Button, Input, Select } from "../ui";
-import { DBHUB_DATABASES, type DbHubTarget } from "../../../domain/contracts";
+import { DATABASE_ENGINES, type DatabaseTarget } from "../../../domain/contracts";
 
 type SlsTarget = { region: string; project: string; logstores: string[] };
 
@@ -14,10 +14,10 @@ export function focusNewTarget(root: HTMLElement | undefined) {
   });
 }
 
-export function DbHubTargetsEditor(props: { value: DbHubTarget[]; environment: string; onChange(value: DbHubTarget[]): void }) {
+export function DatabaseTargetsEditor(props: { value: DatabaseTarget[]; environment: string; onChange(value: DatabaseTarget[]): void }) {
   let root: HTMLElement | undefined;
   const [targets, setTargets] = createSignal(untrack(() => props.value.map((value) => ({ ...value }))));
-  const emit = (next: DbHubTarget[]) => {
+  const emit = (next: DatabaseTarget[]) => {
     setTargets(next);
     props.onChange(next.map((value) => ({ ...value })));
   };
@@ -29,7 +29,7 @@ export function DbHubTargetsEditor(props: { value: DbHubTarget[]; environment: s
       class="settings-targets"
     >
       <div class="settings-targets-head">
-        <code>DBHub</code>
+        <code>数据库</code>
         <Button
           size="small"
           onClick={() => {
@@ -37,10 +37,10 @@ export function DbHubTargetsEditor(props: { value: DbHubTarget[]; environment: s
             focusNewTarget(root);
           }}
         >
-          添加 DBHub
+          添加数据库
         </Button>
       </div>
-      <p class="settings-target-feedback">支持 PostgreSQL、MySQL、MariaDB、SQL Server、Oracle；DBHub 另支持 SQLite，本页配置远程数据库。</p>
+      <p class="settings-target-feedback">支持 MySQL、MariaDB、PostgreSQL 及兼容其协议的数据库，请使用只读账号。智能体按库名选择目标，同一环境的库名不能重复。</p>
       {/* A non-keyed list keeps each row's DOM: replacing the draft updates the values without remounting
           the fields, so changing the database type (which resets the port) does not drop focus. */}
       <For each={targets()} keyed={false}>
@@ -52,7 +52,7 @@ export function DbHubTargetsEditor(props: { value: DbHubTarget[]; environment: s
                 danger
                 size="small"
                 disabled={targets().length === 1}
-                aria-label={`移除 DBHub ${props.environment} ${index + 1}`}
+                aria-label={`移除数据库 ${props.environment} ${index + 1}`}
                 onClick={() => emit(targets().filter((value) => value !== target()))}
               >
                 移除
@@ -62,11 +62,11 @@ export function DbHubTargetsEditor(props: { value: DbHubTarget[]; environment: s
               <label>
                 <span>数据库类型</span>
                 <Select
-                  aria-label={`dbhub ${props.environment} ${index + 1} type`}
+                  aria-label={`database ${props.environment} ${index + 1} type`}
                   value={target().type}
-                  options={DBHUB_DATABASES.map((database) => ({ value: database.value, label: database.label }))}
+                  options={DATABASE_ENGINES.map((database) => ({ value: database.value, label: database.label }))}
                   onChange={(value) => {
-                    const database = DBHUB_DATABASES.find((database) => database.value === value);
+                    const database = DATABASE_ENGINES.find((database) => database.value === value);
                     if (!database) return;
                     emit(targets().map((current) => (current === target() ? { ...current, type: database.value, port: database.port } : current)));
                   }}
@@ -77,7 +77,7 @@ export function DbHubTargetsEditor(props: { value: DbHubTarget[]; environment: s
                   <label>
                     <span>{key}</span>
                     <Input
-                      aria-label={`dbhub ${props.environment} ${index + 1} ${key}`}
+                      aria-label={`database ${props.environment} ${index + 1} ${key}`}
                       type={key === "port" ? "number" : key === "password" ? "password" : "text"}
                       data-agent-secret={key === "password" ? "" : undefined}
                       placeholder={key === "password" ? "已配置时留空保持不变" : undefined}

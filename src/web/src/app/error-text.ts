@@ -71,7 +71,6 @@ const messages: ErrorTexts = {
   invalid_mcp_authorization: "凭证不能包含换行。",
   mcp_credentials_target_changed: "更换地址或传输方式时请重新填写凭证。",
   mcp_service_not_found: "MCP 连接不存在或已删除，请刷新后重试。",
-  mcp_managed_by_service: "DBHub 连接由服务部署的数据库配置生成，请在「服务」中修改。",
   mcp_connection_failed: "连接 MCP 失败：请检查地址、凭证和网络。",
   mcp_timeout: "连接 MCP 超时，请稍后重试或检查地址。",
   mcp_timeout_or_aborted: "连接 MCP 超时或已取消。",

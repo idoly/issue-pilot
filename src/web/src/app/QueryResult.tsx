@@ -50,10 +50,35 @@ function readSlsResult(text: string) {
     });
     return { index, raw: row, cells, search: cells.join("\n").toLowerCase() };
   });
-  return { columns, numericColumns, rows, source: `${query.project} / ${query.logstore} · ${query.region}`, timeRange };
+  return { kind: "SLS", columns, numericColumns, rows, source: `${query.project} / ${query.logstore} · ${query.region}`, timeRange };
 }
 
 type SlsResult = NonNullable<ReturnType<typeof readSlsResult>>;
+
+/** Database rows arrive as arrays in column order; the same table shows them, each row keyed by its column names. */
+function readDatabaseResult(text: string): SlsResult | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return;
+  }
+  if (!record(value) || !Array.isArray(value.columns) || !Array.isArray(value.rows) || value.rowCount !== value.rows.length) return;
+  if (typeof value.database !== "string" || typeof value.engine !== "string" || !value.columns.every((column) => typeof column === "string")) return;
+  const columns = value.columns as string[];
+  // Duplicate names (SELECT a.id, b.id) would merge into one cell; such results keep their original view.
+  if (columns.length > 32 || new Set(columns).size !== columns.length || !value.rows.every((row) => Array.isArray(row) && row.length === columns.length)) return;
+  const records = (value.rows as unknown[][]).map((row) => Object.fromEntries(columns.map((column, index) => [column, row[index]])));
+  const numericColumns = new Set(columns.filter((column) => records.every((row) => row[column] == null || typeof row[column] === "number")));
+  const rows = records.map((row, index) => {
+    const cells = columns.map((column) => {
+      const cell = row[column];
+      return cell === null ? "NULL" : typeof cell === "string" && cell !== "" ? cell : JSON.stringify(cell);
+    });
+    return { index, raw: row, cells, search: cells.join("\n").toLowerCase() };
+  });
+  return { kind: "数据库", columns, numericColumns, rows, source: `${value.database} · ${value.engine}`, timeRange: `${rows.length} 行` };
+}
 
 // Expanded cards own their full read. A card mounts only while expanded, so a reference-only or bounded saved
 // result is read as soon as it is shown. Collapse, navigation and identity changes discard it.
@@ -189,16 +214,22 @@ function DmsResult(props: { entry: ToolEntry; text: string }) {
 }
 
 function QueryTable(props: { entry: ToolEntry; text: string }) {
+  // Primitive memos: a timing or metadata refresh of the same entry keeps both values equal, so the parsed result keeps its identity.
+  const tableKind = createMemo(() => {
+    const details = props.entry.result?.details;
+    return record(details) && details.provider === "database" ? "database" : "sls";
+  });
   const tableText = createMemo(() => {
     const entry = props.entry;
     if (entry.name !== "service_query" || entry.status !== "complete" || entry.result?.displayTruncated) return;
-    if (!record(entry.result?.details) || entry.result.details.provider !== "aliyun-sls-cli") return;
+    if (!record(entry.result?.details) || (entry.result.details.provider !== "aliyun-sls-cli" && entry.result.details.provider !== "database")) return;
     return props.text;
   });
   // Tool timing/metadata updates do not change the result's identity or dismiss an open record.
   const result = createMemo(() => {
     const text = tableText();
-    return text ? readSlsResult(text) : undefined;
+    if (!text) return undefined;
+    return tableKind() === "database" ? readDatabaseResult(text) : readSlsResult(text);
   });
   const [mode, setMode] = createSignal<"table" | "raw">("table");
   const [filter, setFilter] = createSignal("");
@@ -254,7 +285,7 @@ function QueryTable(props: { entry: ToolEntry; text: string }) {
   return (
     <Show when={result()} fallback={<DmsResult entry={props.entry} text={props.text} />}>
       {(data) => (
-        <section class="agent-query-result" aria-label="SLS 查询结果">
+        <section class="agent-query-result" aria-label={`${data().kind} 查询结果`}>
           <div class="agent-query-meta">{data().source}</div>
           <div class="agent-query-meta">{data().timeRange}</div>
           <div class="agent-query-controls">
@@ -309,7 +340,7 @@ function QueryTable(props: { entry: ToolEntry; text: string }) {
                 }
               >
                 <div class="agent-query-scroll ip-scrollbar" role="region" aria-label="查询结果表格，可滚动" tabindex={0}>
-                  <table aria-label="SLS 本次查询结果">
+                  <table aria-label={`${data().kind} 本次查询结果`}>
                     <thead>
                       <tr>
                         <th scope="col" class="agent-query-row-action">

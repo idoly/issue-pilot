@@ -281,17 +281,17 @@ for (const failed of ["configuration", "catalog"] as const)
     expect(state.save).toHaveBeenCalledTimes(1);
   });
 
-test("DBHub changes MySQL targets to PostgreSQL with the selected default port", async () => {
+test("a database target changes from MySQL to PostgreSQL with the selected default port", async () => {
   render(() => <ConfigurationView />);
   fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(await within(dialog).findByRole("button", { name: "展开部署3" }));
-  const type = await within(dialog).findByRole("combobox", { name: "dbhub prod 1 type" });
-  expect(within(dialog).getByLabelText("dbhub prod 1 host")).toHaveProperty("value", mysqlSummary.host);
-  expect(dialog.textContent).toContain("PostgreSQL、MySQL、MariaDB、SQL Server、Oracle");
+  const type = await within(dialog).findByRole("combobox", { name: "database prod 1 type" });
+  expect(within(dialog).getByLabelText("database prod 1 host")).toHaveProperty("value", mysqlSummary.host);
+  expect(dialog.textContent).toContain("支持 MySQL、MariaDB、PostgreSQL");
   fireEvent.click(type);
   fireEvent.click(await screen.findByRole("option", { name: /^PostgreSQL$/ }));
-  await waitFor(() => expect(within(dialog).getByLabelText("dbhub prod 1 port")).toHaveProperty("value", "5432"));
+  await waitFor(() => expect(within(dialog).getByLabelText("database prod 1 port")).toHaveProperty("value", "5432"));
   fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
   await waitFor(() => expect(state.save).toHaveBeenCalledOnce());
   const deployment = state.save.mock.calls[0]![1].deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod");
@@ -299,7 +299,7 @@ test("DBHub changes MySQL targets to PostgreSQL with the selected default port",
   expect(deployment).not.toHaveProperty("mysql");
 });
 
-test("DBHub is an optional service ability and can be added and removed like the others", async () => {
+test("databases are an optional service ability and can be added and removed like the others", async () => {
   const value = configuration();
   for (const deployment of value.services[0]!.deployments) delete deployment.dbhub;
   state.replaceConfiguration(value);
@@ -308,23 +308,23 @@ test("DBHub is an optional service ability and can be added and removed like the
   const dialog = await screen.findByRole("dialog");
   await fireEvent.click(within(dialog).getByRole("button", { name: "展开部署2" }));
   const environment = within(dialog).getByLabelText("部署 2 环境").closest(".service-deployment-row")!;
-  expect(within(environment as HTMLElement).queryByRole("button", { name: "添加 DBHub" })).toBeNull();
+  expect(within(environment as HTMLElement).queryByRole("button", { name: "添加数据库" })).toBeNull();
   expect(within(environment as HTMLElement).getByRole("checkbox", { name: "DMS" })).toBeTruthy();
-  await fireEvent.click(within(environment as HTMLElement).getByRole("checkbox", { name: "DBHub" }));
-  const host = await within(environment as HTMLElement).findByLabelText("dbhub test 1 host");
+  await fireEvent.click(within(environment as HTMLElement).getByRole("checkbox", { name: "数据库" }));
+  const host = await within(environment as HTMLElement).findByLabelText("database test 1 host");
   await fireEvent.input(host, { target: { value: "retained-draft.example.test" } });
-  await fireEvent.click(within(environment as HTMLElement).getByRole("checkbox", { name: "DBHub" }));
-  expect(within(environment as HTMLElement).queryByLabelText("dbhub test 1 host")).toBeNull();
-  expect(within(environment as HTMLElement).getByRole("checkbox", { name: "DBHub" })).toBeTruthy();
-  await fireEvent.click(within(environment as HTMLElement).getByRole("checkbox", { name: "DBHub" }));
-  expect(await within(environment as HTMLElement).findByLabelText("dbhub test 1 host")).toHaveProperty("value", "retained-draft.example.test");
+  await fireEvent.click(within(environment as HTMLElement).getByRole("checkbox", { name: "数据库" }));
+  expect(within(environment as HTMLElement).queryByLabelText("database test 1 host")).toBeNull();
+  expect(within(environment as HTMLElement).getByRole("checkbox", { name: "数据库" })).toBeTruthy();
+  await fireEvent.click(within(environment as HTMLElement).getByRole("checkbox", { name: "数据库" }));
+  expect(await within(environment as HTMLElement).findByLabelText("database test 1 host")).toHaveProperty("value", "retained-draft.example.test");
   const summary = within(dialog).getByLabelText("部署 2 能力");
   expect(within(summary).getAllByRole("checkbox")).toHaveLength(3);
   expect(summary.querySelector(".capability-labels")).toBeNull();
   await fireEvent.click(within(dialog).getByRole("button", { name: "收起部署2" }));
   expect(within(summary).queryByRole("checkbox")).toBeNull();
-  expect(summary.querySelector("code")?.textContent).toBe("DBHub");
+  expect(summary.querySelector("code")?.textContent).toBe("数据库");
   await fireEvent.click(within(dialog).getByRole("button", { name: "展开部署2" }));
-  expect(within(summary).getByRole("checkbox", { name: "DBHub", checked: true })).toBeTruthy();
-  expect(await within(environment as HTMLElement).findByLabelText("dbhub test 1 host")).toHaveProperty("value", "retained-draft.example.test");
+  expect(within(summary).getByRole("checkbox", { name: "数据库", checked: true })).toBeTruthy();
+  expect(await within(environment as HTMLElement).findByLabelText("database test 1 host")).toHaveProperty("value", "retained-draft.example.test");
 });

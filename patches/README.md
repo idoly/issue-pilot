@@ -46,7 +46,7 @@ The patch does not grant write access or change selection/menu behavior. Verify 
 
 ## Dependency constraints and upgrades
 
-- Zod is fixed for MCP/DBHub v4 and SRT's exported v3 usage.
+- Zod is fixed for the MCP SDK's v4 and SRT's exported v3 usage.
 - DOMPurify override keeps Monaco and application sanitization on the selected application version.
 - Do not reintroduce superseded transitive-dependency patches or falsify audit versions.
 - Verify fresh install/postinstall, behavior/security tests, build, production audit and affected deployment health in independent local checkouts.

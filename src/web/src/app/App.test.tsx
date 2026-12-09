@@ -1376,7 +1376,7 @@ describe("issue pilot workspace", () => {
       within(serviceDialog)
         .getAllByRole("checkbox")
         .map((item) => item.parentElement?.textContent),
-    ).toEqual(["DBHub", "DMS", "SLS"]);
+    ).toEqual(["数据库", "DMS", "SLS"]);
     expect(within(serviceDialog).getByRole("checkbox", { name: "SLS", checked: true })).toBeTruthy();
     expect(within(serviceDialog).queryByRole("button", { name: "playwright" })).toBeNull();
     expect([...serviceDialog.querySelectorAll(".capability-settings-head code")].map((item) => item.textContent)).toEqual(["代码分支", "SLS"]);

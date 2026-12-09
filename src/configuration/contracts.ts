@@ -88,6 +88,7 @@ export interface ApplicationParameters {
   capabilityConnectionMs: number;
   mcpExecutionMs: number;
   dmsExecutionMs: number;
+  databaseExecutionMs: number;
   slsExecutionMs: number;
   dingtalkAttachmentHosts: readonly string[];
   networkMode: AgentNetworkMode;

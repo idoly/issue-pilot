@@ -235,14 +235,9 @@ export function CapabilitiesView() {
           <Show when={props.row.dgate}>
             <Tag>Dgate 只读</Tag>
           </Show>
-          <Show when={props.row.generated}>
-            <Tag>DBHub</Tag>
-          </Show>
         </th>
         <td>
-          <Show when={!props.row.generated} fallback={<span class="settings-muted">在「服务」中按部署配置数据库</span>}>
-            <code>{hostAndPath(props.row.url)}</code>
-          </Show>
+          <code>{hostAndPath(props.row.url)}</code>
           <Show when={result()}>
             {(value) => (
               <p class={value().error ? "capability-test capability-test-error" : "capability-test"} role="status">
@@ -257,7 +252,7 @@ export function CapabilitiesView() {
           </Show>
         </td>
         <td class="capability-actions">
-          <Show when={props.editable && !props.row.generated}>
+          <Show when={props.editable}>
             <label class="capability-enabled">
               <Checkbox checked={props.row.enabled} disabled={busy() !== ""} onChange={(checked) => void toggle(props.row, checked)} />
               启用

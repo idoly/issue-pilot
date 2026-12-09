@@ -235,6 +235,52 @@ function viewResult(entry: ToolEntry) {
   return render(() => <QueryResult entry={entry} text={resultText(entry)} />);
 }
 
+describe("database result view", () => {
+  function databaseTool(columns: string[], rows: unknown[][]): ToolEntry {
+    return {
+      id: "database-call",
+      kind: "tool",
+      toolCallId: "database-call",
+      name: "service_query",
+      status: "complete",
+      startedAt: "2026-12-09T00:00:00.000Z",
+      arguments: { capability: "database", environment: "test", service: "orders", database: "orders", sql: "SELECT 1" },
+      result: {
+        details: { provider: "database", database: "orders", engine: "mysql" },
+        content: [{ type: "text", text: JSON.stringify({ database: "orders", engine: "mysql", columns, rows, rowCount: rows.length }) }],
+      },
+    };
+  }
+  it("shows rows in column order with NULL marked, and keeps duplicate column names in the original view", async () => {
+    const view = viewResult(
+      databaseTool(
+        ["id", "note"],
+        [
+          [1, null],
+          [2, "paid"],
+        ],
+      ),
+    );
+    try {
+      const table = await screen.findByRole("table", { name: "数据库 本次查询结果" });
+      expect(Array.from(table.querySelectorAll("tbody tr")).map((row) => Array.from(row.querySelectorAll("td")).map((cell) => cell.textContent?.trim()))).toEqual([
+        expect.arrayContaining(["1", "NULL"]),
+        expect.arrayContaining(["2", "paid"]),
+      ]);
+      expect(screen.getByText("orders · mysql")).toBeTruthy();
+      expect(screen.getByText("2 行")).toBeTruthy();
+    } finally {
+      view.unmount();
+    }
+    const duplicate = viewResult(databaseTool(["id", "id"], [[1, 2]]));
+    try {
+      expect(screen.queryByRole("table")).toBeNull();
+    } finally {
+      duplicate.unmount();
+    }
+  });
+});
+
 describe("SLS result view", () => {
   it("keeps an open record when only the tool timing changes", async () => {
     const initial = tool();

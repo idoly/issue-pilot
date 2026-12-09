@@ -38,9 +38,10 @@ const numberFields: Array<{ key: NumberKey; label: string; unit: keyof typeof un
   { key: "workspaceHighWaterBytes", label: "磁盘高水位", unit: "mib", note: "超限按占用回收，0 关闭", minimum: 0 },
   { key: "workspaceTargetBytes", label: "回收目标", unit: "mib", note: "回收到此值以下，须低于高水位", minimum: 0 },
   { key: "workspaceMaintenanceIntervalMs", label: "维护周期", unit: "minutes", note: "保存后重新计时，0 停止定期维护", minimum: 0 },
-  { key: "capabilityConnectionMs", label: "SLS 连接超时", unit: "seconds", note: "SLS CLI 建连，下次查询生效" },
+  { key: "capabilityConnectionMs", label: "连接超时", unit: "seconds", note: "SLS CLI 和数据库建连，下次查询生效" },
   { key: "mcpExecutionMs", label: "MCP 调用超时", unit: "seconds", note: "工具发现与单次调用" },
   { key: "dmsExecutionMs", label: "DMS 查询超时", unit: "seconds", note: "单次 MCP 查询" },
+  { key: "databaseExecutionMs", label: "数据库查询超时", unit: "seconds", note: "单条语句，服务端同时限时" },
   { key: "slsExecutionMs", label: "SLS 查询超时", unit: "seconds", note: "单次 CLI 查询" },
 ];
 const listKeys = ["dingtalkAttachmentHosts", "networkAllowedDomains"] as const satisfies readonly ListKey[];
@@ -52,7 +53,7 @@ const numberField = (key: NumberKey) => {
 };
 const numberGroups = {
   execution: { title: "执行", fields: (["maxConcurrentIssues", "modelResponseIdleMs", "modelCompactionTimeoutMs", "sessionIdleMs"] as const).map(numberField) },
-  queries: { title: "查询超时", fields: (["capabilityConnectionMs", "mcpExecutionMs", "dmsExecutionMs", "slsExecutionMs"] as const).map(numberField) },
+  queries: { title: "查询超时", fields: (["capabilityConnectionMs", "mcpExecutionMs", "dmsExecutionMs", "databaseExecutionMs", "slsExecutionMs"] as const).map(numberField) },
   workspaces: { title: "工作区回收", fields: (["workspaceRetentionMs", "workspaceHighWaterBytes", "workspaceTargetBytes", "workspaceMaintenanceIntervalMs"] as const).map(numberField) },
 };
 const emptySearchDraft = { enabled: false, accountId: "", token: "", clearToken: false };

@@ -209,13 +209,17 @@ test("an idle development session is reused while its round inputs are unchanged
         (options) => assert.equal(options.serviceScopes?.find((scope) => scope.serviceKey === "orders")?.config.sls?.accessKeyId, "shared-id"),
       ],
       [
-        "DBHub-derived service MCP",
+        "deployment database targets",
         () =>
           writeDeployment(database, f.orders.id, f.orders.prodDeployment, {
             sls: { region: "cn-test", project: "orders", logstores: ["application"] },
             dbhub: [{ type: "mysql", host: "db.example.test", port: 3306, username: "reader", password: "fixture-password", database: "orders" }],
           }),
-        (options) => assert.equal(options.mcpConfigurations?.length, 1),
+        (options) => {
+          assert.equal(options.serviceScopes?.find((scope) => scope.serviceKey === "orders")?.databases?.[0]?.database, "orders");
+          assert.ok(options.context.capabilities.includes("database"));
+          assert.equal(options.mcpConfigurations?.length, 0);
+        },
       ],
       ["capability switch", () => database.db.update(capabilitySwitches).set({ enabled: false, updatedAt: new Date() }).where(eq(capabilitySwitches.key, "sls")), () => {}],
       [

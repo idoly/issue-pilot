@@ -21,7 +21,7 @@ import { normalizeDmsScope, serializeCapabilityDraft, type DeploymentCapabilityD
 import { environmentName } from "./model";
 import { errorText, type ErrorTexts } from "./error-text";
 import { createLatestTask } from "../data/latest";
-import { DbHubTargetsEditor, SlsTargetsEditor, focusNewTarget } from "./ServiceTargets";
+import { DatabaseTargetsEditor, SlsTargetsEditor, focusNewTarget } from "./ServiceTargets";
 import { ServiceOverview } from "./ServiceOverview";
 import { useApplicationResources } from "./ApplicationResources";
 
@@ -44,12 +44,13 @@ const serviceSaveErrors: ErrorTexts = {
   dms_mcp_scope_resolve_unavailable: "当前 DMS MCP 未提供实例或数据库解析工具",
   dms_mcp_scope_resolve_failed: "未找到该实例或数据库，或 DMS 无法连接目标实例",
   dms_mcp_scope_resolve_invalid_response: "DMS 返回了无法识别或不唯一的实例/数据库信息",
-  invalid_dbhub_host: "请填写 DBHub 主机",
-  invalid_dbhub_username: "请填写 DBHub 用户名",
-  invalid_dbhub_password: "请填写 DBHub 密码",
-  invalid_dbhub_database: "请填写 DBHub 数据库",
-  invalid_dbhub_target: "DBHub 主机或端口无效",
-  duplicate_dbhub_target: "同一环境的 DBHub 目标不能重复",
+  invalid_database_host: "请填写数据库主机",
+  invalid_database_username: "请填写数据库用户名",
+  invalid_database_password: "请填写数据库密码",
+  invalid_database_name: "请填写数据库名",
+  invalid_database_type: "请选择数据库类型",
+  invalid_database_target: "数据库主机或端口无效，也不能是本机或元数据地址",
+  duplicate_database_target: "同一环境的数据库名不能重复",
   invalid_sls_scope: "SLS 查询范围无效：region 和 project 只能使用小写字母、数字和连字符，logstore 使用字母、数字、下划线或连字符",
   invalid_sls_region: "请填写 SLS region",
   invalid_sls_project: "请填写 SLS project",
@@ -78,7 +79,7 @@ interface ServiceRepositoryDraft {
 type ServiceDeploymentDraft = DeploymentCapabilityDraft & {
   included: boolean;
   environmentKey: string;
-  dbhub?: import("../../../domain/contracts").DbHubTarget[];
+  dbhub?: import("../../../domain/contracts").DatabaseTarget[];
   repositoryBranches: Array<{ repositoryKey: string; baseBranch: string }>;
 };
 
@@ -279,7 +280,7 @@ function ServiceDeploymentEditorRow(props: {
   const [selectedCapabilities, setSelectedCapabilities] = createSignal<CapabilityName[]>([...initialDeployment.capabilities]);
   const [dbhubEnabled, setDbHubEnabled] = createSignal(Boolean(initialDeployment.dbhub?.length));
   let dbhubDraft = initialDeployment.dbhub ?? [];
-  const abilityNames = { dms: "DMS", sls: "SLS", dbhub: "DBHub" };
+  const abilityNames = { dms: "DMS", sls: "SLS", dbhub: "数据库" };
   const selectedAbilities = () => [...selectedCapabilities(), ...(dbhubEnabled() ? ["dbhub" as const] : [])];
   let currentDmsDraft = { databases: initialDeployment.dms?.databases?.map((database) => ({ ...database })) ?? [newDmsDatabaseDraft()] };
   const [dmsDraft, setDmsDraft] = createSignal(currentDmsDraft);
@@ -445,7 +446,7 @@ function ServiceDeploymentEditorRow(props: {
           </For>
         </div>
         <Show when={!codeOnly && dbhubEnabled()}>
-          <DbHubTargetsEditor
+          <DatabaseTargetsEditor
             value={currentDeployment.dbhub ?? []}
             environment={initialDeployment.environmentKey}
             onChange={(dbhub) => {

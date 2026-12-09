@@ -88,7 +88,7 @@ export function loadRoundInputs(database: Database, issueId: string) {
       // The shared model, runtime and key share one revision; the shared DMS and SLS groups have their own.
       sharedRevisions: { agent: loadGlobalAgentRevision(reader), dms: loadSharedCredentialRevision(reader, "dms"), sls: loadSharedCredentialRevision(reader, "sls") },
       enabledCapabilities,
-      // A service revision advances with its metadata, deployments, capability targets, DBHub targets and repository bindings.
+      // A service revision advances with its metadata, deployments, capability targets, database targets and repository bindings.
       deployments: environmentServices.map(({ service: row, deployment, environment }) => [row.id, row.revision, deployment.id, deployment.updatedAt, environment.id, environment.kind]),
       // updatedAt has second precision, so the target and a digest of its credentials join it; secrets never enter as text.
       mcp: mcpRows

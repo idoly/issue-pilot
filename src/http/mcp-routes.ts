@@ -1,4 +1,3 @@
-import { isGeneratedDbHubConnection } from "../configuration/dbhub.ts";
 import { loadMcpConnections } from "../configuration/service-mcp.ts";
 import { and, eq } from "drizzle-orm";
 import { environments, mcpServices, serviceDeployments, services } from "../db/schema.ts";
@@ -13,7 +12,7 @@ import { requireAdmin, requireCurrentUser, requireDeveloper, type ApiRouteContex
 type McpRow = typeof mcpServices.$inferSelect;
 type IdentityRequest = Parameters<typeof requireAdmin>[1];
 type DeploymentLabel = { serviceKey: string; serviceName: string; environmentKey: string };
-const project = (row: McpRow, generated = false, deployment?: DeploymentLabel) => ({
+const project = (row: McpRow, deployment?: DeploymentLabel) => ({
   id: row.id,
   name: row.name,
   url: publicMcpUrl(row.url),
@@ -23,8 +22,6 @@ const project = (row: McpRow, generated = false, deployment?: DeploymentLabel) =
   deploymentId: row.deploymentId,
   // The service and environment a deployment row serves, named as configuration pages name them.
   service: deployment ?? null,
-  // Generated DBHub connections are edited through their deployment's targets, not through these routes.
-  generated,
   // Connections to an official Dgate host register only Dgate's read-only tools.
   dgate: row.transport !== "stdio" && isDgateUrl(row.url),
 });
@@ -73,7 +70,6 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
   };
   const requireEditable = async (request: IdentityRequest, id: string) => {
     const current = requireService(id);
-    if (isGeneratedDbHubConnection(current)) throw new DomainError("mcp_managed_by_service", "conflict");
     await authorizeScope(request, current.deploymentId);
     return current;
   };
@@ -81,7 +77,7 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
     try {
       return operation();
     } catch (error) {
-      // A DomainError already carries its stable code (for example the generated DBHub name conflict).
+      // A DomainError already carries its stable code.
       if (error instanceof DomainError) throw error;
       // Connection names are unique per owner; the database boundary reports which constraint failed first, before
       // the generic classified-failure rethrow can turn it into `conflict`.
@@ -108,7 +104,7 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
       return loadMcpConnections(database.db)
         .filter((row) => row.ownerSubject == null)
         .sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime() || left.id.localeCompare(right.id))
-        .map((row) => project(row, isGeneratedDbHubConnection(row), row.deploymentId ? labels.get(row.deploymentId) : undefined));
+        .map((row) => project(row, row.deploymentId ? labels.get(row.deploymentId) : undefined));
     });
   });
   app.get<{ Params: { id: string } }>("/api/mcp-services/:id/configuration", { logLevel: "silent" }, async (request, _reply) => {
@@ -140,7 +136,7 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
             .returning()
             .all();
           loadMcpConnections(transaction);
-          return project(row!, false, deploymentId ? deploymentLabels().get(deploymentId) : undefined);
+          return project(row!, deploymentId ? deploymentLabels().get(deploymentId) : undefined);
         }),
       );
     });
@@ -169,7 +165,7 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
       const input = "mcpServers" in record(request.body) ? parseMcpImport(request.body, current)[0]! : parseMcpConfiguration(request.body, current);
       if (current.deploymentId) assertRemote(input.transport);
       const label = current.deploymentId ? deploymentLabels().get(current.deploymentId) : undefined;
-      if (unchanged(current, input)) return project(current, false, label);
+      if (unchanged(current, input)) return project(current, label);
       return mutate(() =>
         database.db.transaction((transaction) => {
           const [row] = transaction
@@ -179,7 +175,7 @@ export function registerMcpRoutes(context: Pick<ApiRouteContext, "app" | "databa
             .returning()
             .all();
           loadMcpConnections(transaction);
-          return project(row!, false, label);
+          return project(row!, label);
         }),
       );
     });

@@ -74,7 +74,7 @@ export async function prepareAgentRound(input: PrepareAgentRoundInput): Promise<
     // Each capability resolves independently so a missing DMS group does not block SLS, and vice versa.
     // Failed targets stay discoverable; the selected query reports its own credential error at execution time.
     const { configuration: resolved, errors: credentialErrors } = resolveIssueCapabilities(config, owner.credentials, inputs.sharedCredentials);
-    return { ...scope, config: resolved, credentialErrors };
+    return { ...scope, config: resolved, credentialErrors, ...(row.deployment.config.dbhub?.length ? { databases: row.deployment.config.dbhub } : {}) };
   });
   const deploymentConfig = serviceScopes.find((scope) => scope.serviceKey === service.key && scope.environmentKey === service.environmentKey)?.config ?? {};
   const mcpConfigurations: McpConfiguration[] = inputs.mcpConfigurations;
@@ -84,6 +84,7 @@ export async function prepareAgentRound(input: PrepareAgentRoundInput): Promise<
     enabledCapabilities: inputs.enabledCapabilities,
     deploymentConfig,
     additionalDeploymentConfigs: serviceScopes.map((scope) => scope.config),
+    databaseTargets: serviceScopes.some((scope) => scope.databases?.length),
     agentConfiguration,
     serviceKey: service.key,
     environmentKey: service.environmentKey,

@@ -169,7 +169,7 @@ Hash conflict is source_file_changed; read-only is source_read_only. Finalizatio
 
 ## Service capability configuration
 
-GET /api/config returns each deployment's DBHub target identity (type, host, port, username, database) with passwordConfigured, which is all the service editor needs; it never returns the password. A target keeps its stored password when that identity is unchanged and password is omitted (empty string); a changed identity needs the password again. GET /api/services/:key/configuration-description (developer) renders the description with deployment-owned MCP Authorization but never DBHub passwords, native DMS Authorization or SLS keys. Ordinary configuration GET projects all credentials out.
+GET /api/config returns each deployment's database target identity (field `dbhub`) (type, host, port, username, database) with passwordConfigured, which is all the service editor needs; it never returns the password. A target keeps its stored password when that identity is unchanged and password is omitted (empty string); a changed identity needs the password again. GET /api/services/:key/configuration-description (developer) renders the description with deployment-owned MCP Authorization but never database target passwords, native DMS Authorization or SLS keys. Ordinary configuration GET projects all credentials out.
 
 ## Personal credentials
 
@@ -208,7 +208,7 @@ Each import shares its start-time timeout signal, with client disconnect cancell
 | PATCH / DELETE /api/me/mcp-services/:id | The owner only, with the same URL rule; another user's row is 404 |
 | POST /api/me/mcp-services/:id/test | The owner only; as the deployment test |
 
-credentialUpdate is `{mode: "replace", values: {authorization}}` or `{mode: "replace", values: {stdio: {command, args?, env?, cwd?}}}`, `{mode: "preserve"}` (same transport and URL, else mcp_credentials_target_changed) or `{mode: "clear"}`; an enabled stdio row needs a launch configuration. Writes stay inside the configuration scope queue and never reserve or close Issue sessions; each Issue's next round reads them ([session freshness](CONFIGURATION.md#session-freshness)). A duplicate name, including a generated DBHub name, returns mcp_name_conflict. Stdio stderr is drained and counted, never retained or published. Operator logs identify the connection and byte count, not child output or launch parameters. Owners: [mcp-routes.ts](../../src/http/mcp-routes.ts), [mcp.ts](../../src/configuration/mcp.ts), [client.ts](../../src/mcp/client.ts).
+credentialUpdate is `{mode: "replace", values: {authorization}}` or `{mode: "replace", values: {stdio: {command, args?, env?, cwd?}}}`, `{mode: "preserve"}` (same transport and URL, else mcp_credentials_target_changed) or `{mode: "clear"}`; an enabled stdio row needs a launch configuration. Writes stay inside the configuration scope queue and never reserve or close Issue sessions; each Issue's next round reads them ([session freshness](CONFIGURATION.md#session-freshness)). A duplicate name returns mcp_name_conflict. Stdio stderr is drained and counted, never retained or published. Operator logs identify the connection and byte count, not child output or launch parameters. Owners: [mcp-routes.ts](../../src/http/mcp-routes.ts), [mcp.ts](../../src/configuration/mcp.ts), [client.ts](../../src/mcp/client.ts).
 
 ## Async execution, SSE and paging
 

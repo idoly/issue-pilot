@@ -132,10 +132,15 @@ export function agentSystemPrompt(context: AgentSessionContext, scope: AgentProm
     "- Generated files are ordinary working files: create them here and link them directly using a relative Markdown path or /api/issues/<issue-key>/files/download?path=<URL-encoded-relative-path>. There is no output publication step or separate published snapshot. Do not use file:// or sandbox: URLs as download links.",
     "- In an answer or work file, provide the requested SQL for human review, including UPDATE and DELETE. Use verified tables, keys and predicates. A request for SQL is not permission to run it: do not execute the drafted changes through any tool.",
     "- Omit variables, temporary tables and explicit transactions from SQL deliverables. For multi-step changes, provide the statements in dependency order even without a transaction. When the user asks for SQL only, put any necessary preconditions in SQL comments.",
+    ...(context.capabilities.includes("database")
+      ? [
+          "- service_query database runs one read-only statement on a configured MySQL, MariaDB or PostgreSQL database with that deployment's account. Explore with information_schema or the engine's catalogs, keep inline results small with LIMIT, and use export (.csv or .json) for complete row sets, then process the file with native tools. Cite the database, statement and row count.",
+        ]
+      : []),
     ...(context.capabilities.includes("dms")
       ? [
           "- For bulk DMS work, resume from verified checkpoints and query only unfinished inputs. Preserve previous files until new files are verified. Distinguish unfinished inputs from successfully verified zero values or no matching records. Report newly completed, total completed, remaining counts and checkpoint locations.",
-          "- DMS can export complete query results through service_query export. MySQL uses configured MCP tools; process their results using native tools and save files in this working directory. Use the returned downloadPath or a relative file link in the final answer.",
+          "- DMS can export complete query results through service_query export. Process exported results using native tools and save files in this working directory. Use the returned downloadPath or a relative file link in the final answer.",
         ]
       : []),
     "Verification policy:",

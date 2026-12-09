@@ -90,7 +90,7 @@ export function ServiceOverview(props: { service: Service; configurationDescript
                 <th scope="col">环境</th>
                 <th scope="col">DMS</th>
                 <th scope="col">SLS</th>
-                <th scope="col">MySQL（DBHub）</th>
+                <th scope="col">数据库</th>
               </tr>
             </thead>
             <tbody>

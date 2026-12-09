@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { loadMcpConnections } from "./service-mcp.ts";
-import { parseDbHubTargets } from "./dbhub.ts";
+import { parseDatabaseTargets } from "./database-targets.ts";
 import { and, or, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { resolveConfiguredCapabilitySections } from "./credentials.ts";
 import type { Database } from "../db/client.ts";
@@ -49,9 +49,9 @@ function parseServiceDeployment(input: unknown, repositoryAliases: Set<string>, 
   )
     throw new DomainError("invalid_deployment_repository_branches", "bad_request");
   const config: StoredDeploymentConfig = resolveConfiguredCapabilitySections(deployment, capabilities);
-  const dbhub = parseDbHubTargets(deployment.dbhub, existing?.dbhub ?? []);
-  if (development && dbhub.length) throw new DomainError("development_capabilities_inherited", "bad_request");
-  if (dbhub.length) config.dbhub = dbhub;
+  const databases = parseDatabaseTargets(deployment.dbhub, existing?.dbhub ?? []);
+  if (development && databases.length) throw new DomainError("development_capabilities_inherited", "bad_request");
+  if (databases.length) config.dbhub = databases;
   return { environmentKey, environmentKind, repositoryBranches, config };
 }
 

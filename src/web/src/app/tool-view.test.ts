@@ -116,6 +116,18 @@ describe("tool presentation from each tool's own arguments and details", () => {
     expect(describeTool(tool("workspace", { operation: "include", service: "billing" }))).toMatchObject({ verb: "include", target: "billing", extra: "" });
   });
 
+  it("shows the database, statement and export file of a database query", () => {
+    const view = describeTool(
+      tool(
+        "service_query",
+        { environment: "test", service: "orders", capability: "database", database: "orders", sql: "SELECT id\nFROM orders", export: { fileName: "orders.csv" } },
+        { text: "{}", details: { provider: "database", fileName: "orders.csv" } },
+      ),
+    );
+    expect(view).toMatchObject({ verb: "数据库", target: "test/orders", extra: "orders · SELECT id …", inputs: [{ lang: "sql", text: "SELECT id\nFROM orders" }], body: { kind: "table" } });
+    expect(view.file).toEqual({ path: "orders.csv", label: "导出文件 orders.csv" });
+  });
+
   it("shows DMS SQL and SLS queries, and DMS failures as text plus facts instead of raw JSON", () => {
     const dms = describeTool(
       tool("service_query", { environment: "prod", service: "orders", capability: "dms", schema: "shop", script: "SELECT *\nFROM orders" }, { text: "{}", details: { provider: "aliyun-dms-mcp" } }),

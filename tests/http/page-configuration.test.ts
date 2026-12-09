@@ -100,7 +100,7 @@ test("development baselines derive only from production and reject independent o
   }
 });
 
-test("DBHub MySQL targets save atomically with deployment-owned MCP connections", async () => {
+test("database targets save atomically with their service and never become MCP connections", async () => {
   const f = await createApiFixture();
   try {
     const input = servicePayload("Mysql", ["prod", "dev"]);
@@ -120,19 +120,14 @@ test("DBHub MySQL targets save atomically with deployment-owned MCP connections"
     assert.equal(publicConfig.json().services[0].deployments.find((row: { environmentKey: string }) => row.environmentKey === "prod").dbhub[0].passwordConfigured, true);
     const connection = openDatabase(f.databaseFile);
     try {
-      const rows = await loadMcpConnections(connection.db);
-      assert.equal((await connection.db.select().from(mcpServices)).length, 0);
-      assert.equal(rows.length, 1);
-      assert.ok(rows[0]!.deploymentId);
-      assert.equal(decodeURIComponent(new URL(rows[0]!.stdio!.env.DBHUB_DSN!).password), password);
-      assert.match(rows[0]!.stdio!.args[0]!, /@bytebase\/dbhub\/dist\/index\.js$/);
-      assert.doesNotMatch(JSON.stringify(rows[0]!.stdio!.args), /private mysql/);
+      assert.deepEqual(await loadMcpConnections(connection.db), []);
+      const [stored] = (await connection.db.select({ config: serviceDeployments.config }).from(serviceDeployments)).filter((row) => row.config.dbhub);
+      assert.equal(stored!.config.dbhub![0]!.password, password);
       const invalid = { ...withDbHub, name: "Duplicate", deployments: withDbHub.deployments.map((row) => ({ ...row, ...(row.dbhub ? { dbhub: [...row.dbhub, ...row.dbhub] } : {}) })) };
       const failed = await f.app.inject({ method: "POST", url: "/api/services", headers, payload: invalid });
       assert.equal(failed.statusCode, 400);
       assert.equal((await connection.db.select().from(services)).length, 1);
-      assert.equal((await loadMcpConnections(connection.db)).length, 1);
-      assert.equal((await f.app.inject({ method: "DELETE", url: `/api/mcp-services/${rows[0]!.id}`, headers })).statusCode, 409);
+      assert.deepEqual(await loadMcpConnections(connection.db), []);
     } finally {
       await connection.close();
     }
@@ -155,7 +150,7 @@ const mysqlTarget = { type: "mysql", host: "db.example.test", port: 3306, userna
 
 // Readers are found by the round-input key, not by the writer: an Issue whose key changes prepares a fresh session
 // at its next round, and none of these writes waits for, reserves or closes a running Issue.
-test("creating and deleting a prod DBHub service changes the round inputs of describe-only prod/dev observers, not test Issues", async () => {
+test("creating and deleting a prod database-target service changes the round inputs of describe-only prod/dev observers, not test Issues", async () => {
   const f = await createApiFixture();
   const database = openDatabase(f.databaseFile);
   try {
@@ -190,7 +185,7 @@ test("creating and deleting a prod DBHub service changes the round inputs of des
   }
 });
 
-test("a prod DBHub edit, including a password-only rotation, changes the round inputs of prod Issues and stays out of projections", async () => {
+test("a prod database target edit, including a password-only rotation, changes the round inputs of prod Issues and stays out of projections", async () => {
   const f = await createApiFixture();
   const database = openDatabase(f.databaseFile);
   try {
@@ -208,16 +203,12 @@ test("a prod DBHub edit, including a password-only rotation, changes the round i
     assert.equal((await patch(configured, revision++)).statusCode, 200);
     let after = inputs();
     assert.notEqual(after.key, before.key);
-    assert.equal(after.mcpConfigurations.length, 1);
-    // Rotating only a password keeps the same MCP ID and public projection, but the launched connection still needs replacing.
+    assert.deepEqual(after.mcpConfigurations, []);
+    // Rotating only a password keeps the public projection, but a kept session still holds the old account and needs replacing.
     const rotated = { ...base, deployments: base.deployments.map((row) => (row.environmentKey === "prod" ? { ...row, dbhub: [{ ...mysqlTarget, password: "fixture-rotated" }] } : row)) };
     before = after;
     assert.equal((await patch(rotated, revision++)).statusCode, 200);
     after = inputs();
-    assert.deepEqual(
-      after.mcpConfigurations.map(({ id, name }) => [id, name]),
-      before.mcpConfigurations.map(({ id, name }) => [id, name]),
-    );
     assert.notEqual(after.key, before.key);
     const config = await f.app.inject({ url: "/api/config" });
     const selected = config.json().services.find((row: { key: string }) => row.key === "mysql");

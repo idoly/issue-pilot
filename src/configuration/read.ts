@@ -1,4 +1,3 @@
-import { dbHubConnections } from "./dbhub.ts";
 import { asc, eq, inArray, sql } from "drizzle-orm";
 
 import { loadGlobalAgentConfiguration, loadGlobalAgentRevision, loadSharedAgentApiKey } from "./agent.ts";
@@ -101,7 +100,6 @@ function projectConfiguration(database: DatabaseReader, agentModels: AgentModelD
     })
     .from(schema.mcpServices)
     .all();
-  mcp.push(...dbHubConnections(deploymentRows, mcp));
   const environmentKeyById = new Map(environmentRows.map((environment) => [environment.id, environment.key]));
   const environmentById = new Map(environmentRows.map((environment) => [environment.id, environment]));
   const deploymentsByServiceId = new Map<string, typeof deploymentRows>();
@@ -173,7 +171,6 @@ export function loadServiceConfigurationDescription(database: Database, key: str
     const deployments = reader.select().from(serviceDeployments).where(eq(serviceDeployments.serviceId, service.id)).all();
     const environmentRows = reader.select().from(environments).all();
     const mcp = reader.select().from(schema.mcpServices).all();
-    mcp.push(...dbHubConnections(deployments, mcp));
     const entries = deployments.map((deployment) => {
       const environment = environmentRows.find((row) => row.id === deployment.environmentId);
       if (!environment) throw new Error("deployment_environment_not_found");

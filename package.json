@@ -29,7 +29,6 @@
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "0.0.83",
-    "@bytebase/dbhub": "2.1.0",
     "@earendil-works/pi-ai": "1.8.0",
     "@earendil-works/pi-codemode": "1.8.0",
     "@earendil-works/pi-coding-agent": "1.8.0",
@@ -40,13 +39,16 @@
     "content-disposition": "3.1.0",
     "drizzle-orm": "1.0.0-rc.6",
     "fastify": "^5.12.8",
-    "p-map": "^7.1.2"
+    "mysql2": "^3.26.1",
+    "p-map": "^7.1.2",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@solidjs/testing-library": "1.0.0-rc.2",
     "@solidjs/vite-plugin": "3.0.1",
     "@solidjs/web": "2.0.4",
     "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
     "@ui-sdk/core": "0.1.0-beta.24",
     "@ui-sdk/solid": "0.1.0-beta.24",
     "dompurify": "^3.5.1",

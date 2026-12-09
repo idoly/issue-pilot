@@ -20,7 +20,7 @@ function record(value: unknown): value is Record<string, unknown> {
 function nativeResult(value: unknown): value is { content: TextContent[]; details: Record<string, unknown> } {
   if (!record(value) || !record(value.details) || !Array.isArray(value.content) || !value.content.length) return false;
   return (
-    (value.details.provider === "aliyun-sls-cli" || value.details.provider === "aliyun-dms-mcp") &&
+    (value.details.provider === "aliyun-sls-cli" || value.details.provider === "aliyun-dms-mcp" || value.details.provider === "database") &&
     value.details.fileName === undefined &&
     value.content.every((part) => record(part) && part.type === "text" && typeof part.text === "string")
   );

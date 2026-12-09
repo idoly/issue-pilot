@@ -77,7 +77,7 @@ describe("service description", () => {
     expect(screen.getByText("开发基线取自正式分支")).toBeTruthy();
     const rows = within(screen.getByRole("region", { name: "查询能力" })).getAllByRole("row");
     expect(rows.map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
-      ["环境", "DMS", "SLS", "MySQL（DBHub）"],
+      ["环境", "DMS", "SLS", "数据库"],
       ["prod", "2 个库", "order-prod · 3 个 logstore", "—"],
       ["test", "—", "—", "1 个目标"],
       ["dev", "继承正式和测试"],
