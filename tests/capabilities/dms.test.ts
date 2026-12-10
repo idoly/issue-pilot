@@ -397,6 +397,31 @@ test("DMS scope owner failures stay upstream DomainErrors when cleanup also fail
   });
 });
 
+test("DMS scope resolution ignores an appended prose notice but still rejects malformed records", async () => {
+  const notice = { type: "text", text: "旧版 DMS MCP 将于 2026 年 12 月 30 日停止服务。The legacy DMS MCP service will be discontinued." };
+  let instanceText = JSON.stringify({ InstanceAlias: "ORDERS-PROD", InstanceId: 456, Host: "db.example.test", Port: 3306, InstanceType: "mysql", EnvType: "product" });
+  let databaseContent = [{ type: "text", text: JSON.stringify({ DatabaseId: 123, InstanceId: 456, SchemaName: "orders" }) }, notice];
+  const fixture = fixtureSession({
+    async listTools() {
+      return [listInstancesTool, getDatabaseTool];
+    },
+    async callTool(name) {
+      return { content: name === "listInstances" ? [{ type: "text", text: instanceText }, notice] : databaseContent };
+    },
+  });
+  assert.deepEqual(await resolveDmsScope(configured, "ORDERS-PROD", "orders", undefined, fixture.connect), {
+    instanceId: "456",
+    instanceHost: "db.example.test",
+    instancePort: "3306",
+    databaseId: "123",
+  });
+  // A notice alone is not a database record.
+  databaseContent = [notice];
+  await assert.rejects(resolveDmsScope(configured, "ORDERS-PROD", "orders", undefined, fixture.connect), { message: "dms_mcp_scope_resolve_invalid_response" });
+  instanceText = '{"InstanceAlias": "ORDERS-PROD"';
+  await assert.rejects(resolveDmsScope(configured, "ORDERS-PROD", "orders", undefined, fixture.connect), { message: "dms_mcp_scope_resolve_invalid_response" });
+});
+
 test("uses Authorization for both sides of the MCP SSE protocol", async (context) => {
   const requests: Array<{ method: string; url: string; authorization: string | null; redirect?: RequestRedirect }> = [];
   const requestSignals: AbortSignal[] = [];

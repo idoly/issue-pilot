@@ -281,6 +281,9 @@ function mcpTextRecords(result: unknown, failureCode: string, invalidCode: strin
   if (!result || typeof result !== "object" || ("isError" in result && result.isError === true) || !("content" in result) || !Array.isArray(result.content)) throw dmsFailure(failureCode);
   return result.content.flatMap((item) => {
     if (!item || typeof item !== "object" || !("type" in item) || item.type !== "text" || !("text" in item) || typeof item.text !== "string") return [];
+    // DMS MCP 0.1.24 appends a prose deprecation notice to every result. Prose is not a record;
+    // JSON-shaped text still has to parse into one object.
+    if (!/^\s*[[{]/.test(item.text)) return [];
     let value: unknown;
     try {
       value = JSON.parse(item.text);
