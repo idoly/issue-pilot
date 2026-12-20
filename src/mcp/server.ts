@@ -1,6 +1,5 @@
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema, ListResourceTemplatesRequestSchema, ListResourcesRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Server } from "@modelcontextprotocol/server";
+import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { arr, bool, compile, int, nullable, obj, oneOf, opt, str, type Static } from "@earendil-works/pi-schema";
 import type { FastifyRequest } from "fastify";
 import { eq } from "drizzle-orm";
@@ -109,6 +108,7 @@ const validators = new Map(definitions.map((definition) => [definition.name, com
 const applicationTools = () =>
   definitions.map((definition) => ({
     ...definition,
+    inputSchema: { ...definition.inputSchema, type: "object" as const },
     annotations: {
       readOnlyHint: !mutations.has(definition.name),
       destructiveHint: false,
@@ -267,8 +267,8 @@ function createApplicationMcpServer(context: ApiRouteContext, request: Pick<Fast
     }
     throw new Error("mcp_tool_not_found");
   };
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: applicationTools() }));
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler("tools/list", async () => ({ tools: applicationTools() }));
+  server.setRequestHandler("tools/call", async (request) => {
     try {
       const definition = definitions.find((row) => row.name === request.params.name);
       if (!definition) throw new Error("mcp_tool_not_found");
@@ -281,11 +281,11 @@ function createApplicationMcpServer(context: ApiRouteContext, request: Pick<Fast
       return { isError: true, content: [{ type: "text" as const, text: message }] };
     }
   });
-  server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({ resourceTemplates: [{ uriTemplate: "issue-pilot://issues/{key}", name: "工单详情", mimeType: "application/json" }] }));
-  server.setRequestHandler(ListResourcesRequestSchema, async () => ({
+  server.setRequestHandler("resources/templates/list", async () => ({ resourceTemplates: [{ uriTemplate: "issue-pilot://issues/{key}", name: "工单详情", mimeType: "application/json" }] }));
+  server.setRequestHandler("resources/list", async () => ({
     resources: ["services", "users"].map((name) => ({ uri: `issue-pilot://catalog/${name}`, name, mimeType: "application/json" })),
   }));
-  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+  server.setRequestHandler("resources/read", async (request) => {
     const catalog = /^issue-pilot:\/\/catalog\/(services|users)$/.exec(request.params.uri);
     const resource = /^issue-pilot:\/\/issues\/(.+)$/.exec(request.params.uri);
     const issueKey = resource ? parseIssueKey(resource[1]!) : undefined;
@@ -304,7 +304,7 @@ export function registerApplicationMcp(context: ApiRouteContext) {
   context.app.post("/mcp", { logLevel: "silent", bodyLimit: limits.requestBytes }, async (request, reply) => {
     const subject = await ensureCurrentSubject(context.database, request);
     const server = createApplicationMcpServer(context, { headers: { "x-issue-pilot-subject": subject } });
-    const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+    const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     reply.raw.setHeader("Cache-Control", "private, no-store");
     reply.hijack();
     reply.raw.once("close", () => {
@@ -312,7 +312,7 @@ export function registerApplicationMcp(context: ApiRouteContext) {
       void server.close().catch(() => {});
     });
     try {
-      await server.connect(transport as Parameters<typeof server.connect>[0]);
+      await server.connect(transport);
       await transport.handleRequest(request.raw, reply.raw, request.body);
     } catch {
       if (!reply.raw.headersSent)

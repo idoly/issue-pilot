@@ -12,6 +12,7 @@ import { once } from "node:events";
 import { eq } from "drizzle-orm";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { createWorkspaceTool } from "../../src/agent/workspace-tool.ts";
+import { listEnvironmentServices } from "../../src/workspace/issue-services.ts";
 import { issueNativeTools } from "../../src/agent/native-tools.ts";
 import { gitIdentityEnvironment } from "../../src/agent/pi-session.ts";
 import { openApplicationDatabase } from "../../src/db/bootstrap.ts";
@@ -24,7 +25,7 @@ import { IssueProjectManager } from "../../src/workspace/project.ts";
 
 const exec = promisify(execFile);
 
-test("bound Git push, same-branch sync and reviewed merges use personal SSH and preserve other refs", async (context) => {
+test("bound Git push, default and selected branch sync and reviewed merges use personal SSH and preserve other refs", async (context) => {
   const sshd = process.env.ISSUE_PILOT_TEST_SSHD;
   if (!sshd) throw new Error("SSH fixture required; run npm run test:ssh");
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-ssh-transport-"));
@@ -128,9 +129,11 @@ test("bound Git push, same-branch sync and reviewed merges use personal SSH and 
     assert.equal(data.exit_code, 0, JSON.stringify(result));
     const workspaceFor = (identity: PersonalGitEnvironment) =>
       createWorkspaceTool(database!.db, issue!, "dev", new IssueProjectManager(database!.db, state), {
+        environmentServices: listEnvironmentServices(database!.db, issue!.environmentId),
         stateRoot: state,
         runtimeRoot,
-        personalGit: identity,
+        personalGit: async () => identity,
+        authorizePush() {},
         commitEnvironment: gitIdentityEnvironment({ name: "Fixture developer", email: "fixture@example.test" }),
         networkDomains: [`127.0.0.2:${port}`],
       });
@@ -139,7 +142,7 @@ test("bound Git push, same-branch sync and reviewed merges use personal SSH and 
       const privateKey = await readFile(path.join(root, scenario === "other" ? "other" : "personal"), "utf8");
       const identity = await createPersonalGitEnvironment({ gitPrivateKey: privateKey }, [url]);
       identities.push(identity);
-      const workspace = await workspaceFor(identity);
+      const workspace = workspaceFor(identity);
       const push = () => workspace.execute("ssh", { operation: "push", repository: "repo" }, undefined, undefined, {} as never);
       if (scenario === "personal") {
         await assert.rejects(workspace.execute("ssh", { operation: "sync", repository: "repo" }, undefined, undefined, {} as never), /workspace_git_sync_failed/);
@@ -154,7 +157,7 @@ test("bound Git push, same-branch sync and reviewed merges use personal SSH and 
       assert.equal(await tip("refs/heads/main"), own.baseCommit);
       assert.equal(await tip("refs/heads/test"), own.baseCommit);
     }
-    const tool = await workspaceFor(correct);
+    const tool = workspaceFor(correct);
     const call = async (operation: string, extra: Record<string, unknown> = {}) =>
       (await tool.execute("git", { operation, repository: "repo", ...extra }, undefined, undefined, {} as never)).structuredContent as Record<string, unknown>;
     const head = () => git(["-C", own.workspacePath, "rev-parse", "HEAD"]);
@@ -175,12 +178,18 @@ test("bound Git push, same-branch sync and reviewed merges use personal SSH and 
     await publishRemote();
     const note = path.join(own.workspacePath, "untracked.txt");
     await writeFile(note, "must survive");
+    const preview = await call("compare");
+    assert.equal(preview.status, "behind");
+    assert.deepEqual(preview.remoteOnly, [remoteOnly]);
+    assert.equal(await readFile(note, "utf8"), "must survive");
     const dirty = await call("sync");
     assert.equal(dirty.status, "dirty");
     assert.deepEqual(dirty.remoteOnly, [remoteOnly]);
     assert.equal(await head(), ahead.localTip);
     assert.equal(await readFile(note, "utf8"), "must survive");
     await rm(note);
+    assert.deepEqual(await call("compare"), preview);
+    assert.equal(await head(), ahead.localTip);
     assert.equal((await call("sync")).status, "fast_forwarded");
     assert.equal(await head(), remoteOnly);
     assert.equal(await readFile(path.join(own.workspacePath, "remote.txt"), "utf8"), "remote-only");
@@ -231,6 +240,27 @@ test("bound Git push, same-branch sync and reviewed merges use personal SSH and 
     await call("push");
     assert.equal(await tip(branch), await head());
     assert.equal(await git(["-C", source, "show", "-s", "--format=%P", branch]), `${a} ${b}`);
+    const original = await tip(branch);
+    const remoteBranch = "review/ssh-topic";
+    const selected = `refs/heads/${remoteBranch}`;
+    const pushed = await call("push", { remoteBranch });
+    assert.deepEqual([pushed.branch, pushed.remoteBranch, await tip(selected)], [own.workingBranch, remoteBranch, original]);
+    await git(["-C", local, "fetch", source, selected]);
+    await git(["-C", local, "merge", "--ff-only", "FETCH_HEAD"]);
+    const remoteTip = await advance(local, "review.txt", "selected remote");
+    await git(["-C", source, "fetch", local, `HEAD:${selected}`]);
+    const localTip = await advance(own.workspacePath, "own.txt", "selected local");
+    const comparison = await call("sync", { remoteBranch });
+    assert.deepEqual([comparison.remoteBranch, comparison.status, comparison.localTip, comparison.remoteTip], [remoteBranch, "diverged", localTip, remoteTip]);
+    await assert.rejects(call("push", { remoteBranch }), /workspace_git_push_failed/);
+    const pending = await call("merge", { remoteBranch, ...expected(comparison) });
+    assert.deepEqual([pending.remoteBranch, pending.status, await head()], [remoteBranch, "ready_to_commit", localTip]);
+    await assert.rejects(call("push", { remoteBranch }), /workspace_git_merge_in_progress/);
+    await call("commit", { message: "merge selected branch" });
+    await call("push", { remoteBranch });
+    assert.equal(await tip(selected), await head());
+    assert.equal(await tip(branch), original);
+    assert.equal(await git(["-C", own.workspacePath, "branch", "--show-current"]), own.workingBranch);
     assert.equal(await tip("refs/heads/main"), own.baseCommit);
     assert.equal(await tip("refs/heads/test"), own.baseCommit);
   } finally {

@@ -1,6 +1,7 @@
 import { createBareRemote, git } from "../helpers/git.ts";
 import { registerTestRepositories } from "../helpers/repositories.ts";
 import assert from "node:assert/strict";
+import { planServiceChange } from "../../src/workspace/issue-services.ts";
 import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -76,7 +77,9 @@ test("related Issues expose their complete current working directory and convers
 
     for (const issue of [development!, relatedProduction!, production!]) await claimIssueRoot(root, issue.key);
     const projects = new IssueProjectManager(database.db, root);
-    const preparedDevelopment = await projects.prepare(development!, "dev");
+    const preparedDevelopment = await projects.prepare(development!, "dev", {
+      change: planServiceChange(database.db, development!, development!.serviceId, { operation: "include", repositories: ["orders"] })!,
+    });
     const developmentRepository = preparedDevelopment.repositories[0]!.workspacePath;
     await writeFile(path.join(developmentRepository, "README.md"), "committed development fix\n", "utf8");
     await git(["-C", developmentRepository, "add", "README.md"]);
@@ -94,7 +97,9 @@ test("related Issues expose their complete current working directory and convers
       { issueId: production!.id, relatedIssueId: relatedProduction!.id },
     ]);
 
-    const preparedProduction = await projects.prepare(production!, "prod");
+    const preparedProduction = await projects.prepare(production!, "prod", {
+      change: planServiceChange(database.db, production!, production!.serviceId, { operation: "include", repositories: ["orders"] })!,
+    });
     assert.deepEqual([...preparedProduction.relatedIssueKeys].sort(), [development!.key, relatedProduction!.key].sort());
     const relatedRoot = path.join(issueRoot(root, production!.key), `.related-${development!.key.toLowerCase()}`);
     assert.equal(await readFile(path.join(relatedRoot, "remote", "README.md"), "utf8"), "uncommitted local experiment\n");

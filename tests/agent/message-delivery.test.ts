@@ -33,9 +33,9 @@ test("selects pending input in admission order even when a newer request owns th
   const first = appendAgentMessage(manager, scope, "First", []);
   const second = appendAgentMessage(manager, scope, "Second", []);
   assert.equal(selectAgentMessage(manager, scope, second)?.id, first);
-  startAgentMessage(manager, first, scope);
+  assert.equal(startAgentMessage(manager, first, scope).nextId, second);
   assert.equal(selectAgentMessage(manager, scope, second)?.id, second);
-  startAgentMessage(manager, second, scope);
+  assert.equal(startAgentMessage(manager, second, scope).nextId, undefined);
   assert.equal(selectAgentMessage(manager, scope, first), undefined);
   assert.throws(() => selectAgentMessage(manager, scope, "unrepresented-entry"), /agent_message_state_changed/);
 });

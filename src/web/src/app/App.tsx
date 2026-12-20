@@ -1,7 +1,7 @@
 import { AsyncBoundary, Button, Segmented } from "../ui";
 import { createEffect, createMemo, createSignal, lazy, Loading, Match, onCleanup, onSettled, Show, Switch, untrack } from "solid-js";
 
-import { getIssue, type IssueDetail, type IssueExecutionItem } from "../data/client";
+import { getIssue, type IssueDetail } from "../data/client";
 import { createLatestTask } from "../data/latest";
 import { canWriteIssueCode, parseIssueKey } from "../../../domain/contracts";
 import { AgentPanel } from "./AgentPanel";
@@ -23,12 +23,9 @@ import { brand, colorScheme } from "../ui/preferences";
 const CodeBrowser = lazy(() => import("./CodeBrowser"));
 const SettingsView = lazy(() => import("./SettingsView"), { export: "SettingsView" });
 type AppView = "dashboard" | "issues" | "configuration";
-/** 版本 is the Issue view with the queue showing versions as folders of their children. */
-type NavigationValue = AppView | "versions";
-const viewOptions: Array<{ value: NavigationValue; label: string }> = [
+const viewOptions: Array<{ value: AppView; label: string }> = [
   { value: "dashboard", label: "首页" },
   { value: "issues", label: "工单" },
-  { value: "versions", label: "版本" },
   { value: "configuration", label: "配置" },
 ];
 
@@ -112,7 +109,6 @@ function AppWorkspace(props: { initialView?: AppView }) {
   const linkedIssue = linkedIssueFromUrl();
   const [view, setView] = createSignal<AppView>(props.initialView ?? (linkedIssue ? "issues" : "dashboard"));
   const [selectedId, setSelectedId] = createSignal(linkedIssue);
-  const [issueMode, setIssueMode] = createSignal<"list" | "versions">("list");
   const stream = createApplicationStream();
   onCleanup(() => stream.dispose());
   const issueList = createIssueList(stream);
@@ -133,17 +129,15 @@ function AppWorkspace(props: { initialView?: AppView }) {
   const [issueMissing, setIssueMissing] = createSignal(false);
   const [issueReloadToken, setIssueReloadToken] = createSignal(0);
   const [keepExternalSelection, setKeepExternalSelection] = createSignal(Boolean(linkedIssue));
-  // Each queue's scope is application UI state: it survives remounting the Issue view within this app session. Until
-  // the person picks one, 工单 starts from their role's usual work and 版本 shows every version.
+  // The queue scope survives remounting the Issue view within this app session.
   const [listScope, setListScope] = createSignal<QueueScope>();
-  const [treeScope, setTreeScope] = createSignal<QueueScope>("all");
-  const queueScope = () => (issueMode() === "versions" ? treeScope() : (listScope() ?? defaultQueueScope(currentUser()?.role)));
+  const queueScope = () => listScope() ?? defaultQueueScope(currentUser()?.role);
   const [queueReveal, setQueueReveal] = createSignal<{ key: string; subject: string; issue: QueueMembership } | undefined>(undefined);
   // The status filter a home page count opens the queue with; cleared on leaving the Issue view, so 工单 starts from 未解决.
   const [queueStatus, setQueueStatus] = createSignal<QueueStatusFilter>();
   const [dashboardTarget, setDashboardTarget] = createSignal(linkedIssue);
   const [sourceExpanded, setSourceExpanded] = createSignal(false);
-  // Narrow screens show one Issue pane at a time; opening an Issue starts on its details, entering 工单 or 版本 on the list.
+  // Narrow screens show one Issue pane at a time; opening an Issue starts on its details, entering 工单 on the list.
   const [mobilePane, setMobilePane] = createSignal<"queue" | "conversation" | "details">("details");
   // Medium widths, including zoomed desktops, keep the queue and switch the other pane between conversation and details.
   const mediumQuery = typeof window.matchMedia === "function" ? window.matchMedia("(min-width: 961px) and (max-width: 1099px)") : undefined;
@@ -158,14 +152,20 @@ function AppWorkspace(props: { initialView?: AppView }) {
   const [sourceAgentOpen, setSourceAgentOpen] = createSignal(true);
   const [sourceDetailsOpen, setSourceDetailsOpen] = createSignal(true);
   const [sourceDirty, setSourceDirty] = createSignal(false);
-  const [issueEditDirty, setIssueEditDirty] = createSignal(false);
-  // Unsaved 参数 or service edits in 配置; they live only in that view.
-  const [configurationDirty, setConfigurationDirty] = createSignal(false);
+  // Only navigation and beforeunload read these flags; editors clear them during disposal.
+  let issueEditDirty = false;
+  let configurationDirty = false;
+  const setIssueEditDirty = (dirty: boolean) => {
+    issueEditDirty = dirty;
+  };
+  const setConfigurationDirty = (dirty: boolean) => {
+    configurationDirty = dirty;
+  };
   const [sourceSizes, setSourceSizes] = createSignal<Partial<Record<SourcePanel, number>>>({});
   // A fresh object per request, so opening the same repository again reveals it again.
   const [sourceTarget, setSourceTarget] = createSignal<{ repository: string } | undefined>(undefined);
   const mayNavigate = () => {
-    const dirty = (sourceExpanded() && sourceDirty()) || issueEditDirty() || (view() === "configuration" && configurationDirty());
+    const dirty = (sourceExpanded() && sourceDirty()) || issueEditDirty || (view() === "configuration" && configurationDirty);
     return !dirty || window.confirm("有未保存的修改，是否放弃这些修改？");
   };
   /**
@@ -194,8 +194,6 @@ function AppWorkspace(props: { initialView?: AppView }) {
     restoringHistory = true;
     window.history.back();
   };
-  /** The header navigation's value: 版本 is the Issue view showing the version tree. */
-  const navigation = (): NavigationValue => (view() === "issues" && issueMode() === "versions" ? "versions" : view());
   const maySwitchUser = (subject: string) => subject === currentUser()?.subject || !agentDrafts.hasPending() || window.confirm("切换用户会清除当前用户的 Agent 草稿和未确认的发送记录。是否切换？");
   const initialNavigationIndex: unknown = window.history.state?.issuePilotNavigationIndex;
   let navigationIndex = typeof initialNavigationIndex === "number" && Number.isSafeInteger(initialNavigationIndex) ? initialNavigationIndex : 0;
@@ -248,16 +246,14 @@ function AppWorkspace(props: { initialView?: AppView }) {
   onCleanup(() => window.removeEventListener("popstate", onHistoryNavigation));
   // Issue and configuration drafts live only in the page; warn before a reload or tab close discards them.
   const beforeUnload = (event: BeforeUnloadEvent) => {
-    if (!issueEditDirty() && !configurationDirty()) return;
+    if (!issueEditDirty && !configurationDirty) return;
     event.preventDefault();
     event.returnValue = "";
   };
   window.addEventListener("beforeunload", beforeUnload);
   onCleanup(() => window.removeEventListener("beforeunload", beforeUnload));
   let issueWorkspace: HTMLElement | undefined;
-  // Versions and their children are listed only in the 版本 tree, so revealing an Issue also picks the queue that lists it.
   const revealInQueue = (key: string, detail: IssueDetail) => {
-    setIssueMode(detail.versionName || detail.parentId ? "versions" : "list");
     setQueueReveal({ key, subject: currentUser()?.subject ?? "", issue: detail });
   };
   const detailTask = createLatestTask();
@@ -374,30 +370,11 @@ function AppWorkspace(props: { initialView?: AppView }) {
     setView("issues");
     return true;
   };
-  /** The queue scope a home page count was taken in: 我的 counts the role's own scope, the one 工单 starts from. */
-  const homeScope = (mine: boolean): QueueScope => (mine ? defaultQueueScope(currentUser()?.role) : "all");
-  /**
-   * A home page count opens the queue with its status filter, in the scope it counted. Only version Issues counted
-   * opens the 版本 tree, which lists them; otherwise the 工单 list offers the version Issues it leaves out. The queue
-   * selects the first match; narrow screens show the list.
-   */
-  const openQueue = (status: QueueStatusFilter, counted: readonly IssueExecutionItem[], mine: boolean) => {
+  /** Open the queue in the same scope and status filter as the home page count. */
+  const openQueue = (status: QueueStatusFilter, mine: boolean) => {
     if (!mayNavigate()) return;
-    const scope = homeScope(mine);
-    const versions = counted.length > 0 && counted.every((issue) => issue.versionName || issue.parentId);
-    if (versions) setTreeScope(scope);
-    else setListScope(scope);
+    setListScope(mine ? defaultQueueScope(currentUser()?.role) : "all");
     setQueueStatus(status);
-    setIssueMode(versions ? "versions" : "list");
-    setKeepExternalSelection(false);
-    setMobilePane("queue");
-    setView("issues");
-  };
-  /** Approvals wait on version children, which only the 版本 tree lists. */
-  const openVersions = (mine: boolean) => {
-    if (!mayNavigate()) return;
-    setTreeScope(homeScope(mine));
-    setIssueMode("versions");
     setKeepExternalSelection(false);
     setMobilePane("queue");
     setView("issues");
@@ -424,21 +401,14 @@ function AppWorkspace(props: { initialView?: AppView }) {
           <div class="header-context">
             <Segmented
               aria-label="工作台视图"
-              value={navigation()}
+              value={view()}
               options={viewOptions}
-              onChange={(value) => {
-                const nextView: AppView = value === "versions" ? "issues" : value;
-                const entering = value !== navigation();
-                if (nextView !== view()) {
-                  if (!mayNavigate()) return;
-                  setSourceDirty(false);
-                  setView(nextView);
-                }
-                if (nextView !== "issues") return;
-                // Switching between 工单 and 版本 keeps the Issue view mounted; the queue changes its rows only.
-                setIssueMode(value === "versions" ? "versions" : "list");
-                // A narrow screen enters on the list rather than on the Issue the queue picks; medium widths always show it.
-                if (entering && !mediumScreen()) setMobilePane("queue");
+              onChange={(nextView) => {
+                if (nextView === view() || !mayNavigate()) return;
+                setSourceDirty(false);
+                setView(nextView);
+                // A narrow screen enters on the list rather than on the Issue the queue picks.
+                if (nextView === "issues" && !mediumScreen()) setMobilePane("queue");
               }}
             />
           </div>
@@ -465,7 +435,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
         >
           <Switch>
             <Match when={view() === "dashboard"}>
-              <OverviewView issues={issueList} stream={stream} onSelectIssue={openIssueLink} onOpenQueue={openQueue} onOpenVersions={openVersions} />
+              <OverviewView issues={issueList} stream={stream} onSelectIssue={openIssueLink} onOpenQueue={openQueue} />
             </Match>
             <Match when={view() === "issues"}>
               <div class="issue-pane-switch">
@@ -482,17 +452,11 @@ function AppWorkspace(props: { initialView?: AppView }) {
                 onOpenIssue={openIssueLink}
                 issueList={issueList}
                 scope={queueScope()}
-                onScopeChange={(scope, tree) => (tree ? setTreeScope(scope) : setListScope(scope))}
+                onScopeChange={setListScope}
                 hidden={sourceExpanded()}
-                tree={issueMode() === "versions"}
                 keepExternalSelection={keepExternalSelection()}
                 reveal={queueReveal()}
                 initialStatus={queueStatus()}
-                onShowVersions={() => {
-                  // The tree keeps the list's scope, so it shows the same version Issues the list counted.
-                  setTreeScope(queueScope());
-                  setIssueMode("versions");
-                }}
                 onSelect={(issueKey, automatic) => {
                   if (!untrack(mayNavigate)) return;
                   if (issueKey === untrack(selectedId)) {
@@ -529,7 +493,7 @@ function AppWorkspace(props: { initialView?: AppView }) {
                   when={issue()}
                   fallback={
                     <main class="issue-empty" role={issueError() ? "alert" : undefined}>
-                      <strong>{issueError() || (issueMode() === "versions" ? "从左侧选择版本" : "从左侧选择工单")}</strong>
+                      <strong>{issueError() || "从左侧选择工单"}</strong>
                       <Show when={issueError() && selectedId()}>
                         <Show
                           when={issueMissing()}

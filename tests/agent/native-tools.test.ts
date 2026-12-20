@@ -121,6 +121,27 @@ test("native write and edit can change this Issue's files but reject absolute, p
     await f.close();
   }
 });
+test("Bash can write the Issue root and repository but not the managed files beside them", async () => {
+  const f = await fixture();
+  try {
+    const protectedFiles = [".session-fixture.jsonl", ".attachment-fixture", ".issue-git/HEAD", "repo/.git"];
+    await mkdir(path.join(f.own, "repo"));
+    await mkdir(path.join(f.own, ".issue-git"));
+    // Isolate the sandbox policy from Unix file modes: even these synthetic owner-writable files must be protected.
+    for (const name of protectedFiles) await writeFile(path.join(f.own, name), "original", { mode: 0o600 });
+    const bash = issueNativeTools({ writeRoot: f.own }).find((tool) => tool.name === "bash")!;
+    await invoke(bash, {
+      command: `for file in ${protectedFiles.map(shellQuote).join(" ")}; do printf changed > "$file" || :; done
+printf report > report.txt
+printf built > repo/build.txt`,
+    });
+    for (const name of protectedFiles) assert.equal(await readFile(path.join(f.own, name), "utf8"), "original", name);
+    assert.equal(await readFile(path.join(f.own, "report.txt"), "utf8"), "report");
+    assert.equal(await readFile(path.join(f.own, "repo/build.txt"), "utf8"), "built");
+  } finally {
+    await f.close();
+  }
+});
 test("Bash, Python and Node cannot modify or delete another Issue through real paths or symlinks", async () => {
   const f = await fixture();
   try {

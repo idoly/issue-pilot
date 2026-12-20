@@ -3,11 +3,8 @@
  *
  * Light and dark values live together in light-dark(); `color-scheme` on the root picks one. The
  * color-scheme preference sets data-color-scheme on <html>; without it the page follows the system.
- * The brand preference sets data-brand. The five brands are the first design draft's eye-friendly
- * programming palettes: no pure-white glare, mid-dark charcoal/slate in dark mode and desaturated
- * matte accents, so long reading and editing sessions stay comfortable.
- * ui/theme.test.ts parses this file, so keep every color an oklch() literal or a
- * light-dark() pair of them.
+ * The brand preference sets data-brand. Keep palette values as oklch() or six-digit hex pairs
+ * for the contrast checks in theme.test.ts. Syntax roles may also reference a palette token.
  */
 :root {
   color-scheme: light dark;
@@ -201,6 +198,182 @@
   --shadow-color: light-dark(oklch(0.3 0.018 72), oklch(0.09 0.008 74));
 }
 
+/* GitHub Light / Dark */
+:root[data-brand="github"] {
+  --brand-h: 255;
+  --canvas: light-dark(#f6f8fa, #010409);
+  --surface: light-dark(#ffffff, #161b22);
+  --sunken: light-dark(#ffffff, #0d1117);
+  --hover: light-dark(#edf1f5, #21262d);
+  --border: light-dark(#d0d7de, #30363d);
+  --border-strong: light-dark(#afb8c1, #484f58);
+  --text: light-dark(#1f2328, #e6edf3);
+  --text-2: light-dark(#424a53, #b1bac4);
+  --text-3: light-dark(#59636e, #9198a1);
+
+  --accent: light-dark(#0969da, #58a6ff);
+  --accent-hover: light-dark(#0550ae, #79c0ff);
+  --accent-soft: light-dark(#ddf4ff, #102945);
+  --accent-text: light-dark(#0550ae, #79c0ff);
+  --on-accent: light-dark(#ffffff, #0d1117);
+  --accent-line: light-dark(#80ccff, #1f6feb);
+
+  --run: light-dark(#0550ae, #58a6ff);
+  --run-soft: light-dark(#ddf4ff, #102945);
+  --wait: light-dark(#895400, #e3b341);
+  --wait-soft: light-dark(#fff8c5, #33280e);
+  --fail: light-dark(#b4232c, #ff7b72);
+  --fail-soft: light-dark(#ffebe9, #391c22);
+  --fail-line: light-dark(#ff8182, #da3633);
+  --ok: light-dark(#116329, #56d364);
+  --ok-soft: light-dark(#dafbe1, #102e20);
+
+  --cat-1: light-dark(#056b66, #39c5cf);
+  --cat-2: light-dark(#0550ae, #79c0ff);
+  --cat-3: light-dark(#6639ba, #d2a8ff);
+  --cat-4: light-dark(#cf222e, #ff7b72);
+  --cat-5: light-dark(#953800, #ffa657);
+  --shadow-color: light-dark(#1f2328, #010409);
+
+  --syntax-keyword: var(--cat-4);
+  --syntax-string: light-dark(#032f62, #a5d6ff);
+  --syntax-number: var(--cat-2);
+  --syntax-type: var(--cat-4);
+  --syntax-function: var(--cat-3);
+}
+
+/* One Dark Pro / complementary paper light */
+:root[data-brand="one-dark-pro"] {
+  --brand-h: 250;
+  --canvas: light-dark(#f0f1f4, #21252b);
+  --surface: light-dark(#fafafa, #2c313a);
+  --sunken: light-dark(#fafafa, #282c34);
+  --hover: light-dark(#e4e7ec, #2e333c);
+  --border: light-dark(#ced2da, #3e4451);
+  --border-strong: light-dark(#a9afbb, #545b6b);
+  --text: light-dark(#383a42, #abb2bf);
+  --text-2: light-dark(#494e59, #a1a9b8);
+  --text-3: light-dark(#606574, #969faf);
+
+  --accent: light-dark(#1265aa, #61afef);
+  --accent-hover: light-dark(#10528a, #85c5ff);
+  --accent-soft: light-dark(#dcecff, #293b50);
+  --accent-text: light-dark(#10528a, #85c5ff);
+  --on-accent: light-dark(#ffffff, #21252b);
+  --accent-line: light-dark(#92bce4, #456389);
+
+  --run: light-dark(#006974, #56b6c2);
+  --run-soft: light-dark(#dcf3f5, #20383e);
+  --wait: light-dark(#895111, #e5c07b);
+  --wait-soft: light-dark(#fff1d8, #3d3426);
+  --fail: light-dark(#ad2c3f, #f08089);
+  --fail-soft: light-dark(#ffe9ec, #3d262e);
+  --fail-line: light-dark(#e599a3, #994451);
+  --ok: light-dark(#426921, #98c379);
+  --ok-soft: light-dark(#e7f4df, #1e3228);
+
+  --cat-1: light-dark(#006974, #56b6c2);
+  --cat-2: light-dark(#1265aa, #61afef);
+  --cat-3: light-dark(#8a349c, #ce82e2);
+  --cat-4: light-dark(#b32e49, #ed7b84);
+  --cat-5: light-dark(#914714, #d19a66);
+  --shadow-color: light-dark(#21252b, #13151a);
+
+  --syntax-keyword: var(--cat-3);
+  --syntax-string: var(--ok);
+  --syntax-number: var(--cat-5);
+  --syntax-type: var(--wait);
+  --syntax-function: var(--cat-2);
+}
+
+/* Dracula / complementary lavender light */
+:root[data-brand="dracula"] {
+  --brand-h: 300;
+  --canvas: light-dark(#f1eff8, #21222c);
+  --surface: light-dark(#fcfbff, #303140);
+  --sunken: light-dark(#f8f8f2, #282a36);
+  --hover: light-dark(#e8e5f3, #363749);
+  --border: light-dark(#d6d1e6, #44475a);
+  --border-strong: light-dark(#b5aecf, #6272a4);
+  --text: light-dark(#282a36, #f8f8f2);
+  --text-2: light-dark(#45465e, #c8cbe0);
+  --text-3: light-dark(#606181, #9daadd);
+
+  --accent: light-dark(#6633b9, #bd93f9);
+  --accent-hover: light-dark(#53259a, #d6b8ff);
+  --accent-soft: light-dark(#ece2ff, #3b3153);
+  --accent-text: light-dark(#54269a, #d6b8ff);
+  --on-accent: light-dark(#ffffff, #282a36);
+  --accent-line: light-dark(#bd93f9, #725598);
+
+  --run: light-dark(#006880, #8be9fd);
+  --run-soft: light-dark(#def6ff, #233b49);
+  --wait: light-dark(#875004, #f1fa8c);
+  --wait-soft: light-dark(#fff3d8, #39392c);
+  --fail: light-dark(#b21d37, #ff7979);
+  --fail-soft: light-dark(#ffe8ee, #442934);
+  --fail-line: light-dark(#ff94a5, #b84357);
+  --ok: light-dark(#12663b, #50fa7b);
+  --ok-soft: light-dark(#daf9e7, #1d3e36);
+
+  --cat-1: light-dark(#006880, #8be9fd);
+  --cat-2: light-dark(#3655aa, #91baff);
+  --cat-3: light-dark(#6633b9, #bd93f9);
+  --cat-4: light-dark(#a61967, #ff79c6);
+  --cat-5: light-dark(#934500, #ffb86c);
+  --shadow-color: light-dark(#282a36, #101018);
+
+  --syntax-keyword: var(--cat-4);
+  --syntax-string: light-dark(#706000, #f1fa8c);
+  --syntax-number: var(--cat-3);
+  --syntax-type: var(--cat-1);
+  --syntax-function: var(--ok);
+}
+
+/* Tokyo Night Day / Night */
+:root[data-brand="tokyo-night"] {
+  --brand-h: 265;
+  --canvas: light-dark(#e1e2e7, #16161e);
+  --surface: light-dark(#eff0f5, #1f2335);
+  --sunken: light-dark(#e1e2e7, #1a1b26);
+  --hover: light-dark(#d5d8e3, #292e42);
+  --border: light-dark(#c1c5d4, #343b58);
+  --border-strong: light-dark(#a1a6c5, #414868);
+  --text: light-dark(#343b58, #c0caf5);
+  --text-2: light-dark(#424b72, #a9b1d6);
+  --text-3: light-dark(#515b80, #909cc7);
+
+  --accent: light-dark(#2546a4, #7aa2f7);
+  --accent-hover: light-dark(#183884, #9abaff);
+  --accent-soft: light-dark(#d1dcfa, #283457);
+  --accent-text: light-dark(#193b91, #a9c5ff);
+  --on-accent: light-dark(#ffffff, #1a1b26);
+  --accent-line: light-dark(#8cabea, #3d59a1);
+
+  --run: light-dark(#005c83, #7dcfff);
+  --run-soft: light-dark(#d6e9f8, #1b3549);
+  --wait: light-dark(#814400, #e0af68);
+  --wait-soft: light-dark(#f9e9cd, #382e23);
+  --fail: light-dark(#a82049, #f7768e);
+  --fail-soft: light-dark(#ffdee7, #3d2234);
+  --fail-line: light-dark(#e88ca5, #9e4059);
+  --ok: light-dark(#385e09, #9ece6a);
+  --ok-soft: light-dark(#dceacb, #23362c);
+
+  --cat-1: light-dark(#00625e, #73daca);
+  --cat-2: light-dark(#2546a4, #7aa2f7);
+  --cat-3: light-dark(#7137a6, #bb9af7);
+  --cat-4: light-dark(#a82049, #f7768e);
+  --cat-5: light-dark(#8e3b00, #ff9e64);
+  --shadow-color: light-dark(#343b58, #101018);
+
+  --syntax-keyword: var(--cat-3);
+  --syntax-string: var(--ok);
+  --syntax-number: var(--cat-5);
+  --syntax-type: var(--run);
+  --syntax-function: var(--cat-2);
+}
+
 body {
   background: var(--canvas);
   color: var(--text);
@@ -224,4 +397,16 @@ body {
 }
 [data-brand-swatch="gruvbox"] {
   --swatch: oklch(0.6 0.105 62);
+}
+[data-brand-swatch="github"] {
+  --swatch: light-dark(#0969da, #58a6ff);
+}
+[data-brand-swatch="one-dark-pro"] {
+  --swatch: light-dark(#1265aa, #61afef);
+}
+[data-brand-swatch="dracula"] {
+  --swatch: light-dark(#6633b9, #bd93f9);
+}
+[data-brand-swatch="tokyo-night"] {
+  --swatch: light-dark(#2546a4, #7aa2f7);
 }

@@ -1,8 +1,8 @@
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/execute.js b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/execute.js
-index f8df8bd..cdf0081 100644
+index 35dea87..055f809 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/execute.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/execute.js
-@@ -359,9 +359,9 @@ function formatError(result, calls) {
+@@ -360,9 +360,9 @@ function formatError(result, calls) {
      return `${head}\n\n${formatCallSummary(calls)}`;
  }
  /** Write the full text output to a temp file, like bash does for truncated output. */
@@ -14,7 +14,7 @@ index f8df8bd..cdf0081 100644
      }
      catch (error) {
          return { error: error instanceof Error ? error.message : String(error) };
-@@ -379,7 +379,7 @@ const IMAGE_EXTENSIONS = {
+@@ -380,7 +380,7 @@ const IMAGE_EXTENSIONS = {
   * image but has no other way to reach its bytes: scripts cannot write files, and `write` only takes
   * text. Images shown more than once are saved once.
   */
@@ -23,7 +23,7 @@ index f8df8bd..cdf0081 100644
      const labels = new Map();
      const label = async ({ data, mimeType }) => {
          const bytes = Buffer.from(data, "base64");
-@@ -390,7 +390,7 @@ async function saveImages(items) {
+@@ -391,7 +391,7 @@ async function saveImages(items) {
          // A failed write (disk full, unwritable temp dir) must not discard the result of a script whose
          // tool calls already ran, so it becomes part of the label.
          try {
@@ -32,7 +32,7 @@ index f8df8bd..cdf0081 100644
              return `[Image saved to ${path} (${kind})]`;
          }
          catch (error) {
-@@ -414,7 +414,7 @@ async function saveImages(items) {
+@@ -415,7 +415,7 @@ async function saveImages(items) {
   * item that keeps the start and end of the text, and images follow it. The full text is written to
   * a temp file.
   */
@@ -41,7 +41,7 @@ index f8df8bd..cdf0081 100644
      const texts = items.filter((item) => item.type === "text").map((item) => item.text);
      const combined = texts.join("\n");
      const budget = maxTokens * CHARS_PER_TOKEN;
-@@ -426,7 +426,7 @@ async function truncateOutput(items, maxTokens) {
+@@ -427,7 +427,7 @@ async function truncateOutput(items, maxTokens) {
      const head = sliceHead(combined, headChars);
      const tail = sliceTail(combined, tailChars);
      let text = `Warning: truncated output (original token count: ${Math.ceil(combined.length / CHARS_PER_TOKEN)})\nTotal output lines: ${combined.split("\n").length}\n\n${head}…${Math.ceil(removed / CHARS_PER_TOKEN)} tokens truncated…${tail}`;
@@ -50,7 +50,7 @@ index f8df8bd..cdf0081 100644
      text +=
          "path" in spilled
              ? `\n\n[Full output: ${spilled.path} (read with offset/limit)]`
-@@ -456,6 +456,7 @@ function toScriptValue(tool, outcome) {
+@@ -457,6 +457,7 @@ function toScriptValue(tool, outcome) {
   * tools, `store()` starts empty, and writes are dropped.
   */
  export async function executeCodemode(toolCallId, input, signal, onUpdate, ctx, options = {}) {
@@ -58,7 +58,7 @@ index f8df8bd..cdf0081 100644
      const startedAt = performance.now();
      const { code, options: sourceOptions } = parseCodemodeSource(input.code);
      const calls = [];
-@@ -589,10 +590,10 @@ export async function executeCodemode(toolCallId, input, signal, onUpdate, ctx,
+@@ -603,10 +604,10 @@ export async function executeCodemode(toolCallId, input, signal, onUpdate, ctx,
              text: `Note: models.generateImages() returned ${generatedImages} image${generatedImages === 1 ? "" : "s"} that the script did not show. Show each image block of result.output with image(block).`,
          });
      }
@@ -72,10 +72,10 @@ index f8df8bd..cdf0081 100644
      const header = `${result.ok ? "Script completed" : "Script failed"}\nWall time ${wallTime} seconds\nOutput:\n`;
      const details = snapshot();
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/index.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/index.d.ts
-index 7de9c24..af051ba 100644
+index 71b2634..3bb27eb 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/index.d.ts
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/index.d.ts
-@@ -8,6 +8,8 @@
+@@ -11,6 +11,8 @@
  import type { ExtensionFactory } from "../../core/extensions/types.ts";
  import type { CodemodeMode } from "../../core/settings-manager.ts";
  export interface CodemodeExtensionOptions {
@@ -85,34 +85,34 @@ index 7de9c24..af051ba 100644
      mode?: CodemodeMode;
      /** Overrides the `codemode.inlineBudget` setting. */
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/index.js b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/index.js
-index 5c7cf3c..dbb83e6 100644
+index ae01304..3c9f0d0 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/index.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/index.js
-@@ -20,6 +20,7 @@ export function createCodemodeExtension(options = {}) {
+@@ -28,6 +28,7 @@ export function createCodemodeExtension(options = {}) {
              ...createCodemodeToolDefinition({
                  appendEntry: (customType, data) => pi.appendEntry(customType, data),
                  models: options.models ?? true,
 +                saveOutput: options.saveOutput,
+                 getPendingNamespaces: () => pi.getPendingNamespaces(),
                  getToolNamespace: (name) => pi.getAllTools().find((tool) => tool.name === name)?.namespace,
                  getToolGuidelines: () => new Map(pi.getAllTools().map((tool) => [tool.name, tool.promptGuidelines ?? []])),
-                 getMode: () => options.mode ?? readMode(pi),
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/tool.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/tool.d.ts
-index 961a48e..654608f 100644
+index 212e920..62ccbcd 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/tool.d.ts
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/codemode/tool.d.ts
-@@ -37,6 +37,7 @@ export interface CodemodeStoreEntryData {
+@@ -38,6 +38,7 @@ export interface CodemodeStoreEntryData {
  /** The part of the model registry that scripts reach through `models`. */
  export type CodemodeModelRuntime = Pick<ModelRegistry, "getModelsOfType" | "getAvailableOfType" | "getModelOfType" | "classify" | "generateImages">;
  export interface CodemodeToolOptions {
 +    saveOutput?: (data: string | Uint8Array, extension: string) => Promise<string>;
-     /** Namespace of a tool, for `searchTools()` ranking and its `namespace` filter. */
+     /** Namespace of a tool, for `api()` and `searchTools()`. */
      getToolNamespace?: (toolName: string) => ToolNamespace | undefined;
-     /** Prompt guidelines of every tool, by tool name, shown with declarations by `describeTool()` and `ALL_TOOLS`. */
+     /**
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.d.ts
-index 2ee96fa..2233b65 100644
+index 41da7c2..19ac9c1 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.d.ts
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.d.ts
-@@ -31,6 +31,8 @@ import type { McpOAuthCredentialStore } from "./oauth.ts";
+@@ -33,6 +33,8 @@ import type { McpOAuthCredentialStore } from "./oauth.ts";
  import type { McpTransportFactory } from "./runtime.ts";
  export type { McpTransportFactory } from "./runtime.ts";
  export interface McpExtensionOptions {
@@ -122,12 +122,12 @@ index 2ee96fa..2233b65 100644
      loadConfig?: (ctx: ExtensionContext) => LoadedMcpConfig;
      /** Defaults to stdio and streamable HTTP transports built from the server config. */
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.js b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.js
-index 073dcb0..4f19776 100644
+index 9d1163a..da7838f 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/index.js
-@@ -312,7 +312,11 @@ export function createMcpExtension(options = {}) {
-                     name: assignName(tool.name, `${server}\0${tool.name}`),
-                     exposure: getMcpToolExposure(entry.config, tool.name),
+@@ -335,7 +335,11 @@ export function createMcpExtension(options = {}) {
+                         ? "codemode"
+                         : toToolExposure(getMcpToolExposure(entry.config, tool.name)),
                      namespace,
 -                    timeoutMs: connection.timeoutMs,
 +                    // Resolve the current budget at call time; the request keeps the returned value.
@@ -138,7 +138,7 @@ index 073dcb0..4f19776 100644
                      getClient: async () => {
                          // A prepared call can outlive this definition's connection while the readiness
                          // hook waits for a disable/re-enable. Resolve the replacement at execution time.
-@@ -370,7 +374,7 @@ export function createMcpExtension(options = {}) {
+@@ -393,7 +397,7 @@ export function createMcpExtension(options = {}) {
                  return;
              const wasDirect = resourceToolsExposure === "direct";
              resourceToolsExposure = next;
@@ -212,11 +212,11 @@ index 0b4f163..24ec755 100644
              return {
                  content,
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/tools.d.ts b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/tools.d.ts
-index 6ba4ea9..7af81cc 100644
+index c73fc55..817b7bb 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/tools.d.ts
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/tools.d.ts
-@@ -48,6 +48,7 @@ export declare function createMcpToolDefinition(options: {
-     exposure: McpExposure;
+@@ -49,6 +49,7 @@ export declare function createMcpToolDefinition(options: {
+     exposure: ToolExposure;
      namespace: ToolNamespace;
      timeoutMs: number;
 +    saveOutput?: McpOutputSaver;
@@ -224,10 +224,10 @@ index 6ba4ea9..7af81cc 100644
      /** Whether `read_mcp_resource` can read the server's resources. */
      readableResources?: () => boolean;
 diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/tools.js b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/tools.js
-index f506a04..b6e6c5f 100644
+index c2f5a85..4be0c4a 100644
 --- a/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/tools.js
 +++ b/node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/tools.js
-@@ -95,7 +95,7 @@ export function createMcpToolDefinition(options) {
+@@ -96,7 +96,7 @@ export function createMcpToolDefinition(options) {
                      onUpdate?.({ content: [{ type: "text", text }], details: { server, tool: tool.name } });
                  },
              });

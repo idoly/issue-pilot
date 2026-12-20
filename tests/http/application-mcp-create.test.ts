@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { AgentEventBus } from "../../src/agent/events.ts";
@@ -18,11 +17,7 @@ test("MCP creation delegates to the standard transaction, attributes the reporte
   try {
     await createService(f.app, "MCP Create", ["test", "prod", "dev"]);
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL(address + "/mcp"), { requestInit: { headers: { "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subject } } }) as Parameters<
-        Client["connect"]
-      >[0],
-    );
+    await client.connect(new StreamableHTTPClientTransport(new URL(address + "/mcp"), { requestInit: { headers: { "x-issue-pilot-subject": issuePilotConfig.bootstrapUser.subject } } }));
     const created = await client.callTool({ name: "issue_create", arguments: payload("Created through MCP") });
     assert.ok(!created.isError, JSON.stringify(created));
     const issue = parsed(created);
@@ -88,7 +83,7 @@ test("MCP creation preserves the committed HTTP receipt without exposing its cau
   try {
     await createService(f.app, "MCP Create");
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(new StreamableHTTPClientTransport(new URL(address + "/mcp")) as Parameters<Client["connect"]>[0]);
+    await client.connect(new StreamableHTTPClientTransport(new URL(address + "/mcp")));
     const hook = t.mock.method(f.engine, "getRunState", () => {
       throw new Error("fixture_private_cause");
     });
@@ -111,7 +106,7 @@ test("MCP inputs stay strict instead of inheriting the Agent tool pipeline's coe
   try {
     await createService(f.app, "MCP Create", ["test"]);
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(new StreamableHTTPClientTransport(new URL(address + "/mcp")) as Parameters<Client["connect"]>[0]);
+    await client.connect(new StreamableHTTPClientTransport(new URL(address + "/mcp")));
     const created = await client.callTool({ name: "issue_create", arguments: payload("Strict input fixture") });
     assert.ok(!created.isError, JSON.stringify(created));
     const issue = parsed(created);
@@ -148,7 +143,7 @@ test("MCP creation preserves role restrictions on development and production-dat
     });
     assert.equal(user.statusCode, 201);
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(new StreamableHTTPClientTransport(new URL(address + "/mcp"), { requestInit: { headers: { "x-issue-pilot-subject": "product" } } }) as Parameters<Client["connect"]>[0]);
+    await client.connect(new StreamableHTTPClientTransport(new URL(address + "/mcp"), { requestInit: { headers: { "x-issue-pilot-subject": "product" } } }));
     for (const mode of ["development_fix", "development_feature"]) {
       const result = await client.callTool({ name: "issue_create", arguments: payload("Forbidden", mode) });
       assert.equal(result.isError, true);

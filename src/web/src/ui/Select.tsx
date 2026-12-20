@@ -42,7 +42,7 @@ type SelectProps<Option extends SelectOption> = CommonProps<Option> &
 
 export function Select<const Option extends SelectOption>(props: SelectProps<Option>) {
   const controller = createSelectController<string, boolean>();
-  let trigger: HTMLElement | undefined, search: HTMLInputElement | undefined;
+  let trigger: HTMLElement | undefined, search: HTMLInputElement | undefined, tokens: HTMLSpanElement | undefined;
   const focusControl = () => (controller.isOpen() && search?.isConnected ? search : trigger)?.focus();
   const inactive = () => props.disabled || props.loading;
   const multiple = () => props.mode === "multiple";
@@ -86,6 +86,9 @@ export function Select<const Option extends SelectOption>(props: SelectProps<Opt
         controller={controller}
         filter={filter}
         itemToLabel={text}
+        onOpenChange={(open, details) => {
+          if (!open && details.reason === "outside-press" && details.event?.target instanceof Node && tokens?.contains(details.event.target)) details.cancel();
+        }}
         onValueChange={(value, details) => {
           // Consumers may switch identity or write configuration. Only choosing an item is a commit.
           if (details.reason !== "item-press" || inactive()) {
@@ -106,40 +109,49 @@ export function Select<const Option extends SelectOption>(props: SelectProps<Opt
           class="ui-select-selector"
           aria-disabled={inactive() ? "true" : undefined}
           onKeyDown={backspace}
-          render={(attrs) => <div {...attrs} tabindex={inactive() ? -1 : 0} />}
         >
           <span class="ui-select-content">
             <Show when={values().length} fallback={<span class="ui-select-placeholder">{props.placeholder ?? "请选择"}</span>}>
-              <Show when={multiple()} fallback={<span class="ui-select-item-content">{label(values()[0]!)}</span>}>
-                <For each={values().slice(0, props.maxTagCount)}>
-                  {(value) => (
-                    <span class="ui-select-token">
-                      <span>{label(value)}</span>
-                      <button
-                        type="button"
-                        tabindex={-1}
-                        aria-label={`移除 ${value}`}
-                        disabled={inactive()}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (props.mode === "multiple") props.onChange(props.value.filter((v) => v !== value));
-                          focusControl();
-                        }}
-                      >
-                        <X size={11} />
-                      </button>
-                    </span>
-                  )}
-                </For>
-                <Show when={values().length > (props.maxTagCount ?? Infinity)}>
-                  <span class="ui-select-token">+{values().length - (props.maxTagCount ?? 0)}</span>
-                </Show>
+              <Show when={!multiple()}>
+                <span class="ui-select-item-content">{label(values()[0]!)}</span>
               </Show>
             </Show>
           </span>
           <ChevronDown size={13} />
         </SelectTrigger>
+        <Show when={multiple() && values().length}>
+          <span
+            class="ui-select-content ui-select-tokens"
+            ref={(element) => {
+              tokens = element;
+            }}
+          >
+            <For each={values().slice(0, props.maxTagCount)}>
+              {(value) => (
+                <span class="ui-select-token">
+                  <span>{label(value)}</span>
+                  <button
+                    type="button"
+                    tabindex={-1}
+                    aria-label={`移除 ${value}`}
+                    disabled={inactive()}
+                    onPointerDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (props.mode === "multiple") props.onChange(props.value.filter((v) => v !== value));
+                      focusControl();
+                    }}
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              )}
+            </For>
+            <Show when={values().length > (props.maxTagCount ?? Infinity)}>
+              <span class="ui-select-token">+{values().length - (props.maxTagCount ?? 0)}</span>
+            </Show>
+          </span>
+        </Show>
         <Show when={props.allowClear && values().length}>
           <button
             type="button"
@@ -154,12 +166,13 @@ export function Select<const Option extends SelectOption>(props: SelectProps<Opt
             <X size={12} />
           </button>
         </Show>
+        {/* An option inside a label re-clicks its native trigger. Keep the popup outside the label but inside any modal. */}
         <SelectContent
           class={`ui-select-popup ${props.popupClass ?? ""}`}
           align="start"
           sideOffset={4}
           collisionPadding={8}
-          container={trigger?.closest("dialog")}
+          container={trigger?.closest("dialog") ?? (trigger?.closest("label") ? trigger.ownerDocument.body : null)}
           style={{
             width: props.popupMatchSelectWidth !== undefined ? `${props.popupMatchSelectWidth}px` : "max(160px,var(--anchor-width))",
             "max-width": "calc(100vw - 16px)",

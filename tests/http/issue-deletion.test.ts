@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { planServiceChange } from "../../src/workspace/issue-services.ts";
 import { git } from "../helpers/git.ts";
 import { chmod, lstat, mkdir, open, readFile, readdir, rename, symlink, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -99,7 +100,9 @@ test("deletion refuses dirty worktrees and restores the original files and Git m
       .select()
       .from(issues)
       .where(eq(issues.key, String(created.id)));
-    const project = await new IssueProjectManager(db.db, f.root).prepare(issue!, "dev");
+    const project = await new IssueProjectManager(db.db, f.root).prepare(issue!, "dev", {
+      change: planServiceChange(db.db, issue!, issue!.serviceId, { operation: "include", repositories: ["devdelete-1"] })!,
+    });
     const { workspacePath, workingBranch } = project.repositories[0]!;
     await git(["-C", workspacePath, "commit", "--allow-empty", "-m", "private change"]);
     const tip = await git(["-C", workspacePath, "rev-parse", "HEAD"]);
@@ -126,7 +129,7 @@ test("deletion refuses dirty worktrees and restores the original files and Git m
     // Keep the inode alive even if an implementation unlinks it and recreates the checkout.
     await using original = await open(file, "r");
     const metadata = path.resolve(workspacePath, await git(["-C", workspacePath, "rev-parse", "--git-dir"]));
-    const retainedFiles = [file, path.join(workspacePath, ".git"), ...["index", "HEAD", "gitdir", "commondir"].map((name) => path.join(metadata, name))];
+    const retainedFiles = [file, path.join(workspacePath, ".git"), ...["index", "HEAD", "gitdir", "config"].map((name) => path.join(metadata, name))];
     const snapshot = () =>
       Promise.all(
         retainedFiles.map(async (file) => {

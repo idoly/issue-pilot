@@ -1,6 +1,6 @@
 import { createSignal, type Accessor } from "solid-js";
 
-import { PasteEditorModel } from "./paste-editor";
+import { createAgentMessageId } from "../data/client";
 
 export interface AgentDraftImage {
   file: File;
@@ -8,28 +8,26 @@ export interface AgentDraftImage {
 }
 
 export interface SubmittedAgentMessage {
+  sessionVersion: string;
   id: string;
   text: string;
   message: string;
   images: AgentDraftImage[];
-  pasteEditor: PasteEditorModel;
 }
 
 interface AgentDraftRecord {
+  issueId: string;
+  viewers: number;
+  aborting: boolean;
   submitted?: SubmittedAgentMessage;
   text: string;
   images: AgentDraftImage[];
-  pasteEditor: PasteEditorModel;
   error: string;
   /** A message from this record is in flight; remounted panels must show it and must not resend. */
   sending: boolean;
 }
 
-function emptyDraft(): AgentDraftRecord {
-  return { text: "", images: [], pasteEditor: new PasteEditorModel(), error: "", sending: false };
-}
-
-function revoke(images: readonly AgentDraftImage[]): void {
+export function revokeImages(images: readonly AgentDraftImage[]): void {
   for (const image of images) URL.revokeObjectURL(image.url);
 }
 
@@ -38,6 +36,7 @@ function revoke(images: readonly AgentDraftImage[]): void {
  * remounts must not discard unsent work; identity changes clear everything via `clearAll`.
  */
 export class AgentDraftStore {
+  viewId = createAgentMessageId();
   private readonly records = new Map<string, AgentDraftRecord>();
   private readonly version = createSignal(0);
   readonly revision: Accessor<number> = this.version[0];
@@ -46,7 +45,7 @@ export class AgentDraftStore {
   get(issueId: string): AgentDraftRecord {
     let record = this.records.get(issueId);
     if (!record) {
-      record = emptyDraft();
+      record = { issueId, viewers: 0, aborting: false, text: "", images: [], error: "", sending: false };
       this.records.set(issueId, record);
     }
     return record;
@@ -62,26 +61,36 @@ export class AgentDraftStore {
     return false;
   }
 
-  /** Notify mounted panels that a record changed outside them, such as a send finishing after navigation. */
-  touch(): void {
-    this.setVersion((value) => value + 1);
+  /** Closing an editor releases only empty records. A late send or abort may outlive its last viewer. */
+  observe(record: AgentDraftRecord): () => void {
+    record.viewers++;
+    return () => {
+      record.viewers--;
+      this.release(record);
+    };
   }
 
-  clear(issueId: string): void {
-    const record = this.records.get(issueId);
-    if (!record) return;
-    revoke(record.images);
-    if (record.submitted) revoke(record.submitted.images);
-    this.records.delete(issueId);
-    this.setVersion((value) => value + 1);
+  private release(record: AgentDraftRecord): void {
+    if (record.viewers || record.aborting || record.submitted || record.text || record.images.length || record.error) return;
+    if (this.isCurrent(record.issueId, record)) this.records.delete(record.issueId);
+  }
+
+  changed(record: AgentDraftRecord): void {
+    if (!record.viewers) this.release(record);
+    else if (this.isCurrent(record.issueId, record)) this.setVersion((value) => value + 1);
   }
 
   clearAll(): void {
+    this.viewId = createAgentMessageId();
+    this.dispose();
+    this.setVersion((value) => value + 1);
+  }
+
+  dispose(): void {
     for (const record of this.records.values()) {
-      revoke(record.images);
-      if (record.submitted) revoke(record.submitted.images);
+      revokeImages(record.images);
+      if (record.submitted) revokeImages(record.submitted.images);
     }
     this.records.clear();
-    this.setVersion((value) => value + 1);
   }
 }

@@ -17,7 +17,7 @@
 | pip | 25.1.1 | `python3 -m pip`，命令也在 `~/.local/bin` |
 | openpyxl / et_xmlfile | 3.1.5 / 2.0.0 | 运行用户的 Python 包目录 |
 | Git | 2.56.0 | `/usr/bin/git` |
-| aliyun CLI | 3.5.2 | `/usr/local/bin/aliyun` |
+| aliyun CLI | 3.6.4 | `/usr/local/bin/aliyun` |
 | 全局 Pi | 与应用 SDK 独立维护 | `~/.local/bin/pi` |
 | Podman | 5.4.2 | `/usr/bin/podman`，仅用于测试 |
 
@@ -69,6 +69,10 @@ export PATH="/usr/local/node/bin:$JAVA_HOME/bin:$MAVEN_HOME/bin:$HOME/.local/bin
 ```
 
 使用 `Asia/Shanghai` 时区和 UTF-8 locale；当前默认 `zh_CN.UTF-8`，保留 `en_US.UTF-8`。新机器先生成所选 locale，登录后检查 `locale charmap`。中文浏览器测试还需要浏览器环境有中文字体。
+
+## 浏览器测试
+
+[交互验收和性能对照](DEVELOPMENT.md#可重复的真实浏览器验收)使用项目开发依赖 `playwright-core` 和本机 `/usr/bin/chromium-headless-shell`（可用 `AGENT_BROWSER_EXECUTABLE_PATH` 指定路径）。以普通用户运行，保持 Chromium 沙箱开启，无需另装 Playwright 或下载浏览器。运行中服务的只读检查另用 Playwright 容器。
 
 ## 安装公共 Python 库
 

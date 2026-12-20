@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Only the explicitly requested local fixture uses the installed sshd, never its host configuration.
+if [[ $# == 1 && $1 == --local ]]; then
+  export TMPDIR=/tmp ISSUE_PILOT_TEST_SSHD="$PWD/tests/fixtures/ssh/local-sshd.sh"
+  exec node --test tests/integration/ssh-transport.acceptance.ts
+fi
+if (( $# )); then echo "usage: npm run test:ssh [-- --local]" >&2; exit 2; fi
 fixture_root=$(mktemp -d "${TMPDIR:-/tmp}/issue-pilot-ssh-harness-XXXXXX")
 fixture_image=localhost/issue-pilot-ssh-fixture:local
 trap 'rm -rf "$fixture_root"' EXIT

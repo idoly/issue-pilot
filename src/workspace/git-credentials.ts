@@ -10,10 +10,18 @@ export interface PersonalGitEnvironment {
   close(): Promise<void>;
 }
 
+export type ResolvePersonalGit = (urls: string[]) => Promise<PersonalGitEnvironment | undefined>;
+
+/** Local fixture repositories need no transport. Validate every URL, even on a cached identity. */
+export function needsPersonalSsh(urls: readonly string[]): boolean {
+  const remote = urls.filter((url) => !url.startsWith("file:") && !path.isAbsolute(url));
+  if (remote.some((url) => !isSshRepositoryUrl(url))) throw new Error("personal_git_ssh_url_required");
+  return remote.length > 0;
+}
+
 export async function createPersonalGitEnvironment(credentials: Pick<typeof userCredentials.$inferSelect, "gitPrivateKey"> | undefined, urls: string[]): Promise<PersonalGitEnvironment> {
-  const remoteUrls = urls.filter((url) => !url.startsWith("file:") && !path.isAbsolute(url));
-  if (remoteUrls.some((url) => !isSshRepositoryUrl(url))) throw new Error("personal_git_ssh_url_required");
-  if (remoteUrls.length && !credentials?.gitPrivateKey) throw new Error("user_git_ssh_credentials_required");
+  const ssh = needsPersonalSsh(urls);
+  if (ssh && !credentials?.gitPrivateKey) throw new Error("user_git_ssh_credentials_required");
   const directory = await mkdtemp(path.join(tmpdir(), "issue-pilot-git-"));
   try {
     await chmod(directory, 0o700);
@@ -25,7 +33,7 @@ export async function createPersonalGitEnvironment(credentials: Pick<typeof user
       GIT_CONFIG_KEY_1: "http.extraHeader",
       GIT_CONFIG_VALUE_1: "",
     };
-    if (remoteUrls.length) {
+    if (ssh) {
       const key = path.join(directory, "identity");
       await writeFile(key, credentials!.gitPrivateKey, { mode: 0o600 });
       const knownHosts = path.join(directory, "known_hosts");
@@ -42,7 +50,7 @@ export async function createPersonalGitEnvironment(credentials: Pick<typeof user
       await writeFile(knownHosts, entries.join("\n"), { mode: 0o600 });
       env.GIT_SSH_COMMAND = `ssh -F /dev/null -i '${key.replaceAll("'", "'\\''")}' -o UserKnownHostsFile='${knownHosts.replaceAll("'", "'\\''")}' -o UpdateHostKeys=no -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes -o StrictHostKeyChecking=yes`;
     }
-    return { env, readRoots: remoteUrls.length ? [directory] : [], close: () => rm(directory, { recursive: true, force: true }) };
+    return { env, readRoots: ssh ? [directory] : [], close: () => rm(directory, { recursive: true, force: true }) };
   } catch (error) {
     await rm(directory, { recursive: true, force: true });
     throw error;

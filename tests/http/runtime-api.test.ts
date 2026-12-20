@@ -275,7 +275,6 @@ test("keeps SDK completions and merged deltas produced during snapshot preparati
         model: { provider: "stream-fixture", modelId: "model", thinkingLevel: "off" },
         codemode: "off",
         capabilities: [],
-        canModifyCode: false,
       },
       deploymentConfig: {},
       modelApiKey: "fixture-key",

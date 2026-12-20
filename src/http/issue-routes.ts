@@ -3,10 +3,7 @@ import { OperationError } from "../operation-error.ts";
 import { createIssue } from "../issues/create-command.ts";
 import { IssueCreatedError } from "../issues/creation-receipt.ts";
 import { applyIssueEdit, issueEditVersion, parseIssueEdit, relationEdit, sessionBindingVersion } from "../issues/edit-command.ts";
-import { currentRelations, relationToken } from "../issues/relations.ts";
 import { transitionIssue } from "../issues/status.ts";
-import { approveVersionChild, loadVersionRows, openVersionMergesReader, pushVersionChild, readVersionMerges, versionChildSubject } from "../issues/version.ts";
-import { canApproveVersionChild, type IssueStatus } from "../domain/contracts.ts";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import type { FastifyRequest } from "fastify";
 
@@ -18,7 +15,7 @@ import { classifyRepositoryState, hasRepositoryView, issueRoot, pathExists } fro
 import { type PendingAttachment, readMultipartAttachment, removePendingAttachments, serializeAttachment } from "../workspace/attachments.ts";
 import { participatingServices } from "../workspace/issue-services.ts";
 import { choice, record, text } from "../domain/input.ts";
-import type { IssueDetail, IssueExecutionItem, VersionPushOutcome } from "./contracts.ts";
+import type { IssueDetail, IssueExecutionItem } from "./contracts.ts";
 import { issueSummaryQuery, serializeIssueSummary, type IssueSummaryRow } from "./issue-summary.ts";
 import {
   ensureCurrentSubject,
@@ -35,22 +32,24 @@ import {
 
 const MANUAL_ISSUE_STATUSES = ["open", "resolved"] as const;
 
-/** The content revision an approval or merge names: the one the user saw. */
-function contentRevisionInput(body: unknown): number {
-  const contentRevision = record(body).contentRevision;
-  if (typeof contentRevision !== "number" || !Number.isSafeInteger(contentRevision) || contentRevision < 0) throw new DomainError("invalid_content_revision", "bad_request");
-  return contentRevision;
-}
-
 async function readIssueInput(stateRoot: string, request: FastifyRequest): Promise<{ input: Record<string, unknown>; attachments: PendingAttachment[] }> {
   if (!request.isMultipart()) return { input: record(request.body), attachments: [] };
   const attachments: PendingAttachment[] = [];
   let issueField: unknown;
+  let invalidField = false;
   try {
     for await (const part of request.parts()) {
-      if (part.type === "file") attachments.push(await readMultipartAttachment(stateRoot, part));
-      else if (part.fieldname === "issue") issueField = part.value;
+      if (part.type === "file") {
+        if (part.fieldname === "files" || part.fieldname === "attachments") attachments.push(await readMultipartAttachment(stateRoot, part));
+        else {
+          invalidField = true;
+          part.file.resume();
+        }
+      } else if (part.fieldname === "issue" && issueField === undefined) issueField = part.value;
+      else invalidField = true;
     }
+    // Let multipart enforce the transport limits (413) before reporting a malformed form (400).
+    if (invalidField) throw new DomainError("invalid_issue", "bad_request");
     return { input: record(JSON.parse(text(issueField, "issue", 100_000))), attachments };
   } catch (error) {
     const failure = error instanceof SyntaxError ? new DomainError("invalid_issue", "bad_request") : error;
@@ -155,7 +154,7 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
       return await runScopeExclusive(() => {
         // Relation changes are serialized by the scope queue, so this read decides the reservation.
         const relations = relationEdit(database.db, issue, edit);
-        const reserved = relations.changed ? [issue.id, ...relations.current.map(({ id }) => id), ...requestedRelationIds(relations.requested.map(({ key }) => key))] : [issue.id];
+        const reserved = relations.changed ? [issue.id, ...relations.currentIds, ...requestedRelationIds(relations.requested)] : [issue.id];
         return runIssueExclusive(engine, reserved, async (reservation) => {
           const editor = edit.expectedResetVersion ? await requireDeveloperUser(database, request) : await requireCurrentUser(database, request);
           const currentIssue = requireIssue(database, issue.key);
@@ -196,104 +195,53 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
     return runIssueExclusive(engine, [issue.id], async (reservation) => {
       await ensureCurrentSubject(database, request);
       const currentIssue = requireIssue(database, issue.key);
-      // Completing a version needs no Agent conclusion: its main Issue may never have run a round.
-      const from: IssueStatus[] = currentIssue.versionName ? ["open", "pending"] : ["pending"];
-      if (!from.includes(currentIssue.status)) throw new DomainError("invalid_issue_status_transition", "conflict");
+      if (currentIssue.status !== "pending") throw new DomainError("invalid_issue_status_transition", "conflict");
       await reservation.closeSession(issue.id);
-      const updatedIssue = transitionIssue(database.db, issue.id, { from, to: "resolved", resolvedAt: new Date() });
+      const updatedIssue = transitionIssue(database.db, issue.id, { from: ["pending"], to: "resolved", resolvedAt: new Date() });
       if (!updatedIssue) throw new DomainError("invalid_issue_status_transition", "conflict");
       return readIssueSummary(updatedIssue.id);
     });
   });
 
-  // Approval names the content revision the approver saw; it changes no session state and enqueues nothing.
-  app.post<{ Params: { key: string } }>("/api/issues/:key/approval", async (request) => {
-    const user = await requireCurrentUser(database, request);
-    if (!canApproveVersionChild(user.role)) throw new DomainError("version_approval_role_required", "forbidden");
-    const contentRevision = contentRevisionInput(request.body);
-    const issue = requireIssue(database, request.params.key);
-    approveVersionChild(database.db, issue.id, user.subject, contentRevision);
-    return readIssueSummary(issue.id);
-  });
-
-  // A developer merges an approved child into its version branch, or reverts its merges, under the child's
-  // reservation; the push uses the child's credential owner's SSH key, never the actor's or a shared one.
-  for (const operation of ["merge", "revert"] as const)
-    app.post<{ Params: { key: string } }>(`/api/issues/:key/version-${operation}`, async (request, reply) => {
-      await requireDeveloperUser(database, request);
-      const push = operation === "merge" ? { operation, contentRevision: contentRevisionInput(request.body) } : { operation };
-      const issue = requireIssue(database, request.params.key);
-      const outcome = await runIssueExclusive(engine, [issue.id], async () => {
-        await requireDeveloperUser(database, request);
-        return pushVersionChild(database.db, stateRoot, issue.id, push, (error) => request.log.error({ issueKey: issue.key, code: errorCode(error) }, "version_push_failed"));
-      });
-      if ("conflicts" in outcome) return reply.code(409).send({ error: "version_merge_conflict", repositories: outcome.conflicts });
-      return outcome satisfies VersionPushOutcome;
-    });
-
-  // The version tree's child states; like the summaries it carries no per-identity data, so readers share them.
-  const readOpenVersionMerges = openVersionMergesReader(database.db, stateRoot);
-  app.get("/api/version-merges", async () => readOpenVersionMerges());
-
   app.get<{ Params: { key: string } }>("/api/issues/:key", async (request, _reply) => {
-    const {
-      issue,
-      summary,
-      repositoryRows,
-      attachmentRows,
-      workspaceRows,
-      ccRows,
-      sessionRows,
-      reporterRows,
-      relatedIssueRows,
-      relationTokens,
-      scopeHistory,
-      collaboratingServices,
-      versionRows,
-      versionChild,
-    } = readSnapshot(database.db, (reader) => {
-      const issue = requireIssue({ db: reader }, request.params.key);
-      const summary = readIssueSummary(issue.id, reader);
-      const repositoryRows = reader.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue.id)).all();
-      const attachmentRows = reader.select().from(issueAttachments).where(eq(issueAttachments.issueId, issue.id)).all();
-      const workspaceRows = reader.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, issue.id)).all();
-      const ccRows = reader
-        .select({ person: subjects })
-        .from(issueCcRecipients)
-        .innerJoin(subjects, eq(issueCcRecipients.subject, subjects.subject))
-        .where(eq(issueCcRecipients.issueId, issue.id))
-        .all();
-      const sessionRows = reader.select().from(agentSessions).where(eq(agentSessions.issueId, issue.id)).all();
-      const reporterRows = reader.select().from(subjects).where(eq(subjects.subject, issue.reporterSubject)).all();
-      // Dependencies reach the Web through the summaries; the detail lists references only.
-      const relatedIssueRows = issueSummaryQuery(reader)
-        .innerJoin(issueRelations, eq(issueRelations.relatedIssueId, issues.id))
-        .where(and(eq(issueRelations.issueId, issue.id), eq(issueRelations.kind, "reference")))
-        .orderBy(asc(issueRelations.createdAt), asc(issueRelations.relatedIssueId))
-        .all();
-      const relationTokens = currentRelations(reader, issue.id).map(relationToken);
-      const scopeHistory = scopeTransitions.history(issue.id, reader);
-      const collaboratingServices = participatingServices(reader, issue);
-      const versionId = issue.versionName ? issue.id : issue.parentIssueId;
-      const versionRows = versionId ? loadVersionRows(reader, versionId) : undefined;
-      const versionChild = issue.parentIssueId ? versionChildSubject(reader, issue) : undefined;
-      return {
-        issue,
-        summary,
-        repositoryRows,
-        attachmentRows,
-        workspaceRows,
-        ccRows,
-        sessionRows,
-        reporterRows,
-        relatedIssueRows,
-        relationTokens,
-        scopeHistory,
-        collaboratingServices,
-        versionRows,
-        versionChild,
-      };
-    });
+    const { issue, summary, repositoryRows, attachmentRows, workspaceRows, ccRows, sessionRows, reporterRows, relatedIssueRows, scopeHistory, collaboratingServices } = readSnapshot(
+      database.db,
+      (reader) => {
+        const issue = requireIssue({ db: reader }, request.params.key);
+        const summary = readIssueSummary(issue.id, reader);
+        const repositoryRows = reader.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue.id)).all();
+        const attachmentRows = reader.select().from(issueAttachments).where(eq(issueAttachments.issueId, issue.id)).all();
+        const workspaceRows = reader.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, issue.id)).all();
+        const ccRows = reader
+          .select({ person: subjects })
+          .from(issueCcRecipients)
+          .innerJoin(subjects, eq(issueCcRecipients.subject, subjects.subject))
+          .where(eq(issueCcRecipients.issueId, issue.id))
+          .all();
+        const sessionRows = reader.select().from(agentSessions).where(eq(agentSessions.issueId, issue.id)).all();
+        const reporterRows = reader.select().from(subjects).where(eq(subjects.subject, issue.reporterSubject)).all();
+        const relatedIssueRows = issueSummaryQuery(reader)
+          .innerJoin(issueRelations, eq(issueRelations.relatedIssueId, issues.id))
+          .where(eq(issueRelations.issueId, issue.id))
+          .orderBy(asc(issueRelations.createdAt), asc(issueRelations.relatedIssueId))
+          .all();
+        const scopeHistory = scopeTransitions.history(issue.id, reader);
+        const collaboratingServices = participatingServices(reader, issue);
+        return {
+          issue,
+          summary,
+          repositoryRows,
+          attachmentRows,
+          workspaceRows,
+          ccRows,
+          sessionRows,
+          reporterRows,
+          relatedIssueRows,
+          scopeHistory,
+          collaboratingServices,
+        };
+      },
+    );
     const workspace = workspaceRows[0];
     // Every Issue owns exactly one Workspace. A missing row is storage damage, not a fresh workspace:
     // reporting it as not_created would offer a retry that can only fail with the same code.
@@ -313,7 +261,7 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
         issue,
         attachmentRows,
         ccRows.map(({ person }) => person.subject),
-        relationTokens,
+        relatedIssueRows.map(({ issue }) => issue.id),
       ),
       description: issue.description,
       repositories: repositoryRows.map((repository) => ({
@@ -337,7 +285,6 @@ export function registerIssueRoutes(context: ApiRouteContext, now: () => Date = 
       },
       reporter: reporter ? serializePerson(reporter) : undefined,
       ccRecipients: ccRows.map(({ person }) => serializePerson(person)),
-      ...(versionRows ? { version: await readVersionMerges(stateRoot, versionRows, versionChild) } : {}),
     };
     return detail;
   });

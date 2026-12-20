@@ -1,7 +1,6 @@
 import { writeFile } from "node:fs/promises";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { CallToolRequestSchema, ListToolsRequestSchema, ListResourcesRequestSchema, ListResourceTemplatesRequestSchema, ReadResourceRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { Server } from "@modelcontextprotocol/server";
+import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 
 if (process.env.MCP_FIXTURE_PID_FILE) await writeFile(process.env.MCP_FIXTURE_PID_FILE, String(process.pid), { mode: 0o600 });
 const secret = process.env.MCP_FIXTURE_SECRET ?? "fixture-secret";
@@ -21,7 +20,7 @@ if (process.env.MCP_FIXTURE_HANG) {
     changed = false,
     removed = false,
     rootsChecked = false;
-  server.setRequestHandler(ListToolsRequestSchema, async (request) => {
+  server.setRequestHandler("tools/list", async (request) => {
     if (process.env.MCP_FIXTURE_ROOTS && !rootsChecked) {
       rootsChecked = true;
       await server.ping();
@@ -66,11 +65,10 @@ if (process.env.MCP_FIXTURE_HANG) {
   };
   if (process.env.MCP_FIXTURE_RESOURCES) {
     const description = process.env.MCP_FIXTURE_LARGE_LIST ? "fixture entry ".repeat(2_000) : undefined;
-    server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [{ uri: "fixture://evidence", name: "Evidence", mimeType: "text/plain", description }] }));
-    if (description)
-      server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({ resourceTemplates: [{ uriTemplate: "fixture://evidence/{id}", name: "Evidence template", description }] }));
-    server.setRequestHandler(ReadResourceRequestSchema, async (request, context) => {
-      if (request.params.uri === "fixture://slow") await delay(context.signal);
+    server.setRequestHandler("resources/list", async () => ({ resources: [{ uri: "fixture://evidence", name: "Evidence", mimeType: "text/plain", description }] }));
+    if (description) server.setRequestHandler("resources/templates/list", async () => ({ resourceTemplates: [{ uriTemplate: "fixture://evidence/{id}", name: "Evidence template", description }] }));
+    server.setRequestHandler("resources/read", async (request, context) => {
+      if (request.params.uri === "fixture://slow") await delay(context.mcpReq.signal);
       return {
         contents: [
           request.params.uri.endsWith(".bin")
@@ -80,7 +78,7 @@ if (process.env.MCP_FIXTURE_HANG) {
       };
     });
   }
-  server.setRequestHandler(CallToolRequestSchema, async (request, context) => {
+  server.setRequestHandler("tools/call", async (request, context) => {
     if (request.params.name === "fail") throw new Error(secret);
     if (request.params.name === "tool_error") return { isError: true, content: [{ type: "text", text: secret }], structuredContent: { secret }, _meta: { secret } };
     if (request.params.name === "die") process.exit(19);
@@ -94,7 +92,7 @@ if (process.env.MCP_FIXTURE_HANG) {
     }
     if (request.params.name === "slow") {
       if (process.env.MCP_FIXTURE_SLOW_FILE) await writeFile(process.env.MCP_FIXTURE_SLOW_FILE, String(++slowCalls));
-      await delay(context.signal);
+      await delay(context.mcpReq.signal);
     }
     const data = { pid: process.pid, count: ++count, cwd: process.cwd(), inherited: Boolean(process.env.MCP_PARENT_SECRET) };
     return { content: [{ type: "text", text: JSON.stringify(data).padEnd(Number(process.env.MCP_FIXTURE_RESULT_BYTES ?? 0), "x") }], structuredContent: data };

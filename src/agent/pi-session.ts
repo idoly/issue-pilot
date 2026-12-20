@@ -25,10 +25,10 @@ import {
 import { applicationParameters } from "../configuration/parameters.ts";
 import type { AgentRuntimeConfiguration, DeploymentConfig } from "../domain/contracts.ts";
 import type { McpConfiguration } from "../mcp/client.ts";
-import { createIssueCodemodeExtension } from "./codemode-extension.ts";
+import { createIssueCodemodeExtension, mcpResourceTools } from "./codemode-extension.ts";
 import { createIssueMcpExtension } from "../mcp/pi-extension.ts";
-import { assertIssueLaunchEnvironment, prepareIssueCommand, type PreparedIssueCommand } from "./issue-sandbox.ts";
-import { assertIssueHardlinks, issueNativeTools } from "./native-tools.ts";
+import { assertIssueLaunchEnvironment, prepareIssueCommand, SandboxCleanupFailure, type PreparedIssueCommand } from "./issue-sandbox.ts";
+import { assertIssueHardlinks, issueNativeTools, NativeToolSession } from "./native-tools.ts";
 import type { IssueWorkFileStore } from "../workspace/work-files.ts";
 import { createPiModelRuntime, type PiModelRuntime } from "./model-runtime.ts";
 import { createCapabilityTools, type ServiceToolScope } from "./service-query-tool.ts";
@@ -61,6 +61,7 @@ export interface StartPiSessionOptions {
   gitIdentity?: GitCommitIdentity;
   serviceScopes?: ServiceToolScope[];
   workspaceTool?: ToolDefinition<any, any, any>;
+  nativeTools?: NativeToolSession;
   mcpConfigurations?: McpConfiguration[];
   workFiles?: IssueWorkFileStore;
   systemPrompt: string;
@@ -84,7 +85,6 @@ export interface ManagedPiSession {
   retireAfterRound?: boolean;
   /** Key of the round inputs this session was prepared from (see round-inputs.ts); the engine reuses it only while they match. */
   inputKey?: string;
-  setGitIdentity(identity: GitCommitIdentity): void;
   prompt(message: string, images?: ImageContent[], command?: string, signal?: AbortSignal): Promise<void>;
   stop(): Promise<void>;
 }
@@ -258,8 +258,6 @@ export async function assertSessionFileComplete(file: string): Promise<void> {
   }
 }
 
-const mcpResourceTools = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"];
-
 const applicationExtensionPaths = new Set(["<inline:issue-pilot-codemode>", "<inline:issue-pilot-mcp>", "<inline:issue-pilot-input>"]);
 const protectedToolNames = ["read", "bash", "powershell", "edit", "write", "grep", "find", "ls", "codemode", "service_query", "workspace", "output"];
 
@@ -388,12 +386,13 @@ export function gitIdentityEnvironment(identity?: GitCommitIdentity): Record<str
 
 function sessionTools(
   options: StartPiSessionOptions,
-  identityEnvironment: () => Record<string, string>,
   settings: SettingsManager,
   model: AgentSession["model"],
   dms: Pick<DmsQueryRound, "query">,
+  nativeTools: NativeToolSession,
 ): ToolDefinition<any, any, any>[] {
   const { context, deploymentConfig, workspaceRoot, workFiles, serviceScopes } = options;
+  const identityEnvironment = gitIdentityEnvironment(options.gitIdentity);
   const tools = createCapabilityTools(context, deploymentConfig, { workFiles, serviceScopes, dms });
   tools.unshift(
     ...issueNativeTools(
@@ -420,8 +419,9 @@ function sessionTools(
         PI_REASONING_LEVEL: context.model.thinkingLevel,
         ...(settings.getShellPath() ? { ISSUE_PILOT_SHELL_PATH: settings.getShellPath()! } : {}),
         ...(settings.getShellCommandPrefix() ? { ISSUE_PILOT_SHELL_PREFIX: settings.getShellCommandPrefix()! } : {}),
-        ...identityEnvironment(),
+        ...identityEnvironment,
       }),
+      nativeTools,
     ),
   );
   return tools;
@@ -644,6 +644,7 @@ export class PiSessionRuntime {
       .flatMap((extension) => [...extension.tools.values()].map((tool) => tool.definition));
     assertExtensionToolNames(extensions.extensions);
 
+    const nativeTools = options.nativeTools ?? new NativeToolSession(workspaceRoot);
     let dmsRound: DmsQueryRound | undefined;
     const dms: Pick<DmsQueryRound, "query"> = {
       query: (...args) => {
@@ -658,7 +659,6 @@ export class PiSessionRuntime {
         ...extensionTools.filter((tool) => tool.defaultActive !== false && (!tool.exposure || tool.exposure === "direct" || tool.exposure === "model-only")).map((tool) => tool.name),
       ];
       const allowedTools = [...requiredTools, ...extensionTools.filter((tool) => tool.exposure !== "hidden").map((tool) => tool.name), "mcp__*", ...mcpResourceTools];
-      let identityEnvironment = gitIdentityEnvironment(options.gitIdentity);
       const { session } = await createAgentSession({
         cwd: workspaceRoot,
         agentDir: agentDirectory,
@@ -666,7 +666,7 @@ export class PiSessionRuntime {
         model,
         thinkingLevel: context.model.thinkingLevel,
         tools: allowedTools,
-        customTools: [...sessionTools(options, () => identityEnvironment, settingsManager, model, dms), ...(options.workspaceTool ? [options.workspaceTool] : [])],
+        customTools: [...sessionTools(options, settingsManager, model, dms, nativeTools), ...(options.workspaceTool ? [options.workspaceTool] : [])],
         sessionManager: options.manager,
         settingsManager,
         resourceLoader,
@@ -716,29 +716,29 @@ export class PiSessionRuntime {
         get streaming() {
           return session.isStreaming;
         },
-        setGitIdentity: (identity) => {
-          identityEnvironment = gitIdentityEnvironment(identity);
-        },
         prompt: async (message, images = [], command, signal) => {
           signal?.throwIfAborted();
+          if (stop) throw new Error("pi_session_stopped");
+          nativeTools.begin();
           modelResponseFailed = false;
-          if (command) await session.sendCustomMessage({ customType: "issue-context", content: message, display: false }, { triggerTurn: false });
-          const promptFailure = new Promise<never>((_resolve, reject) => {
-            rejectPrompt = reject;
-          });
-          signal?.throwIfAborted();
-          acceptingInput = true;
           const abort = () => {
             acceptingInput = false;
             watchdog.stop();
             void session.abort().catch((error: unknown) => rejectPrompt?.(error instanceof Error ? error : new Error("agent_abort_failed")));
           };
-          signal?.addEventListener("abort", abort, { once: true });
-          watchdog.start();
           const queries = new DmsQueryRound();
-          dmsRound = queries;
           let failure: unknown;
           try {
+            if (command) await session.sendCustomMessage({ customType: "issue-context", content: message, display: false }, { triggerTurn: false });
+            signal?.throwIfAborted();
+            if (stop) throw new Error("pi_session_stopped");
+            const promptFailure = new Promise<never>((_resolve, reject) => {
+              rejectPrompt = reject;
+            });
+            acceptingInput = true;
+            signal?.addEventListener("abort", abort, { once: true });
+            watchdog.start();
+            dmsRound = queries;
             await Promise.race([session.prompt(command ?? message, images.length ? { images } : undefined), promptFailure]);
             // Pi resolves after its retry policy settles, including terminal model errors.
             if (modelResponseFailed) throw new Error("model_response_failed");
@@ -751,11 +751,14 @@ export class PiSessionRuntime {
             rejectPrompt = undefined;
             watchdog.stop();
             dmsRound = undefined;
-            try {
-              await queries.close();
-            } catch (cleanup) {
-              // oxlint-disable-next-line no-unsafe-finally -- preserve both the round failure and disposal failure.
-              throw new Error("dms_mcp_connection_cleanup_failed", { cause: new AggregateError(failure === undefined ? [cleanup] : [failure, cleanup]) });
+            const results = await Promise.allSettled([nativeTools.close(), queries.close()]);
+            const errors = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
+            if (errors.length) {
+              if (failure !== undefined) errors.unshift(failure);
+              // oxlint-disable-next-line no-unsafe-finally -- cancellation must not conceal incomplete sandbox cleanup.
+              if (results[0].status === "rejected") throw new SandboxCleanupFailure(errors, "issue_tool_cleanup_failed");
+              // oxlint-disable-next-line no-unsafe-finally -- retain both the prompt and cleanup failures.
+              throw new Error("dms_mcp_connection_cleanup_failed", { cause: new AggregateError(errors) });
             }
           }
         },
@@ -771,6 +774,11 @@ export class PiSessionRuntime {
                     watchdog.stop();
                     unsubscribe();
                     await abortAndDispose(session);
+                  } catch (error) {
+                    failures.push(error);
+                  }
+                  try {
+                    await nativeTools.close();
                   } catch (error) {
                     failures.push(error);
                   }

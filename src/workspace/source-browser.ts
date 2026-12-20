@@ -5,18 +5,15 @@ import { link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat
 import path from "node:path";
 
 import { eq } from "drizzle-orm";
-import { alias } from "drizzle-orm/sqlite-core";
 
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { isClassifiedOwnerFailure } from "../diagnostics.ts";
-import { versionBranchName } from "../domain/contracts.ts";
 import { domainError } from "../domain/errors.ts";
 import { localCommandExecutor, type CommandExecutionOptions, type CommandExecutor } from "../process.ts";
 import type { Database } from "../db/client.ts";
 import { issueRepositories, issueWorkspaces, issues } from "../db/schema.ts";
 import { assertNoEmbeddedRepository, trustedGitArgs, trustedGitEnvironment } from "./git-command.ts";
 import { issueRepositoryWorkspaceNames, managedGitDirectoryExists, WorktreeManager } from "./git.ts";
-import { issueComparisonBase } from "./issue-git.ts";
 import { recordedSharedSnapshot, resolveRecordedRepository } from "./runtime.ts";
 import type { WorkFileRepository } from "./work-files.ts";
 import { classifyRepositoryState, hasRepositoryView, issueRoot } from "./state.ts";
@@ -46,10 +43,15 @@ type IssueReference = { id: string; key: string };
 type SourceContext = {
   root: string;
   workingBranch: string | null;
+  /** Cold snapshot: root is the bare store, and every read must name this exact commit. */
   head?: string;
   /** Validated isolated store of a development workspace; writes reuse it instead of rescanning. */
   store?: string;
 };
+
+function gitLocation(source: SourceContext): string[] {
+  return [source.head ? "--git-dir" : "-C", source.root];
+}
 
 type SourceRevisionContext = {
   source: SourceContext;
@@ -108,8 +110,6 @@ async function readSourceBytes(handle: FileHandle): Promise<Buffer> {
   }
   return Buffer.concat(chunks, size);
 }
-
-const parents = alias(issues, "parent");
 
 export class SourceBrowser {
   private readonly database: Database;
@@ -254,7 +254,7 @@ export class SourceBrowser {
       const entry = await this.snapshotEntry(snapshot, selected);
       if (entry?.mode === "040000") throw domainError("source_path_not_file");
       if (entry?.mode.startsWith("100")) {
-        const content = await this.gitFile({ root: snapshot.store, workingBranch: null }, `${snapshot.commit}:${selected}`, "source_history_timeout", "source_path_not_found");
+        const content = await this.gitFile({ root: snapshot.store, workingBranch: null, head: snapshot.commit }, `${snapshot.commit}:${selected}`, "source_history_timeout", "source_path_not_found");
         const bytes = Buffer.from(content);
         return { path: selected, content, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
       }
@@ -297,7 +297,7 @@ export class SourceBrowser {
       if (ancestors.length === 64) break;
     }
     if (ancestors.length) {
-      const result = await this.runGit(["-C", snapshot.store, "cat-file", "--batch-check=%(objecttype)", "-Z"], {
+      const result = await this.runGit(["--git-dir", snapshot.store, "cat-file", "--batch-check=%(objecttype)", "-Z"], {
         ...this.commandOptions(),
         input: Buffer.from(ancestors.join("\0") + "\0"),
       });
@@ -315,7 +315,7 @@ export class SourceBrowser {
   }
 
   private async snapshotEntries(snapshot: ColdSnapshot, tree: string, selected?: string) {
-    const result = await this.runGit(["-C", snapshot.store, "ls-tree", "-lz", tree, "--", ...(selected ? [selected] : [])], this.commandOptions());
+    const result = await this.runGit(["--git-dir", snapshot.store, "ls-tree", "-lz", tree, "--", ...(selected ? [selected] : [])], this.commandOptions());
     if (result.killed) throw domainError("source_history_timeout");
     if (result.code !== 0) throw domainError("source_git_binding_invalid");
     return result.stdout
@@ -692,8 +692,7 @@ export class SourceBrowser {
     const offset = cursor?.offset ?? 0;
     const result = await this.runGit(
       [
-        "-C",
-        context.root,
+        ...gitLocation(context),
         "log",
         `-${issuePilotConfig.limits.sourceBrowser.historyCommits + 1}`,
         `--skip=${offset}`,
@@ -815,7 +814,7 @@ export class SourceBrowser {
       const limit = issuePilotConfig.limits.sourceBrowser.changeFiles;
       const listed = files.slice(0, limit);
       const counts = await this.issueLineCounts(range, listed);
-      return { base: range.base, versionBranch: range.versionBranch, files: listed.map((file) => ({ ...file, ...counts.get(file.path)! })), truncated: files.length > limit };
+      return { base: range.base, files: listed.map((file) => ({ ...file, ...counts.get(file.path)! })), truncated: files.length > limit };
     } catch (error) {
       if (error instanceof Error && error.message === "command_output_too_large") throw domainError("source_diff_too_large");
       throw error;
@@ -837,14 +836,11 @@ export class SourceBrowser {
     if (!file) throw domainError("source_diff_file_not_found");
     const before = file.status === "added" ? null : await this.revisionFile(range.source, range.base, file.previousPath ?? file.path);
     const after = file.status === "deleted" ? null : range.target ? await this.revisionFile(range.source, range.target, file.path) : (await this.workingFile(range.source, file.path)).content;
-    return { file, base: range.base, versionBranch: range.versionBranch, before, after };
+    return { file, base: range.base, before, after };
   }
 
-  /**
-   * The Issue's base and what it is compared with: a working tree (target null) or a released commit. The base is the
-   * recorded one, or for a version child that updated from its version branch, that branch's merge base.
-   */
-  private async issueRange(issue: IssueReference, repositoryName: string): Promise<{ source: SourceContext; base: string; target: string | null; versionBranch: string | null }> {
+  /** Compare the recorded baseline with the working tree (target null) or the released commit. */
+  private async issueRange(issue: IssueReference, repositoryName: string): Promise<{ source: SourceContext; base: string; target: string | null }> {
     const selection = await this.selectRepository(issue, repositoryName);
     const base = selection.repository.commitBefore;
     if (selection.state === "read_only" || !base || !/^[a-f0-9]{40}$/.test(base)) throw domainError("source_issue_base_unavailable");
@@ -858,18 +854,15 @@ export class SourceBrowser {
       target = source.head ?? "HEAD";
     }
     // Never fetch: a base the local store does not hold has no comparison to offer.
-    const known = await this.runGit(["-C", source.root, "cat-file", "-e", `${base}^{commit}`], this.commandOptions());
+    const known = await this.runGit([...gitLocation(source), "cat-file", "-e", `${base}^{commit}`], this.commandOptions());
     if (known.killed) throw domainError("source_diff_timeout");
     if (known.code !== 0) throw domainError("source_issue_base_unavailable");
-    const [child] = await this.database.select({ versionName: parents.versionName }).from(issues).innerJoin(parents, eq(parents.id, issues.parentIssueId)).where(eq(issues.id, issue.id)).limit(1);
-    const start = await issueComparisonBase(source.root, target ?? "HEAD", base, child?.versionName ? versionBranchName(child.versionName) : null);
-    return { source, target, ...start };
+    return { source, base, target };
   }
 
   private issueDiffArguments(range: { source: SourceContext; base: string; target: string | null }, format: "--name-status" | "--numstat", selected: string) {
     return [
-      "-C",
-      range.source.root,
+      ...gitLocation(range.source),
       "diff",
       "--ignore-submodules=all",
       "--no-ext-diff",
@@ -954,11 +947,11 @@ export class SourceBrowser {
   private async revisionContext(issue: IssueReference, repositoryName: string, revision: string): Promise<SourceRevisionContext> {
     if (!/^[a-f0-9]{40}$/.test(revision)) throw domainError("invalid_source_revision");
     const source = await this.committedContext(issue, repositoryName);
-    const ancestor = await this.runGit(["-C", source.root, "merge-base", "--is-ancestor", revision, source.head ?? "HEAD"], this.commandOptions());
+    const ancestor = await this.runGit([...gitLocation(source), "merge-base", "--is-ancestor", revision, source.head ?? "HEAD"], this.commandOptions());
     if (ancestor.killed) throw domainError("source_history_timeout");
     if (ancestor.code === 1) throw domainError("source_commit_not_found");
     if (ancestor.code !== 0) throw domainError("source_history_failed");
-    const parents = await this.runGit(["-C", source.root, "rev-list", "--parents", "-n", "1", revision], this.commandOptions());
+    const parents = await this.runGit([...gitLocation(source), "rev-list", "--parents", "-n", "1", revision], this.commandOptions());
     if (parents.killed) throw domainError("source_history_timeout");
     if (parents.code !== 0) throw domainError("source_history_failed");
     const hashes = parents.stdout.trim().split(/\s+/);
@@ -967,7 +960,17 @@ export class SourceBrowser {
   }
 
   private async changedFiles(context: SourceRevisionContext, selected: string): Promise<SourceCommitFile[]> {
-    const argumentsBeforeRange = ["-C", context.source.root, context.parent ? "diff" : "diff-tree", "--ignore-submodules=all", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", "-C"];
+    const argumentsBeforeRange = [
+      ...gitLocation(context.source),
+      context.parent ? "diff" : "diff-tree",
+      "--ignore-submodules=all",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--name-status",
+      "-z",
+      "-M",
+      "-C",
+    ];
     const range = context.parent ? [context.parent, context.revision] : ["--root", "--no-commit-id", "-r", context.revision];
     const result = await this.runGit([...argumentsBeforeRange, ...range, "--", ...(selected ? [selected] : [])], this.commandOptions());
     if (result.killed) throw domainError("source_history_timeout");
@@ -1049,7 +1052,7 @@ export class SourceBrowser {
   }
 
   private async gitFile(context: SourceContext, object: string, timeoutError: string, commandError: string): Promise<string> {
-    const result = await this.runGit(["-C", context.root, "cat-file", "blob", object], {
+    const result = await this.runGit([...gitLocation(context), "cat-file", "blob", object], {
       ...this.commandOptions(issuePilotConfig.limits.sourceBrowser.fileBytes),
       strictStdoutUtf8: true,
     }).catch((error) => {
@@ -1108,7 +1111,7 @@ export class SourceBrowser {
       workingDirectory !== context.root ||
       branch !== context.workingBranch ||
       !gitDirectory ||
-      path.dirname(gitDirectory) !== path.join(expectedStore, "worktrees")
+      (gitDirectory !== expectedStore && path.dirname(gitDirectory) !== path.join(expectedStore, "worktrees"))
     )
       throw domainError("source_git_binding_invalid");
     const pointer = (await readFile(path.join(gitDirectory, "gitdir"), "utf8")).trim();

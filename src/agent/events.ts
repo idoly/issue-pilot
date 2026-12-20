@@ -14,12 +14,13 @@ type AgentWireEvent =
   | (MessageEndEvent & { message: MessageEndEvent["message"] & { displayTruncated?: boolean } })
   | (ToolCompletionEvent & { result: ToolCompletionEvent["result"] & { nestedCalls?: NestedToolCalls; displayTruncated?: boolean; queryResult?: QueryResultReference } })
   | (ToolUpdateEvent & { partialResult: ToolUpdateEvent["partialResult"] & { displayTruncated?: boolean } })
+  | { type: "session_bound"; sessionVersion: string }
   | { type: "session_reset" }
   | { type: "issue_run_state"; state: AgentRunState }
   // delivery: still waiting for a round, or never delivered (cancelled or scope changed); absent once started.
   | { type: "issue_user"; message: string; images?: ImageContent[]; delivery?: "queued" | "rejected" }
   | { type: "issue_user_delivery"; entryId: string; state: "started" | "rejected" }
-  | { type: "issue_status"; status: "complete" | "error" | "cancelled" };
+  | { type: "issue_status"; status: "complete" | "error" | "cancelled"; lastError?: string };
 
 export interface RunEvent {
   id: string;
@@ -182,8 +183,8 @@ export function subscribeBufferedAgentDisplayEvents(bus: AgentEventBus, issueId:
     pending.push({ event, bytes });
   };
   const stop = bus.subscribe(issueId, (event) => {
-    // Events the Web does not read neither reach the socket nor count toward the pending budget.
-    if (closed || !webAgentEvent(event.event)) return;
+    // Queue binding control frames in publication order, but never as conversation entries.
+    if (closed || (event.event.type !== "session_bound" && !webAgentEvent(event.event))) return;
     let displayed: RunEvent;
     try {
       displayed = webDisplayEvent(event);

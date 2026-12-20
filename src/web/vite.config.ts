@@ -23,7 +23,11 @@ const iconNames = new Set(iconFiles);
 const iconPrefix = `assets/editor-icons-${materialVersion}/`;
 const iconLicenses = `Material Icon Theme — https://github.com/material-extensions/vscode-material-icon-theme\n${readFileSync(path.join(materialRoot, "LICENSE"), "utf8")}\n\nCodicons © Microsoft Corporation — https://github.com/microsoft/vscode-codicons\nOriginal icon font, licensed under CC BY 4.0. The code browser uses the unchanged font distributed in monaco-editor ${monacoVersion}, from https://github.com/microsoft/vscode-codicons.\n${readFileSync(path.resolve("src/web/src/ui/codicons.LICENSE"), "utf8")}\n\nMonaco Editor © Microsoft Corporation — https://github.com/microsoft/monaco-editor\n${readFileSync(path.join(monacoRoot, "LICENSE"), "utf8")}\n${readFileSync(path.join(monacoRoot, "ThirdPartyNotices.txt"), "utf8")}`;
 
-const interfaceLicenses = `Geist and Geist Mono — https://github.com/vercel/geist-font\n${readFileSync(path.resolve("src/web/src/ui/assets/Geist-OFL.txt"), "utf8")}\n\nPhosphor Icons — https://github.com/phosphor-icons/core\n${readFileSync(path.resolve("src/web/src/ui/assets/Phosphor-LICENSE.txt"), "utf8")}`;
+const terminalLicenses = [
+  "Pi — https://github.com/earendil-works/pi\n" + readFileSync(path.resolve("src/web/src/ui/pi.LICENSE"), "utf8"),
+  ...["@xterm/xterm", "@xterm/addon-fit"].map((name) => name + "\n" + readFileSync(path.resolve(path.dirname(require.resolve(name)), "..", "LICENSE"), "utf8")),
+].join("\n\n");
+const interfaceLicenses = `Geist and Geist Mono — https://github.com/vercel/geist-font\n${readFileSync(path.resolve("src/web/src/ui/assets/Geist-OFL.txt"), "utf8")}\n\nPhosphor Icons — https://github.com/phosphor-icons/core\n${readFileSync(path.resolve("src/web/src/ui/assets/Phosphor-LICENSE.txt"), "utf8")}\n\n${terminalLicenses}`;
 
 function editorIconAssets(): Plugin {
   return {
@@ -115,5 +119,5 @@ export default defineConfig({
   preview: { host: issuePilotConfig.web.host, port: issuePilotConfig.web.port, proxy: apiProxy },
   test: { setupFiles: ["./src/test-setup.ts"] },
   // The manifest (dist/.vite, not served) records this generation for scripts/prune-web-assets.ts.
-  build: { target: "es2022", manifest: true, rollupOptions: { input: path.join(import.meta.dirname, "index.html") } },
+  build: { target: "es2022", manifest: true },
 });

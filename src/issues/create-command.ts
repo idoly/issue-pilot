@@ -5,11 +5,10 @@ import type { DatabaseConnection, DatabaseReader } from "../db/client.ts";
 import { dingtalkIssueImports, environments, issues, serviceDeployments, services } from "../db/schema.ts";
 import { credentialOwnerSubject, issueScopeForWorkMode, ISSUE_WORK_MODES, requiresDeveloperOwner, type IssueWorkMode } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
-import { choice, text } from "../domain/input.ts";
+import { choice, closedRecord, text } from "../domain/input.ts";
 import { IssueCreatedError } from "./creation-receipt.ts";
 import { createIssueRecord, type DingtalkImportClaim } from "./create.ts";
-import { assertRelationSets, parseDependencyIssueKeys, parseIssueMetadataInput, parseRelatedIssueKeys, requireDevelopmentOwner, validateRelatedIssues } from "./form-input.ts";
-import { parseVersionInput, validateDependencies } from "./version.ts";
+import { ISSUE_FORM_FIELDS, parseIssueMetadataInput, parseRelatedIssueKeys, requireDevelopmentOwner, validateRelatedIssues } from "./form-input.ts";
 import { removePendingAttachments, type PendingAttachment } from "../workspace/attachments.ts";
 
 export async function resolveCreationScope(db: DatabaseReader, workMode: IssueWorkMode, serviceKey: string) {
@@ -43,12 +42,9 @@ export async function createIssue(
   const failures: unknown[] = [];
   try {
     const mode = choice(input.workMode, "work_mode", ISSUE_WORK_MODES);
-    // A version's main Issue only analyses production, but creating a version needs the developer role. A falsy
-    // versionName that is not absent never creates a version: parseVersionInput refuses it.
-    const authorizedMode: IssueWorkMode = input.versionName ? "development_feature" : mode;
-    const reporterSubject = await options.authorize(authorizedMode);
+    const reporterSubject = await options.authorize(mode);
     return await context.runScopeExclusive(async () => {
-      await options.authorize(authorizedMode);
+      await options.authorize(mode);
       options.signal?.throwIfAborted();
       const source = options.dingtalk;
       if (source) {
@@ -61,18 +57,14 @@ export async function createIssue(
         if (existing) return { created: false, issue: existing.issue };
       }
       if (Object.hasOwn(input, "environmentKey") || Object.hasOwn(input, "type")) throw new DomainError("issue_create_scope_contract_invalid", "bad_request");
+      closedRecord(input, [...ISSUE_FORM_FIELDS, "serviceKey", "workMode"], "invalid_issue");
       const metadata = await parseIssueMetadataInput(db, input);
       const { environment, type, serviceId } = await resolveCreationScope(db, mode, text(input.serviceKey, "service_key", 100));
       if (requiresDeveloperOwner(environment.kind)) await requireDevelopmentOwner(db, credentialOwnerSubject({ assigneeSubject: metadata.assigneeSubject, reporterSubject }));
-      const version = parseVersionInput(db, input, mode);
       const relatedKeys = parseRelatedIssueKeys(input);
-      const dependencyKeys = parseDependencyIssueKeys(input);
-      assertRelationSets(relatedKeys, dependencyKeys);
       const relatedIssueIds = (await validateRelatedIssues(db, relatedKeys)).map(({ id }) => id);
-      const dependencyIssueIds = (await validateRelatedIssues(db, dependencyKeys)).map(({ id }) => id);
       const issueId = randomUUID();
-      validateDependencies(db, { id: issueId, parentIssueId: version.parentIssueId }, dependencyIssueIds);
-      return context.engine.runExclusive([issueId, ...relatedIssueIds, ...dependencyIssueIds], async (reservation) => {
+      return context.engine.runExclusive([issueId, ...relatedIssueIds], async (reservation) => {
         options.signal?.throwIfAborted();
         const issue = await createIssueRecord({
           database: db,
@@ -80,16 +72,14 @@ export async function createIssue(
           issueId,
           reporterSubject,
           relatedIssueIds,
-          dependencyIssueIds,
           attachments: options.attachments,
-          values: { ...metadata, environmentId: environment.id, type, serviceId, ...version },
+          values: { ...metadata, environmentId: environment.id, type, serviceId },
           now: options.now?.() ?? new Date(),
           ...(source ? { dingtalk: source } : {}),
         });
-        // Once the record returns, neither scheduling nor assembling a response can undo creation. A version number
-        // is not a task: its main Issue waits for the user's first message.
+        // Once the record returns, neither scheduling nor assembling a response can undo creation.
         try {
-          if (options.startAgent !== false && !version.versionName) reservation.enqueue(issue.id);
+          if (options.startAgent !== false) reservation.enqueue(issue.id);
         } catch (cause) {
           throw new IssueCreatedError("issue_created_enqueue_unconfirmed", issue.key, { cause });
         }

@@ -81,7 +81,6 @@ function context(options: { writable: boolean; capability?: "dms" }): AgentSessi
     model: { provider: "test-provider", modelId: "test-model", thinkingLevel: "medium" },
     capabilities: options.capability ? [options.capability] : [],
     codemode: "off",
-    canModifyCode: options.writable,
   };
 }
 

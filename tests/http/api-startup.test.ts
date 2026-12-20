@@ -1,5 +1,6 @@
 import { OperationError } from "../../src/operation-error.ts";
 import assert from "node:assert/strict";
+import { planServiceChange } from "../../src/workspace/issue-services.ts";
 import { git } from "../helpers/git.ts";
 import { EventEmitter } from "node:events";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
@@ -129,7 +130,9 @@ test("serves recorded Issue code after restart without fetching or rebuilding hi
       .where(eq(issues.key, String(unrelated.id)));
     const projects = new IssueProjectManager(database.db, fixture.root);
     for (const issue of [record!, other!]) {
-      const { runtimeRoot: workspacePath } = await projects.prepare(issue, "test");
+      const { runtimeRoot: workspacePath } = await projects.prepare(issue, "test", {
+        change: planServiceChange(database.db, issue, issue.serviceId, { operation: "include", repositories: ["restart-1"] })!,
+      });
       await database.db.update(issueWorkspaces).set({ runtimeReady: true }).where(eq(issueWorkspaces.issueId, issue.id));
       await database.db.insert(agentSessions).values({ issueId: issue.id, sessionFile: path.join(workspacePath, ".session-fixture.jsonl") });
     }

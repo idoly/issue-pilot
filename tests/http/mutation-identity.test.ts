@@ -10,7 +10,7 @@ import type { AgentReservation } from "../../src/agent/contracts.ts";
 import { AgentEngine } from "../../src/agent/engine.ts";
 import { loadRoundInputs } from "../../src/agent/round-inputs.ts";
 import { sessionTranscript } from "../../src/agent/events.ts";
-import { createPrivateSessionManager, type GitCommitIdentity, type ManagedPiSession } from "../../src/agent/pi-session.ts";
+import { createPrivateSessionManager, type ManagedPiSession } from "../../src/agent/pi-session.ts";
 import { openDatabase } from "../../src/db/client.ts";
 import { agentSessions, issues, issueWorkspaces, subjects } from "../../src/db/schema.ts";
 import { DomainError } from "../../src/domain/errors.ts";
@@ -34,14 +34,14 @@ for (const [mode, wait] of [
       const internal = engine as unknown as {
         sessionQueue: KeyedSerialQueue;
         admissionQueue: KeyedSerialQueue;
-        run(issueId: string, message?: string): Promise<void>;
+        run(issueId: string, request: { entryId: string }): Promise<void>;
       };
       const dispatched: Array<string | undefined> = [];
-      const identities: GitCommitIdentity[] = [];
       let manager = SessionManager.inMemory(f.root);
-      internal.run = async (_issueId, message) => {
-        dispatched.push(message);
-      };
+      if (mode === "queued")
+        internal.run = async (_issueId, request) => {
+          dispatched.push(request.entryId);
+        };
       context.mock.method(f.engine, "send", (...args: Parameters<AgentEngine["send"]>) => engine.send(...args));
       let release!: () => void, entered!: () => void;
       const gate = new Promise<void>((resolve) => {
@@ -68,9 +68,6 @@ for (const [mode, wait] of [
             // Prepared from the Issue's current round inputs, so the next round may reuse it.
             inputKey: loadRoundInputs(database.db, issueId).key,
             session: { sessionManager: manager },
-            setGitIdentity(identity: GitCommitIdentity) {
-              identities.push(identity);
-            },
             async prompt(message: string) {
               dispatched.push(message);
             },
@@ -106,7 +103,6 @@ for (const [mode, wait] of [
         assert.equal(denied.statusCode, 400, denied.body);
         assert.equal(denied.json().error, "invalid_current_subject");
         assert.deepEqual(dispatched, []);
-        assert.deepEqual(identities, []);
         assert.deepEqual(sessionTranscript(manager, issueId), []);
         assert.deepEqual(await database.db.select().from(agentSessions).where(eq(agentSessions.issueId, issueId)), []);
         assert.equal(engine.isRunning(issueId), false);
@@ -127,7 +123,7 @@ for (const [mode, wait] of [
           transcript.map(({ event }) => event),
           [{ type: "issue_user", message: "accepted continuation", ...(mode === "queued" ? { delivery: "queued" } : {}) }],
         );
-        if (mode === "queued") assert.deepEqual(dispatched, ["accepted continuation"]);
+        if (mode === "queued") assert.deepEqual(dispatched, [transcript[0]!.id]);
         else {
           // The live session is reused for the admitted input's round.
           assert.equal(dispatched.length, 1);

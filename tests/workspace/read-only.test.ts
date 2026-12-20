@@ -1,6 +1,7 @@
 import { createBareRemote, git } from "../helpers/git.ts";
 import { registerTestRepositories } from "../helpers/repositories.ts";
 import assert from "node:assert/strict";
+import { planServiceChange } from "../../src/workspace/issue-services.ts";
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -69,14 +70,15 @@ test("read-only preparation validates related context before preparing repositor
       return { cachePath: path.join(root, "cache"), workspacePath: checkout, baseBranch: "main", workingBranch: null, baseCommit: "fixture-commit" };
     };
     const projects = new IssueProjectManager(database.db, root, worktrees);
-    await assert.rejects(projects.prepare(issue!, "prod"), { message: "related_issue_context_unavailable" });
+    const select = () => projects.prepare(issue!, "prod", { change: planServiceChange(database.db, issue!, issue!.serviceId, { operation: "include", repositories: ["remote"] })! });
+    await assert.rejects(select(), { message: "related_issue_context_unavailable" });
     assert.equal(preparations, 0);
     assert.equal(await readFile(relatedRoot, "utf8"), "preserve recovery evidence");
     assert.equal((await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id))).length, 0);
 
     await rm(relatedRoot);
     await mkdir(relatedRoot);
-    const prepared = await projects.prepare(issue!, "prod");
+    const prepared = await select();
     assert.equal(preparations, 1);
     assert.equal(prepared.runtimeReady, true);
   } finally {
@@ -121,12 +123,12 @@ test("prepares current read-only issue runtimes from deployment branches", async
     });
 
     const projects = new IssueProjectManager(database.db, root);
-    const prepare = async () => {
-      const prepared = await projects.prepare(issue!, "prod");
+    const prepare = async (alias?: string) => {
+      const prepared = await projects.prepare(issue!, "prod", alias ? { change: planServiceChange(database.db, issue!, issue!.serviceId, { operation: "include", repositories: [alias] })! } : {});
       assert.equal(prepared.runtimeReady, true);
       return prepared.runtimeRoot;
     };
-    assert.equal(await prepare(), rootDirectory);
+    assert.equal(await prepare("orders"), rootDirectory);
     const runtimeDatabase = database.db;
     const runTransaction = runtimeDatabase.transaction.bind(runtimeDatabase);
     const [repository] = await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id));
@@ -135,7 +137,7 @@ test("prepares current read-only issue runtimes from deployment branches", async
     assert.equal(repository!.localPath, null);
     const checkoutRoot = await git(["-C", path.join(issueRoot(root, issue!.key), "remote"), "rev-parse", "--show-toplevel"]);
     assert.equal(path.relative(sharedCheckoutsRoot(root), checkoutRoot).startsWith(".."), false);
-    assert.equal(workspace!.runtimeReady, false);
+    assert.equal(workspace!.runtimeReady, true);
     assert.ok(session!.sessionFile);
     const unchangedAt = new Date(2_000);
     await database.db.update(issueRepositories).set({ updatedAt: unchangedAt }).where(eq(issueRepositories.issueId, issue!.id));
@@ -159,7 +161,8 @@ test("prepares current read-only issue runtimes from deployment branches", async
     await registerTestRepositories(database.db, [extraRemote]);
     const [extraRepository] = await database.db.insert(serviceRepositories).values({ serviceId: service!.id, alias: "extra", url: extraRemote }).returning();
     await database.db.insert(serviceDeploymentRepositories).values({ deploymentId: deployment!.id, repositoryId: extraRepository!.id, baseBranch: "missing" });
-    await assert.rejects(prepare(), /couldn't find remote ref missing/);
+    assert.equal(await prepare(), rootDirectory);
+    await assert.rejects(prepare("extra"), /couldn't find remote ref missing/);
     assert.deepEqual(
       (await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id))).map(({ url }) => url),
       [remote],
@@ -173,14 +176,14 @@ test("prepares current read-only issue runtimes from deployment branches", async
       }
       return runTransaction(...args);
     }) as typeof runtimeDatabase.transaction;
-    await assert.rejects(prepare(), /simulated_readonly_repository_transaction_failure/);
+    await assert.rejects(prepare("extra"), /simulated_readonly_repository_transaction_failure/);
     assert.deepEqual(
       (await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id))).map(({ url }) => url),
       [remote],
     );
     assert.equal((await database.db.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, issue!.id)))[0]!.runtimeReady, false);
     runtimeDatabase.transaction = runTransaction;
-    assert.equal(await prepare(), rootDirectory);
+    assert.equal(await prepare("extra"), rootDirectory);
     assert.deepEqual(
       (await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id))).map(({ url }) => url),
       [remote, extraRemote],

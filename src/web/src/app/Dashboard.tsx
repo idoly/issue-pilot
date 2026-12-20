@@ -1,10 +1,10 @@
 import { Skeleton } from "../ui";
 import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 
-import { canApproveVersionChild, type IssueExecutionItem } from "../data/client";
+import type { IssueExecutionItem } from "../data/client";
 import { ChevronRight } from "../ui/icons";
 import { useApplicationResources } from "./ApplicationResources";
-import { inQueueStatus, pendingApprovalCount, type QueueStatusFilter } from "./issue-list";
+import { inQueueStatus, type QueueStatusFilter } from "./issue-list";
 import { environmentName, executionState, localDateTime, relativeTime } from "./model";
 
 function attentionRank(issue: IssueExecutionItem): number {
@@ -23,17 +23,10 @@ const queueCounts: Array<{ filter: QueueStatusFilter; label: string; tone: strin
 
 /**
  * The home page's live part: counts that open the matching queue, and the unresolved Issues, failures and running
- * work first. Product and developer users, who may approve version children, also see the approvals waiting.
+ * work first.
  */
-export function Dashboard(props: {
-  issues: IssueExecutionItem[];
-  loading: boolean;
-  onSelectIssue: (issueKey: string) => void;
-  /** Receives the counted Issues too, so the queue can pick a scope and a list that show them all. */
-  onOpenQueue?: (filter: QueueStatusFilter, issues: IssueExecutionItem[]) => void;
-  onOpenVersions?: () => void;
-}) {
-  const { catalog, currentUser } = useApplicationResources();
+export function Dashboard(props: { issues: IssueExecutionItem[]; loading: boolean; onSelectIssue: (issueKey: string) => void; onOpenQueue?: (filter: QueueStatusFilter) => void }) {
+  const { catalog } = useApplicationResources();
   // Unchanged rows keep their summary objects across list changes; a minute tick keeps "N 分钟前" truthful.
   const [minute, setMinute] = createSignal(Date.now());
   const minuteTimer = window.setInterval(() => setMinute(Date.now()), 60_000);
@@ -49,7 +42,6 @@ export function Dashboard(props: {
     () => Object.fromEntries(queueCounts.map(({ filter }) => [filter, props.issues.filter((issue) => inQueueStatus(issue, filter)).length])) as Record<QueueStatusFilter, number>,
   );
   const preparing = createMemo(() => activeIssues().filter((issue) => executionState(issue).key === "preparing").length);
-  const approvals = createMemo(() => pendingApprovalCount(props.issues));
   const ready = () => !props.loading;
 
   return (
@@ -61,12 +53,7 @@ export function Dashboard(props: {
               type="button"
               class={["dashboard-kpi", { [count.tone]: ready() && counts()[count.filter] > 0 }]}
               title={`在工单列表中查看${count.label}`}
-              onClick={() =>
-                props.onOpenQueue?.(
-                  count.filter,
-                  props.issues.filter((issue) => inQueueStatus(issue, count.filter)),
-                )
-              }
+              onClick={() => props.onOpenQueue?.(count.filter)}
             >
               <span>{count.label}</span>
               <strong>{ready() ? counts()[count.filter] : "–"}</strong>
@@ -76,12 +63,6 @@ export function Dashboard(props: {
             </button>
           )}
         </For>
-        <Show when={canApproveVersionChild(currentUser()?.role)}>
-          <button type="button" class={["dashboard-kpi", { pending: ready() && approvals() > 0 }]} title="在版本中查看待批准的子工单" onClick={() => props.onOpenVersions?.()}>
-            <span>待批准</span>
-            <strong>{ready() ? approvals() : "–"}</strong>
-          </button>
-        </Show>
       </section>
       <section class="overview-card dashboard-attention" aria-label="未解决工单">
         <header class="overview-card-header">

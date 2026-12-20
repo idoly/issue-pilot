@@ -1,9 +1,6 @@
 import { addAbortListener } from "node:events";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { Client, SSEClientTransport, StreamableHTTPClientTransport, type Tool, type Transport } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { applicationParameters } from "../configuration/parameters.ts";
 import type { McpStdioConfiguration, McpTransport } from "../domain/contracts.ts";
@@ -18,12 +15,7 @@ export interface McpConfiguration {
   enabled: boolean;
   stdio?: McpStdioConfiguration | null;
 }
-export interface McpTool {
-  name: string;
-  description?: string;
-  inputSchema: Record<string, unknown>;
-  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
-}
+export type McpTool = Pick<Tool, "name" | "description" | "annotations"> & { inputSchema: Record<string, unknown> };
 export interface McpSession {
   list(): Promise<McpTool[]>;
   call?(name: string, input: Record<string, unknown>): Promise<unknown>;
@@ -84,63 +76,84 @@ export function createMcpTransport(configuration: McpConfiguration, signal: Abor
   const endpoint = new URL(configuration.url);
   const headers = configuration.authorization ? { Authorization: configuration.authorization } : {};
   const guardedFetch = createMcpFetch(configuration, signal, request);
-  return (
-    configuration.transport === "sse"
-      ? new SSEClientTransport(endpoint, { fetch: guardedFetch, requestInit: { headers } })
-      : new StreamableHTTPClientTransport(endpoint, { fetch: guardedFetch, requestInit: { headers } })
-  ) as Transport;
+  const options = { fetch: guardedFetch, requestInit: { headers } };
+  return configuration.transport === "sse" ? new SSEClientTransport(endpoint, options) : new StreamableHTTPClientTransport(endpoint, options);
 }
 
-/** The settings-page connection test uses the protocol client without starting an Agent. */
-export async function connectMcp(configuration: McpConfiguration, startupSignal: AbortSignal, request: typeof fetch = fetch): Promise<McpSession> {
-  const transport = createMcpTransport(configuration, startupSignal, request);
+/** One SDK connection attempt. DMS owns retries, neither caller replays a tool call. */
+export async function connectToolClient(transport: Transport, signal: AbortSignal, scope: "mcp" | "dms_mcp") {
+  const budget = () => (scope === "mcp" ? applicationParameters().mcpExecutionMs : applicationParameters().dmsExecutionMs);
   const originalClose = transport.close.bind(transport);
   let closing: Promise<void> | undefined;
   const closeTransport = () => (closing ??= Promise.resolve().then(originalClose));
   // Client.connect fires close without awaiting it on initialization failure. The SDK path must
   // settle, while this owner awaits the same original promise and reports any cleanup failure.
   transport.close = () => closeTransport().catch(() => undefined);
-  const client = new Client({ name: "issue-pilot", version: "0.1.0" });
+  const client = new Client({ name: "issue-pilot", version: "0.1.0" }, { versionNegotiation: { mode: "legacy" } });
   let cancellation: ReturnType<typeof addAbortListener> | undefined;
   try {
-    startupSignal.throwIfAborted();
+    signal.throwIfAborted();
     await Promise.race([
-      client.connect(transport, { signal: startupSignal, timeout: applicationParameters().mcpExecutionMs }),
+      client.connect(transport, { signal, timeout: budget() }),
       new Promise<never>((_, reject) => {
-        cancellation = addAbortListener(startupSignal, () => reject(startupSignal.reason));
+        cancellation = addAbortListener(signal, () => reject(signal.reason));
       }),
     ]);
+    signal.throwIfAborted();
   } catch (error) {
     try {
       await closeTransport();
     } catch (cleanupError) {
-      throw new McpFailure("mcp_connection_cleanup_failed", { cause: new AggregateError([error, cleanupError]) });
+      throw new McpFailure(scope + "_connection_cleanup_failed", { cause: new AggregateError([error, cleanupError]) });
     }
-    throw new McpFailure(startupSignal.aborted ? "mcp_timeout_or_aborted" : "mcp_connection_failed", { cause: error });
+    throw new McpFailure(signal.aborted ? scope + "_timeout_or_aborted" : scope + "_connection_failed", { cause: error });
   } finally {
     cancellation?.[Symbol.dispose]();
   }
+  let definitions = new Map<string, Tool>();
+  const options = (signal: AbortSignal) => {
+    const timeout = budget();
+    return { signal, timeout, maxTotalTimeout: timeout };
+  };
   return {
-    async list() {
-      const tools: McpTool[] = [];
+    async listTools(signal: AbortSignal) {
+      // SDK v2 listTools() auto-paginates. Enforce our budgets before requesting the next page.
+      const tools = new Map<string, Tool>();
       const cursors = new Set<string>();
       let cursor: string | undefined;
       do {
-        const result = await client.listTools(cursor ? { cursor } : undefined, { signal: startupSignal, timeout: applicationParameters().mcpExecutionMs });
-        tools.push(...(result.tools as McpTool[]));
-        if (tools.length > limits.tools) throw new McpFailure("mcp_too_many_tools");
-        cursor = result.nextCursor;
-        if (cursor && (cursor.length > 1024 || cursors.has(cursor))) throw new McpFailure("mcp_invalid_cursor");
+        const page = await client.request({ method: "tools/list", params: cursor ? { cursor } : {} }, options(signal));
+        if (tools.size + page.tools.length > limits.tools) throw new McpFailure(scope + "_too_many_tools");
+        cursor = page.nextCursor;
+        if (cursor && (cursor.length > 1024 || cursors.has(cursor))) throw new McpFailure(scope + "_invalid_cursor");
         if (cursor) cursors.add(cursor);
+        for (const tool of page.tools) {
+          if (tools.has(tool.name)) throw new McpFailure(scope + "_duplicate_tool_names");
+          tools.set(tool.name, tool);
+        }
       } while (cursor);
-      if (new Set(tools.map((tool) => tool.name)).size !== tools.length) throw new McpFailure("mcp_duplicate_tool_names");
-      return tools;
+      definitions = tools;
+      return [...tools.values()];
     },
-    call: (name, input) => client.callTool({ name, arguments: input }, undefined, { signal: startupSignal, timeout: applicationParameters().mcpExecutionMs }),
+    callTool(name: string, args: Record<string, unknown>, signal: AbortSignal) {
+      // A manual list does not seed the SDK's output validator cache.
+      const toolDefinition = definitions.get(name);
+      return client.callTool({ name, arguments: args }, { ...options(signal), ...(toolDefinition && { toolDefinition }) });
+    },
     async close() {
       await client.close();
       await closeTransport();
     },
+  };
+}
+
+/** Settings and DingTalk use the protocol client without starting an Agent. */
+export async function connectMcp(configuration: McpConfiguration, signal: AbortSignal, request: typeof fetch = fetch): Promise<McpSession> {
+  const session = await connectToolClient(createMcpTransport(configuration, signal, request), signal, "mcp");
+  return {
+    list: () => session.listTools(signal),
+    call: (name, input) => session.callTool(name, input, signal),
+    close: session.close,
   };
 }
 

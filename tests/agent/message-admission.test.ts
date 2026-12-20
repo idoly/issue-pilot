@@ -1,5 +1,6 @@
 import { pendingAgentMessages } from "../../src/agent/message-delivery.ts";
 import { buildApi } from "../../src/http/api.ts";
+import { sessionBindingVersion } from "../../src/issues/edit-command.ts";
 import { resetIssueSession } from "../../src/agent/session-reset.ts";
 import { modelCatalog } from "../http/fixture.ts";
 import assert from "node:assert/strict";
@@ -17,20 +18,23 @@ import { eq } from "drizzle-orm";
 import { SessionManager, type AgentSession } from "@earendil-works/pi-coding-agent";
 
 import { AgentEngine } from "../../src/agent/engine.ts";
-import {
-  assertSessionFileComplete,
-  createPrivateSessionManager,
-  type GitCommitIdentity,
-  type ManagedPiSession,
-  type PiSessionRuntime,
-  type StartPiSessionOptions,
-} from "../../src/agent/pi-session.ts";
-import type { IssueProjectManager, PreparedIssueProject } from "../../src/workspace/project.ts";
+import { assertSessionFileComplete, type PiSessionRuntime, type StartPiSessionOptions } from "../../src/agent/pi-session.ts";
+import { IssueProjectManager, type PreparedIssueProject } from "../../src/workspace/project.ts";
 import { sessionTranscript } from "../../src/agent/events.ts";
 import { openApplicationDatabase } from "../../src/db/bootstrap.ts";
 import { agentSessions, environments, globalAgentConfiguration, issues, issueWorkspaces, serviceDeployments, services, subjects } from "../../src/db/schema.ts";
 import { claimIssueRoot, issueRoot } from "../../src/workspace/state.ts";
 import { agentRecord } from "../helpers/engine.ts";
+
+/** Admission tests stop at the dispatch boundary: the queue carries IDs, not a second copy of any images. */
+function recordDispatch(engine: AgentEngine, hold?: Promise<void>) {
+  const ids: string[] = [];
+  (engine as unknown as { run(issueId: string, input: { entryId: string }): Promise<void> }).run = async (_issueId, input) => {
+    ids.push(input.entryId);
+    await hold;
+  };
+  return ids;
+}
 
 async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-admission-"));
@@ -109,6 +113,134 @@ test("preserves accepted text and images after a process dies before the round s
   }
 });
 
+test("an unbound stream can cancel the first round while workspace preparation is blocked", { timeout: 10_000 }, async (context) => {
+  const { root, file, database, issue } = await fixture();
+  const preparing = Promise.withResolvers<AbortSignal>();
+  context.mock.method(IssueProjectManager.prototype, "prepare", async (...[, , options]: Parameters<IssueProjectManager["prepare"]>) => {
+    const signal = options?.signal;
+    assert.ok(signal);
+    preparing.resolve(signal);
+    await once(signal, "abort", { signal: context.signal });
+    throw signal.reason;
+  });
+  await database.db.insert(globalAgentConfiguration).values({ id: 1, provider: "fixture", model: "fixture", thinkingLevel: "off", codemode: "off", runtime: {}, apiKey: "fixture-key" });
+  const app = await buildApi({ stateRoot: root, databaseFile: file, modelCatalog, logger: false });
+  const url = "/api/issues/" + issue.key;
+  const headers = { "x-issue-pilot-subject": "admit-owner" };
+  const abort = (version: string) => app.inject({ method: "POST", url: url + "/abort", headers: { ...headers, "x-issue-pilot-session-version": version } });
+  try {
+    const origin = await app.listen({ host: "127.0.0.1", port: 0 });
+    const response = await fetch(origin + url + "/agent-stream", { headers, signal: context.signal });
+    assert.equal(response.status, 200);
+    let wire = "";
+    let started = false;
+    let cancelled = false;
+    for await (const chunk of response.body!) {
+      wire += new TextDecoder().decode(chunk);
+      const frames = wire.split("\n\n").slice(0, -1);
+      if (!started && frames.length) {
+        assert.match(frames[0]!, /^event: snapshot_ready\ndata: .*"sessionVersion":"unbound"/);
+        started = true;
+        assert.equal((await app.inject({ method: "POST", url: url + "/retry", headers })).statusCode, 202);
+        await preparing.promise;
+      }
+      const notice = frames.find((frame) => frame.startsWith("event: session_bound\n"));
+      if (notice && !cancelled) {
+        const binding = database.db.select().from(agentSessions).get()!;
+        const version = sessionBindingVersion(issue.id, binding.sessionFile);
+        assert.equal(notice, "event: session_bound\ndata: " + JSON.stringify({ sessionVersion: version }));
+        const original = await readFile(binding.sessionFile);
+        assert.equal((await abort("unbound")).statusCode, 409);
+        const signal = await preparing.promise;
+        assert.equal(signal.aborted, false);
+        assert.equal((await abort(version)).statusCode, 200);
+        assert.equal(signal.aborted, true);
+        assert.deepEqual(database.db.select().from(agentSessions).all(), [binding]);
+        assert.deepEqual(await readFile(binding.sessionFile), original);
+        assert.deepEqual(sessionTranscript(SessionManager.open(binding.sessionFile), issue.id), []);
+        cancelled = true;
+      }
+      if (cancelled && wire.includes('"state":"idle"')) break;
+    }
+    assert.ok(cancelled);
+    assert.match(wire, /"status":"cancelled"/);
+    assert.equal(wire.split("session_bound").length, 2);
+    assert.ok(!wire.includes(root));
+  } finally {
+    await app.close();
+    await database.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("binding notifications follow commit and a failed observer cannot remove the committed journal", async () => {
+  const { root, database, issue } = await fixture();
+  const notices: string[] = [];
+  const errors: unknown[] = [];
+  const failure = new Error("observer_failed");
+  const engine = new AgentEngine(
+    database.db,
+    root,
+    ({ event }) => {
+      if (event.type !== "session_bound") return;
+      notices.push(event.sessionVersion);
+      throw failure;
+    },
+    (error) => errors.push(error),
+  );
+  (engine as unknown as { run(): Promise<void> }).run = async () => {};
+  try {
+    const directory = issueRoot(root, issue.key);
+    const before = await readdir(directory);
+    database.client.exec("CREATE TRIGGER reject_binding BEFORE INSERT ON issue_pilot_sessions BEGIN SELECT RAISE(ABORT, 'reject_binding'); END");
+    await assert.rejects(engine.send(issue.id, "refused"), (error: Error) => String(error.cause).includes("reject_binding"));
+    assert.deepEqual(notices, []);
+    assert.deepEqual(database.db.select().from(agentSessions).all(), []);
+    assert.deepEqual(await readdir(directory), before);
+    database.client.exec("DROP TRIGGER reject_binding");
+    await engine.send(issue.id, "accepted");
+    await engine.send(issue.id, "follow-up");
+    await engine.close();
+    const binding = database.db.select().from(agentSessions).get()!;
+    assert.deepEqual(notices, [sessionBindingVersion(issue.id, binding.sessionFile)]);
+    assert.deepEqual(errors, [failure]);
+    assert.equal(SessionManager.open(binding.sessionFile).getEntries().length, 2);
+  } finally {
+    await engine.close();
+    await database.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("only one racing first message may bind an Issue, and a stale send cannot initialize it", async () => {
+  const { root, database, issue } = await fixture();
+  const engine = new AgentEngine(database.db, root);
+  const dispatched = recordDispatch(engine);
+  const send = (id: string, version: string) => engine.send(issue.id, id, undefined, [], undefined, { id, subject: "admit-owner" }, version);
+  try {
+    const directory = issueRoot(root, issue.key);
+    const initial = await readdir(directory);
+    await assert.rejects(send("stale", "a".repeat(64)), /agent_session_changed/);
+    assert.deepEqual(await readdir(directory), initial);
+    assert.deepEqual(await database.db.select().from(agentSessions), []);
+    await Promise.all([send("first", "unbound"), assert.rejects(send("second", "unbound"), /agent_session_changed/), send("first", "unbound")]);
+    const binding = database.db.select().from(agentSessions).get()!;
+    await send("second", sessionBindingVersion(issue.id, binding.sessionFile));
+    await engine.close();
+    assert.deepEqual(
+      dispatched,
+      SessionManager.open(binding.sessionFile)
+        .getEntries()
+        .map((entry) => entry.id),
+    );
+    assert.equal(SessionManager.open(binding.sessionFile).getEntries().length, 2);
+  } finally {
+    await engine.close();
+    await database.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("uses one session branch for concurrent admissions and dispatches each message once", async () => {
   const { root, database, issue } = await fixture();
   const engine = new AgentEngine(database.db, root);
@@ -116,11 +248,7 @@ test("uses one session branch for concurrent admissions and dispatches each mess
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const dispatched: Array<{ message: string | undefined }> = [];
-  (engine as unknown as { run(issueId: string, message?: string): Promise<void> }).run = async (_issueId, message) => {
-    dispatched.push({ message });
-    await gate;
-  };
+  const dispatched = recordDispatch(engine, gate);
   try {
     await Promise.all([engine.send(issue.id, "first"), engine.send(issue.id, "second")]);
     const [binding] = await database.db.select().from(agentSessions).where(eq(agentSessions.issueId, issue.id));
@@ -138,7 +266,10 @@ test("uses one session branch for concurrent admissions and dispatches each mess
     assert.equal((await readdir(path.dirname(binding.sessionFile))).filter((name) => name.startsWith(".session-")).length, 1);
     release();
     await engine.close();
-    assert.deepEqual(dispatched, [{ message: "first" }, { message: "second" }]);
+    assert.deepEqual(
+      dispatched,
+      manager.getEntries().map((entry) => entry.id),
+    );
   } finally {
     release();
     await engine.close();
@@ -174,7 +305,6 @@ test("keeps admissions and executed rounds on the same branch during session sta
         // Engine only consumes the public manager surface from the SDK session here.
         session: { sessionManager: options.manager } as AgentSession,
         streaming: false,
-        setGitIdentity() {},
         async stop() {},
         async prompt(message: string) {
           prompts.push(message);
@@ -240,7 +370,6 @@ test("starts Pi on the current session file after admissions during repository p
     t.mock.method(internal.piRuntime, "start", async (options: StartPiSessionOptions) => ({
       session: { sessionManager: options.manager } as AgentSession,
       streaming: false,
-      setGitIdentity() {},
       async stop() {},
       async prompt(message: string) {
         prompts.push(message);
@@ -284,15 +413,12 @@ test("preserves a missing journal binding instead of silently starting another c
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const dispatched: Array<string | undefined> = [];
-  (engine as unknown as { run(issueId: string, message?: string): Promise<void> }).run = async (_issueId, message) => {
-    dispatched.push(message);
-    await gate;
-  };
+  const dispatched = recordDispatch(engine, gate);
   try {
     await engine.send(issue.id, "first");
     const [binding] = await database.db.select().from(agentSessions).where(eq(agentSessions.issueId, issue.id));
     assert.ok(binding);
+    const firstId = SessionManager.open(binding.sessionFile).getEntries()[0]!.id;
     const preserved = path.join(root, "preserved-session.jsonl");
     const original = await readFile(binding.sessionFile);
     await rename(binding.sessionFile, preserved);
@@ -303,7 +429,7 @@ test("preserves a missing journal binding instead of silently starting another c
     assert.equal((await readdir(path.dirname(binding.sessionFile))).filter((name) => name.startsWith(".session-")).length, 0);
     release();
     await engine.close();
-    assert.deepEqual(dispatched, ["first"]);
+    assert.deepEqual(dispatched, [firstId]);
   } finally {
     release();
     await engine.close();
@@ -319,15 +445,12 @@ test("rejects a partial journal write before admission and preserves the incompl
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const dispatched: Array<string | undefined> = [];
-  (engine as unknown as { run(issueId: string, message?: string): Promise<void> }).run = async (_issueId, message) => {
-    dispatched.push(message);
-    await gate;
-  };
+  const dispatched = recordDispatch(engine, gate);
   try {
     await engine.send(issue.id, "first");
     const [binding] = await database.db.select().from(agentSessions).where(eq(agentSessions.issueId, issue.id));
     assert.ok(binding);
+    const firstId = SessionManager.open(binding.sessionFile).getEntries()[0]!.id;
     const failure = Object.assign(new Error("fixture_disk_full"), { code: "ENOSPC" });
     const append = fs.appendFileSync;
     const failAppend: typeof fs.appendFileSync = (file, data, options) => {
@@ -345,7 +468,7 @@ test("rejects a partial journal write before admission and preserves the incompl
     assert.deepEqual(await readFile(binding.sessionFile), damaged);
     release();
     await engine.close();
-    assert.deepEqual(dispatched, ["first"]);
+    assert.deepEqual(dispatched, [firstId]);
   } finally {
     t.mock.restoreAll();
     syncBuiltinESMExports();
@@ -503,14 +626,16 @@ test("durable request receipts deduplicate concurrent sends and survive process 
   const { root, database, issue } = await fixture();
   const engine = new AgentEngine(database.db, root);
   const request = { id: "fixture-request", subject: "admit-owner" };
-  const dispatched: string[] = [];
-  (engine as unknown as { run(issueId: string, message: string): Promise<void> }).run = async (_issueId, message) => {
-    dispatched.push(message);
-  };
+  const dispatched = recordDispatch(engine);
   try {
     await Promise.all([engine.send(issue.id, "exactly one admission", undefined, [], undefined, request), engine.send(issue.id, "exactly one admission", undefined, [], undefined, request)]);
     await engine.close();
-    assert.deepEqual(dispatched, ["exactly one admission"]);
+    assert.deepEqual(
+      dispatched,
+      SessionManager.open(database.db.select().from(agentSessions).get()!.sessionFile)
+        .getEntries()
+        .map((entry) => entry.id),
+    );
     const reopened = new AgentEngine(database.db, root);
     try {
       await reopened.send(issue.id, "exactly one admission", undefined, [], undefined, request);
@@ -603,10 +728,19 @@ test("HTTP receipts preserve sender identity and admission across session reset 
   };
   const app = await buildApi({ stateRoot: root, databaseFile: file, engine, modelCatalog, logger: false });
   const url = `/api/issues/${issue.key}/agent-messages`;
-  const headers = { "x-issue-pilot-subject": "admit-owner", "x-issue-pilot-message-id": "request-1" };
+  const headers = { "x-issue-pilot-subject": "admit-owner", "x-issue-pilot-message-id": "request-1", "x-issue-pilot-session-version": "unbound" };
+  const abortUrl = `/api/issues/${issue.key}/abort`;
   try {
     await database.db.insert(subjects).values({ subject: "other-sender", role: "product" });
     assert.equal((await app.inject({ method: "POST", url, headers: { ...headers, "x-issue-pilot-message-id": "bad id" }, payload: { message: "input" } })).statusCode, 400);
+    for (const endpoint of [url, abortUrl]) {
+      for (const invalid of ["", "UNBOUND", "A".repeat(64), "a".repeat(63), "a".repeat(65), "unbound, unbound"]) {
+        const refused = await app.inject({ method: "POST", url: endpoint, headers: { ...headers, "x-issue-pilot-session-version": invalid }, payload: { message: "input" } });
+        assert.equal(refused.statusCode, 400);
+        assert.deepEqual(refused.json(), { error: "invalid_agent_session_version" });
+      }
+    }
+    assert.equal((await app.inject({ method: "POST", url: abortUrl, headers })).statusCode, 200);
     for (let attempt = 0; attempt < 2; attempt++) {
       const accepted = await app.inject({ method: "POST", url, headers, payload: { message: "input" } });
       assert.equal(accepted.statusCode, 202, accepted.body);
@@ -623,6 +757,14 @@ test("HTTP receipts preserve sender identity and admission across session reset 
       await resetIssueSession(database.db, root, issue, "admit-owner", manager.getSessionId());
     });
     assert.deepEqual((await app.inject({ method: "GET", url: url + "/request-1", headers })).json(), { state: "queued" });
+    const stale = { ...headers, "x-issue-pilot-session-version": sessionBindingVersion(issue.id, binding!.sessionFile) };
+    assert.equal((await app.inject({ method: "POST", url, headers: stale, payload: { message: "input" } })).statusCode, 202);
+    assert.deepEqual((await app.inject({ method: "POST", url, headers: stale, payload: { message: "changed" } })).json(), { error: "agent_message_id_conflict" });
+    for (const endpoint of [url, abortUrl]) {
+      const refused = await app.inject({ method: "POST", url: endpoint, headers: { ...stale, "x-issue-pilot-message-id": "new-request" }, payload: { message: "new input" } });
+      assert.equal(refused.statusCode, 409);
+      assert.deepEqual(refused.json(), { error: "agent_session_changed" });
+    }
     await database.db.update(issues).set({ status: "resolved", resolvedAt: new Date() }).where(eq(issues.id, issue.id));
     assert.equal((await app.inject({ method: "POST", url, headers, payload: { message: "input" } })).statusCode, 202);
     assert.equal((await app.inject({ method: "POST", url, headers: { ...headers, "x-issue-pilot-message-id": "new-request" }, payload: { message: "new input" } })).statusCode, 409);
@@ -676,40 +818,6 @@ test("a receipt waiting on its Issue's admission lane does not hold the applicat
     release();
     await held;
     await app.close();
-    await database.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("a developer-owner session keeps its personal Git identity when another sender writes", async () => {
-  const { root, database, issue } = await fixture();
-  const engine = new AgentEngine(database.db, root);
-  const internal = engine as unknown as {};
-  const directory = issueRoot(root, issue.key);
-  const manager = await createPrivateSessionManager(directory, directory);
-  const identities: GitCommitIdentity[] = [];
-  agentRecord(internal, issue.id).session = {
-    session: { sessionManager: manager } as unknown as AgentSession,
-    streaming: false,
-    setGitIdentity(identity: GitCommitIdentity) {
-      identities.push(identity);
-    },
-    async prompt() {},
-    async stop() {},
-  } as unknown as ManagedPiSession;
-  (engine as unknown as { run(issueId: string, message?: string): Promise<void> }).run = async () => undefined;
-  const sender = { name: "Sender", email: "sender@example.test" };
-  try {
-    // The owner's personal identity is fixed for the session; the sender must not overwrite it.
-    agentRecord(internal, issue.id).personalIdentity = true;
-    await engine.send(issue.id, "owner identity", sender);
-    assert.deepEqual(identities, []);
-    // Other Issues still adopt the caller's identity until a personal environment is attached.
-    agentRecord(internal, issue.id).personalIdentity = false;
-    await engine.send(issue.id, "sender identity", sender);
-    assert.deepEqual(identities, [sender]);
-  } finally {
-    await engine.close();
     await database.close();
     await rm(root, { recursive: true, force: true });
   }

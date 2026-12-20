@@ -11,9 +11,11 @@ import { dependencyPatches } from "../../patches/manifest.ts";
 
 const exec = promisify(execFile);
 const project = fileURLToPath(new URL("../../", import.meta.url));
-const probe = fileURLToPath(new URL("../helpers/zod-security-probe.mjs", import.meta.url));
+const probe = "zod-security-probe.mjs";
 const patchFiles = dependencyPatches.map((patch) => patch.file);
-const targets = [...new Set([...dependencyPatches.map((patch) => patch.name), "@modelcontextprotocol/sdk", "@anthropic-ai/sandbox-runtime"])];
+const targets = [
+  ...new Set([...dependencyPatches.map((patch) => patch.name), "@modelcontextprotocol/client", "@modelcontextprotocol/server", "@modelcontextprotocol/core", "@anthropic-ai/sandbox-runtime"]),
+];
 
 async function patchedPaths(): Promise<string[]> {
   const files = await Promise.all(patchFiles.map((name) => readFile(path.join(project, "patches", name), "utf8")));
@@ -51,6 +53,7 @@ async function fixture() {
         await symlink(path.join(source, entry.name), path.join(root, "node_modules", entry.name));
       }
     }
+    await copyFile(new URL(`../helpers/${probe}`, import.meta.url), path.join(root, probe));
     await mkdir(path.join(root, "scripts"));
     await mkdir(path.join(root, "patches"));
     await copyFile(path.join(project, "scripts/apply-pi-sdk-patch.mjs"), path.join(root, "scripts/apply-pi-sdk-patch.mjs"));
@@ -76,7 +79,7 @@ test("uses upstream Zod 4 guards and retains v3 collection limits with MCP/SRT c
   const original = await hashes(project);
   const { root } = await fixture();
   try {
-    const before = await exec(process.execPath, ["--max-old-space-size=256", probe, root, "before"], { timeout: 15_000, maxBuffer: 1024 * 1024 });
+    const before = await exec(process.execPath, ["--max-old-space-size=256", path.join(root, probe), "before"], { timeout: 15_000, maxBuffer: 1024 * 1024 });
     const pristine = JSON.parse(before.stdout) as { results: Array<{ oversizedIssues: number }>; completionIssues: number };
     assert.equal(pristine.results.length, 6);
     assert.deepEqual(
@@ -87,7 +90,7 @@ test("uses upstream Zod 4 guards and retains v3 collection limits with MCP/SRT c
     const install = path.join(root, "scripts/apply-pi-sdk-patch.mjs");
     const first = await exec(process.execPath, [install], { cwd: root });
     assert.match(first.stdout, /Verified dependency patch: zod@4\.6\.7/);
-    const after = await exec(process.execPath, ["--max-old-space-size=256", probe, root, "after"], { timeout: 15_000, maxBuffer: 1024 * 1024 });
+    const after = await exec(process.execPath, ["--max-old-space-size=256", path.join(root, probe), "after"], { timeout: 15_000, maxBuffer: 1024 * 1024 });
     const patched = JSON.parse(after.stdout) as { results: Array<{ oversizedIssues: number }>; completionIssues: number; protocolRoundTrip: boolean; sandboxPolicyCompatible: boolean };
     assert.ok(patched.results.every((result) => result.oversizedIssues === 1));
     assert.equal(patched.completionIssues, 1);

@@ -34,14 +34,11 @@ test("global switches save while affected Issues run and retain private deployme
     assert.deepEqual((await db.db.select().from(serviceDeployments).limit(1))[0]!.config, config);
     const context = createAgentSessionContext({
       issueKey: "ISSUE-20261016-001",
-      issueType: "smart_analysis",
       serviceKey: "switches",
       environmentKey: "test",
-      environmentKind: "test",
       agentConfiguration: testAgent,
       deploymentConfig: config,
       enabledCapabilities,
-      repositoryAccess: ["read"],
     });
     assert.equal(sessionToolAllowlist(context).includes("service_query"), false);
     assert.equal((await f.app.inject({ method: "PATCH", url: "/api/capabilities/sls", headers, payload: { enabled: true } })).statusCode, 200);

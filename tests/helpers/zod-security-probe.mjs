@@ -3,8 +3,13 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [root, phase] = process.argv.slice(2);
-if (!root || !["before", "after"].includes(phase)) throw new Error("zod_probe_arguments_required");
+import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import { CompleteResultSchema } from "@modelcontextprotocol/core";
+import { Server } from "@modelcontextprotocol/server";
+
+const root = import.meta.dirname;
+const [phase] = process.argv.slice(2);
+if (!["before", "after"].includes(phase)) throw new Error("zod_probe_arguments_required");
 const patched = phase === "after";
 const require = createRequire(import.meta.url);
 const count = 10_000;
@@ -126,19 +131,20 @@ for (const variant of ["v3/index.js", "v3/index.cjs", "v4/index.js", "v4/index.c
   results.push({ variant, oversizedIssues: oversized.error.issues.length });
 }
 
-const sdk = (relative) => import(pathToFileURL(path.join(root, "node_modules/@modelcontextprotocol/sdk/dist/esm", relative)));
-const { CompleteResultSchema, CompleteRequestSchema } = await sdk("types.js");
+for (const name of ["@modelcontextprotocol/client", "@modelcontextprotocol/server", "@modelcontextprotocol/core"]) {
+  const fromSdk = createRequire(import.meta.resolve(name));
+  assert.equal(fromSdk.resolve("zod/v4"), require.resolve("zod/v4"), name);
+}
+const fixtureZod = await import(pathToFileURL(path.join(root, "node_modules/zod/v4/index.js")));
+assert.equal(CompleteResultSchema.constructor, fixtureZod.ZodObject, "MCP must use the fixture's Zod ESM instance");
 assert.equal(CompleteResultSchema.safeParse({ completion: { values: ["normal"] } }).success, true);
 const oversizedCompletion = CompleteResultSchema.safeParse({ completion: { values: Array(count).fill(7) } });
 assert.equal(oversizedCompletion.error.issues.length, 1);
 assert.deepEqual(oversizedCompletion.error.issues[0].path, ["completion", "values"]);
-const { Client } = await sdk("client/index.js");
-const { Server } = await sdk("server/index.js");
-const { InMemoryTransport } = await sdk("inMemory.js");
 const client = new Client({ name: "zod-fixture-client", version: "1" });
 const server = new Server({ name: "zod-fixture-server", version: "1" }, { capabilities: { completions: {} } });
 let values = ["normal"];
-server.setRequestHandler(CompleteRequestSchema, async () => ({ completion: { values } }));
+server.setRequestHandler("completion/complete", async () => ({ completion: { values } }));
 const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
 try {
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);

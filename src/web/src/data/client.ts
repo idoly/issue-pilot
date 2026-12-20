@@ -47,7 +47,6 @@ import {
   ISSUE_STATUSES,
   ISSUE_WORK_MODES,
   ENVIRONMENT_KINDS,
-  canApproveVersionChild,
   canChangeIssueScope,
   canModifyIssueCode,
   canResetIssueSession,
@@ -56,10 +55,8 @@ import {
   isWorkspaceBusy,
   issueScopeForWorkMode,
   issueWorkMode,
-  parseVersionName,
   relatedIssueEntryName,
   relatedIssueUpdateRefusal,
-  versionBranchName,
   type AgentConfiguration,
   type AgentModelSelection,
   type AgentCostSource,
@@ -87,7 +84,6 @@ export {
   ISSUE_STATUSES,
   ISSUE_WORK_MODES,
   ENVIRONMENT_KINDS,
-  canApproveVersionChild,
   canChangeIssueScope,
   canModifyIssueCode,
   canResetIssueSession,
@@ -96,10 +92,8 @@ export {
   isWorkspaceBusy,
   issueScopeForWorkMode,
   issueWorkMode,
-  parseVersionName,
   relatedIssueEntryName,
   relatedIssueUpdateRefusal,
-  versionBranchName,
 };
 export type { AgentConfiguration, AgentModelSelection, AgentRunState, CapabilityName, EnvironmentKind } from "../../../domain/contracts";
 export type { AgentCostSource, AgentFooterStats, AgentModelOption, IssuePriority, IssueStatus, IssueType, IssueWorkMode };
@@ -116,30 +110,13 @@ import type {
   IssueExecutionItem,
   IssueListItem,
   IssueScopeTransitionPlan,
-  IssueVersion,
   ManagedRepository,
   ManagedUser,
   Person,
-  VersionMergeState,
-  VersionPushOutcome,
   WorkspaceStats,
   WorkspaceStatsState,
 } from "../../../http/contracts";
-export type {
-  CurrentUser,
-  IssueDetail,
-  IssueExecutionItem,
-  IssueListItem,
-  IssueScopeTransitionPlan,
-  IssueVersion,
-  ManagedRepository,
-  ManagedUser,
-  Person,
-  VersionMergeState,
-  VersionPushOutcome,
-  WorkspaceStats,
-  WorkspaceStatsState,
-};
+export type { CurrentUser, IssueDetail, IssueExecutionItem, IssueListItem, IssueScopeTransitionPlan, ManagedRepository, ManagedUser, Person, WorkspaceStats, WorkspaceStatsState };
 import type { UserRole } from "../../../domain/contracts";
 interface DmsScopeResolution {
   instanceId: string;
@@ -253,12 +230,6 @@ interface IssueCreateInput extends IssueMetadataInput {
   workMode: IssueWorkMode;
   serviceKey: string;
   relatedIssueKeys?: string[];
-  /** A version's main Issue; the work mode must be feature development. */
-  versionName?: string;
-  /** A version's child Issue names its main Issue. */
-  parentIssueKey?: string;
-  /** Sibling children of the same version this child depends on. */
-  dependencyIssueKeys?: string[];
 }
 
 const currentUserStorageKey = "issue-pilot.current-user";
@@ -291,28 +262,19 @@ export function setCurrentUserSubject(subject: string | null, remember = true): 
 export class RequestError extends Error {
   readonly outcome?: MutationOutcome;
   readonly status?: number;
-  /** Repositories a refusal names, such as those in conflict with a version branch. */
-  readonly repositories?: string[];
-  constructor(code: string, outcome?: MutationOutcome, status?: number, repositories?: string[]) {
+  constructor(code: string, outcome?: MutationOutcome, status?: number) {
     super(code);
     this.outcome = outcome;
     this.status = status;
-    if (repositories) this.repositories = repositories;
   }
 }
 
 async function requestError(response: Response): Promise<Error> {
-  const body = (await response.json().catch(() => undefined)) as { error?: string; outcome?: unknown; repositories?: unknown } | undefined;
+  const body = (await response.json().catch(() => undefined)) as { error?: string; outcome?: unknown } | undefined;
   const receipt = readCreationReceipt(body);
   if (receipt) return receipt;
   const outcome = body?.outcome;
-  const repositories = Array.isArray(body?.repositories) && body.repositories.every((name) => typeof name === "string") ? (body.repositories as string[]) : undefined;
-  return new RequestError(
-    body?.error ?? `request_failed:${response.status}`,
-    outcome === "committed" || outcome === "not_committed" || outcome === "unknown" ? outcome : undefined,
-    response.status,
-    repositories,
-  );
+  return new RequestError(body?.error ?? `request_failed:${response.status}`, outcome === "committed" || outcome === "not_committed" || outcome === "unknown" ? outcome : undefined, response.status);
 }
 
 function requestHeaders(init?: HeadersInit): Headers {
@@ -530,33 +492,26 @@ export async function loadSourceDiffFile(key: string, repository: string, path: 
   return { file: sourceCommitFile(response.file, code), before, after };
 }
 const lineCount = (value: unknown) => value === null || (typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
-/** The Issue's cumulative change in one repository: its base commit (recorded, or a version child's version-branch merge base) against the current code. */
+/** The Issue's cumulative change in one repository: its recorded base commit against the current code. */
 export async function loadSourceIssueDiff(key: string, repository: string, signal?: AbortSignal): Promise<SourceIssueChanges> {
   const code = "source_issue_diff_response_invalid";
   const response = sourceResponseRecord(await sourceRequest(key, "issue-diff", repository, {}, signal), code);
-  if (
-    typeof response.base !== "string" ||
-    !(response.versionBranch === null || typeof response.versionBranch === "string") ||
-    !Array.isArray(response.files) ||
-    typeof response.truncated !== "boolean"
-  )
-    throw new Error(code);
+  if (typeof response.base !== "string" || !Array.isArray(response.files) || typeof response.truncated !== "boolean") throw new Error(code);
   const files = response.files.map((value: unknown) => {
     const row = sourceResponseRecord(value, code);
     if (!lineCount(row.additions) || !lineCount(row.deletions)) throw new Error(code);
     return { ...sourceCommitFile(row, code), additions: row.additions as number | null, deletions: row.deletions as number | null };
   });
-  return { base: response.base, versionBranch: response.versionBranch, files, truncated: response.truncated };
+  return { base: response.base, files, truncated: response.truncated };
 }
 export async function loadSourceIssueDiffFile(key: string, repository: string, path: string, signal?: AbortSignal): Promise<SourceIssueFileComparison> {
   const code = "source_issue_diff_file_response_invalid";
   const response = sourceResponseRecord(await sourceRequest(key, "issue-diff-file", repository, { Path: path }, signal), code);
   const text = (value: unknown) => value === null || typeof value === "string";
-  if (typeof response.base !== "string" || !text(response.versionBranch) || !text(response.before) || !text(response.after)) throw new Error(code);
+  if (typeof response.base !== "string" || !text(response.before) || !text(response.after)) throw new Error(code);
   return {
     file: sourceCommitFile(response.file, code),
     base: response.base,
-    versionBranch: response.versionBranch as string | null,
     before: response.before as string | null,
     after: response.after as string | null,
   };
@@ -619,7 +574,7 @@ export async function createIssue(input: IssueCreateInput, files: File[] = []): 
 }
 export async function updateIssue(
   key: string,
-  input: IssueMetadataInput & { expectedEditVersion: string; relatedIssueKeys: string[]; dependencyIssueKeys?: string[] },
+  input: IssueMetadataInput & { expectedEditVersion: string; relatedIssueKeys: string[] },
   removedAttachmentIds: string[] = [],
   files: File[] = [],
   expectedResetVersion?: string,
@@ -642,14 +597,6 @@ export async function updateIssue(
   return summary;
 }
 export const updateIssueStatus = (key: string, status: "open" | "resolved") => jsonRequest<IssueExecutionItem>(issuePath(key, "/status"), "PATCH", { status });
-/** Approves a version's child Issue at the content revision the approver saw. */
-export const approveIssue = (key: string, contentRevision: number) => jsonRequest<IssueExecutionItem>(issuePath(key, "/approval"), "POST", { contentRevision });
-/** Merges an approved version child (at the content revision the user saw) into its version branch; repeating it finishes a partial push. */
-export const mergeVersionChild = (key: string, contentRevision: number) => jsonRequest<VersionPushOutcome>(issuePath(key, "/version-merge"), "POST", { contentRevision });
-/** Reverts every merge of a version child from its version branch. */
-export const revertVersionChild = (key: string) => jsonRequest<VersionPushOutcome>(issuePath(key, "/version-revert"), "POST", {});
-/** Merge state of every child of an unresolved version, by key. */
-export const loadVersionMerges = (signal?: AbortSignal) => request<Record<string, VersionMergeState>>("/api/version-merges", signal ? { signal } : undefined);
 export const planIssueScopeTransition = (key: string, target: { serviceKey: string; workMode: IssueWorkMode }, signal?: AbortSignal) =>
   jsonRequest<IssueScopeTransitionPlan>(issuePath(key, "/scope-transition/plan"), "POST", target, signal);
 export const applyIssueScopeTransition = (key: string, target: { serviceKey: string; workMode: IssueWorkMode }, plan: Pick<IssueScopeTransitionPlan, "expectedIssueUpdatedAt" | "planHash">) =>
@@ -669,14 +616,17 @@ export async function readIssueQueryResult(key: string, reference: import("../..
   if (!response.ok) throw await requestError(response);
   return response.text();
 }
-export const abortAgent = (key: string) => request<void>(issuePath(key, "/abort"), { method: "POST" });
+function agentSessionHeaders(sessionVersion?: string): Record<string, string> {
+  return sessionVersion === undefined ? {} : { "X-Issue-Pilot-Session-Version": sessionVersion };
+}
+export const abortAgent = (key: string, sessionVersion?: string) => request<void>(issuePath(key, "/abort"), { method: "POST", headers: agentSessionHeaders(sessionVersion) });
 export const retryIssue = (key: string) => request<void>(issuePath(key, "/retry"), { method: "POST" });
 export function createAgentMessageId(): string {
   // getRandomValues is also available when the host serves the Web UI over plain HTTP.
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
-export function sendAgentMessage(key: string, message: string, images: File[] = [], id = createAgentMessageId()): Promise<void> {
-  const headers = { "X-Issue-Pilot-Message-Id": id };
+export function sendAgentMessage(key: string, message: string, images: File[] = [], id = createAgentMessageId(), sessionVersion?: string): Promise<void> {
+  const headers = { "X-Issue-Pilot-Message-Id": id, ...agentSessionHeaders(sessionVersion) };
   if (!images.length) return request<void>(issuePath(key, "/agent-messages"), { method: "POST", headers, body: JSON.stringify({ message }) });
   const form = new FormData();
   form.append("message", message);

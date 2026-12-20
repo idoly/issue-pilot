@@ -4,20 +4,11 @@ import path from "node:path";
 
 import type { Database, DatabaseReader } from "../db/client.ts";
 import { agentSessions, environments, issueRelations, issueRepositories, issues, issueWorkspaces, services } from "../db/schema.ts";
-import { canModifyIssueCode, versionBranchName, type EnvironmentKind, type IssueType } from "../domain/contracts.ts";
+import { canModifyIssueCode, type EnvironmentKind, type IssueType } from "../domain/contracts.ts";
 import { loadIssueCredentialOwner } from "../configuration/user-credentials.ts";
-import { createPersonalGitEnvironment } from "./git-credentials.ts";
-import {
-  currentIssueScope,
-  issueServiceIds,
-  issueServiceRepositoryUrls,
-  loadIssueDeployments,
-  loadServiceRepositorySet,
-  proposedServiceIds,
-  setServiceIncluded,
-  type ServiceScopeChange,
-} from "./issue-services.ts";
-import type { loadDeploymentRepositories } from "./deployment.ts";
+import { createPersonalGitEnvironment, needsPersonalSsh, type ResolvePersonalGit } from "./git-credentials.ts";
+import { currentIssueScope, issueServiceIds, issueServiceRepositoryUrls, loadIssueDeployments, setServiceIncluded, type ServiceScopeChange } from "./issue-services.ts";
+import type { DeploymentRepository } from "./deployment.ts";
 import { issueRepositoryWorkspaceNames, repositoryStorePath, repositoryWorkspaceNames, WorktreeManager, WorktreeRollbackFailure, type PreparedWorktree, type WorktreeMode } from "./git.ts";
 import { prepareIssueRuntime, resolveRecordedRepository, type IssueRuntimeRepository, type RelatedIssueRuntime } from "./runtime.ts";
 import { assertIssueRoot, assertManagedIssueWorkspaceLayout, classifyRepositoryState, issueRoot, pathExists } from "./state.ts";
@@ -38,7 +29,7 @@ export interface PreparedIssueProject {
   readRoots: string[];
   runtimeReady: boolean;
 }
-type ProjectIssue = { id: string; key: string; type: IssueType; serviceId: string; environmentId: string; versionName?: string | null; parentIssueId?: string | null };
+type ProjectIssue = { id: string; key: string; type: IssueType; serviceId: string; environmentId: string };
 type IssueRepository = typeof issueRepositories.$inferSelect;
 
 function allowRepositoryRead(readRoots: Set<string>, sharedStore: string, root: string, developmentStore?: string): void {
@@ -46,7 +37,16 @@ function allowRepositoryRead(readRoots: Set<string>, sharedStore: string, root: 
   // Private development stores only borrow shared baseline objects.
   readRoots.add(developmentStore ? path.join(sharedStore, "objects") : sharedStore);
 }
-type DeploymentRepository = Awaited<ReturnType<typeof loadDeploymentRepositories>>["repositories"][number];
+function remotePreparationUrls(repositories: DeploymentRepository[], recorded: IssueRepository[]) {
+  const local = new Set(recorded.filter((row) => row.workingBranch).map((row) => row.url));
+  return repositories.map(({ repository }) => repository.url).filter((url) => !local.has(url));
+}
+
+interface PreparationOptions {
+  signal?: AbortSignal | undefined;
+  personalGit?: ResolvePersonalGit | undefined;
+  change?: ServiceScopeChange;
+}
 
 export interface PreparedDevelopmentConversion {
   prepared: PreparedWorktree[];
@@ -121,7 +121,7 @@ export function loadRelatedIssues(reader: DatabaseReader, issueId: string) {
   });
 }
 
-/** Development Issues work on a branch named after their key; a version's main Issue analyses production instead. */
+/** Development Issues work on a branch named after their key. */
 export function developmentWorktreeMode(issue: { type: IssueType }): WorktreeMode {
   if (issue.type === "defect_fix") return "hotfix";
   if (issue.type === "feature_development") return "feature";
@@ -149,11 +149,10 @@ export class IssueProjectManager {
       throw error;
     });
     const repositories = await this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue.id));
-    if (!repositories.length) throw new Error("issue_has_no_repositories");
     const state = classifyRepositoryState(repositories);
     const names = issueRepositoryWorkspaceNames(repositories);
     const relatedIssues = await this.prepareRelatedIssueRuntimes(issue.id);
-    if (state !== "development_workspace") throw new Error("development_repository_state_invalid");
+    if (repositories.length && state !== "development_workspace") throw new Error("development_repository_state_invalid");
     await assertManagedIssueWorkspaceLayout(
       workspaceRoot,
       repositories.map((repository) => repository.localPath!),
@@ -173,7 +172,7 @@ export class IssueProjectManager {
   }
 
   async restoreDevelopmentWorkspace<T>(
-    issue: Pick<ProjectIssue, "id" | "key" | "type" | "versionName">,
+    issue: Pick<ProjectIssue, "id" | "key" | "type">,
     repositories: Array<typeof issueRepositories.$inferSelect>,
     names: ReadonlyMap<string, string>,
     commits: ReadonlyMap<string, string>,
@@ -291,7 +290,7 @@ export class IssueProjectManager {
       loadIssueDeployments(this.database, { id: issue.id, serviceId: issue.serviceId, environmentId: developmentEnvironmentId }),
       this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue.id)),
     ]);
-    if (classifyRepositoryState(existingRepositories) !== "read_only") throw new Error("readonly_repository_state_invalid");
+    if (existingRepositories.length && classifyRepositoryState(existingRepositories) !== "read_only") throw new Error("readonly_repository_state_invalid");
     assertSameRepositorySet(
       repositories.map(({ repository, baseBranch }) => ({ url: repository.url, baseBranch })),
       expectedRepositories,
@@ -357,7 +356,7 @@ export class IssueProjectManager {
       loadIssueDeployments(this.database, { id: issue.id, ...target }),
       this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue.id)),
     ]);
-    if (classifyRepositoryState(existingRepositories) !== "development_workspace") throw new Error("development_repository_state_invalid");
+    if (existingRepositories.length && classifyRepositoryState(existingRepositories) !== "development_workspace") throw new Error("development_repository_state_invalid");
     const existingByUrl = new Map(existingRepositories.map((repository) => [repository.url, repository]));
     // Retained repositories keep the branch they were prepared from; only added ones use the target branch.
     assertSameRepositorySet(
@@ -453,8 +452,9 @@ export class IssueProjectManager {
     // Ownership is one rule; only the SSH environment is unnecessary for local repositories.
     const owner = await loadIssueCredentialOwner(this.database, issueId);
     if (owner.user.role !== "developer") throw new Error("issue_developer_owner_required");
-    const urls = repositories.map(({ repository }) => repository.url);
-    if (urls.every((url) => url.startsWith("file:") || path.isAbsolute(url))) return operation();
+    const recorded = this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issueId)).all();
+    const urls = remotePreparationUrls(repositories, recorded);
+    if (!needsPersonalSsh(urls)) return operation();
     const git = await createPersonalGitEnvironment(owner.credentials, urls);
     try {
       return await this.worktrees.withGitEnvironment(git.env, operation);
@@ -463,38 +463,39 @@ export class IssueProjectManager {
     }
   }
 
-  async prepare(
+  async prepare(issue: ProjectIssue, environmentKind: EnvironmentKind, { personalGit, signal, change }: PreparationOptions = {}): Promise<PreparedIssueProject> {
+    signal?.throwIfAborted();
+    await assertIssueRoot(this.stateRoot, issue.key);
+    const { repositories } = loadIssueDeployments(this.database, issue, change);
+    const recorded = this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue.id)).all();
+    // Validate the current scope before applying a proposal. Removing one service must not retire unrelated history.
+    if (recorded.length) {
+      const bound = issueServiceRepositoryUrls(this.database, issue);
+      if (recorded.some(({ url }) => !bound.has(url))) throw new DomainError("issue_repository_configuration_changed", "conflict");
+    }
+    // Reusing a bound development branch is entirely local. Network credentials are only for
+    // new selections and shared snapshot refreshes, never a prerequisite for local discussion.
+    const urls = remotePreparationUrls(repositories, recorded);
+    const git = urls.length ? await personalGit?.(urls) : undefined;
+    const prepare = () => this.prepareLocked(issue, environmentKind, repositories, recorded, signal, change);
+    return this.worktrees.withSignal(signal, () => (git ? this.worktrees.withGitEnvironment(git.env, prepare) : prepare()));
+  }
+
+  private async prepareLocked(
     issue: ProjectIssue,
     environmentKind: EnvironmentKind,
-    gitEnvironment?: Record<string, string>,
-    signal?: AbortSignal,
-    readOnlyScope?: ServiceScopeChange,
+    repositoryRows: DeploymentRepository[],
+    existingRepositoryRows: IssueRepository[],
+    signal: AbortSignal | undefined,
+    change?: ServiceScopeChange,
   ): Promise<PreparedIssueProject> {
-    const prepare = () => this.prepareLocked(issue, environmentKind, signal, readOnlyScope);
-    return this.worktrees.withSignal(signal, () => (gitEnvironment ? this.worktrees.withGitEnvironment(gitEnvironment, prepare) : prepare()));
-  }
-
-  private async parentVersionBranch(parentIssueId: string): Promise<string> {
-    const [parent] = await this.database.select({ versionName: issues.versionName }).from(issues).where(eq(issues.id, parentIssueId)).limit(1);
-    if (!parent?.versionName) throw new Error("version_parent_unavailable");
-    return versionBranchName(parent.versionName);
-  }
-
-  private async prepareLocked(issue: ProjectIssue, environmentKind: EnvironmentKind, signal: AbortSignal | undefined, readOnlyScope?: ServiceScopeChange): Promise<PreparedIssueProject> {
     signal?.throwIfAborted();
-    if (readOnlyScope) {
-      if (canModifyIssueCode(environmentKind) || (readOnlyScope.operation === "remove" && readOnlyScope.serviceId === issue.serviceId)) throw new Error("issue_scope_changed");
-      // Only readiness changes before Git and view publication. A failed attempt never publishes the proposed DB scope.
+    if (change) {
+      // Never publish a proposed selection until preparation has succeeded.
       await this.database.update(issueWorkspaces).set({ runtimeReady: false, updatedAt: new Date() }).where(eq(issueWorkspaces.issueId, issue.id));
     }
-    await assertIssueRoot(this.stateRoot, issue.key);
     const mode = repositoryPreparationMode(environmentKind, issue);
     const shared = mode === "shared";
-    const targetIds = readOnlyScope ? proposedServiceIds(readOnlyScope) : undefined;
-    const [{ repositories: repositoryRows }, existingRepositoryRows] = await Promise.all([
-      targetIds ? loadServiceRepositorySet(this.database, targetIds, issue.environmentId) : loadIssueDeployments(this.database, issue),
-      this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue.id)),
-    ]);
     signal?.throwIfAborted();
     const repositoryUrls = new Set(repositoryRows.map(({ repository }) => repository.url));
     const removedRepositories = existingRepositoryRows.filter((repository) => !repositoryUrls.has(repository.url));
@@ -515,24 +516,24 @@ export class IssueProjectManager {
       existingNames,
     );
     const saveRepositoryRows = async (prepared: PreparedWorktree[]) => {
+      signal?.throwIfAborted();
       this.database.transaction((transaction) => {
-        // Configuration writes refuse to unbind a recorded working branch (repository_has_development_bindings) in
-        // their own transaction. A branch recorded here must likewise still be bound now: a write that committed while
-        // this round prepared from the older binding would otherwise leave the new branch on an unbound repository.
-        if (!shared) {
-          const bound = issueServiceRepositoryUrls(transaction, issue);
-          if (repositoryRows.some(({ repository }) => !bound.has(repository.url))) throw new DomainError("issue_repository_configuration_changed", "conflict");
-        }
-        if (readOnlyScope && targetIds) {
+        if (change) {
           currentIssueScope(transaction, issue);
           const current = issueServiceIds(transaction, issue);
-          if (current.length !== readOnlyScope.before.length || current.some((id) => !readOnlyScope.before.includes(id))) throw new Error("issue_scope_changed");
-          const latest = loadServiceRepositorySet(transaction, targetIds, issue.environmentId);
-          const branch = ({ repository, baseBranch }: DeploymentRepository) => ({ url: repository.url, baseBranch });
-          assertSameRepositorySet(latest.repositories.map(branch), repositoryRows.map(branch));
-          const included = readOnlyScope.operation === "include";
-          if (included !== current.includes(readOnlyScope.serviceId)) setServiceIncluded(transaction, issue.id, readOnlyScope.serviceId, included);
+          if (current.length !== change.before.length || current.some((id) => !change.before.includes(id))) throw new Error("issue_scope_changed");
         }
+        if (removedRepositories.length) {
+          const bound = issueServiceRepositoryUrls(transaction, issue);
+          if (removedRepositories.some(({ url }) => !bound.has(url))) throw new DomainError("issue_repository_configuration_changed", "conflict");
+        }
+        // An alias, branch, URL or membership may have changed while Git was running. Never rebind at commit.
+        const latest = loadIssueDeployments(transaction, issue, change);
+        const branch = ({ repository, baseBranch }: DeploymentRepository) => ({ url: repository.url, baseBranch });
+        const currentUrls = new Set(latest.repositories.map(({ repository }) => repository.url));
+        if (!shared && repositoryRows.some(({ repository }) => !currentUrls.has(repository.url))) throw new DomainError("issue_repository_configuration_changed", "conflict");
+        assertSameRepositorySet(latest.repositories.map(branch), repositoryRows.map(branch));
+        if (change && change.before.includes(change.serviceId) !== (change.operation === "include")) setServiceIncluded(transaction, issue.id, change.serviceId, change.operation === "include");
         replaceIssueRepositoryRows(
           transaction,
           issue.id,
@@ -550,7 +551,7 @@ export class IssueProjectManager {
           }),
           new Date(),
         );
-        if (readOnlyScope) {
+        if (change && shared) {
           const updated = transaction
             .update(issueWorkspaces)
             .set({ runtimeReady: true, releasedAt: null, updatedAt: new Date() })
@@ -558,8 +559,8 @@ export class IssueProjectManager {
             .returning({ issueId: issueWorkspaces.issueId })
             .all();
           if (!updated.length) throw new Error("workspace_missing");
-          signal?.throwIfAborted();
         }
+        signal?.throwIfAborted();
       });
     };
 
@@ -575,16 +576,6 @@ export class IssueProjectManager {
       }
       signal?.throwIfAborted();
     } else {
-      // A version's child branches from the version branch in each repository where origin has it and from
-      // production elsewhere. Recorded repositories keep their own base either way.
-      const versionBranch = issue.parentIssueId ? await this.parentVersionBranch(issue.parentIssueId) : undefined;
-      const versionBases = new Map<string, string>();
-      if (versionBranch)
-        for (const { repository } of repositoryRows) {
-          if (existingByUrl.has(repository.url)) continue;
-          signal?.throwIfAborted();
-          if (await this.worktrees.hasRemoteBranch(repository.url, versionBranch)) versionBases.set(repository.url, versionBranch);
-        }
       prepared = await this.worktrees.prepareBatch({
         worktrees: repositoryRows.map(({ repository, baseBranch }) => {
           const existing = existingByUrl.get(repository.url);
@@ -592,7 +583,7 @@ export class IssueProjectManager {
             issueKey: issue.key,
             workspaceName: names.get(repository.url)!,
             url: repository.url,
-            baseBranch: existing?.baseBranch ?? versionBases.get(repository.url) ?? baseBranch,
+            baseBranch: existing?.baseBranch ?? baseBranch,
             mode,
             ...(existing?.workingBranch ? { workingBranch: existing.workingBranch } : {}),
             ...(existing?.localPath ? { existingWorkspacePath: existing.localPath } : {}),
@@ -624,6 +615,7 @@ export class IssueProjectManager {
       prepared.map((workspace, index) => ({ name: names.get(repositoryRows[index]!.repository.url)!, repositoryPath: workspace.workspacePath })),
       shared ? "read" : "write",
       relatedIssues,
+      shared ? () => saveRepositoryRows(prepared) : undefined,
     );
     for (const [index, workspace] of prepared.entries()) {
       const sharedStore = repositoryStorePath(this.stateRoot, repositoryRows[index]!.repository.url);
@@ -646,9 +638,9 @@ export class IssueProjectManager {
       relatedIssueKeys: relatedIssues.map(({ key }) => key),
       runtimeReady: true,
     };
-    if (shared) {
-      signal?.throwIfAborted();
-      await saveRepositoryRows(prepared);
+    if (!shared && change) {
+      // Git and its rows commit together. A failed runtime refresh leaves a recoverable, unready view.
+      await this.database.update(issueWorkspaces).set({ runtimeReady: true, updatedAt: new Date() }).where(eq(issueWorkspaces.issueId, issue.id));
     }
     return project;
   }

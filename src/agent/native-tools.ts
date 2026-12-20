@@ -14,7 +14,8 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { KeyedSerialQueue } from "../serial.ts";
 import { executeLocalCommand } from "../process.ts";
-import { assertIssueLaunchEnvironment, prepareIssueCommand, type IssueFilesystemPolicy } from "./issue-sandbox.ts";
+import { assertIssueLaunchEnvironment, SandboxCleanupFailure, type IssueFilesystemPolicy } from "./issue-sandbox.ts";
+import { NativeWorker } from "./native-worker.ts";
 
 export const issueLocalCommands = new KeyedSerialQueue();
 /** Shared writable inodes would bypass the mount boundary. Inspect before starting a session. */
@@ -95,8 +96,79 @@ export function issueCommandEnvironment(extra: Record<string, string> = {}): Rec
     ...(gitConfig.length ? { ISSUE_PILOT_GIT_CONFIG: JSON.stringify(gitConfig) } : {}),
   };
 }
-export function issueNativeTools(policy: IssueFilesystemPolicy, getEnvironment: () => Record<string, string> = () => ({})): ToolDefinition<any, any, any>[] {
+type NativeRound = {
+  controller: AbortController;
+  worker?: NativeWorker;
+  cleanupFailure?: Error;
+};
+
+/** Caller holds issueLocalCommands. A failed cleanup must still fail the prompt even if Pi catches the tool error. */
+async function retire(round: NativeRound, toolFailure?: unknown): Promise<void> {
+  if (round.cleanupFailure) throw round.cleanupFailure;
+  const worker = round.worker;
+  delete round.worker;
+  try {
+    await worker?.close();
+  } catch (error) {
+    if (!(error instanceof SandboxCleanupFailure) && error === toolFailure) return;
+    round.cleanupFailure = error instanceof SandboxCleanupFailure ? error : new SandboxCleanupFailure([error], "issue_tool_cleanup_failed");
+    throw round.cleanupFailure;
+  }
+}
+
+/** A retained dev session gets a new generation at each prompt. Queue entries capture it before waiting. */
+export class NativeToolSession {
+  private round: NativeRound | undefined;
+  private closing: Promise<void> | undefined;
+  private readonly root: string;
+
+  constructor(root: string) {
+    this.root = root;
+  }
+
+  begin(): void {
+    if (this.round || this.closing) throw new Error("native_round_already_running");
+    this.round = { controller: new AbortController() };
+  }
+
+  active(root: string): NativeRound {
+    if (!this.round || root !== this.root) throw new Error("native_round_not_running");
+    return this.round;
+  }
+
+  /** Already inside the root queue. Do not enqueue another operation behind ourselves. */
+  async beforeMutation(): Promise<void> {
+    if (this.closing) throw new Error("native_round_closed");
+    if (this.round) {
+      const round = this.round;
+      await retire(round);
+      round.controller.signal.throwIfAborted();
+    }
+  }
+
+  close(): Promise<void> {
+    if (!this.round) return this.closing ?? Promise.resolve();
+    const current = this.round;
+    this.round = undefined;
+    this.closing = issueLocalCommands
+      .run(this.root, () => retire(current))
+      .finally(() => {
+        this.closing = undefined;
+      });
+    current.controller.abort(new Error("native_round_closed"));
+    return this.closing;
+  }
+}
+
+export function issueNativeTools(policy: IssueFilesystemPolicy, getEnvironment: () => Record<string, string> = () => ({}), session?: NativeToolSession): ToolDefinition<any, any, any>[] {
   const root = policy.writeRoot;
+  const launch = () => {
+    const env = issueCommandEnvironment(getEnvironment());
+    // Compare values, not identities: arrays and settings may change in place.
+    const { readRoots, networkDomains, ...fixed } = policy;
+    const snapshot = { ...fixed, readRoots: [...(readRoots ?? [])], networkDomains: [...(networkDomains ?? [])] };
+    return { env, snapshot, key: JSON.stringify([snapshot, env]) };
+  };
   return [
     createReadToolDefinition(root),
     createBashToolDefinition(root),
@@ -110,63 +182,34 @@ export function issueNativeTools(policy: IssueFilesystemPolicy, getEnvironment: 
     const { renderCall: _renderCall, renderResult: _renderResult, ...metadata } = tool;
     return {
       ...metadata,
-      execute: (_id: string, input: unknown, signal: AbortSignal | undefined, update: ((value: any) => void) | undefined) =>
-        issueLocalCommands.run(root, async () => {
+      execute: async (_id: string, input: unknown, signal: AbortSignal | undefined, update: ((value: any) => void) | undefined) => {
+        const round: NativeRound = session?.active(root) ?? { controller: new AbortController() };
+        const cancellation = signal ? AbortSignal.any([round.controller.signal, signal]) : round.controller.signal;
+        return issueLocalCommands.run(root, async () => {
+          cancellation.throwIfAborted();
+          if (round.cleanupFailure) throw round.cleanupFailure;
           if (!validate.check(input)) throw new Error(`invalid_issue_${tool.name}_input`);
-          signal?.throwIfAborted();
-          const prepared = await prepareIssueCommand(policy, [process.execPath, path.join(import.meta.dirname, "native-tool-executor.ts"), tool.name, root]);
-          let buffer = "",
-            result: any,
-            failure: string | undefined;
-          let failed = false,
-            primary: unknown;
           try {
-            const [executable, ...args] = prepared.argv;
-            const execution = await executeLocalCommand(executable!, args, {
-              cwd: root,
-              environment: issueCommandEnvironment(getEnvironment()),
-              input: Buffer.from(JSON.stringify(input)),
-              maxOutputBytes: null,
-              ...(signal ? { signal } : {}),
-              strictStdoutUtf8: true,
-              onStdout: (text) => {
-                buffer += text;
-                let end: number;
-                while ((end = buffer.indexOf("\n")) >= 0) {
-                  const line = buffer.slice(0, end);
-                  buffer = buffer.slice(end + 1);
-                  const packet: unknown = JSON.parse(line);
-                  if (!packet || typeof packet !== "object" || !("type" in packet) || !("data" in packet)) throw new Error("invalid_issue_tool_response");
-                  if (packet.type === "error" && typeof packet.data === "string") {
-                    failure = packet.data;
-                    continue;
-                  }
-                  if (!packet.data || typeof packet.data !== "object" || !("content" in packet.data) || !Array.isArray(packet.data.content)) throw new Error("invalid_issue_tool_response");
-                  if (packet.type === "update") update?.(packet.data);
-                  else if (packet.type === "result" && result === undefined) result = packet.data;
-                  else throw new Error("invalid_issue_tool_response");
-                }
-              },
-            });
-            signal?.throwIfAborted();
-            if (failure) throw new Error(failure);
-            if (execution.code !== 0 || result === undefined || buffer.length) throw new Error("issue_native_tool_failed");
+            const { env, snapshot, key } = launch();
+            const single = !session || tool.name === "bash";
+            if (round.worker && (single || round.worker.key !== key)) await retire(round);
+            if (!round.worker) {
+              cancellation.throwIfAborted();
+              round.worker = await NativeWorker.start(snapshot, env, key, cancellation, single ? tool.name : undefined);
+              if (launch().key !== key) throw new Error("issue_tool_scope_changed");
+            }
+            const result = await round.worker.execute(tool.name, input, cancellation, update);
+            // An exited shell can leave background descendants. Never retain its namespace.
+            if (single) await retire(round);
+            cancellation.throwIfAborted();
             return result;
           } catch (error) {
-            failed = true;
-            primary = error;
+            if (error instanceof SandboxCleanupFailure) round.cleanupFailure = error;
+            if (round.worker) await retire(round, error);
             throw error;
-          } finally {
-            try {
-              await prepared.cleanup();
-            } catch (error) {
-              // oxlint-disable-next-line no-unsafe-finally -- the cleanup failure is aggregated with the in-flight primary error, so no diagnostic is lost.
-              if (failed) throw new AggregateError([primary, error], "issue_tool_cleanup_failed");
-              // oxlint-disable-next-line no-unsafe-finally -- reached only when the operation succeeded; the cleanup failure is the sole error.
-              throw error;
-            }
           }
-        }),
+        });
+      },
     };
   });
 }

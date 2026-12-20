@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/solid/tabs";
 import { GitBranch, HardDrives, Plug, Puzzle, SlidersHorizontal, Users } from "../ui/icons";
 import { ApplicationParametersView } from "./ApplicationParameters";
@@ -22,18 +22,23 @@ const settingsPanels: Array<{ key: SettingsPanel; label: string; icon: typeof Us
 /** onDirtyChange reports unsaved parameter or service edits, which leaving 配置 would discard. */
 export function SettingsView(props: { onDirtyChange?: (dirty: boolean) => void } = {}) {
   const { configuration, configurationLoaded, refreshConfiguration } = useApplicationResources();
-  const [parametersDirty, setParametersDirty] = createSignal(false);
-  const [serviceDirty, setServiceDirty] = createSignal(false);
-  const dirty = createMemo(() => parametersDirty() || serviceDirty());
+  let parametersDirty = false;
+  let serviceDirty = false;
   let reportedDirty = false;
-  createEffect(dirty, (value) => {
+  const reportDirty = () => {
+    const value = parametersDirty || serviceDirty;
     if (value === reportedDirty) return;
     reportedDirty = value;
     props.onDirtyChange?.(value);
-  });
-  onCleanup(() => {
-    if (reportedDirty) props.onDirtyChange?.(false);
-  });
+  };
+  const setParametersDirty = (dirty: boolean) => {
+    parametersDirty = dirty;
+    reportDirty();
+  };
+  const setServiceDirty = (dirty: boolean) => {
+    serviceDirty = dirty;
+    reportDirty();
+  };
   const [serviceKey, setServiceKey] = createSignal("");
   const [selectedPanel, setSelectedPanel] = createSignal<SettingsPanel>("users");
   const [visitedPanels, setVisitedPanels] = createSignal<SettingsPanel[]>(["users"]);

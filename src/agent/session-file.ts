@@ -12,10 +12,10 @@ export function assertBoundSessionPath(file: string, root: string): void {
   if (!isIssueSessionPath(file, root)) throw new Error("agent_session_file_incomplete");
 }
 
-export async function openBoundSession(file: string, root: string, cwd = root): Promise<SessionManager> {
+export async function openBoundSession(file: string, root: string): Promise<SessionManager> {
   assertBoundSessionPath(file, root);
   await assertSessionFileComplete(file);
-  const manager = SessionManager.open(file, root, cwd);
+  const manager = SessionManager.open(file, root, root);
   if (manager.getSessionFile() !== path.resolve(file)) throw new Error("agent_session_file_incomplete");
   return manager;
 }

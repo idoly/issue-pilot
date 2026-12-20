@@ -4,18 +4,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IssueExecutionItem } from "../data/client";
 import { Dashboard } from "./Dashboard";
 
-const viewer = vi.hoisted(() => ({ role: "developer" as "developer" | "product" | "test" }));
 vi.mock("./ApplicationResources", () => ({
-  useApplicationResources: () => ({ catalog: () => ({ environments: [{ key: "test", name: "测试" }] }), currentUser: () => ({ subject: "viewer", role: viewer.role }) }),
+  useApplicationResources: () => ({ catalog: () => ({ environments: [{ key: "test", name: "测试" }] }) }),
 }));
 
 function issue(id: string, overrides: Partial<IssueExecutionItem> = {}): IssueExecutionItem {
   return {
-    versionName: null,
-    parentId: null,
-    dependsOn: [],
-    contentRevision: 0,
-    approval: null,
     id,
     title: `Issue ${id}`,
     priority: "p1",
@@ -39,7 +33,6 @@ function issue(id: string, overrides: Partial<IssueExecutionItem> = {}): IssueEx
 const order = () => screen.getAllByRole("listitem").map((row) => within(row).getByText(/^ISSUE-/).textContent);
 afterEach(() => {
   cleanup();
-  viewer.role = "developer";
 });
 
 describe("Dashboard focus ranking", () => {
@@ -106,47 +99,21 @@ describe("Dashboard rows", () => {
 describe("Dashboard counts", () => {
   const count = (label: string) => within(screen.getByRole("region", { name: "当前运营状态" })).getByRole("button", { name: new RegExp(`^${label}`) });
 
-  it("open the queue with the count's status filter and the Issues they counted", () => {
+  it("open the queue with the count's status filter", () => {
     const issues = [
       issue("ISSUE-20261101-001", { workspaceStatus: "failed" }),
       issue("ISSUE-20261101-002", { workspaceStatus: "failed", status: "resolved", resolvedAt: "2026-11-05T00:00:00.000Z" }),
       issue("ISSUE-20261101-003", { status: "pending", assigneeSubject: "viewer", assignee: "Viewer" }),
     ];
-    const open = vi.fn<(filter: string, counted: IssueExecutionItem[]) => void>();
+    const open = vi.fn<(filter: string) => void>();
     render(() => <Dashboard issues={issues} loading={false} onSelectIssue={() => {}} onOpenQueue={open} />);
     fireEvent.click(count("执行失败"));
-    expect(open).toHaveBeenLastCalledWith("failed", [issues[0]]);
+    expect(open).toHaveBeenLastCalledWith("failed");
     fireEvent.click(count("待确认"));
-    expect(open).toHaveBeenLastCalledWith("pending", [issues[2]]);
+    expect(open).toHaveBeenLastCalledWith("pending");
     fireEvent.click(count("未分配"));
-    expect(open).toHaveBeenLastCalledWith("unassigned", [issues[0]]);
+    expect(open).toHaveBeenLastCalledWith("unassigned");
     fireEvent.click(count("执行中"));
-    expect(open).toHaveBeenLastCalledWith("running", []);
-  });
-
-  it("counts version children awaiting approval for the roles that approve them", () => {
-    const child = (id: string, state: "pending" | "approved" | "stale", status: IssueExecutionItem["status"] = "open") =>
-      issue(id, { parentId: "ISSUE-20261101-009", status, approval: { state, by: null, at: null }, ...(status === "resolved" ? { resolvedAt: "2026-11-05T00:00:00.000Z" } : {}) });
-    const issues = [
-      issue("ISSUE-20261101-009", { versionName: "1.0.0" }),
-      child("ISSUE-20261101-010", "pending"),
-      child("ISSUE-20261101-011", "stale"),
-      child("ISSUE-20261101-012", "approved"),
-      child("ISSUE-20261101-013", "pending", "resolved"),
-    ];
-    const versions = vi.fn<() => void>();
-    const approvals = (role: "developer" | "product" | "test") => {
-      viewer.role = role;
-      const view = render(() => <Dashboard issues={issues} loading={false} onSelectIssue={() => {}} onOpenVersions={versions} />);
-      const tile = within(screen.getByRole("region", { name: "当前运营状态" })).queryByRole("button", { name: /^待批准/ });
-      const shown = tile?.querySelector("strong")?.textContent;
-      if (tile) fireEvent.click(tile);
-      view.unmount();
-      return shown;
-    };
-    expect(approvals("developer")).toBe("2");
-    expect(approvals("product")).toBe("2");
-    expect(approvals("test")).toBeUndefined();
-    expect(versions).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenLastCalledWith("running");
   });
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseDingtalkTable, resolveDingtalkColumns } from "../../src/mcp/dingtalk.ts";
+import { parseDingtalkTable, readDingtalkRecord, resolveDingtalkColumns } from "../../src/mcp/dingtalk.ts";
 
 test("single-record links retain row selection and omit views and credentials", () => {
   assert.deepEqual(parseDingtalkTable("https://alidocs.dingtalk.com/notable/record?dentryUuid=base&rowId=row&sheetId=table&viewId=view&token=private"), {
@@ -20,6 +20,18 @@ test("record import rejects table links, missing IDs and other origins", () => {
   ])
     assert.throws(() => parseDingtalkTable(url), /invalid_dingtalk_record_url/);
 });
+test("single-record reads accept text and structured results but never another row or a partial page", async () => {
+  const table = parseDingtalkTable("https://alidocs.dingtalk.com/notable/record?dentryUuid=base&sheetId=sheet&rowId=row");
+  const row = { recordId: "row", cells: { title: "标题" } };
+  const read = (result: unknown) => readDingtalkRecord({ list: async () => [], close: async () => {}, call: async () => result }, table, { title: "title", description: "", number: "" });
+  const payload = { status: "success", data: { records: [row], nextCursor: "" } };
+  assert.deepEqual(await read({ content: [{ type: "text", text: JSON.stringify(payload) }] }), row);
+  assert.deepEqual(await read({ structuredContent: payload }), row);
+  await assert.rejects(read({ isError: true, structuredContent: payload }), /dingtalk_read_failed/);
+  for (const data of [{ records: [{ ...row, recordId: "other" }] }, { records: [row, row] }, { records: [row], nextCursor: "more" }])
+    await assert.rejects(read({ structuredContent: { status: "success", data } }), /invalid_dingtalk_response/);
+});
+
 test("file field mappings resolve exact names or IDs and reject ambiguity", () => {
   const fields = [
     { id: "title", name: "工单标题", type: "text" },

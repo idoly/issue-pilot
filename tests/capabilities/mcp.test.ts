@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { DomainError } from "../../src/domain/errors.ts";
 import { connectMcp, createMcpFetch, inspectMcp, type McpConfiguration, type McpTool } from "../../src/mcp/client.ts";
 
@@ -124,6 +124,65 @@ for (const transport of ["streamable_http", "sse"] as const) {
     if (transport === "sse") assert.ok(methods.includes("GET"));
   });
 }
+
+test("MCP discovery observes each cursor and validates a later page's tool output without replay", async () => {
+  let pages = 0,
+    calls = 0;
+  const upstream: typeof fetch = async (_input, init) => {
+    if (init?.method !== "POST") return new Response(null, { status: 405 });
+    const message = JSON.parse(String(init.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id: message.id, result });
+    if (message.method === "initialize") return reply({ protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } });
+    if (message.method === "tools/list") {
+      assert.equal(message.params?.cursor, pages ? String(pages) : undefined);
+      const name = "page_" + ++pages;
+      const tools = [{ name, inputSchema: { type: "object" }, outputSchema: schema }];
+      return reply(pages === 65 ? { tools } : { tools, nextCursor: String(pages) });
+    }
+    if (message.method === "tools/call") {
+      calls++;
+      return reply({ content: [], structuredContent: { query: calls === 1 ? 42 : "valid" } });
+    }
+    return new Response(null, { status: 202 });
+  };
+  const session = await connectMcp(configuration, AbortSignal.timeout(5_000), upstream);
+  try {
+    assert.equal((await session.list()).length, 65);
+    await assert.rejects(session.call!("page_65", {}), /output schema/i);
+    assert.equal(calls, 1);
+    await session.call!("page_65", {});
+    assert.equal(calls, 2);
+    assert.equal(pages, 65);
+  } finally {
+    await session.close();
+  }
+});
+
+for (const [scenario, code, expected] of [
+  ["long", "mcp_invalid_cursor", 1],
+  ["loop", "mcp_invalid_cursor", 2],
+  ["over", "mcp_too_many_tools", 1],
+  ["duplicate", "mcp_duplicate_tool_names", 2],
+] as const)
+  test(`MCP stops discovery at the first invalid page: ${scenario}`, async () => {
+    let pages = 0;
+    const upstream: typeof fetch = async (_input, init) => {
+      if (init?.method !== "POST") return new Response(null, { status: 405 });
+      const message = JSON.parse(String(init.body));
+      const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id: message.id, result });
+      if (message.method === "initialize") return reply({ protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } });
+      if (message.method !== "tools/list") return new Response(null, { status: 202 });
+      pages++;
+      assert.ok(pages <= expected);
+      const tools = Array.from({ length: scenario === "over" ? 201 : 1 }, (_, index) => ({ name: "page_" + index, inputSchema: { type: "object" } }));
+      return reply({ tools, nextCursor: scenario === "long" ? "x".repeat(1025) : scenario === "duplicate" ? String(pages) : "loop" });
+    };
+    await assert.rejects(
+      inspectMcp(configuration, (config, signal) => connectMcp(config, signal, upstream)),
+      { message: code },
+    );
+    assert.equal(pages, expected);
+  });
 
 test("guarded fetch preserves Request cancellation and RequestInit signal overrides", async () => {
   const requests: RequestInit[] = [];

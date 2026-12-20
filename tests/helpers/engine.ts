@@ -3,7 +3,6 @@ interface AgentRecord {
   key?: string;
   session?: unknown;
   personalGit?: unknown;
-  personalIdentity: boolean;
   reserved: boolean;
 }
 

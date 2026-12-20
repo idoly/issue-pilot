@@ -80,6 +80,18 @@ test("development Git audit distinguishes a verified legacy worktree from a rele
       return true;
     });
 
+    // The ref alone is insufficient for an independent checkout: its own HEAD is used on restore.
+    await git(["--git-dir", released.cachePath, "update-ref", "--no-deref", "HEAD", mirrorTip]);
+    await assert.rejects(run(), (error: Error & { stdout?: string; stderr?: string }) => {
+      assert.match(error.stderr ?? "", /ISSUE-20261023-002 [a-f0-9]{20} privateInvalid/);
+      assert.equal(JSON.parse(error.stdout!).privateInvalid, 1);
+      return true;
+    });
+    await git(["--git-dir", released.cachePath, "config", "core.bare", "true"]);
+    await assert.rejects(run(), (error: Error & { stdout?: string }) => {
+      assert.equal(JSON.parse(error.stdout!).privateVerified, 2, "a released legacy store uses a separate checkout HEAD");
+      return true;
+    });
     await rename(released.cachePath, path.join(root, "preserved-private-store"));
     await assert.rejects(run(), (error: Error & { code?: unknown; stderr?: string; stdout?: string }) => {
       assert.equal(error.code, 1);

@@ -39,13 +39,14 @@ test("workspace tool schema mutations remain local to that tool instance", async
     const visible = await createIssue(f.app, "schemaisolation", "dev");
     const [issue] = await database.db.select().from(issues);
     assert.ok(issue && issue.key === visible.id);
-    const first = await createWorkspaceTool(database.db, issue, "dev", {} as IssueProjectManager, describeOnly);
+    const options = { ...describeOnly, environmentServices: listEnvironmentServices(database.db, issue.environmentId) };
+    const first = createWorkspaceTool(database.db, issue, "dev", {} as IssueProjectManager, options);
     // OpenAI-compatible providers reject a bare union root, so the workspace tool keeps an object root.
     assert.equal(Reflect.get(first.parameters, "type"), "object");
     operation = Reflect.get(Reflect.get(Reflect.get(first.parameters, "anyOf")[0], "properties"), "operation");
     assert.ok(operation);
     Reflect.set(operation, "const", "changed-by-extension");
-    const second = await createWorkspaceTool(database.db, issue, "dev", {} as IssueProjectManager, describeOnly);
+    const second = createWorkspaceTool(database.db, issue, "dev", {} as IssueProjectManager, options);
     const result = await second.execute("list", { operation: "list" }, undefined, undefined, {} as never);
     assert.match(JSON.stringify(result), /schemaisolation/);
   } finally {
@@ -102,7 +103,7 @@ test("service configuration and generated descriptions share one source without 
     assert.equal((await f.app.inject({ method: "GET", url: "/api/resources" })).statusCode, 404);
     const dev = String(db.client.prepare("select id from environments where key='dev'").get()!.id);
     const prod = String(db.client.prepare("select id from environments where key='prod'").get()!.id);
-    const services = await listEnvironmentServices(db.db, dev);
+    const services = listEnvironmentServices(db.db, dev);
     const [issue] = await db.db
       .insert(issues)
       .values({
@@ -115,7 +116,7 @@ test("service configuration and generated descriptions share one source without 
       })
       .returning();
     await db.db.insert(issueWorkspaces).values({ issueId: issue!.id });
-    const workspace = await createWorkspaceTool(db.db, issue!, "dev", {} as IssueProjectManager, describeOnly);
+    const workspace = createWorkspaceTool(db.db, issue!, "dev", {} as IssueProjectManager, { ...describeOnly, environmentServices: services });
     const notes = await workspace.execute("describe", { operation: "describe", service: "other", environment: "test" }, undefined, undefined, {} as never);
     assert.match(JSON.stringify(notes.content), /orders_test/);
     assert.ok(!JSON.stringify(notes).includes("fixture-private-token"));

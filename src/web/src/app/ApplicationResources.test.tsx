@@ -115,7 +115,7 @@ describe("application configuration resources", () => {
     const pending = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(pending);
     expect(pending.defaultPrevented).toBe(true);
-    resources.agentDrafts.clear("issue");
+    resources.agentDrafts.clearAll();
     const cleared = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(cleared);
     expect(cleared.defaultPrevented).toBe(false);

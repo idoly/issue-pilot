@@ -1,6 +1,8 @@
 import { access, lstat, mkdir, readFile, readlink, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { createInterface } from "node:readline";
+import { buffer } from "node:stream/consumers";
 import {
   createBashToolDefinition,
   createEditToolDefinition,
@@ -14,8 +16,9 @@ import { compile } from "@earendil-works/pi-schema";
 import { formats } from "@earendil-works/pi-schema/formats";
 import { isManagedIssueFile } from "../workspace/work-files.ts";
 
-const [name, root] = process.argv.slice(2);
-const send = (type: string, data: unknown) => process.stdout.write(JSON.stringify({ type, data }) + "\n");
+const [mode, root] = process.argv.slice(2);
+let id = 0;
+const send = (type: string, data: unknown) => process.stdout.write(JSON.stringify({ id, type, data }) + "\n");
 try {
   if (!root || !path.isAbsolute(root)) throw new Error("invalid_issue_tool_root");
   const own = async (file: string) => {
@@ -36,7 +39,8 @@ try {
       try {
         const actual = await realpath(ancestor);
         if (!inside(actual)) throw new Error("issue_write_outside_directory");
-        if (isManagedIssueFile(path.relative(root, actual))) throw new Error("managed_issue_file_private");
+        const target = path.relative(root, actual);
+        if (isManagedIssueFile(target) || target.split(path.sep).some((part) => part.toLowerCase() === ".git")) throw new Error("managed_issue_file_private");
         break;
       } catch (error) {
         if (!(error && typeof error === "object" && "code" in error && error.code === "ENOENT")) throw error;
@@ -89,12 +93,6 @@ try {
         },
       }),
   };
-  if (!name || !Object.hasOwn(factories, name)) throw new Error("invalid_issue_tool_name");
-  const tool = factories[name as keyof typeof factories]();
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
-  const input: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-  if (!compile(tool.parameters, { formats }).check(input)) throw new Error("invalid_issue_tool_input");
   const signal = new AbortController();
   process.once("SIGTERM", () => signal.abort(new Error("issue_tool_cancelled")));
   const context = {
@@ -108,8 +106,32 @@ try {
     },
     thinkingLevel: process.env.PI_REASONING_LEVEL,
   };
-  const result = await tool.execute("issue-local", input as never, signal.signal, (value) => send("update", value), context as never);
-  send("result", result);
+  const prepare = (name: keyof typeof factories) => {
+    const tool = factories[name]();
+    return { tool, validate: compile(tool.parameters, { formats }).check };
+  };
+  const tools = new Map<string, ReturnType<typeof prepare>>();
+  const lines = mode === "--files" ? createInterface({ input: process.stdin, crlfDelay: Infinity }) : [(await buffer(process.stdin)).toString("utf8")];
+  for await (const line of lines) {
+    signal.signal.throwIfAborted();
+    // Named commands keep their one-shot JSON input (also used by processes already serving requests).
+    const data: unknown = JSON.parse(line);
+    const packet = mode === "--files" ? data : { id: 1, name: mode, input: data };
+    if (!packet || typeof packet !== "object" || !("id" in packet) || packet.id !== ++id || !("name" in packet) || !("input" in packet)) throw new Error("invalid_issue_tool_request");
+    const { name, input } = packet;
+    if (typeof name !== "string" || !Object.hasOwn(factories, name) || (name === "bash" && mode === "--files")) throw new Error("invalid_issue_tool_name");
+    let entry = tools.get(name);
+    if (!entry) {
+      entry = prepare(name as keyof typeof factories);
+      tools.set(name, entry);
+    }
+    const { tool, validate } = entry;
+    if (!validate(input)) throw new Error("invalid_issue_tool_input");
+    const result = await tool.execute(String(id), input as never, signal.signal, (value) => send("update", value), context as never);
+    send("result", result);
+    // Do not retain arbitrary shell descendants or accept another request after Bash.
+    if (mode !== "--files") break;
+  }
 } catch (error) {
   send("error", error instanceof Error ? error.message : "issue_native_tool_failed");
   process.exitCode = 1;

@@ -75,6 +75,7 @@ async function fixture(t: TestContext) {
   /** Model-visible input in order: prompts and pulled inputs. */
   const deliveries: Array<{ via: "prompt" | "pull"; text: string; images: number }> = [];
   let script: Script = async (_round, boundary) => void (await boundary());
+  const stopping = gate();
   let rounds = 0;
   t.mock.method(internal.piRuntime, "start", async (options: StartPiSessionOptions) => {
     // Like pi-session, a prompt that ended, aborted or whose session is stopping takes no input.
@@ -83,10 +84,10 @@ async function fixture(t: TestContext) {
     const managed: ManagedPiSession = {
       session: { sessionManager: options.manager, abort: async () => {} } as unknown as AgentSession,
       streaming: false,
-      setGitIdentity() {},
       // Like Pi, stopping takes no further input and waits for the running prompt to settle.
       async stop() {
         accepting = false;
+        stopping.open();
         await running?.catch(() => undefined);
       },
       prompt(message, images = [], command, signal) {
@@ -119,6 +120,7 @@ async function fixture(t: TestContext) {
     engine,
     sessionFile,
     published,
+    stopping: stopping.opened,
     reported,
     deliveries,
     reopen,
@@ -148,6 +150,42 @@ async function fixture(t: TestContext) {
     },
   };
 }
+
+test("empty turn boundaries avoid configuration scans; a text batch rechecks one snapshot before delivery", { timeout: 10_000 }, async (t) => {
+  const f = await fixture(t);
+  const entered = gate();
+  const resume = gate();
+  const scans: number[] = [];
+  try {
+    f.setScript(async (round, boundary) => {
+      if (round !== 1) return assert.fail("pulled input must not start another prompt");
+      const tx = t.mock.method(f.database.db, "transaction");
+      for (let i = 0; i < 20; i++) await boundary();
+      scans.push(tx.mock.callCount());
+      entered.open();
+      await resume.opened;
+      tx.mock.resetCalls();
+      await boundary();
+      scans.push(tx.mock.callCount());
+      tx.mock.restore();
+    });
+    await f.engine.send(f.issue.id, "first");
+    await entered.opened;
+    await f.engine.send(f.issue.id, "ready 1");
+    await f.engine.send(f.issue.id, "ready 2");
+    resume.open();
+    await f.engine.close();
+    assert.deepEqual(f.reported, []);
+    assert.deepEqual(
+      f.deliveries.map((input) => input.via),
+      ["prompt", "pull", "pull"],
+    );
+    assert.deepEqual(scans, [0, 1]);
+  } finally {
+    resume.open();
+    await f.cleanup();
+  }
+});
 
 test("a running round pulls admitted input at its next completed boundary, synced as started first, and its own round does nothing", async (t) => {
   const f = await fixture(t);
@@ -453,6 +491,74 @@ test("request IDs deduplicate input admitted during a round before and after it 
   }
 });
 
+for (const fail of [false, true]) {
+  test(`a boundary pulls only the synced prefix during admission (failure: ${fail})`, { timeout: 10_000 }, async (t) => {
+    const f = await fixture(t);
+    const entered = gate();
+    const syncing = gate();
+    const resume = gate();
+    const finish = gate();
+    try {
+      let pull!: () => Promise<PulledInput[]>;
+      f.setScript(async (round, boundary) => {
+        if (round !== 1) return assert.fail("no follow-up prompt expected");
+        pull = boundary;
+        entered.open();
+        await finish.opened;
+      });
+      await f.engine.send(f.issue.id, "first");
+      await entered.opened;
+      await f.engine.send(f.issue.id, "ready");
+      const openFile = fs.promises.open;
+      let pause = true;
+      t.mock.method(fs.promises, "open", async (...args: Parameters<typeof fs.promises.open>) => {
+        const handle = await openFile(...args);
+        if (pause && args[0] === f.sessionFile) {
+          pause = false;
+          const sync = handle.sync.bind(handle);
+          handle.sync = async () => {
+            syncing.open();
+            await resume.opened;
+            if (fail) throw new Error("fixture_admission_sync_failed");
+            await sync();
+          };
+        }
+        return handle;
+      });
+      syncBuiltinESMExports();
+      const admission = f.engine.send(f.issue.id, "pending");
+      await syncing.opened;
+      const id = f.admissions().at(-1)!.id;
+      const during = await pull();
+      resume.open();
+      if (fail) {
+        finish.open();
+        await assert.rejects(admission, /fixture_admission_sync_failed/);
+      } else {
+        await admission;
+        await pull();
+        finish.open();
+      }
+      await f.engine.close();
+      assert.equal(during.length, 1);
+      assert.ok(during[0]!.text.endsWith("ready"));
+      assert.deepEqual(
+        f.published.filter(({ event, id: eventId }) => eventId === id || (event.type === "issue_user_delivery" && event.entryId === id)).map(({ event }) => event.type),
+        fail ? [] : ["issue_user", "issue_user_delivery"],
+      );
+      assert.deepEqual(
+        f.transitions(id).map(({ state }) => state),
+        fail ? [] : ["started"],
+      );
+      assert.equal(f.deliveries.length, fail ? 2 : 3);
+    } finally {
+      resume.open();
+      finish.open();
+      await f.cleanup();
+    }
+  });
+}
+
 test("a pull never waits for the session queue, so a session stop during the round cannot deadlock with it", { timeout: 10_000 }, async (t) => {
   const f = await fixture(t);
   try {
@@ -464,6 +570,7 @@ test("a pull never waits for the session queue, so a session stop during the rou
       entered.open();
       await streaming.opened;
       pulled = await boundary();
+      await f.stopping; // Simulate a prompt resolving normally only after the failed admission stops Pi.
     });
     await f.engine.send(f.issue.id, "first");
     await entered.opened;
@@ -490,6 +597,11 @@ test("a pull never waits for the session queue, so a session stop during the rou
     failing?.mock.restore();
     syncBuiltinESMExports();
     await f.engine.close();
+    assert.deepEqual(
+      f.published.flatMap(({ event }) => (event.type === "issue_status" ? [event.status] : [])),
+      ["error"],
+    );
+    assert.deepEqual(f.reported.map(String), ["Error: agent_session_changed"]);
     // The pull did not wait behind the admission: it took the queued input, and that input's own round then did nothing.
     assert.deepEqual(
       pulled?.map(({ text }) => text.endsWith("queued before stop")),
@@ -518,7 +630,6 @@ const context: AgentSessionContext = {
   model: { provider: "pull-fixture", modelId: "pull-model", thinkingLevel: "off" },
   codemode: "off",
   capabilities: [],
-  canModifyCode: false,
 };
 
 async function piFixture(root: string) {

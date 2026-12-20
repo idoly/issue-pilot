@@ -6,7 +6,7 @@ import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { claimIssueRoot } from "../../src/workspace/state.ts";
 import { IssueWorkFileStore } from "../../src/workspace/work-files.ts";
 import { test } from "node:test";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { SSEClientTransport } from "@modelcontextprotocol/client";
 
 import { DomainError } from "../../src/domain/errors.ts";
 import { capabilityInputSchemas, capabilityToolInputSchema } from "../../src/capabilities/registry.ts";

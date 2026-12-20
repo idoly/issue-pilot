@@ -34,12 +34,15 @@ function hashPlan(plan: Omit<ScopeTransitionPlan, "planHash">): string {
   return `sha256:${createHash("sha256").update(JSON.stringify(plan)).digest("hex")}`;
 }
 
-function repositoryDiff(current: PlannedRepository[], target: PlannedRepository[], preserveRetainedState: boolean): ScopeTransitionPlan["repositories"] {
+function repositoryDiff(current: PlannedRepository[], target: PlannedRepository[], action: ScopeTransitionAction): ScopeTransitionPlan["repositories"] {
+  if (action === "none") return { retained: current, added: [], removed: [] };
+  // Rebinding clears every snapshot selection, even when the new deployment also offers its URL.
+  if (action === "rebind_read_only") return { retained: [], added: [], removed: current };
   const currentByUrl = new Map(current.map((repository) => [repository.url, repository]));
   const targetByUrl = new Map(target.map((repository) => [repository.url, repository]));
   return {
-    retained: preserveRetainedState ? current.filter((repository) => targetByUrl.has(repository.url)) : target.filter((repository) => currentByUrl.has(repository.url)),
-    added: target.filter((repository) => !currentByUrl.has(repository.url)),
+    retained: action === "migrate_development" ? current.filter((repository) => targetByUrl.has(repository.url)) : target.filter((repository) => currentByUrl.has(repository.url)),
+    added: [],
     removed: current.filter((repository) => !targetByUrl.has(repository.url)),
   };
 }
@@ -65,8 +68,6 @@ export class IssueScopeTransitionManager {
       .where(eq(issues.id, issueId))
       .limit(1);
     if (!current) throw new ScopeTransitionRefusal("issue_scope_not_found");
-    // A version's branches are bound to its scope; its main and child Issues never move.
-    if (current.issue.versionName || current.issue.parentIssueId) throw new ScopeTransitionRefusal("version_issue_scope_fixed");
     const currentWorkMode = issueWorkMode(current.environment.kind, current.issue.type);
     if (!currentWorkMode) throw new ScopeTransitionRefusal("issue_scope_invalid");
 
@@ -137,7 +138,7 @@ export class IssueScopeTransitionManager {
         workMode: target.workMode,
         repositoryAccess: targetScope.repositoryAccess,
       },
-      repositories: repositoryDiff(currentRepositories, targetRepositories, action === "migrate_development"),
+      repositories: repositoryDiff(currentRepositories, targetRepositories, action),
       branch,
       session: { closeCurrent: action !== "none", preserveConversation: true },
       preserved: ["attachments", "conversation"],

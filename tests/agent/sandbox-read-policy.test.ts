@@ -116,6 +116,9 @@ test("sandboxed commands cannot read home secrets but still read Pi skills and t
   const files = {
     checkpoint: path.join(home, ".local/state/issue-pilot-host/checkpoints/20261117T000000Z/database.sqlite"),
     credentials: path.join(home, ".git-credentials"),
+    aliyun: path.join(home, ".aliyun/config.json"),
+    dgate: path.join(home, ".dgate/.credentials.json"),
+    ticket: path.join(home, ".pilot/credentials.json"),
     codex: path.join(home, ".codex/auth.json"),
     claude: path.join(home, ".claude.json"),
     npmrc: path.join(home, ".npmrc"),
@@ -153,6 +156,9 @@ test("sandboxed commands cannot read home secrets but still read Pi skills and t
       assert.deepEqual(outcome, {
         checkpoint: "denied",
         credentials: "denied",
+        aliyun: "denied",
+        dgate: "denied",
+        ticket: "denied",
         codex: "denied",
         claude: "denied",
         npmrc: "denied",

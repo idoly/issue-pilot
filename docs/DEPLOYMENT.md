@@ -6,7 +6,7 @@
 
 ## 当前宿主机
 
-Debian 13 amd64，以 `idoly` 运行。一个 Node API 在 **3000** 提供网页、HTTP、SSE 和 MCP；生产不需要 Vite 的 4173 端口。没有 systemd service 或故障自动拉起；开机由运行用户 crontab 的 `@reboot` 行启动一次（见[开机启动](#开机启动)）。
+Debian 13 amd64，以 `idoly` 运行。一个 Node API 在 **3000** 提供网页、HTTP、SSE、终端 WebSocket 和 MCP；生产不需要 Vite 的 4173 端口。没有 systemd service 或故障自动拉起；开机由运行用户 crontab 的 `@reboot` 行启动一次（见[开机启动](#开机启动)）。
 
 | 内容 | 实际位置 |
 | --- | --- |
@@ -64,7 +64,7 @@ curl -fsS http://127.0.0.1:3000/health
 
 当前监听 `0.0.0.0:3000`。应用没有自带登录认证或逐工单 ACL，账号选择和 subject 头都不是认证。
 
-对不可信网络开放前，必须设置可信认证网关：保护网页、全部 API、下载、SSE、MCP，覆盖来访身份头并阻止绕过网关直连；SSE 应关闭代理缓冲并允许长连接。当前文档不代替网关配置。
+对不可信网络开放前，必须设置可信认证网关：保护网页、全部 API、下载、SSE、终端 WebSocket 和 MCP，覆盖来访身份头并阻止绕过网关直连。SSE 关闭代理缓冲并允许长连接；终端要转发 WebSocket Upgrade，保持同源的协议和 Host，在握手时也注入可信身份。当前文档不代替网关配置。
 
 根配置 `http.identity` 决定页面能否选择账号：
 
@@ -90,7 +90,7 @@ npm run build
 node src/http/production.ts
 ```
 
-`npm ci` 必须执行补丁校验。服务启动时还会核对 Pi SDK 和 zod 的运行时补丁内容，缺失时拒绝启动并提示 `dependency_patch_not_applied`（例如用了 `--ignore-scripts`）；此时重新执行 `npm ci` 或 `node scripts/apply-pi-sdk-patch.mjs`。API 首次启动会升级、初始化数据库；不用先运行 `db:migrate`。没有 `npm start`，Web build 也不会启动服务。
+`npm ci` 必须执行补丁校验。服务启动时还会核对 Pi SDK、Zod 和 SRT 的运行时补丁内容，缺失时拒绝启动并提示 `dependency_patch_not_applied`（例如用了 `--ignore-scripts`）；此时重新执行 `npm ci` 或 `node scripts/apply-pi-sdk-patch.mjs`。API 首次启动会升级、初始化数据库；不用先运行 `db:migrate`。没有 `npm start`，Web build 也不会启动服务。
 
 数据路径由根配置确定，不受当前 shell 目录影响；没有 state/database 环境变量覆盖，也不创建旧 `.issue-pilot` 兼容目录。
 
@@ -104,7 +104,7 @@ node src/http/production.ts
 | --- | --- |
 | 仅文档、测试或开发工具 | 做相应检查，不部署、不重启。 |
 | 可热更新的参数 | 通过应用配置保存，核对新值和受影响行为，不重启。 |
-| 仅 Web 或其构建依赖 | 与当前 API、SSE、MCP 兼容时[在线切换](#在线更新兼容的-web)；不能确认兼容就协调发布。 |
+| 仅 Web 或其构建依赖 | 与当前 API、SSE、终端协议、MCP 兼容时[在线切换](#在线更新兼容的-web)；不能确认兼容就协调发布。 |
 | 原版本重启；后端、运行脚本、启动配置、生产依赖或 Node 变化 | 核对根配置和产物，按下面的停机上限排空。原版本复用原产物；有变化时[协调发布](#协调发布后端与-web)，安装输入变化时按[依赖发布](#依赖发布)。 |
 | 数据库迁移、存储／Git 修复或异常恢复 | 先验证相应流程，按风险准备[恢复材料](RUNBOOK.md#当前备份策略)，另做相关的数据检查。 |
 
@@ -161,6 +161,8 @@ candidate=/absolute/path/to/release-checkout
 - 失败时 `/tmp/issue-pilot-release.*`（0700）保留预检材料，有迁移时含 0600 数据库副本；`/tmp` 是内存盘，检查后删除。活动检查拒绝或成功发布不保留。
 
 ### 依赖发布
+
+首次启用 Pi 终端需要协调发布 API、运行依赖和 Web，不可只更新静态资源。保留生产依赖中的 `@lydell/node-pty` 及对应平台包，宿主机需具备[工具指南](TOOLS.md)中的 Bubblewrap、rg、fdfind。发布后确认能打开工单终端、切换后返回，不需要发送真实模型请求。
 
 `package.json`（含 postinstall）、`package-lock.json`、`patches/` 或 `scripts/apply-pi-sdk-patch.mjs` 与运行版本不同时，不加 `--dependencies` 的发布在停机前拒绝；加了却没有这类变化同样拒绝。不在运行目录安装依赖，也不手工替换 `node_modules`。
 

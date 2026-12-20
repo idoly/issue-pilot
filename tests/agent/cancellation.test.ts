@@ -3,11 +3,13 @@ import { waitFor } from "../helpers/async.ts";
 import { test } from "node:test";
 import { eq } from "drizzle-orm";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { sessionBindingVersion } from "../../src/issues/edit-command.ts";
 import { AgentEngine } from "../../src/agent/engine.ts";
 import { loadRoundInputs } from "../../src/agent/round-inputs.ts";
 import { pendingAgentMessages } from "../../src/agent/message-delivery.ts";
 import { openDatabase } from "../../src/db/client.ts";
 import { WorktreeRollbackFailure } from "../../src/workspace/git.ts";
+import { SandboxCleanupFailure } from "../../src/agent/issue-sandbox.ts";
 import { agentSessions, issues, issueWorkspaces } from "../../src/db/schema.ts";
 import { createApiFixture, createIssue, createService } from "../http/fixture.ts";
 import { agentRecord, peekAgent } from "../helpers/engine.ts";
@@ -42,14 +44,26 @@ test("cancels queued rounds without waiting for another Issue's slot, keeps inpu
     const [first, second] = await db.db.select().from(issues);
     engine.enqueue(first!.id);
     await waitFor(() => started.length === 1);
+    // The Issue is unbound when cancellation starts, but admission wins during authorization.
+    const authorized = Promise.withResolvers<void>();
+    const stale = engine.abort(second!.id, () => authorized.promise, "unbound");
     await engine.send(second!.id, "Keep this message in the conversation");
+    authorized.resolve();
     assert.equal(engine.getRunState(second!.id), "queued");
-    await engine.abort(second!.id);
+    const binding = db.db.select().from(agentSessions).where(eq(agentSessions.issueId, second!.id)).get()!;
+    await assert.rejects(stale, /agent_session_changed/);
+    assert.equal(engine.getRunState(second!.id), "queued");
+    assert.equal(pendingAgentMessages(SessionManager.open(binding.sessionFile)).length, 1);
+    const version = sessionBindingVersion(second!.id, binding.sessionFile);
+    await Promise.all([
+      engine.abort(second!.id, undefined, version),
+      assert.rejects(engine.abort(second!.id, undefined, "unbound"), /agent_session_changed/),
+      engine.abort(second!.id, undefined, version),
+    ]);
     assert.equal(engine.getRunState(second!.id), "idle");
     assert.equal(engine.getRunState(first!.id), "running");
     assert.deepEqual(started, [first!.id]);
-    const [binding] = await db.db.select().from(agentSessions).where(eq(agentSessions.issueId, second!.id));
-    const manager = SessionManager.open(binding!.sessionFile);
+    const manager = SessionManager.open(binding.sessionFile);
     assert.deepEqual(pendingAgentMessages(manager), []);
     assert.ok(manager.getBranch().some((entry) => entry.type === "custom" && entry.customType === "issue-pilot-user"));
     await engine.abort(second!.id);
@@ -64,41 +78,41 @@ test("cancels queued rounds without waiting for another Issue's slot, keeps inpu
   }
 });
 
-test("a cancelled preparation with a failed rollback is a failed workspace, not a clean stop", async () => {
-  const f = await createApiFixture();
-  const db = openDatabase(f.databaseFile),
-    errors: unknown[] = [];
-  const engine = new AgentEngine(db.db, f.root, undefined, (error) => errors.push(error));
-  const failure = new WorktreeRollbackFailure(new Error("fixture_restore_failure"));
-  const internal = engine as unknown as { run(id: string): Promise<void>; roundSignal(id: string): AbortSignal };
-  const started = Promise.withResolvers<void>();
-  internal.run = async (id) => {
-    const signal = internal.roundSignal(id);
-    const aborted = new Promise<void>((resolve) => {
-      signal.addEventListener("abort", () => resolve(), { once: true });
-    });
-    started.resolve();
-    await aborted;
-    throw failure;
-  };
-  try {
-    await createService(f.app, "Rollback");
-    await createIssue(f.app, "rollback", "test");
-    const id = f.engine.enqueued[0]!;
-    engine.enqueue(id);
-    await started.promise;
-    await assert.rejects(engine.abort(id), (error) => error instanceof AggregateError && error.errors.includes(failure));
-    const [workspace] = await db.db.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, id));
-    assert.equal(workspace?.status, "failed");
-    assert.equal(workspace.lastError, "worktree_rollback_failed");
-    assert.deepEqual(errors, [failure]);
-    assert.equal(engine.getRunState(id), "idle");
-  } finally {
-    await engine.close();
-    db.close();
-    await f.cleanup();
-  }
-});
+for (const failure of [new WorktreeRollbackFailure(new Error("fixture_restore_failure")), new SandboxCleanupFailure([new Error("fixture_cleanup_failure")], "issue_tool_cleanup_failed")])
+  test(`cancellation with ${failure.message} is a failed workspace, not a clean stop`, async () => {
+    const f = await createApiFixture();
+    const db = openDatabase(f.databaseFile),
+      errors: unknown[] = [];
+    const engine = new AgentEngine(db.db, f.root, undefined, (error) => errors.push(error));
+    const internal = engine as unknown as { run(id: string): Promise<void>; roundSignal(id: string): AbortSignal };
+    const started = Promise.withResolvers<void>();
+    internal.run = async (id) => {
+      const signal = internal.roundSignal(id);
+      const aborted = new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      started.resolve();
+      await aborted;
+      throw failure;
+    };
+    try {
+      await createService(f.app, "Rollback");
+      await createIssue(f.app, "rollback", "test");
+      const id = f.engine.enqueued[0]!;
+      engine.enqueue(id);
+      await started.promise;
+      await assert.rejects(engine.abort(id), (error) => error instanceof AggregateError && error.errors.includes(failure));
+      const [workspace] = await db.db.select().from(issueWorkspaces).where(eq(issueWorkspaces.issueId, id));
+      assert.equal(workspace?.status, "failed");
+      assert.equal(workspace.lastError, failure.message);
+      assert.deepEqual(errors, [failure]);
+      assert.equal(engine.getRunState(id), "idle");
+    } finally {
+      await engine.close();
+      db.close();
+      await f.cleanup();
+    }
+  });
 
 test("cancellation state-write failure is reported to the caller and releases the stopping reservation", async () => {
   const f = await createApiFixture();

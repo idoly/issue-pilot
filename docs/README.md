@@ -14,6 +14,7 @@
 
 ## 专题参考
 
+- [工作台设计](WORKBENCH.md)：单工单 Pi 会话、仓库池及集成收敛的目标和验收状态。
 - [依赖补丁](../patches/README.md)：各补丁解决什么问题、何时可以移除。
 - [测试夹具](../tests/fixtures/README.md)：图片、SSH 和 SLS 协议验证。
 - [宿主机迁移复盘](records/2026-11-07-host-migration.md)：保留当时的失败尝试和验证边界，不作为现行操作步骤。

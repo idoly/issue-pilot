@@ -25,10 +25,33 @@
   outline: 2px solid var(--accent-text);
   outline-offset: 2px;
 }
-.agent-transcript {
-  position: relative;
+.pi-terminal {
+  min-width: 0;
   min-height: 0;
   flex: 1;
+  overflow: hidden;
+  margin: 6px 12px 0;
+  touch-action: pan-x pinch-zoom;
+}
+.pi-terminal-state {
+  position: absolute;
+  top: 38%;
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: var(--text);
+}
+.pi-terminal-state button {
+  margin-inline-start: 8px;
+}
+.pi-terminal .xterm {
+  height: 100%;
+}
+.pi-terminal .xterm .xterm-viewport {
+  background-color: var(--canvas);
+}
+.agent-panel.agent-transcript {
+  height: min(70dvh, 800px);
 }
 .agent-scroll {
   box-sizing: border-box;
@@ -737,9 +760,6 @@ details.agent-tool-input > .agent-code {
   color: var(--text-3);
   text-align: center;
 }
-.agent-empty small {
-  font-size: 12px;
-}
 .agent-scroll-latest {
   --ui-button-default-color: var(--text);
   --ui-button-default-bg: var(--surface);
@@ -827,15 +847,6 @@ details.agent-tool-input > .agent-code {
   display: grid;
   min-height: 36px;
   grid-template-columns: minmax(0, 1fr);
-  padding: 10px 12px 8px;
-  border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  background: var(--surface);
-  box-shadow: var(--shadow-sm);
-}
-.agent-composer:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 14%, transparent);
 }
 .agent-composer-images {
   display: flex;
@@ -876,29 +887,12 @@ details.agent-tool-input > .agent-code {
   font: 16px / 1 sans-serif;
   cursor: pointer;
 }
-.agent-composer textarea {
-  width: 100%;
-  min-height: 2lh;
-  max-height: min(8lh, 24dvh);
-  overflow-y: auto;
-  field-sizing: content;
-  resize: none;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text);
-  font: 400 13px / 20px var(--conversation-font);
-  letter-spacing: 0;
-  font-synthesis: none;
-}
-.agent-composer textarea::placeholder {
-  color: var(--text-3);
-}
 .agent-composer-actions {
   display: flex;
   min-width: 0;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 6px;
   color: var(--text-3);
@@ -1003,6 +997,9 @@ details.agent-tool-input > .agent-code {
   }
 }
 @media (max-width: 520px) {
+  .pi-terminal {
+    margin-inline: 4px;
+  }
   .agent-conversation {
     padding-inline: 6px 4px;
   }

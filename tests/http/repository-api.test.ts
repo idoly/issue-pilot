@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { planServiceChange } from "../../src/workspace/issue-services.ts";
 import { access, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
@@ -318,7 +319,9 @@ test("a development round does not record a branch on a repository a configurati
         },
       });
     const projects = new IssueProjectManager(database.db, fixture.root, worktrees);
-    await assert.rejects(projects.prepare(issue!, "dev"), { message: "issue_repository_configuration_changed" });
+    await assert.rejects(projects.prepare(issue!, "dev", { change: planServiceChange(database.db, issue!, issue!.serviceId, { operation: "include", repositories: ["racing-1"] })! }), {
+      message: "issue_repository_configuration_changed",
+    });
     assert.deepEqual(await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id)), []);
     // The worktree created for the unbound repository was discarded with the failed preparation.
     const name = repositoryWorkspaceNames([source]).get(source)!;

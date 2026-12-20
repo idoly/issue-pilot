@@ -8,7 +8,17 @@ import { normalizeIssueKey } from "../domain/contracts.ts";
 import { executeLocalCommand } from "../process.ts";
 import { KeyedSerialQueue } from "../serial.ts";
 import { indexGitlinkChanges, runGit, trustedGitArgs, trustedGitEnvironment } from "./git-command.ts";
-import { createPrivateIssueBranch, publishIssueBranch, readIssueBranchCommit, readIssueMergeHead, readLinkedWorktreeHead, validateIssueGitStore, validateIssueWorktreeBinding } from "./issue-git.ts";
+import {
+  createPrivateIssueBranch,
+  publishIssueBranch,
+  readIssueBranchCommit,
+  releasedCheckoutLayout,
+  readIssueMergeHead,
+  readIssueCheckoutHead,
+  issueCheckoutMetadata,
+  validateIssueGitStore,
+  validateIssueWorktreeBinding,
+} from "./issue-git.ts";
 import { assertIssueRoot, issueRoot, listSharedCheckouts, pathExists, repositoriesRoot, sharedCheckoutsRoot, workspacesRoot } from "./state.ts";
 
 /** Development branches are named after the Issue key: hotfix-<key> or feature-<key>. */
@@ -186,16 +196,6 @@ export async function managedGitDirectoryExists(directory: string): Promise<bool
 
 const repositoryQueue = new KeyedSerialQueue();
 
-/** Trailers that record a version merge (Issue and source tip) or revert (Issue and reverted commits) in a squash commit. */
-export const versionTrailers = { issue: "Issue-Pilot-Issue", source: "Issue-Pilot-Source", reverts: "Issue-Pilot-Reverts" } as const;
-
-export interface VersionBranchCommit {
-  commit: string;
-  issue: string[];
-  source: string[];
-  reverts: string[];
-}
-
 export const retainedSnapshotRef = (commit: string) => `refs/issue-pilot/snapshots/${commit}`;
 /** Working-tree state captured at release: first parent HEAD, second parent the staged tree, own tree every file. */
 export const uncommittedCaptureRef = (branch: string) => `refs/issue-pilot/uncommitted/${branch}`;
@@ -275,7 +275,7 @@ export class WorktreeManager {
     for (const { checkout, commit, commonDirectory } of await listSharedCheckouts(manager.stateRoot)) {
       try {
         await manager.assertSharedCheckout(checkout, commit, commonDirectory);
-        await assertCheckoutMatchesObjects(checkout, await manager.git(["--no-lazy-fetch", "--no-replace-objects", "-C", commonDirectory, "ls-tree", "-rtz", commit]));
+        await assertCheckoutMatchesObjects(checkout, await manager.git(["--no-lazy-fetch", "--no-replace-objects", "--git-dir", commonDirectory, "ls-tree", "-rtz", commit]));
       } catch (error) {
         throw new Error(`shared_checkout_changed:${relative(manager.stateRoot, checkout)}`, { cause: error });
       }
@@ -332,7 +332,7 @@ export class WorktreeManager {
       // The capture ref always describes this removal, so restoring the worktree never revives an older capture.
       // The worktree stays untouched until the capture is recorded.
       await this.git([
-        "-C",
+        "--git-dir",
         cachePath,
         "update-ref",
         ...(changed ? [uncommittedCaptureRef(expectedBranch), await this.captureUncommittedLocked(resolvedWorkspace, cachePath)] : ["-d", uncommittedCaptureRef(expectedBranch)]),
@@ -342,12 +342,21 @@ export class WorktreeManager {
       const published = await publishIssueBranch(shared, cachePath, expectedBranch, true);
       if (published !== commit) throw new Error("working_branch_changed_during_release");
       await this.retainSnapshotCommit(shared, commit);
+      // Publication can take time. Recheck the captured files and the precise ref before removal.
+      if (changed ? !(await this.matchesCaptureLocked(resolvedWorkspace, uncommittedCaptureRef(expectedBranch))) : await this.inspectWorktreeLocked(resolvedWorkspace, cachePath, expectedBranch))
+        throw new Error("workspace_has_changes");
+      await validateIssueWorktreeBinding(cachePath, resolvedWorkspace, expectedBranch);
+      if ((await readIssueBranchCommit(cachePath, expectedBranch)) !== commit) throw new Error("working_branch_changed_during_release");
+      if ((await issueCheckoutMetadata(cachePath, resolvedWorkspace)) === cachePath) {
+        await this.removeCheckout(cachePath, resolvedWorkspace, commit);
+        return commit;
+      }
       try {
-        await this.git(["-C", cachePath, "worktree", "remove", ...(changed ? ["--force"] : []), resolvedWorkspace]);
+        await this.git(["--git-dir", cachePath, "worktree", "remove", ...(changed ? ["--force"] : []), resolvedWorkspace]);
       } catch (error) {
         if (await pathExists(resolvedWorkspace)) throw error;
         try {
-          await this.git(["-C", cachePath, "worktree", "prune", "--expire", "now"]);
+          await this.git(["--git-dir", cachePath, "worktree", "prune", "--expire", "now"]);
         } catch (pruneError) {
           throw new WorktreeRemovalFailure(commit, new AggregateError([error, pruneError], "worktree_remove_failed"));
         }
@@ -359,7 +368,7 @@ export class WorktreeManager {
   /** Refuse state that neither a clean removal nor a release capture can represent; report whether ordinary changes exist. */
   private async inspectWorktreeLocked(resolvedWorkspace: string, store: string, expectedBranch: string): Promise<boolean> {
     if (!(await pathExists(resolvedWorkspace))) throw new Error("workspace_repository_missing");
-    await readLinkedWorktreeHead(store, resolvedWorkspace).catch((error: unknown) => {
+    await readIssueCheckoutHead(store, resolvedWorkspace).catch((error: unknown) => {
       throw new Error("workspace_git_binding_invalid", { cause: error });
     });
     if (await readIssueMergeHead(store, resolvedWorkspace)) throw new Error("workspace_has_changes");
@@ -439,7 +448,7 @@ export class WorktreeManager {
     const stagedCommit = (await this.gitWith(captureIdentity, [...local, "commit-tree", staged, "-p", head, "-m", "issue-pilot: staged changes at release"])).trim();
     const capture = (await this.gitWith(captureIdentity, [...local, "commit-tree", tree, "-p", head, "-p", stagedCommit, "-m", "issue-pilot: uncommitted changes at release"])).trim();
     // Ignored dependency trees can add many loose objects; pack them, leaving objects the shared store already has.
-    await this.git(["-C", store, "repack", "-d", "-l", "-q"]);
+    await this.git(["--git-dir", store, "repack", "-d", "-l", "-q"]);
     return capture;
   }
 
@@ -481,7 +490,7 @@ export class WorktreeManager {
 
   /** A fresh worktree of a released branch gets back the files and staged state captured at its release. */
   private async restoreUncommittedLocked(workspace: string, store: string, branch: string): Promise<string | undefined> {
-    const capture = (await this.git(["-C", store, "for-each-ref", "--format=%(objectname)", uncommittedCaptureRef(branch)])).trim();
+    const capture = (await this.git(["--git-dir", store, "for-each-ref", "--format=%(objectname)", uncommittedCaptureRef(branch)])).trim();
     if (!capture) return undefined;
     const [parent, head, staged] = (await this.git(["-C", workspace, "rev-parse", `${capture}^1`, "HEAD", `${capture}^2^{tree}`])).trim().split("\n");
     if (parent !== head) throw new Error("workspace_uncommitted_capture_mismatch");
@@ -549,11 +558,12 @@ export class WorktreeManager {
     const { prepared, createdPrivateStore } = attempt;
     const { cachePath, workspacePath, workingBranch } = prepared;
     if (createdPrivateStore && (await readIssueBranchCommit(cachePath, workingBranch!)) !== prepared.baseCommit) throw new Error("working_branch_changed_outside_issue");
-    if (await this.worktreeEntryExists(workspacePath)) {
+    if (attempt.createdWorktree && (await this.worktreeEntryExists(workspacePath))) {
       const changed = await this.inspectWorktreeLocked(workspacePath, cachePath, workingBranch!);
       // Restored files may be discarded only while they are still exactly the capture that holds them.
       if (changed && !(attempt.restoredCapture && (await this.matchesCaptureLocked(workspacePath, attempt.restoredCapture)))) throw new Error("workspace_has_changes");
-      await this.git(["-C", cachePath, "worktree", "remove", ...(changed ? ["--force"] : []), workspacePath]);
+      if ((await issueCheckoutMetadata(cachePath, workspacePath)) === cachePath) await this.removeCheckout(cachePath, workspacePath, prepared.baseCommit);
+      else await this.git(["--git-dir", cachePath, "worktree", "remove", ...(changed ? ["--force"] : []), workspacePath]);
     }
     if (createdPrivateStore) {
       await rm(cachePath, { recursive: true });
@@ -615,11 +625,11 @@ export class WorktreeManager {
     const store = repositoryStorePath(this.stateRoot, url);
     const ref = retainedSnapshotRef(commit);
     try {
-      const retained = (await this.git(["-C", store, "show-ref", "--verify", "--hash", "--", ref])).trim();
+      const retained = (await this.git(["--git-dir", store, "show-ref", "--verify", "--hash", "--", ref])).trim();
       if (retained === commit) return;
     } catch (error) {
       if (!publishedBranch || Number((error as NodeJS.ErrnoException).code) !== 128) throw error;
-      const absent = await this.git(["-C", store, "show-ref", "--exists", ref]).then(
+      const absent = await this.git(["--git-dir", store, "show-ref", "--exists", ref]).then(
         () => false,
         (probe: NodeJS.ErrnoException) => {
           if (Number(probe.code) !== 2) throw probe;
@@ -663,7 +673,7 @@ export class WorktreeManager {
       const staging = await mkdtemp(resolve(this.repositoriesRoot, `${repositoryKey}.preparing-`));
       try {
         await this.git(["init", "--bare", "--object-format=sha1", staging]);
-        await this.git(["-C", staging, "remote", "add", "origin", input.url]);
+        await this.git(["--git-dir", staging, "remote", "add", "origin", input.url]);
         await rename(staging, cachePath);
       } catch (error) {
         try {
@@ -675,13 +685,13 @@ export class WorktreeManager {
       }
     }
     // The hash identifies the expected store, not the source its origin actually fetches.
-    const origins = await this.git(["-C", cachePath, "remote", "get-url", "--all", "origin"]).catch((error: unknown) => {
+    const origins = await this.git(["--git-dir", cachePath, "remote", "get-url", "--all", "origin"]).catch((error: unknown) => {
       if (error instanceof Error && error.name === "AbortError") throw error;
       throw new Error("repository_cache_origin_invalid", { cause: error });
     });
     if (origins !== `${input.url}\n`) throw new Error("repository_cache_origin_invalid");
     try {
-      await this.git(["-C", cachePath, "fetch", "--prune", "origin", input.baseBranch]);
+      await this.git(["--git-dir", cachePath, "fetch", "--prune", "origin", input.baseBranch]);
     } catch (error) {
       // Keep the Git failure (exit code/stderr, never the key, which stays in a private file) for diagnosis;
       // logs go through errorDiagnostic, which reports only this stable code. Cancellation is not a fetch failure.
@@ -694,13 +704,13 @@ export class WorktreeManager {
 
   private async prepareSharedLocked(input: PrepareSharedCheckoutInput, repositoryKey: string): Promise<PreparedWorktree> {
     const cachePath = await this.updateCache(input, repositoryKey);
-    const baseCommit = (await this.git(["-C", cachePath, "rev-parse", `refs/remotes/origin/${input.baseBranch}`])).trim();
+    const baseCommit = (await this.git(["--git-dir", cachePath, "rev-parse", `refs/remotes/origin/${input.baseBranch}`])).trim();
     const workspacePath = await this.prepareCommitCheckout(cachePath, repositoryKey, baseCommit);
     return { cachePath, workspacePath, baseBranch: input.baseBranch, workingBranch: null, baseCommit };
   }
 
   private async retainSnapshotCommit(store: string, commit: string): Promise<void> {
-    const local = ["--no-lazy-fetch", "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-C", store];
+    const local = ["--no-lazy-fetch", "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "--git-dir", store];
     await this.git([...local, "rev-list", "--objects", "--missing=error", "--quiet", "--max-count=1", commit]);
     const ref = retainedSnapshotRef(commit);
     const previous = await this.git([...local, "show-ref", "--exists", ref]).then(
@@ -788,7 +798,7 @@ export class WorktreeManager {
       ))
     )
       return;
-    const local = ["--no-lazy-fetch", "--no-replace-objects", "-C", cachePath];
+    const local = ["--no-lazy-fetch", "--no-replace-objects", "--git-dir", cachePath];
     const listing = { maxOutputBytes: null, strictStdoutUtf8: true } as const;
     let entries: string, changes: string;
     try {
@@ -832,6 +842,97 @@ export class WorktreeManager {
     if (head !== `${commit}\n` || resolve(gitDirectory, common.trim()) !== cachePath) throw new Error("shared_checkout_changed");
   }
 
+  /** Move the files, index and reverse pointer as a unit. Unknown paths never become ours. */
+  private async moveCheckout(store: string, workspace: string, staging: string, opening: boolean): Promise<void> {
+    const pairs = [
+      [resolve(staging, "index"), resolve(store, "index")],
+      [resolve(staging, "gitdir"), resolve(store, "gitdir")],
+      [resolve(staging, "tree"), workspace],
+    ] as const;
+    const moved: [string, string][] = [];
+    const move = async (from: string, to: string) => {
+      if (await this.worktreeEntryExists(to)) throw new Error("workspace_path_already_exists");
+      await rename(from, to);
+    };
+    try {
+      for (const [temporary, active] of opening ? pairs : [...pairs].reverse()) {
+        const [from, to] = opening ? [temporary, active] : [active, temporary];
+        await move(from, to);
+        moved.push([from, to]);
+      }
+    } catch (error) {
+      const failures = [error];
+      for (const [from, to] of moved.reverse()) {
+        try {
+          await move(to, from);
+        } catch (rollback) {
+          failures.push(rollback);
+        }
+      }
+      if (failures.length > 1) throw new WorktreeRollbackFailure(new AggregateError(failures));
+      throw error;
+    }
+  }
+
+  private async removeCheckout(store: string, workspace: string, commit: string) {
+    const staging = await mkdtemp(resolve(dirname(store), "release-"));
+    try {
+      await this.moveCheckout(store, workspace, staging, false);
+    } catch (error) {
+      if (!(error instanceof WorktreeRollbackFailure))
+        await rmdir(staging).catch((cleanup) => {
+          throw new WorktreeRollbackFailure(new AggregateError([error, cleanup]));
+        });
+      throw error;
+    }
+    // If final cleanup fails the durable capture/branch can already restore the checkout.
+    await rm(staging, { recursive: true }).catch((error) => {
+      throw new WorktreeRemovalFailure(commit, error);
+    });
+  }
+
+  private async openCheckout(store: string, workspace: string, branch: string, rollback = false) {
+    if ((await releasedCheckoutLayout(store, branch)) === "linked") {
+      // Older stores have one linked registration. A cancelled Git process may already have created it.
+      if (rollback) await this.git(["--git-dir", store, "worktree", "prune", "--expire", "now"]);
+      try {
+        await this.git(["--git-dir", store, "worktree", "add", "--relative-paths", workspace, branch]);
+      } catch (error) {
+        try {
+          await this.withSignal(undefined, async () => {
+            if (!(await this.worktreeEntryExists(workspace))) return;
+            await validateIssueWorktreeBinding(store, workspace, branch);
+            if (await this.inspectWorktreeLocked(workspace, store, branch)) throw new Error("workspace_has_changes");
+            await this.git(["--git-dir", store, "worktree", "remove", workspace]);
+          });
+        } catch (cleanup) {
+          throw new WorktreeRollbackFailure(new AggregateError([error, cleanup], "worktree_rollback_failed"));
+        }
+        throw error;
+      }
+      return;
+    }
+    const staging = await mkdtemp(resolve(dirname(store), "prepare-"));
+    const tree = resolve(staging, "tree");
+    try {
+      await mkdir(tree);
+      await this.gitWith({ GIT_INDEX_FILE: resolve(staging, "index") }, ["--git-dir", store, "--work-tree", tree, "read-tree", "-m", "-u", "HEAD"]);
+      await writeFile(resolve(tree, ".git"), "gitdir: " + relative(workspace, store) + "\n", { flag: "wx", mode: 0o600 });
+      await writeFile(resolve(staging, "gitdir"), relative(store, resolve(workspace, ".git")) + "\n", { flag: "wx", mode: 0o600 });
+      this.gitSignal.getStore()?.throwIfAborted();
+      await this.moveCheckout(store, workspace, staging, true);
+    } catch (error) {
+      if (!(error instanceof WorktreeRollbackFailure))
+        await rm(staging, { recursive: true }).catch((cleanup) => {
+          throw new WorktreeRollbackFailure(new AggregateError([error, cleanup]));
+        });
+      throw error;
+    }
+    await rmdir(staging).catch((error) => {
+      throw new WorktreeRollbackFailure(error);
+    });
+  }
+
   private async restoreLocalLocked(input: RestoreWorktreeInput, issueKey: string): Promise<void> {
     const root = await assertIssueRoot(this.stateRoot, issueKey);
     const cachePath = await developmentRepositoryStorePath(this.stateRoot, issueKey, input.url);
@@ -841,8 +942,7 @@ export class WorktreeManager {
     if (!input.workingBranch.startsWith(issueBranchPrefix(input.mode))) throw new Error("invalid_issue_branch_prefix");
     const commit = await readIssueBranchCommit(cachePath, input.workingBranch);
     if (commit !== input.expectedCommit) throw new Error("working_branch_changed_during_release");
-    await this.git(["-C", cachePath, "worktree", "prune", "--expire", "now"]);
-    await this.git(["-C", cachePath, "worktree", "add", "--relative-paths", workspacePath, input.workingBranch]);
+    await this.openCheckout(cachePath, workspacePath, input.workingBranch, true);
     await this.restoreUncommittedLocked(workspacePath, cachePath, input.workingBranch);
   }
 
@@ -868,17 +968,17 @@ export class WorktreeManager {
       if (!input.workingBranch) {
         // A repository previously removed from this Issue can be included again with its own history.
         const sharedStore = await this.updateCache(input, repositoryKey);
-        await this.git(["-C", privateStore, "fetch", "--no-tags", sharedStore, `+${baseRef}:${baseRef}`]);
+        await this.git(["--git-dir", privateStore, "fetch", "--no-tags", sharedStore, `+${baseRef}:${baseRef}`]);
         // The private store borrows the new baseline objects through alternates, as at creation; retain them in the shared store.
-        await this.retainSnapshotCommit(sharedStore, (await this.git(["-C", privateStore, "rev-parse", "--verify", `${baseRef}^{commit}`])).trim());
+        await this.retainSnapshotCommit(sharedStore, (await this.git(["--git-dir", privateStore, "rev-parse", "--verify", `${baseRef}^{commit}`])).trim());
       }
-      baseCommit = input.existingBaseCommit ?? (await this.git(["-C", privateStore, "merge-base", `refs/heads/${workingBranch}`, baseRef])).trim();
+      baseCommit = input.existingBaseCommit ?? (await this.git(["--git-dir", privateStore, "merge-base", `refs/heads/${workingBranch}`, baseRef])).trim();
     } else {
       if (workspaceExists) throw new Error("workspace_git_store_missing");
       const sharedStore = await this.updateCache(input, repositoryKey);
       // A key-derived branch already published means this Issue's private store went missing; it is not adopted.
       if (await this.hasBranch(sharedStore, workingBranch)) throw new Error("workspace_git_store_missing");
-      baseCommit = (await this.git(["-C", sharedStore, "rev-parse", baseRef])).trim();
+      baseCommit = (await this.git(["--git-dir", sharedStore, "rev-parse", baseRef])).trim();
       // The private branch borrows these objects. Keep the baseline even if origin is force-pushed.
       await this.retainSnapshotCommit(sharedStore, baseCommit);
       await createPrivateIssueBranch(sharedStore, privateStore, workingBranch, baseCommit);
@@ -887,17 +987,19 @@ export class WorktreeManager {
     const attempt: PreparedWorktreeAttempt = {
       prepared: { cachePath: privateStore, workspacePath, baseBranch: input.baseBranch, workingBranch, baseCommit },
       createdPrivateStore: !reuseStore,
-      createdWorktree: !workspaceExists,
+      createdWorktree: false,
       repositoryKey,
     };
     if (workspaceExists) await validateIssueWorktreeBinding(privateStore, workspacePath, workingBranch);
     else {
       try {
-        await this.git(["-C", privateStore, "worktree", "add", "--relative-paths", workspacePath, workingBranch]);
+        await this.openCheckout(privateStore, workspacePath, workingBranch);
+        attempt.createdWorktree = true;
         // Reopening a released branch; other preparations never apply a capture.
         const restored = input.expectedWorkingCommit === undefined ? undefined : await this.restoreUncommittedLocked(workspacePath, privateStore, workingBranch);
         if (restored) attempt.restoredCapture = restored;
       } catch (error) {
+        if (error instanceof WorktreeRollbackFailure) throw error;
         try {
           await this.withSignal(undefined, () => this.discardPrepared(attempt));
         } catch (cleanup) {
@@ -916,108 +1018,9 @@ export class WorktreeManager {
     return desiredPath;
   }
 
-  /** Whether origin has this branch: a version child's baseline in each repository depends on it. */
-  async hasRemoteBranch(url: string, branch: string): Promise<boolean> {
-    await this.assertBranchReference(branch);
-    if (url.startsWith("-")) throw new Error("invalid_repository_configuration");
-    try {
-      await this.git(["ls-remote", "--exit-code", url, `refs/heads/${branch}`]);
-      return true;
-    } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") throw error;
-      if (error && typeof error === "object" && "code" in error && error.code === 2) return false;
-      if (this.gitEnvironment.getStore()) throw new Error("personal_git_fetch_failed", { cause: error });
-      throw error;
-    }
-  }
-
-  /**
-   * Fetch a version branch from origin into the shared mirror under the repository queue. `tip` is null when origin
-   * has no such branch; `tracking` is the mirror's tracking ref afterwards, which a later publication swaps from.
-   */
-  async fetchVersionBranch(url: string, branch: string): Promise<{ tip: string | null; tracking: string | null }> {
-    if (url.startsWith("-")) throw new Error("invalid_repository_configuration");
-    const repositoryKey = repositoryHash(url, 20);
-    return this.serialized(repositoryKey, async () => {
-      if (!(await this.hasRemoteBranch(url, branch))) {
-        const store = resolve(this.repositoriesRoot, repositoryKey);
-        return { tip: null, tracking: (await managedGitDirectoryExists(store)) ? await this.trackingCommit(store, branch) : null };
-      }
-      const tip = await this.trackingCommit(await this.updateCache({ url, baseBranch: branch }, repositoryKey), branch);
-      if (!tip) throw new Error("repository_cache_fetch_incomplete");
-      return { tip, tracking: tip };
-    });
-  }
-
-  /**
-   * Push a commit built in an Issue's private store to a version branch without force, so a branch that moved since
-   * it was fetched refuses it, then record it in the mirror: import the commit and compare-and-swap the tracking ref
-   * from the value the caller fetched. A failure after the push is `version_mirror_update_failed`: origin has it.
-   */
-  async publishVersionBranch(url: string, privateStore: string, commit: string, branch: string, expectedTracking: string | null): Promise<void> {
-    if (url.startsWith("-") || !/^[a-f0-9]{40}$/.test(commit)) throw new Error("invalid_repository_configuration");
-    await this.assertBranchReference(branch);
-    const repositoryKey = repositoryHash(url, 20);
-    return this.serialized(repositoryKey, async () => {
-      try {
-        await this.git(["-C", privateStore, "push", "--no-follow-tags", "--recurse-submodules=no", "--", "origin", `${commit}:refs/heads/${branch}`]);
-      } catch (error) {
-        if (error instanceof Error && error.name === "AbortError") throw error;
-        const stderr = String((error as { stderr?: unknown } | null)?.stderr ?? "");
-        throw new Error(/\[rejected\]|non-fast-forward|fetch first/.test(stderr) ? "version_branch_moved" : "version_push_failed", { cause: error });
-      }
-      try {
-        const store = resolve(this.repositoriesRoot, repositoryKey);
-        await this.git(["-C", store, "fetch", "--no-tags", "--no-write-fetch-head", privateStore, commit]);
-        await this.git(["-C", store, "update-ref", `refs/remotes/origin/${branch}`, commit, expectedTracking ?? "0".repeat(40)]);
-      } catch (error) {
-        throw new Error("version_mirror_update_failed", { cause: error });
-      }
-    });
-  }
-
-  /**
-   * The mirror's copy of a version branch: its tip and its commits newest first, keeping only commits that carry an
-   * Issue trailer and leaving out those reachable from `exclude`. Null when the mirror has no such branch. Local only:
-   * nothing is fetched.
-   */
-  async versionBranchHistory(url: string, branch: string, exclude: readonly string[]): Promise<{ tip: string; commits: VersionBranchCommit[] } | null> {
-    await this.assertBranchReference(branch);
-    const store = repositoryStorePath(this.stateRoot, url);
-    if (!(await managedGitDirectoryExists(store))) return null;
-    const tip = await this.trackingCommit(store, branch);
-    if (!tip) return null;
-    const trailer = (key: string) => `%(trailers:key=${key},valueonly,separator=%x2C)`;
-    const format = `--format=%H%x1f${trailer(versionTrailers.issue)}%x1f${trailer(versionTrailers.source)}%x1f${trailer(versionTrailers.reverts)}%x1e`;
-    const output = await this.gitOutput(
-      ["--no-lazy-fetch", "--no-replace-objects", "-C", store, "log", "--no-show-signature", "--ignore-missing", `--grep=^${versionTrailers.issue}: `, format, tip, "--not", ...exclude, "--"],
-      { maxOutputBytes: null },
-    );
-    const values = (field: string | undefined) => (field ? field.split(",").map((value) => value.trim()) : []).filter(Boolean);
-    const commits = output
-      .split("\x1e")
-      .map((record) => record.trim())
-      .filter(Boolean)
-      .map((record) => {
-        const [commit, issue, source, reverts] = record.split("\x1f");
-        if (!commit || !/^[a-f0-9]{40}$/.test(commit)) throw new Error("version_branch_history_invalid");
-        return { commit, issue: values(issue), source: values(source), reverts: values(reverts) };
-      });
-    return { tip, commits };
-  }
-
-  private async trackingCommit(store: string, branch: string): Promise<string | null> {
-    try {
-      return (await this.git(["-C", store, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}^{commit}`])).trim();
-    } catch (error) {
-      if (error && typeof error === "object" && "code" in error && error.code === 1) return null;
-      throw error;
-    }
-  }
-
   private async hasBranch(cachePath: string, branch: string): Promise<boolean> {
     try {
-      await this.git(["-C", cachePath, "show-ref", "--exists", `refs/heads/${branch}`]);
+      await this.git(["--git-dir", cachePath, "show-ref", "--exists", `refs/heads/${branch}`]);
       return true;
     } catch (error) {
       if (error && typeof error === "object" && "code" in error && error.code === 2) return false;

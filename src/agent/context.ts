@@ -1,16 +1,12 @@
 import {
   CAPABILITY_KEYS,
-  canModifyIssueCode,
   configuredCapabilities,
-  issueWorkMode,
   normalizeIssueKey,
   type CapabilityName,
   type AgentConfiguration,
   type AgentCodemodeMode,
   type AgentThinkingLevel,
   type DeploymentConfig,
-  type EnvironmentKind,
-  type IssueType,
   type QueryCapability,
 } from "../domain/contracts.ts";
 
@@ -21,7 +17,6 @@ export interface AgentSessionContext {
   codemode: AgentCodemodeMode;
   model: { provider: string; modelId: string; thinkingLevel: AgentThinkingLevel };
   capabilities: QueryCapability[];
-  canModifyCode: boolean;
 }
 
 export function sessionToolAllowlist(context: AgentSessionContext): string[] {
@@ -30,7 +25,6 @@ export function sessionToolAllowlist(context: AgentSessionContext): string[] {
 
 export function createAgentSessionContext(input: {
   issueKey: string;
-  issueType: IssueType;
   enabledCapabilities: readonly CapabilityName[];
   additionalDeploymentConfigs?: DeploymentConfig[];
   deploymentConfig: DeploymentConfig;
@@ -39,12 +33,8 @@ export function createAgentSessionContext(input: {
   agentConfiguration: AgentConfiguration;
   serviceKey: string;
   environmentKey: string;
-  environmentKind: EnvironmentKind;
-  repositoryAccess: Array<"read" | "write">;
 }): AgentSessionContext {
   const agent = input.agentConfiguration;
-  // The environment kind owns write access; historical environment/type rows outside the work-mode mapping stay read-only.
-  const writableIssue = issueWorkMode(input.environmentKind, input.issueType) !== undefined && canModifyIssueCode(input.environmentKind);
   return {
     issueKey: normalizeIssueKey(input.issueKey),
     serviceKey: input.serviceKey,
@@ -57,6 +47,5 @@ export function createAgentSessionContext(input: {
       ),
       ...(input.databaseTargets ? (["database"] as const) : []),
     ],
-    canModifyCode: writableIssue && input.repositoryAccess.length > 0 && input.repositoryAccess.every((access) => access === "write"),
   };
 }

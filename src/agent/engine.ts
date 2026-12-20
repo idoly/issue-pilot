@@ -8,10 +8,12 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import type { JsonAgentSessionEvent, SessionManager } from "@earendil-works/pi-coding-agent";
 
 import { stableErrorReason } from "../diagnostics.ts";
-import { createPersonalGitEnvironment, type PersonalGitEnvironment } from "../workspace/git-credentials.ts";
+import { createPersonalGitEnvironment, needsPersonalSsh, type PersonalGitEnvironment } from "../workspace/git-credentials.ts";
 import { WorktreeRollbackFailure } from "../workspace/git.ts";
+import { SandboxCleanupFailure } from "./issue-sandbox.ts";
 import { applicationParameterBounds, applicationParameters } from "../configuration/parameters.ts";
-import { loadIssueDeployments } from "../workspace/issue-services.ts";
+import { issueCredentialOwner } from "../configuration/user-credentials.ts";
+import { currentIssueScope } from "../workspace/issue-services.ts";
 import { IssueWorkFileStore } from "../workspace/work-files.ts";
 import { KeyedSerialQueue } from "../serial.ts";
 import {
@@ -27,7 +29,7 @@ import {
 import type { RunEvent } from "./events.ts";
 import { createPrivateSessionManager, flushSessionEntries, PiSessionRuntime, type GitCommitIdentity, type KeyedModelRuntimeFactory, type ManagedPiSession, type PulledInput } from "./pi-session.ts";
 import { IssueProjectManager } from "../workspace/project.ts";
-import { assertIssueRoot, issueRoot, pathExists } from "../workspace/state.ts";
+import { assertIssueRoot, pathExists } from "../workspace/state.ts";
 import type { Database } from "../db/client.ts";
 import { agentSessions, issueWorkspaces, issues, subjects } from "../db/schema.ts";
 import { issueWorkMode, personGitIdentity, requiresDeveloperOwner, type AgentRunState } from "../domain/contracts.ts";
@@ -35,6 +37,7 @@ import { DomainError } from "../domain/errors.ts";
 import { AgentBusyError, type AgentController, type AgentReservation } from "./contracts.ts";
 import { prepareAgentRound } from "./round-preparation.ts";
 import { loadRoundInputs } from "./round-inputs.ts";
+import { sessionBindingVersion } from "../issues/edit-command.ts";
 import { transitionIssue } from "../issues/status.ts";
 import { assertBoundSessionPath, openBoundSession } from "./session-file.ts";
 import { agentSystemPrompt, continuationPrompt, initialPrompt, promptWithRuntimeTime } from "./prompts.ts";
@@ -60,12 +63,14 @@ interface IssueAgent {
   reserved: boolean;
   /** Admitted entries whose round is still queued; a continuation must not schedule a second one. */
   scheduledMessages: Set<string>;
+  /** The session queue admits one entry at a time. Boundaries can see it before sync and publication. */
+  admitting?: string | undefined;
   session?: ManagedPiSession | undefined;
   /** Stops a live session that no work has used for the configured idle time. */
   idleTimer?: ReturnType<typeof setTimeout> | undefined;
   personalGit?: PersonalGitEnvironment | undefined;
-  /** Developer Issues commit with the credential owner's identity; a sender's identity must not override it. */
-  personalIdentity: boolean;
+  /** Only a round driven exclusively by this sender may use their SSH key for a push. */
+  pushSubject?: string | undefined;
 }
 
 export class AgentEngine implements AgentController {
@@ -73,6 +78,7 @@ export class AgentEngine implements AgentController {
   /** Sends and receipt reads of one Issue, in arrival order. */
   private readonly admissionQueue = new KeyedSerialQueue();
   private readonly sessionQueue = new KeyedSerialQueue();
+  private readonly idleRetirements = new Set<Promise<void>>();
   private readonly agents = new Map<string, IssueAgent>();
   private readonly idleWaiters = new Set<() => void>();
   private readonly projectManager: IssueProjectManager;
@@ -108,7 +114,7 @@ export class AgentEngine implements AgentController {
   private agent(issueId: string): IssueAgent {
     let agent = this.agents.get(issueId);
     if (!agent) {
-      agent = { activity: 0, rounds: new Set(), reserved: false, scheduledMessages: new Set(), personalIdentity: false };
+      agent = { activity: 0, rounds: new Set(), reserved: false, scheduledMessages: new Set() };
       this.agents.set(issueId, agent);
     }
     return agent;
@@ -134,13 +140,13 @@ export class AgentEngine implements AgentController {
   private armIdleRetirement(issueId: string, agent: IssueAgent, managed: ManagedPiSession): void {
     agent.idleTimer = setTimeout(() => {
       agent.idleTimer = undefined;
-      this.sessionQueue
-        .run(issueId, async () => {
-          const current = this.agents.get(issueId);
-          if (current?.session !== managed || current.activity || current.rounds.size || current.abort || current.reserved || current.scheduledMessages.size) return;
-          await this.stopSessionLocked(issueId, managed);
-        })
-        .catch((error: unknown) => this.reportError(error, issueId));
+      const retirement = this.sessionQueue.run(issueId, async () => {
+        const current = this.agents.get(issueId);
+        if (current?.session !== managed || current.activity || current.rounds.size || current.abort || current.reserved || current.scheduledMessages.size) return;
+        await this.stopSessionLocked(issueId, managed);
+      });
+      this.idleRetirements.add(retirement);
+      void retirement.catch((error: unknown) => this.reportError(error, issueId)).finally(() => this.idleRetirements.delete(retirement));
     }, applicationParameters().sessionIdleMs);
     agent.idleTimer.unref();
   }
@@ -208,7 +214,15 @@ export class AgentEngine implements AgentController {
     }
   }
 
-  async send(issueId: string, message: string, gitIdentity?: GitCommitIdentity, images: ImageContent[] = [], authorize?: () => Promise<unknown>, request?: AgentMessageRequest): Promise<void> {
+  async send(
+    issueId: string,
+    message: string,
+    gitIdentity?: GitCommitIdentity,
+    images: ImageContent[] = [],
+    authorize?: () => Promise<unknown>,
+    request?: AgentMessageRequest,
+    expectedSessionVersion?: string,
+  ): Promise<void> {
     this.assertOpen();
     this.assertNotReserved(issueId);
     this.beginActivity(issueId);
@@ -237,23 +251,12 @@ export class AgentEngine implements AgentController {
         const prepareAdmission = async () => {
           await authorize?.();
           this.assertNotReserved(issueId);
-          await assertIssueRoot(this.stateRoot, issue.key);
-          const agent = this.agents.get(issueId);
-          if (gitIdentity && !agent?.personalIdentity) agent?.session?.setGitIdentity(gitIdentity);
+          this.assertSessionVersion(issueId, expectedSessionVersion);
         };
         // Every input waits in the durable queue. A running round may take it at a turn boundary (pullInput); its own
         // round then finds it started and does nothing. Otherwise that round delivers it, reusing a live session only
         // while that session still matches the round inputs, which is checked when the round runs.
-        const managed = this.agents.get(issueId)?.session;
-        await this.scheduleUserMessage(
-          messageIssue,
-          message,
-          images,
-          (entryId) =>
-            managed && this.isReusableSession(issueId, managed) ? this.promptExisting(issueId, managed, message, images, entryId) : this.run(issueId, message, gitIdentity, images, entryId),
-          prepareAdmission,
-          request,
-        );
+        await this.scheduleUserMessage(messageIssue, message, images, gitIdentity, prepareAdmission, request);
       });
     } finally {
       this.endActivity(issueId);
@@ -279,9 +282,11 @@ export class AgentEngine implements AgentController {
   }
 
   /** Cancellation bypasses the round queue, then waits for serialized cleanup before accepting new work. */
-  async abort(issueId: string, authorize?: () => Promise<unknown>): Promise<void> {
+  async abort(issueId: string, authorize?: () => Promise<unknown>, expectedSessionVersion?: string): Promise<void> {
     this.assertOpen();
     await authorize?.();
+    // No await between checking the binding and joining or signalling an abort. Abort drains both queues itself.
+    this.assertSessionVersion(issueId, expectedSessionVersion);
     const existing = this.agents.get(issueId)?.abort;
     if (existing) return existing.done;
     this.assertNotReserved(issueId);
@@ -296,6 +301,13 @@ export class AgentEngine implements AgentController {
       this.release(issueId);
       this.notifyIdle();
     }
+  }
+
+  private assertSessionVersion(issueId: string, expected: string | undefined): void {
+    if (expected === undefined) return;
+    const binding = this.database.select().from(agentSessions).where(eq(agentSessions.issueId, issueId)).get();
+    const current = binding ? sessionBindingVersion(issueId, binding.sessionFile) : "unbound";
+    if (expected !== current) throw new DomainError("agent_session_changed", "conflict");
   }
 
   private async abortIssue(issueId: string, failures: unknown[]): Promise<void> {
@@ -315,7 +327,7 @@ export class AgentEngine implements AgentController {
         if (!issue) throw new Error("issue_not_found");
         const [binding] = await this.database.select().from(agentSessions).where(eq(agentSessions.issueId, issueId)).limit(1);
         if (binding) {
-          const manager = await this.sessionManagerLocked(issue, issueRoot(this.stateRoot, issue.key));
+          const manager = await this.sessionManagerLocked(issue);
           for (const entryId of cancelPendingAgentMessages(manager)) this.publishDelivery(issueId, entryId, "rejected");
         }
       });
@@ -342,8 +354,12 @@ export class AgentEngine implements AgentController {
       clearTimeout(agent.idleTimer);
       agent.idleTimer = undefined;
     }
-    await this.waitForIdle();
+    // Idle stops detach before awaiting Pi and Git cleanup, so the agents map alone cannot drain them.
     const failures: unknown[] = [];
+    for (const result of await Promise.allSettled(this.idleRetirements)) {
+      if (result.status === "rejected") failures.push(result.reason);
+    }
+    await this.waitForIdle();
     for (const [issueId] of [...this.agents].filter(([, agent]) => agent.session || agent.personalGit)) {
       try {
         await this.stopSession(issueId);
@@ -466,8 +482,8 @@ export class AgentEngine implements AgentController {
         controller.signal.throwIfAborted();
         await operation();
       } catch (error) {
-        if (controller.signal.aborted && error instanceof WorktreeRollbackFailure) {
-          // A stop request does not settle a failed Git rollback. Fail the workspace and the waiting caller.
+        if (controller.signal.aborted && (error instanceof WorktreeRollbackFailure || error instanceof SandboxCleanupFailure)) {
+          // A stop does not settle an incomplete rollback or sandbox drain. Fail the workspace and the waiting caller.
           agent.abort?.failures.push(error);
         } else if (controller.signal.aborted) {
           // Cancellation is not a successful conclusion or a failed workspace; preserve a reusable dev session.
@@ -498,6 +514,7 @@ export class AgentEngine implements AgentController {
           cleanupFailures.push(cleanupError);
         }
         try {
+          const lastError = stableErrorReason(error, "agent_run_failed");
           const failed = this.database.transaction((transaction) => {
             const failedIssue = transitionIssue(transaction, issueId, { from: ["open", "in_progress", "pending"], to: "open" });
             if (!failedIssue) return false;
@@ -506,7 +523,7 @@ export class AgentEngine implements AgentController {
               .set({
                 status: "failed",
                 releasedAt: null,
-                lastError: stableErrorReason(error, "agent_run_failed"),
+                lastError,
                 updatedAt: new Date(),
               })
               .where(eq(issueWorkspaces.issueId, issueId))
@@ -515,13 +532,14 @@ export class AgentEngine implements AgentController {
             if (!failedWorkspace) throw new Error("issue_workspace_missing");
             return true;
           });
-          if (failed) this.publishStatus(issueId, "error");
+          if (failed) this.publishStatus(issueId, "error", lastError);
         } catch (reportingError) {
           cleanupFailures.push(reportingError);
         }
         this.reportError(cleanupFailures.length ? new AggregateError([error, ...cleanupFailures], "agent_failure_cleanup_failed") : error, issueId);
       } finally {
         // Keep execution and failure cleanup in the same per-Issue serialized round.
+        agent.pushSubject = undefined;
         agent.executing = undefined;
         agent.rounds.delete(controller);
         this.endActivity(issueId, "running");
@@ -531,26 +549,42 @@ export class AgentEngine implements AgentController {
     void round.catch((error: unknown) => this.reportError(error, issueId));
   }
 
-  private async run(issueId: string, latestMessage?: string, requestedGitIdentity?: GitCommitIdentity, images: ImageContent[] = [], messageEntryId?: string): Promise<void> {
+  /** Keep only the durable ID in the execution queue, never the request closure, text or image payloads. */
+  private scheduleEntry(issueId: string, entryId: string, gitIdentity?: GitCommitIdentity): void {
+    this.schedule(issueId, () => this.run(issueId, { entryId, gitIdentity }), entryId);
+  }
+
+  private async run(issueId: string, input?: string | { entryId: string; gitIdentity: GitCommitIdentity | undefined }): Promise<void> {
     const [issue] = await this.database.select().from(issues).where(eq(issues.id, issueId)).limit(1);
     if (!issue) throw new Error("issue_not_found");
     this.agent(issueId).key = issue.key;
     if (issue.status === "resolved") throw new DomainError("resolved_issue_cannot_run_agent", "conflict");
-    let currentMessage = latestMessage?.trim() || undefined;
-    if (messageEntryId || latestMessage === undefined) {
+    const queued = typeof input === "object" ? input : undefined;
+    let currentMessage = typeof input === "string" ? input.trim() || undefined : undefined;
+    let images: ImageContent[] = [];
+    let messageEntryId: string | undefined;
+    if (typeof input !== "string") {
       const selected = await this.sessionQueue.run(issueId, async () => {
-        const manager = await this.sessionManagerLocked(issue, await assertIssueRoot(this.stateRoot, issue.key));
-        return selectAgentMessage(manager, issue, messageEntryId);
+        const manager = await this.sessionManagerLocked(issue);
+        return selectAgentMessage(manager, issue, queued?.entryId);
       });
-      if (messageEntryId && !selected) return;
+      if (queued && !selected) return;
       if (selected) {
-        if (selected.id !== messageEntryId) requestedGitIdentity = undefined;
+        // Only development sessions survive a round. Their Git identity is fixed at preparation,
+        // and the owner's role and attribution are part of the reuse key.
+        const managed = this.agents.get(issueId)?.session;
+        if (queued && managed && this.isReusableSession(issueId, managed)) {
+          this.roundSignal(issueId);
+          await this.markRunning(issueId);
+          await this.startQueuedMessage(issue, managed, selected.id);
+          const { message, images } = selected;
+          return this.promptRound(issueId, managed, promptWithRuntimeTime(message), images, message.startsWith("/") ? message : undefined);
+        }
         messageEntryId = selected.id;
         currentMessage = selected.message;
         images = selected.images;
       }
     }
-    const gitIdentity = requestedGitIdentity ?? (await this.gitIdentity(issue.reporterSubject));
     const [preparingWorkspace] = await this.database
       .update(issueWorkspaces)
       .set({ status: "preparing", runtimeReady: false, releasedAt: null, lastError: null, updatedAt: new Date() })
@@ -566,35 +600,44 @@ export class AgentEngine implements AgentController {
     const environmentKind = service.environmentKind;
     if (requiresDeveloperOwner(environmentKind) && owner.user.role !== "developer") throw new Error("issue_developer_owner_required");
     if (!model.apiKey) throw new Error("model_api_key_not_configured");
-    let personalGit: PersonalGitEnvironment | undefined;
-    if (owner.user.role === "developer") {
-      const deployment = loadIssueDeployments(this.database, inputs.issue);
-      personalGit = await createPersonalGitEnvironment(
-        owner.credentials,
-        deployment.repositories.map(({ repository }) => repository.url),
-      );
-      const agent = this.agent(issue.id);
-      agent.personalGit = personalGit;
-      agent.personalIdentity = true;
-    }
+    const agent = this.agent(issue.id);
+    // The session owns the temporary key, not the whole service catalog. A later include may be
+    // the first operation that actually needs SSH. Never silently rotate its identity mid-session.
+    const assertGitOwner = () => {
+      const current = issueCredentialOwner(this.database, currentIssueScope(this.database, issue));
+      if (current.user.subject !== owner.user.subject || current.user.role !== "developer" || current.credentials?.revision !== owner.credentials?.revision) throw new Error("issue_scope_changed");
+    };
 
+    // A round can recover an earlier pending entry. Never lend it a later sender's attribution.
+    const sender = queued?.entryId === messageEntryId ? queued?.gitIdentity : undefined;
+    const gitIdentity = owner.user.role === "developer" ? personGitIdentity(owner.user) : (sender ?? this.gitIdentity(issue.reporterSubject));
     const prepared = await prepareAgentRound({
       database: this.database,
       stateRoot: this.stateRoot,
       projectManager: this.projectManager,
       inputs,
       gitIdentity,
-      ...(personalGit ? { personalGit } : {}),
+      async personalGit(urls) {
+        if (owner.user.role !== "developer" || !needsPersonalSsh(urls)) return undefined;
+        assertGitOwner();
+        agent.personalGit ??= await createPersonalGitEnvironment(owner.credentials, urls);
+        assertGitOwner();
+        return agent.personalGit;
+      },
+      authorizePush() {
+        if (!agent.executing || agent.executing.aborted || agent.pushSubject !== owner.user.subject) throw new Error("workspace_git_push_owner_required");
+        assertGitOwner();
+      },
       signal: () => this.roundSignal(issue.id),
       onScopeChanged: () => {
         const current = this.agents.get(issue.id)?.session;
         if (current) current.scopeChanged = true;
       },
     });
-    const { workDirectory, agentConfiguration, context, deploymentConfig, serviceScopes, mcpConfigurations, workspaceTool, commitIdentity, sharedRepositories } = prepared;
+    const { workDirectory, agentConfiguration, context, deploymentConfig, serviceScopes, mcpConfigurations, workspaceTool, sharedRepositories } = prepared;
     const { managed, hadMessages } = await this.sessionQueue.run(issue.id, async () => {
       // Reopen after preparation: admissions made meanwhile appended to the file through another manager.
-      const manager = await this.sessionManagerLocked(issue, workDirectory);
+      const manager = await this.sessionManagerLocked(issue);
       this.roundSignal(issue.id);
       const hadMessages = manager.buildSessionContext().messages.length > 0;
       // Pulls name the session they belong to; it exists once start returns, before any prompt can pull.
@@ -607,13 +650,14 @@ export class AgentEngine implements AgentController {
         deploymentConfig,
         serviceScopes,
         workspaceTool,
+        nativeTools: prepared.nativeTools,
         // Service MCP connections in scope, then the credential owner's personal connections.
         mcpConfigurations,
         manager,
         get readRoots() {
           return prepared.readRoots();
         },
-        gitIdentity: commitIdentity,
+        gitIdentity,
         modelApiKey: model.apiKey,
         workFiles: new IssueWorkFileStore(this.stateRoot, issue.key),
         systemPrompt: agentSystemPrompt(context, {
@@ -621,13 +665,13 @@ export class AgentEngine implements AgentController {
           mcpTools: mcpConfigurations.length > 0,
           workMode: issueWorkMode(environmentKind, issue.type),
         }),
-        pullInput: async () => (owner ? this.pullInput(issue.id, owner) : []),
+        pullInput: async () => (owner ? this.pullInput(issue, owner) : []),
         onEvent: (event) => this.publishPiEvent(issue.id, event),
       });
       owner = managed;
       managed.retireAfterRound = sharedRepositories;
       managed.inputKey = inputs.key;
-      this.agent(issue.id).session = managed;
+      agent.session = managed;
       // sessionManagerLocked created or opened this file and is its sole binder; this round must not rebind it.
       if (!manager.getSessionFile()) throw new Error("failed_to_initialize_agent_session");
       return { managed, hadMessages };
@@ -644,9 +688,8 @@ export class AgentEngine implements AgentController {
       path: repository.workspacePath,
       readOnly: repository.access === "read",
     }));
-    const { version } = inputs;
     const prompt = hadMessages
-      ? continuationPrompt(issue.key, repositoryContexts, workDirectory, currentMessage, undefined, prepared.project.relatedIssueKeys, prepared.project.runtimeRoot, version)
+      ? continuationPrompt(issue.key, repositoryContexts, workDirectory, currentMessage, undefined, prepared.project.relatedIssueKeys, prepared.project.runtimeRoot)
       : initialPrompt({
           issueKey: issue.key,
           title: issue.title,
@@ -658,13 +701,12 @@ export class AgentEngine implements AgentController {
           relatedIssueKeys: prepared.project.relatedIssueKeys,
           relatedRoot: prepared.project.runtimeRoot,
           ...(currentMessage !== undefined ? { latestUpdate: currentMessage } : {}),
-          ...(version ? { version } : {}),
         });
     await this.promptRound(issue.id, managed, prompt, images, currentMessage?.startsWith("/") ? currentMessage : undefined);
   }
 
-  private async gitIdentity(subject: string): Promise<GitCommitIdentity> {
-    const [person] = await this.database.select().from(subjects).where(eq(subjects.subject, subject)).limit(1);
+  private gitIdentity(subject: string): GitCommitIdentity {
+    const person = this.database.select().from(subjects).where(eq(subjects.subject, subject)).get();
     if (!person) throw new Error("issue_reporter_not_found");
     return personGitIdentity(person);
   }
@@ -699,7 +741,7 @@ export class AgentEngine implements AgentController {
     if (!key) return true;
     try {
       return await this.sessionQueue.run(issueId, async () => {
-        const manager = await this.sessionManagerLocked({ id: issueId, key }, await assertIssueRoot(this.stateRoot, key));
+        const manager = await this.sessionManagerLocked({ id: issueId, key });
         return pendingAgentMessages(manager).some((message) => message.id === entryId);
       });
     } catch {
@@ -707,7 +749,7 @@ export class AgentEngine implements AgentController {
     }
   }
 
-  private async sessionManagerLocked(issue: { id: string; key: string }, workDirectory: string): Promise<SessionManager> {
+  private async sessionManagerLocked(issue: { id: string; key: string }): Promise<SessionManager> {
     const sessionDirectory = await assertIssueRoot(this.stateRoot, issue.key);
     const active = this.agents.get(issue.id)?.session?.session.sessionManager;
     if (active) return active;
@@ -716,8 +758,8 @@ export class AgentEngine implements AgentController {
     if (binding) assertBoundSessionPath(binding.sessionFile, sessionDirectory);
     const existingFile = binding && (await pathExists(binding.sessionFile));
     if (binding && !existingFile) throw new Error("agent_session_file_missing");
-    if (existingFile) return openBoundSession(binding.sessionFile, sessionDirectory, workDirectory);
-    const manager = await createPrivateSessionManager(workDirectory, sessionDirectory);
+    if (existingFile) return openBoundSession(binding.sessionFile, sessionDirectory);
+    const manager = await createPrivateSessionManager(sessionDirectory, sessionDirectory);
     const sessionFile = manager.getSessionFile();
     if (!sessionFile) throw new Error("failed_to_initialize_agent_session");
     try {
@@ -731,6 +773,8 @@ export class AgentEngine implements AgentController {
       }
       throw error;
     }
+    // Preparation may take a long time without producing another event. Publish only after commit, outside file rollback.
+    this.publishEvent({ id: randomUUID(), issueId: issue.id, createdAt: new Date().toISOString(), event: { type: "session_bound", sessionVersion: sessionBindingVersion(issue.id, sessionFile) } });
     return manager;
   }
 
@@ -738,36 +782,35 @@ export class AgentEngine implements AgentController {
     issue: AgentMessageScope & { id: string; key: string },
     message: string,
     images: ImageContent[],
-    operation: (entryId: string) => Promise<void>,
+    gitIdentity: GitCommitIdentity | undefined,
     prepareAdmission: () => Promise<void>,
     request?: AgentMessageRequest,
   ): Promise<void> {
     await this.sessionQueue.run(issue.id, async () => {
       await prepareAdmission();
-      const current = this.agents.get(issue.id)?.session?.session.sessionManager;
-      const manager = current ?? (await this.sessionManagerLocked(issue, await assertIssueRoot(this.stateRoot, issue.key)));
+      const agent = this.agent(issue.id);
+      const manager = await this.sessionManagerLocked(issue);
       let entryId: string;
       try {
-        entryId = await this.recordUserMessage(issue.id, manager, message, images, issue, request);
+        const file = manager.getSessionFile();
+        if (!file) throw new Error("agent_session_file_missing");
+        entryId = appendAgentMessage(manager, issue, message, images, request);
+        agent.admitting = entryId;
+        await flushSessionEntries(file);
+        this.publishEvent({ id: entryId, issueId: issue.id, createdAt: new Date().toISOString(), event: { type: "issue_user", message, ...(images.length ? { images } : {}), delivery: "queued" } });
       } catch (error) {
         try {
-          await this.stopSessionLocked(issue.id);
+          // A standalone writer does not own SSH resources held by a concurrently preparing round.
+          if (agent.session) await this.stopSessionLocked(issue.id);
         } catch (cleanupError) {
           throw new AggregateError([error, cleanupError], "agent_message_record_failed");
         }
         throw error;
+      } finally {
+        agent.admitting = undefined;
       }
-      this.schedule(issue.id, () => operation(entryId), entryId);
+      this.scheduleEntry(issue.id, entryId, gitIdentity);
     });
-  }
-
-  private async recordUserMessage(issueId: string, manager: SessionManager, message: string, images: ImageContent[], scope: AgentMessageScope, request?: AgentMessageRequest): Promise<string> {
-    const file = manager.getSessionFile();
-    if (!file) throw new Error("agent_session_file_missing");
-    const entryId = appendAgentMessage(manager, scope, message, images, request);
-    await flushSessionEntries(file);
-    this.publishEvent({ id: entryId, issueId, createdAt: new Date().toISOString(), event: { type: "issue_user", message, ...(images.length ? { images } : {}), delivery: "queued" } });
-    return entryId;
   }
 
   /** Tells open conversations that an admitted input left the queue; the transcript replays the same state. */
@@ -781,20 +824,23 @@ export class AgentEngine implements AgentController {
    * commands need prompt dispatch, so the first such input and every later one wait for their own rounds in order.
    * Taken inputs are synced as started before Pi sees them; the rounds scheduled at their admission then do nothing.
    */
-  private async pullInput(issueId: string, managed: ManagedPiSession): Promise<PulledInput[]> {
-    const [scope] = await this.database.select({ serviceId: issues.serviceId, environmentId: issues.environmentId }).from(issues).where(eq(issues.id, issueId)).limit(1);
-    if (!scope) throw new Error("issue_not_found");
-    // From these checks to the appends nothing waits (the round-input key is read synchronously), so no admission, abort
-    // or session stop interleaves, and the pull needs no session queue: a stop holds that queue while Pi, which waits
-    // for this boundary, aborts. A session that is no longer reusable, for example because its round inputs changed
-    // during this round, takes nothing; that input stays queued for a round that prepares from the current inputs.
+  private async pullInput(scope: AgentMessageScope & { id: string }, managed: ManagedPiSession): Promise<PulledInput[]> {
+    // Stop may hold the session queue while Pi waits for this boundary. Do not await it here.
+    const issueId = scope.id;
     const agent = this.agents.get(issueId);
-    if (!agent || agent.abort || agent.reserved || !agent.executing || agent.executing.aborted || !this.isReusableSession(issueId, managed)) return [];
+    if (!agent || agent.session !== managed || agent.abort || agent.reserved || !agent.executing || agent.executing.aborted) return [];
     const manager = managed.session.sessionManager;
     const file = manager.getSessionFile();
     if (!file) throw new Error("agent_session_file_missing");
-    const taken = startLeadingAgentMessages(manager, scope, (input) => !input.images.length && !input.message.startsWith("/"));
+    // One synchronous check covers this whole prefix, including the session's service and environment.
+    // Empty boundaries, commands, images and an unsynced admission need no configuration read.
+    let reusable: boolean | undefined;
+    const taken = startLeadingAgentMessages(manager, scope, (input) => {
+      if (input.id === agent.admitting || input.images.length || input.message.startsWith("/")) return false;
+      return (reusable ??= this.isReusableSession(issueId, managed));
+    });
     if (!taken.length) return [];
+    if (taken.some((input) => input.subject !== agent.pushSubject)) agent.pushSubject = undefined;
     await flushSessionEntries(file);
     for (const input of taken) this.publishDelivery(issueId, input.id, "started");
     return taken.map((input) => ({ entryId: input.id, text: promptWithRuntimeTime(input.message) }));
@@ -807,35 +853,12 @@ export class AgentEngine implements AgentController {
       const manager = managed.session.sessionManager;
       const file = manager.getSessionFile();
       if (!file) throw new Error("agent_session_file_missing");
-      startAgentMessage(manager, entryId, issue);
+      const { subject, nextId } = startAgentMessage(manager, entryId, issue);
+      this.agent(issue.id).pushSubject = subject;
       await flushSessionEntries(file);
       this.publishDelivery(issue.id, entryId, "started");
-      const next = pendingAgentMessages(managed.session.sessionManager)[0];
-      if (next) this.schedule(issue.id, () => this.run(issue.id, next.message, undefined, next.images, next.id), next.id);
+      if (nextId) this.scheduleEntry(issue.id, nextId);
     });
-  }
-
-  private async promptExisting(issueId: string, managed: ManagedPiSession, message: string, images: ImageContent[] = [], messageEntryId?: string): Promise<void> {
-    let scope: (AgentMessageScope & { key: string }) | undefined;
-    if (messageEntryId) {
-      const [issue] = await this.database.select().from(issues).where(eq(issues.id, issueId)).limit(1);
-      if (!issue) throw new Error("issue_not_found");
-      this.agent(issueId).key = issue.key;
-      const selected = await this.sessionQueue.run(issueId, async () => {
-        this.assertCurrentSession(issueId, managed);
-        return selectAgentMessage(managed.session.sessionManager, issue, messageEntryId);
-      });
-      if (!selected) return;
-      scope = issue;
-      messageEntryId = selected.id;
-      message = selected.message;
-      images = selected.images;
-    }
-    this.roundSignal(issueId);
-    await this.markRunning(issueId);
-    this.assertCurrentSession(issueId, managed);
-    if (messageEntryId && scope) await this.startQueuedMessage({ id: issueId, ...scope }, managed, messageEntryId);
-    await this.promptRound(issueId, managed, promptWithRuntimeTime(message), images, message.startsWith("/") ? message : undefined);
   }
 
   /** One round protocol for both a prepared session and a live session: prompt, verify, retire, finalize. */
@@ -860,16 +883,11 @@ export class AgentEngine implements AgentController {
    */
   private isReusableSession(issueId: string, managed: ManagedPiSession): boolean {
     if (managed.scopeChanged || !this.isCurrentSession(issueId, managed)) return false;
-    const key = this.roundInputKey(issueId);
-    return key !== undefined && key === managed.inputKey;
-  }
-
-  /** Inputs that no longer load (an inactive owner, a removed deployment) match no session; the fresh round reports why. */
-  private roundInputKey(issueId: string): string | undefined {
     try {
-      return loadRoundInputs(this.database, issueId).key;
+      return loadRoundInputs(this.database, issueId).key === managed.inputKey;
     } catch {
-      return undefined;
+      // Inactive owner or removed deployment: a fresh round reports the specific error.
+      return false;
     }
   }
 
@@ -923,7 +941,6 @@ export class AgentEngine implements AgentController {
     const { personalGit } = agent;
     agent.session = undefined;
     agent.personalGit = undefined;
-    agent.personalIdentity = false;
     this.release(issueId);
     const failures: unknown[] = [];
     try {
@@ -940,8 +957,8 @@ export class AgentEngine implements AgentController {
     if (failures.length > 1) throw new AggregateError(failures, "agent_session_close_failed");
   }
 
-  private publishStatus(issueId: string, status: "complete" | "error" | "cancelled"): void {
-    this.publishEvent({ id: randomUUID(), issueId, createdAt: new Date().toISOString(), event: { type: "issue_status", status } });
+  private publishStatus(issueId: string, status: "complete" | "error" | "cancelled", lastError?: string): void {
+    this.publishEvent({ id: randomUUID(), issueId, createdAt: new Date().toISOString(), event: { type: "issue_status", status, ...(lastError ? { lastError } : {}) } });
   }
 }
 

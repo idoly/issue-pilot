@@ -1,6 +1,7 @@
 import { createBareRemote, git } from "../helpers/git.ts";
 import { registerTestRepositories } from "../helpers/repositories.ts";
 import assert from "node:assert/strict";
+import { planServiceChange } from "../../src/workspace/issue-services.ts";
 import { access, chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -31,6 +32,7 @@ import { issueNativeTools } from "../../src/agent/native-tools.ts";
 import { shellQuote } from "../../src/agent/issue-sandbox.ts";
 import type { StartPiSessionOptions } from "../../src/agent/pi-session.ts";
 import { repositoryWorkspaceNames, WorktreeManager } from "../../src/workspace/git.ts";
+import { IssueProjectManager } from "../../src/workspace/project.ts";
 import { claimIssueRoot, issueRoot, sharedCheckoutsRoot } from "../../src/workspace/state.ts";
 
 async function createRemote(root: string): Promise<{ source: string; remotes: [string, string] }> {
@@ -63,16 +65,30 @@ test("atomically switches development repository sets across preparation and fin
     await database.db
       .insert(userCredentials)
       .values({ subject: "tester", modelCredentials: { provider: "test-provider", model: "test-model", thinkingLevel: "medium", codemode: "on", apiKey: "fixture-key" } });
-    const [service] = await database.db.insert(services).values({ key: "removal", name: "Removal" }).returning();
-    await registerTestRepositories(database.db, remotes);
-    const repositories = await database.db
-      .insert(serviceRepositories)
-      .values(remotes.map((url, index) => ({ serviceId: service!.id, alias: `repository-${index}`, url })))
+    const [service, extra] = await database.db
+      .insert(services)
+      .values([
+        { key: "removal", name: "Removal" },
+        { key: "additional", name: "Additional" },
+      ])
       .returning();
+    await registerTestRepositories(database.db, [...remotes, ...targetRemotes]);
     const [production] = await database.db.select().from(environments).where(eq(environments.kind, "prod"));
-    await database.db.insert(serviceDeployments).values({ serviceId: service!.id, environmentId: dev!.id, config: {} });
-    const [deployment] = await database.db.insert(serviceDeployments).values({ serviceId: service!.id, environmentId: production!.id, config: {} }).returning();
-    await database.db.insert(serviceDeploymentRepositories).values(repositories.map((repository) => ({ deploymentId: deployment!.id, repositoryId: repository.id, baseBranch: "develop" })));
+    const bind = async (serviceId: string, urls: string[]) => {
+      const rows = await database.db
+        .insert(serviceRepositories)
+        .values(urls.map((url, index) => ({ serviceId, alias: "repository-" + index, url })))
+        .returning();
+      await database.db.insert(serviceDeployments).values({ serviceId, environmentId: dev!.id, config: {} });
+      const [deployment] = await database.db.insert(serviceDeployments).values({ serviceId, environmentId: production!.id, config: {} }).returning();
+      await database.db.insert(serviceDeploymentRepositories).values(rows.map((row) => ({ deploymentId: deployment!.id, repositoryId: row.id, baseBranch: "develop" })));
+      return { deployment, rows };
+    };
+    // Only the extra service can be removed. Shared URLs and their collision-safe directory names must survive it.
+    await bind(service!.id, [remotes[0]!, targetRemotes[0]]);
+    const { deployment, rows } = await bind(extra!.id, [...remotes, ...targetRemotes]);
+    const repositories = rows.slice(0, remotes.length);
+    const targetRepositories = rows.slice(remotes.length);
     const [issue] = await database.db
       .insert(issues)
       .values({ key: "ISSUE-20260810-103", title: "Remove repositories", type: "defect_fix", serviceId: service!.id, environmentId: dev!.id, reporterSubject: "tester" })
@@ -80,17 +96,9 @@ test("atomically switches development repository sets across preparation and fin
     await claimIssueRoot(stateRoot, issue!.key);
     await database.db.insert(issueWorkspaces).values({ issueId: issue!.id });
 
-    const engine = new AgentEngine(database.db, stateRoot);
-    const internal = engine as unknown as {
-      piRuntime: { start(): Promise<unknown>; close(): Promise<void> };
-      run(issueId: string): Promise<void>;
-    };
-    internal.piRuntime = {
-      async start() {
-        return { session: {}, streaming: false, async prompt() {}, async stop() {} };
-      },
-      async close() {},
-    };
+    const projects = new IssueProjectManager(database.db, stateRoot);
+    const select = (current: typeof issues.$inferSelect, rows: typeof repositories) =>
+      projects.prepare(current, "dev", { change: planServiceChange(database.db, current, extra!.id, { operation: "include", repositories: rows.map((row) => row.alias) })! });
     const [unmanagedIssue] = await database.db
       .insert(issues)
       .values({ key: "ISSUE-20260810-104", title: "Preserve unmanaged workspace", type: "defect_fix", serviceId: service!.id, environmentId: dev!.id, reporterSubject: "tester" })
@@ -102,32 +110,25 @@ test("atomically switches development repository sets across preparation and fin
     const collision = path.join(issueRoot(stateRoot, unmanagedIssue!.key), repositoryWorkspaceNames(remotes).get(remotes[0]!)!);
     await mkdir(collision);
     await writeFile(path.join(collision, "operator-file.txt"), "do not adopt");
-    await assert.rejects(internal.run(unmanagedIssue!.id), /workspace_path_already_exists/);
+    await assert.rejects(select(unmanagedIssue!, repositories), /workspace_path_already_exists/);
     assert.equal(await readFile(path.join(collision, "operator-file.txt"), "utf8"), "do not adopt");
     assert.equal((await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, unmanagedIssue!.id))).length, 0);
     await rm(collision, { recursive: true });
-    await internal.run(unmanagedIssue!.id);
+    await select(unmanagedIssue!, repositories);
     assert.equal((await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, unmanagedIssue!.id))).length, remotes.length);
     assert.equal(await readFile(unmanagedEvidence, "utf8"), "preserve\n");
 
-    await internal.run(issue!.id);
+    await select(issue!, repositories);
     const prepared = await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id));
     const preparedByUrl = new Map(prepared.map((repository) => [repository.url, repository]));
     const firstRemovedPath = preparedByUrl.get(remotes[1]!)!.localPath!;
     const dirtyRemovedPath = preparedByUrl.get(remotes[2]!)!.localPath!;
     await writeFile(path.join(dirtyRemovedPath, "untracked.txt"), "preserve\n", "utf8");
-    await database.db.delete(serviceRepositories).where(eq(serviceRepositories.id, repositories[1]!.id));
-    await database.db.delete(serviceRepositories).where(eq(serviceRepositories.id, repositories[2]!.id));
-    await registerTestRepositories(database.db, targetRemotes);
-    const targetRepositories = await database.db
-      .insert(serviceRepositories)
-      .values(targetRemotes.map((url, index) => ({ serviceId: service!.id, alias: `target-${index}`, url })))
-      .returning();
-    await database.db.insert(serviceDeploymentRepositories).values(targetRepositories.map((repository) => ({ deploymentId: deployment!.id, repositoryId: repository.id, baseBranch: "develop" })));
+    const removeExtra = () => projects.prepare(issue!, "dev", { change: planServiceChange(database.db, issue!, extra!.id, { operation: "remove" })! });
     const targetNames = repositoryWorkspaceNames(targetRemotes);
     const targetPaths = targetRemotes.map((remote) => path.join(issueRoot(stateRoot, issue!.key), targetNames.get(remote)!));
 
-    await assert.rejects(internal.run(issue!.id), /workspace_has_changes/);
+    await assert.rejects(removeExtra(), /workspace_has_changes/);
     await Promise.all([access(firstRemovedPath), access(dirtyRemovedPath), ...targetPaths.map((targetPath) => assert.rejects(access(targetPath)))]);
     const retained = await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id));
     assert.deepEqual(retained.map((repository) => repository.url).sort(), [...remotes].sort());
@@ -137,14 +138,14 @@ test("atomically switches development repository sets across preparation and fin
       .update(serviceDeploymentRepositories)
       .set({ baseBranch: "missing" })
       .where(and(eq(serviceDeploymentRepositories.deploymentId, deployment!.id), eq(serviceDeploymentRepositories.repositoryId, targetRepositories[1]!.id)));
-    await assert.rejects(internal.run(issue!.id));
+    await assert.rejects(select(issue!, targetRepositories));
     await Promise.all([...prepared.map((repository) => access(repository.localPath!)), ...targetPaths.map((targetPath) => assert.rejects(access(targetPath)))]);
     assert.deepEqual((await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id))).map((repository) => repository.url).sort(), [...remotes].sort());
     await database.db
       .update(serviceDeploymentRepositories)
       .set({ baseBranch: "develop" })
       .where(and(eq(serviceDeploymentRepositories.deploymentId, deployment!.id), eq(serviceDeploymentRepositories.repositoryId, targetRepositories[1]!.id)));
-    const engineDatabase = (engine as unknown as { database: typeof database.db }).database;
+    const engineDatabase = database.db;
     const runTransaction = engineDatabase.transaction.bind(engineDatabase);
     let failRepositoryTransaction = true;
     engineDatabase.transaction = ((...args: Parameters<typeof runTransaction>) => {
@@ -154,26 +155,25 @@ test("atomically switches development repository sets across preparation and fin
       }
       return runTransaction(...args);
     }) as typeof engineDatabase.transaction;
-    await assert.rejects(internal.run(issue!.id), /simulated_repository_transaction_failure/);
+    await assert.rejects(select(issue!, targetRepositories), /simulated_repository_transaction_failure/);
     await Promise.all([...prepared.map((repository) => access(repository.localPath!)), ...targetPaths.map((targetPath) => assert.rejects(access(targetPath)))]);
     assert.deepEqual((await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id))).map((repository) => repository.url).sort(), [...remotes].sort());
 
-    engineDatabase.transaction = runTransaction;
-    await internal.run(issue!.id);
-    await Promise.all([assert.rejects(access(firstRemovedPath)), assert.rejects(access(dirtyRemovedPath)), ...targetPaths.map((targetPath) => access(targetPath))]);
+    await select(issue!, targetRepositories);
     const switched = await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id));
-    assert.deepEqual(
-      switched.map((repository) => repository.url),
-      [remotes[0], ...targetRemotes],
-    );
-    const retainedTarget = switched.find((repository) => repository.url === targetRemotes[0])!;
+    assert.deepEqual(switched.map((row) => row.url).sort(), [...remotes, ...targetRemotes].sort());
+    const retainedTarget = switched.find((row) => row.url === targetRemotes[0])!;
     const retainedTargetName = retainedTarget.workspaceName!;
     assert.equal(retainedTargetName, targetNames.get(targetRemotes[0]));
     assert.equal(retainedTarget.localPath, targetPaths[0]);
 
-    await database.db.delete(serviceRepositories).where(eq(serviceRepositories.id, targetRepositories[1]!.id));
-    await internal.run(issue!.id);
-    await assert.rejects(access(targetPaths[1]!));
+    failRepositoryTransaction = true;
+    await assert.rejects(removeExtra(), /simulated_repository_transaction_failure/);
+    await Promise.all(switched.map((row) => access(row.localPath!)));
+    assert.deepEqual(await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id)), switched);
+    engineDatabase.transaction = runTransaction;
+    await removeExtra();
+    await Promise.all([firstRemovedPath, dirtyRemovedPath, targetPaths[1]!].map((file) => assert.rejects(access(file), { code: "ENOENT" })));
     assert.equal((await readdir(issueRoot(stateRoot, issue!.key))).includes(retainedTargetName), true);
     const reduced = await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id));
     assert.deepEqual(
@@ -182,7 +182,17 @@ test("atomically switches development repository sets across preparation and fin
     );
     assert.equal(reduced.find((repository) => repository.url === targetRemotes[0])!.localPath, retainedTarget.localPath);
     assert.equal(reduced.find((repository) => repository.url === targetRemotes[0])!.workspaceName, retainedTarget.workspaceName);
-    await engine.close();
+
+    // Configuration drift is not an explicit removal, even for a clean checkout.
+    const lost = database.db
+      .select()
+      .from(serviceRepositories)
+      .where(and(eq(serviceRepositories.serviceId, service!.id), eq(serviceRepositories.url, targetRemotes[0])))
+      .get()!;
+    await database.db.delete(serviceRepositories).where(eq(serviceRepositories.id, lost.id));
+    await assert.rejects(projects.prepare(issue!, "dev"), /issue_repository_configuration_changed/);
+    await access(retainedTarget.localPath!);
+    assert.deepEqual(await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id)), reduced);
   } finally {
     await database.close();
     await rm(root, { recursive: true, force: true });
@@ -279,23 +289,52 @@ test("uses unified issue runtimes while preserving read-only and writable Agent 
           session: {},
           streaming: false,
           async prompt(message: string) {
-            const currentIssue = options.context.canModifyCode ? devIssue! : prodIssue!;
+            const currentIssue = options.context.environmentKey === "dev" ? devIssue! : prodIssue!;
             const recorded = await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, currentIssue.id));
             for (const repository of recorded) assert.ok(message.includes(`recorded baseline: ${repository.commitBefore} from ${repository.baseBranch}`));
+            if (starts.length === 1 || starts.length === 3) {
+              assert.deepEqual(recorded, []);
+              await options.workspaceTool!.execute("include", { operation: "include", service: "orders", repositories: ["orders", "orders-secondary"] }, undefined, undefined, {} as never);
+            }
             if (starts.length !== 1) return;
             const bash = bashFor(options);
             const direct = shellQuote(path.join(extraCheckout, "README.md"));
             await bash(`test ! -r ${direct} && printf SCOPE_OK`);
-            const included = await options.workspaceTool!.execute("include", { operation: "include", service: "extra" }, undefined, undefined, {} as never);
-            const result = included.structuredContent as { repositories: Array<{ name: string; baseCommit: string }> };
-            const [extraBinding] = await database.db
-              .select()
-              .from(issueRepositories)
-              .where(and(eq(issueRepositories.issueId, currentIssue.id), eq(issueRepositories.url, extraRemote)));
-            assert.equal(result.repositories.find((repository) => repository.name === "extra")!.baseCommit, extraBinding!.commitBefore);
-            await bash('test "$(git -C extra show HEAD:README.md)" = "production baseline" && printf SCOPE_OK');
-            await options.workspaceTool!.execute("remove", { operation: "remove", service: "extra" }, undefined, undefined, {} as never);
-            await bash(`test ! -r ${direct} && printf SCOPE_OK`);
+            // The actual workspace owner must retire existing mounts before publishing new repository bindings.
+            const native = options.nativeTools!;
+            native.begin();
+            const read = issueNativeTools(
+              {
+                writeRoot: options.workspaceRoot,
+                stateRoot,
+                get readRoots() {
+                  return options.readRoots ?? [];
+                },
+              },
+              undefined,
+              native,
+            ).find((tool) => tool.name === "read")!;
+            const proxies = async () => (await readdir(options.workspaceRoot)).filter((name) => name.startsWith(".runtime-proxy-"));
+            try {
+              await read.execute("initial", { path: "edited-source.csv" }, undefined, undefined, {} as never);
+              assert.equal((await proxies()).length, 1);
+              const included = await options.workspaceTool!.execute("include", { operation: "include", service: "extra", repositories: ["extra"] }, undefined, undefined, {} as never);
+              assert.deepEqual(await proxies(), []);
+              const result = included.structuredContent as { repositories: Array<{ name: string; baseCommit: string }> };
+              const [extraBinding] = await database.db
+                .select()
+                .from(issueRepositories)
+                .where(and(eq(issueRepositories.issueId, currentIssue.id), eq(issueRepositories.url, extraRemote)));
+              assert.equal(result.repositories.find((repository) => repository.name === "extra")!.baseCommit, extraBinding!.commitBefore);
+              await bash('test "$(git -C extra show HEAD:README.md)" = "production baseline" && printf SCOPE_OK');
+              await read.execute("included", { path: "extra/README.md" }, undefined, undefined, {} as never);
+              assert.equal((await proxies()).length, 1);
+              await options.workspaceTool!.execute("remove", { operation: "remove", service: "extra" }, undefined, undefined, {} as never);
+              assert.deepEqual(await proxies(), []);
+              await bash(`test ! -r ${direct} && printf SCOPE_OK`);
+            } finally {
+              await native.close();
+            }
           },
           async stop() {
             sessionStops += 1;
@@ -352,7 +391,6 @@ test("uses unified issue runtimes while preserving read-only and writable Agent 
     assert.equal(prodRepository!.localPath, null);
     assert.equal(prodWorkspace!.runtimeReady, true);
     const prodRuntimeName = repositoryWorkspaceNames(remotes).get(remotes[0])!;
-    assert.equal(starts[0]!.context.canModifyCode, false);
     assert.equal(sessionStops, 1);
     assert.equal(starts[0]!.workspaceRoot, issueRoot(stateRoot, prodIssue!.key));
     await writeFile(path.join(starts[0]!.workspaceRoot, "notes.txt"), "retain analysis");
@@ -396,7 +434,6 @@ test("uses unified issue runtimes while preserving read-only and writable Agent 
     assert.equal(devRepository!.localPath?.startsWith(issueRoot(stateRoot, devIssue!.key)), true);
     assert.equal(await git(["-C", devRepository!.localPath!, "branch", "--show-current"]), devRepository!.workingBranch);
     assert.equal(devWorkspace!.runtimeReady, true);
-    assert.equal(starts[2]!.context.canModifyCode, true);
     const relatedCode = shellQuote(`.related-${prodIssue!.key.toLowerCase()}/${prodRuntimeName}`);
     const oldFile = shellQuote(path.join(oldCheckout, "README.md"));
     await bashFor(starts[2]!)(`test "$(git -C ${relatedCode} show HEAD:README.md)" = "new production snapshot" && test ! -r ${oldFile} && printf SCOPE_OK`);

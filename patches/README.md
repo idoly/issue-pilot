@@ -6,7 +6,7 @@ The lockfile fixes package versions. The [patch manifest](manifest.ts) selects t
 
 ## Pi output persistence
 
-Patch: [pi-coding-agent 1.8.0](@earendil-works+pi-coding-agent+1.8.0.patch).
+Patch: [pi-coding-agent 1.10.0](@earendil-works+pi-coding-agent+1.10.0.patch).
 
 Codemode/MCP extensions accept optional saveOutput(data, extension). Resource reads and large resource/template listings pass that callback to Pi's model-content conversion and output limiter; the application does not implement another MCP renderer. The Issue work-file owner persists images, binary and truncated output through 0600 temporary files and atomic replacement. Without the callback, SDK behavior is unchanged.
 
@@ -30,7 +30,7 @@ Normal, asynchronous and unbounded schemas retain their behavior. No new busines
 
 ## SRT half-open tunnel shutdown
 
-Patch: [sandbox-runtime 0.0.83](@anthropic-ai+sandbox-runtime+0.0.83.patch).
+Patch: [sandbox-runtime 0.0.84](@anthropic-ai+sandbox-runtime+0.0.84.patch).
 
 An established HTTP CONNECT tunnel relays each direction independently (`allowHalfOpen`), so after the sandboxed client ends, the tunnel stays open until the upstream peer sends EOF. Node's `closeAllConnections()` does not reach CONNECT sockets, so an unresponsive peer (for example a database host that never answers FIN) kept `SandboxManager.reset()` pending; on 2026-12-07 a live shutdown waited about 12 minutes for kernel FIN retries. The patch tracks established tunnels in the HTTP proxy and destroys them when SRT force-closes the server; tunnel relay semantics while running are unchanged.
 
@@ -48,6 +48,7 @@ The patch does not grant write access or change selection/menu behavior. Verify 
 
 - Zod is fixed for the MCP SDK's v4 and SRT's exported v3 usage.
 - DOMPurify override keeps Monaco and application sanitization on the selected application version.
+- Pi pins older semver and minimatch releases. Keep the compatible patch-level overrides until the upstream pins catch up; verify `npm ls semver minimatch` and both full and production audits before dropping them.
 - Do not reintroduce superseded transitive-dependency patches or falsify audit versions.
 - Verify fresh install/postinstall, behavior/security tests, build, production audit and affected deployment health in independent local checkouts.
 - Never reverse patches or install experimental dependencies in live node_modules. Update code, dependencies and artifacts as one authorized release: `scripts/host/release.sh --dependencies` verifies the candidate's own installed tree and renames it into place while the service is stopped ([Deployment](../docs/DEPLOYMENT.md#依赖发布)).

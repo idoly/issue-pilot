@@ -1,7 +1,7 @@
-import { Badge, Button } from "../ui";
+import { AsyncBoundary, Badge, Button, Modal } from "../ui";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/solid/collapsible";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@ui-sdk/solid/popover";
-import { createEffect, createMemo, createSignal, createUniqueId, For, Match, onCleanup, Show, Switch, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, For, lazy, Loading, Match, onCleanup, Show, Switch, untrack } from "solid-js";
 
 import { sharedConfig } from "../../../../issue-pilot.config.ts";
 import {
@@ -26,7 +26,7 @@ import {
   assistantNotice,
   conversationRows,
   duration,
-  reasonText,
+  roundLabel,
   type AgentActivity,
   type AssistantEntry,
   type ConversationEntry,
@@ -35,13 +35,14 @@ import {
 } from "./conversation";
 import { AgentStreamController } from "./agent-stream";
 import { errorText, type ErrorTexts } from "./error-text";
-import { coarsePointer, executionBadge, executionState, thinkingLevelLabel, versionStatus } from "./model";
-import { PasteEditorModel, type PasteEditResult } from "./paste-editor";
-import type { AgentDraftImage, SubmittedAgentMessage, AgentDraftStore } from "./agent-drafts";
+import { executionBadge, executionState, thinkingLevelLabel } from "./model";
+import { revokeImages, type AgentDraftImage, type SubmittedAgentMessage, type AgentDraftStore } from "./agent-drafts";
 import { ToolCall } from "./ToolCall";
 import "./agent.css";
 
-const sendErrors: ErrorTexts = { issue_already_running: "工单正在被其他操作处理，请稍后重试。" };
+const PiTerminal = lazy(() => import("./PiTerminal"));
+
+const sendErrors: ErrorTexts = { agent_session_changed: "会话已更新，请核对当前对话后再发送。", issue_already_running: "工单正在被其他操作处理，请稍后重试。" };
 
 // One formatter for every row: toLocaleTimeString with options builds a new one per call, which dominated long sessions.
 const timeFormat = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -176,19 +177,10 @@ export function ConversationItem(props: { issue: IssueDetail; entry: Conversatio
 
 /** A round's end as plain text, so assistive technology reads it as it reads; the model's own reason is the label's title. */
 function RoundEnd(props: { marker: RoundMarker }) {
-  const label = () => {
-    const marker = props.marker;
-    const cause = marker.errorCode ? errorText(marker.errorCode) : reasonText(marker.reason);
-    // A failed attempt that the work went on from (an automatic retry or a continuation) did not fail the round.
-    if (marker.outcome === "error" && marker.continued) return `出错${cause ? `：${cause.replace(/。$/, "")}` : ""}，随后继续`;
-    if (marker.outcome === "error") return `✕ 失败${cause ? `：${cause}` : ""}`;
-    if (marker.outcome === "aborted") return `已停止${cause ? `：${cause}` : ""}`;
-    return "本轮结束";
-  };
   const facts = () => [duration(props.marker.durationMs), clockTime(props.marker.at)].filter(Boolean);
   return (
     <div class={["agent-round-end", props.marker.outcome, props.marker.continued && "continued"]}>
-      <span title={props.marker.reason}>{label()}</span>
+      <span title={props.marker.reason}>{roundLabel(props.marker)}</span>
       <For each={facts()}>{(fact) => <span>{fact}</span>}</For>
     </div>
   );
@@ -298,7 +290,9 @@ export function AgentPanel(props: {
   /** Mirrors the server role gate for code-writable Issues; omitting it leaves the composer to the server's answer. */
   codeWriteAllowed?: boolean;
 }) {
-  const [snapshotReady, setSnapshotReady] = createSignal(false);
+  const [snapshot, setSnapshot] = createSignal<{ generation: number; channel?: string }>();
+  const [transcriptOpen, setTranscriptOpen] = createSignal(false);
+  const closeTranscript = () => setTranscriptOpen(false);
   const [sending, setSending] = createSignal(false);
   const [runState, setRunState] = createSignal<AgentRunState | undefined>(undefined);
   const processing = () => (runState() === undefined ? props.issue.agentRunning : runState() !== "idle");
@@ -307,7 +301,15 @@ export function AgentPanel(props: {
   /** Connection failures are not draft failures; a draft reload must not erase them. */
   const [streamError, setStreamError] = createSignal("");
   const draftStore = props.drafts;
+  const viewId = createMemo(() => {
+    draftStore.revision();
+    return draftStore.viewId;
+  });
+  let sessionVersion: string;
+  const [sendFromTerminal, setSendFromTerminal] = createSignal<(() => void) | undefined>(undefined);
   let draftRecord = untrack(() => draftStore.get(props.issue.id));
+  const [activeRecord, setActiveRecord] = createSignal(draftRecord);
+  createEffect(activeRecord, (record) => draftStore.observe(record));
   const [submitted, setSubmitted] = createSignal<SubmittedAgentMessage | undefined>(draftRecord.submitted);
   const [draft, setDraftValue] = createSignal(draftRecord.text);
   const [images, setImagesValue] = createSignal<AgentDraftImage[]>(draftRecord.images);
@@ -322,6 +324,7 @@ export function AgentPanel(props: {
   };
   const loadDraft = (issueId: string) => {
     draftRecord = draftStore.get(issueId);
+    setActiveRecord(draftRecord);
     setDraftValue(draftRecord.text);
     setImagesValue(draftRecord.images);
     setError(draftRecord.error);
@@ -335,14 +338,8 @@ export function AgentPanel(props: {
   const [activity, setActivity] = createSignal<AgentActivity | null>(null);
   const [agent, setAgent] = createSignal({ provider: "", model: "", thinkingLevel: "" });
   const [footer, setFooter] = createSignal<AgentFooterStats>(emptyFooter());
-  // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.
-  let panel: HTMLElement | undefined;
-  // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.
-  let transcript!: HTMLDivElement;
-  // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.
-  let conversation!: HTMLDivElement;
-  // oxlint-disable-next-line no-unassigned-vars -- Solid assigns this binding through the JSX ref attribute.
-  let editor: HTMLTextAreaElement | undefined;
+  let transcript: HTMLDivElement | undefined;
+  let conversation: HTMLDivElement | undefined;
   let followLatest = true;
   let followedTop = 0;
   let issueGeneration = 0;
@@ -357,13 +354,16 @@ export function AgentPanel(props: {
 
   const codeWriteAllowed = () => props.codeWriteAllowed !== false;
   const canSend = () => issueStatus() !== "resolved" && codeWriteAllowed();
-  // A role-restricted composer explains itself once, in the notice below it; a resolved Issue's placeholder says why.
-  const roleRestricted = () => !codeWriteAllowed() && issueStatus() !== "resolved";
-  const restrictionId = createUniqueId();
-  const canSubmit = () => canSend() && !sending() && !submitted() && (images().length > 0 || /\S/.test(draft()));
+  // Signals commit on the next flush. Check the controller too, so an invalidated channel stops accepting input immediately.
+  const connected = () => {
+    const value = snapshot();
+    return !!value && streamController.isCurrent(value.generation) && draftStore.isCurrent(props.issue.id, draftRecord);
+  };
+  const ready = () => connected() && snapshot()?.channel !== undefined && !props.hidden && !transcriptOpen();
+  const canDispatch = () => ready() && canSend();
+  const canSubmit = () => canDispatch() && !!sendFromTerminal() && !sending() && !submitted() && (images().length > 0 || /\S/.test(draft()));
   const usage = createMemo(() => footerUsage(footer()));
-  // The same state the details header shows; a version's main Issue reads as in progress until completed.
-  const issueState = () => (props.issue.versionName ? versionStatus(props.issue) : executionState(props.issue));
+  const issueState = () => executionState(props.issue);
   const clearUnread = () => {
     unreadEntryIds.clear();
     setUnread(0);
@@ -373,7 +373,7 @@ export function AgentPanel(props: {
     setAtLatest(value);
   };
   const keepLatest = () => {
-    if (!followLatest || props.hidden) return;
+    if (!followLatest || !transcript?.isConnected) return;
     followedTop = Math.max(0, transcript.scrollHeight - transcript.clientHeight);
     transcript.scrollTo({ top: followedTop, behavior: "auto" });
   };
@@ -382,59 +382,45 @@ export function AgentPanel(props: {
     keepLatest();
     clearUnread();
   };
-  createEffect(
-    () => props.hidden,
-    (hidden) => {
-      if (hidden) return;
-      // Observe viewport changes and content growth, including late images and expanded details.
-      const observer = new ResizeObserver(keepLatest);
-      observer.observe(transcript);
-      observer.observe(conversation);
-      return () => observer.disconnect();
-    },
-  );
-  const focusConversation = (event: MouseEvent & { currentTarget: HTMLDivElement }) => {
-    const target = event.target;
-    if (!(target instanceof Element) || target.closest("a, button, summary, input, textarea, select, [contenteditable='true']")) return;
-    if (window.getSelection()?.isCollapsed === false) return;
-    panel?.focus({ preventScroll: true });
-  };
-  let aborting = false;
-  /** Esc and the stop button: interrupt the round and cancel queued work; unsent drafts stay. */
+  const transcriptVisible = createMemo(() => transcriptOpen() && !props.hidden);
+  createEffect(transcriptVisible, (visible) => {
+    if (!visible || !transcript || !conversation) return;
+    scrollLatest();
+    // Observe viewport changes and content growth, including late images and expanded details.
+    const observer = new ResizeObserver(keepLatest);
+    observer.observe(transcript);
+    observer.observe(conversation);
+    return () => {
+      observer.disconnect();
+      transcript = conversation = undefined;
+      followLatest = true;
+      unreadEntryIds.clear();
+    };
+  });
+  /** Abort belongs to the Issue, not the panel which can already be displaying a different Issue. */
   const interrupt = () => {
-    if (aborting || !processing()) return;
-    aborting = true;
     const key = props.issue.id;
-    const generation = issueGeneration;
     const record = draftRecord;
-    void abortAgent(key)
+    if (record.aborting || !processing() || !ready()) return;
+    record.aborting = true;
+    void abortAgent(key, sessionVersion)
       .catch((failure: unknown) => {
-        if (generation === issueGeneration && draftStore.isCurrent(key, record)) {
-          record.error = failure instanceof Error ? failure.message : "agent_abort_failed";
-          setError(record.error);
-        }
+        if (draftStore.isCurrent(key, record))
+          record.error = failure instanceof Error && failure.message === "agent_session_changed" ? "会话已更新，未停止新会话。" : failure instanceof Error ? failure.message : "agent_abort_failed";
       })
       .finally(() => {
-        aborting = false;
+        record.aborting = false;
+        draftStore.changed(record);
       });
   };
   const handlePanelKeyDown = (event: KeyboardEvent & { currentTarget: HTMLElement }) => {
     // Portal events can reach the panel even though the native dialog owns keyboard interaction.
-    if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
-    if (event.key === "Escape") {
-      if (props.hidden || event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      if (!processing()) return;
-      event.preventDefault();
-      event.stopPropagation();
-      interrupt();
-      return;
-    }
-    if (event.key !== "Enter" || event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.target instanceof Element && event.target.closest("dialog[open], .pi-terminal")) return;
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!processing() || !ready()) return;
     event.preventDefault();
-    scrollLatest();
-  };
-  const discardImages = (items: Array<{ file: File; url: string }>) => {
-    for (const image of items) URL.revokeObjectURL(image.url);
+    event.stopPropagation();
+    interrupt();
   };
   const removeImage = (url: string) =>
     setImages((current) => {
@@ -499,17 +485,24 @@ export function AgentPanel(props: {
     if (nextActivity !== undefined) setActivity(nextActivity);
     if (type === "issue_status") setIssueStatus(event.event.status === "complete" ? "pending" : "open");
   };
-  const streamController = new AgentStreamController(agentStreamUrl, sharedConfig.web.agentStreamReconnectMs, sharedConfig.web.agentStreamStaleMs, {
-    onConnection: setSnapshotReady,
+  const streamController = new AgentStreamController((id) => `${agentStreamUrl(id)}?terminal=1`, sharedConfig.web.agentStreamReconnectMs, sharedConfig.web.agentStreamStaleMs, {
+    onConnection: (connected) => {
+      if (!connected) setSnapshot(undefined);
+    },
     onError: (reported) => {
       if (!reported && ["agent_event_connection_failed", "agent_event_protocol_error"].includes(streamError())) setStreamError("");
       else if (reported) setStreamError(reported);
     },
-    onSnapshot: (payload, replay) => {
+    onSessionBound: (version) => {
+      sessionVersion = version;
+    },
+    onSnapshot: (payload, replay, generation) => {
+      setSnapshot({ generation, channel: payload.terminalId });
+      sessionVersion = payload.sessionVersion;
       // The snapshot is authoritative; deltas queued by the previous connection must not replay over it.
       discardMessageUpdates();
-      projection = new ConversationProjection(replay.entries);
-      setEntries(replay.entries);
+      projection = replay.projection;
+      setEntries(projection.snapshot());
       setFooter(payload.footer);
       // A reconnect must not yank a reader who scrolled back through history.
       if (followLatest) clearUnread();
@@ -525,11 +518,18 @@ export function AgentPanel(props: {
       if (envelope.event.type === "tool_execution_end" || envelope.event.type === "issue_run_state") props.onWorkspaceActivity?.();
     },
   });
-  const syncStreamVisibility = () => streamController.setVisible(!document.hidden);
-  syncStreamVisibility();
-  document.addEventListener("visibilitychange", syncStreamVisibility);
+  createEffect(
+    () => props.hidden,
+    (hidden) => {
+      const sync = () => streamController.setVisible(!document.hidden && !hidden);
+      sync();
+      document.addEventListener("visibilitychange", sync);
+      return () => document.removeEventListener("visibilitychange", sync);
+    },
+  );
   const connect = (issueId: string, resetForIssue = false) => {
     if (resetForIssue) {
+      closeTranscript();
       // A new Issue always opens at its latest message, whatever the previous transcript's scroll was.
       setFollowLatest(true);
       followedTop = 0;
@@ -538,108 +538,63 @@ export function AgentPanel(props: {
       setEntries([]);
       setFooter(emptyFooter());
       clearUnread();
-      setError("");
       setStreamError("");
-      setSnapshotReady(false);
       setRunState(undefined);
       setActivity(null);
       setAgent({ provider: "", model: "", thinkingLevel: "" });
-      loadDraft(issueId);
     }
     streamController.connect(issueId);
   };
-  const submit = async () => {
-    const issueId = props.issue.id;
+  // Both first send and explicit retry dispatch the same immutable submission. Never regenerate a retry's ID or binding.
+  const submit = (retry = false): boolean => {
     const record = draftRecord;
-    if (record.submitted || !canSend() || !draftStore.isCurrent(issueId, record)) return;
-    const editorText = record.text;
-    const pendingImages = record.images;
-    const message = record.pasteEditor.expand(editorText).trim() || (pendingImages.length ? "请分析这些图片。" : "");
-    if (!message) return;
-    if (message.length > sharedConfig.limits.agentMessageChars) {
-      const failureMessage = `消息共 ${message.length.toLocaleString()} 字符，超过 ${sharedConfig.limits.agentMessageChars.toLocaleString()} 字符上限，请分段发送。`;
-      record.error = failureMessage;
-      setError(failureMessage);
-      return;
+    if (!canDispatch() || record.sending) return false;
+    let submission = record.submitted;
+    if (retry !== Boolean(submission)) return false;
+    if (!submission) {
+      // Pi supplies the expanded draft immediately before submit, before the draft signal has flushed.
+      const { text, images } = record;
+      const message = text.trim() || (images.length ? "请分析这些图片。" : "");
+      if (!message) return false;
+      if (message.length > sharedConfig.limits.agentMessageChars) {
+        record.error = `消息共 ${message.length.toLocaleString()} 字符，超过 ${sharedConfig.limits.agentMessageChars.toLocaleString()} 字符上限，请分段发送。`;
+        setError(record.error);
+        return false;
+      }
+      submission = { id: createAgentMessageId(), sessionVersion, text, message, images };
+      record.submitted = submission;
+      setDraft("");
+      setImages([]);
     }
-    const submitGeneration = issueGeneration;
-    const submission = { id: createAgentMessageId(), text: editorText, message, images: pendingImages, pasteEditor: record.pasteEditor };
-    record.submitted = submission;
-    setSubmitted(submission);
-    record.text = "";
-    record.images = [];
-    record.error = "";
     record.sending = true;
-    // The submitted message owns its snapshot; new typing never competes with failure recovery.
-    record.pasteEditor = new PasteEditorModel();
-    setDraftValue("");
-    setImagesValue([]);
-    setSending(true);
-    setError("");
-    scrollLatest();
-    const submitCurrent = () => submitGeneration === issueGeneration && draftRecord === record && draftStore.isCurrent(issueId, record);
+    record.error = "";
+    draftStore.changed(record);
+    void dispatch(record, submission);
+    return true;
+  };
+  const dispatch = async (record: typeof draftRecord, submission: SubmittedAgentMessage) => {
+    const { issueId } = record;
+    const generation = snapshot()!.generation;
     try {
       await sendAgentMessage(
         issueId,
-        message,
-        pendingImages.map(({ file }) => file),
+        submission.message,
+        submission.images.map(({ file }) => file),
         submission.id,
+        submission.sessionVersion,
       );
       if (draftStore.isCurrent(issueId, record)) {
-        discardImages(pendingImages);
+        revokeImages(submission.images);
         record.submitted = undefined;
       }
     } catch (cause) {
       if (!draftStore.isCurrent(issueId, record)) return;
       const code = cause instanceof Error ? cause.message : "agent_message_failed";
-      // The panel may already show another Issue; never mark that one resolved.
-      if (code === "resolved_issue_cannot_run_agent" && props.issue.id === issueId) setIssueStatus("resolved");
-      const failureMessage = errorText(code, sendErrors);
-      record.error = failureMessage;
-      if (submitCurrent()) {
-        setDraftValue(record.text);
-        setImagesValue(record.images);
-        setError(failureMessage);
-      }
+      if (code === "resolved_issue_cannot_run_agent" && streamController.isCurrent(generation) && props.issue.id === issueId) setIssueStatus("resolved");
+      record.error = errorText(code, sendErrors);
     } finally {
       record.sending = false;
-      if (submitCurrent()) {
-        setSending(false);
-        queueMicrotask(() => {
-          if (submitCurrent()) editor?.focus({ preventScroll: true });
-        });
-      }
-      // A remounted panel for this Issue reloads the record's outcome.
-      if (draftStore.isCurrent(issueId, record)) draftStore.touch();
-    }
-  };
-  /** Re-send the same message ID and payload: an admitted message is acknowledged, an unadmitted one runs once. */
-  const retrySubmission = async () => {
-    const value = draftRecord.submitted;
-    if (!value || draftRecord.sending || !canSend()) return;
-    const record = draftRecord;
-    const issueId = props.issue.id;
-    if (!draftStore.isCurrent(issueId, record)) return;
-    record.sending = true;
-    record.error = "";
-    draftStore.touch();
-    try {
-      await sendAgentMessage(
-        issueId,
-        value.message,
-        value.images.map(({ file }) => file),
-        value.id,
-      );
-      if (draftStore.isCurrent(issueId, record)) {
-        discardImages(value.images);
-        record.submitted = undefined;
-        record.error = "";
-      }
-    } catch (cause) {
-      if (draftStore.isCurrent(issueId, record)) record.error = errorText(cause instanceof Error ? cause.message : "agent_message_failed", sendErrors);
-    } finally {
-      record.sending = false;
-      if (draftStore.isCurrent(issueId, record)) draftStore.touch();
+      draftStore.changed(record);
     }
   };
   const releaseSubmission = (restore: boolean) => {
@@ -648,102 +603,34 @@ export function AgentPanel(props: {
     if (restore) {
       draftRecord.text = value.text;
       draftRecord.images = value.images;
-      draftRecord.pasteEditor = value.pasteEditor;
-    } else discardImages(value.images);
+    } else revokeImages(value.images);
     draftRecord.submitted = undefined;
     draftRecord.error = "";
-    draftStore.touch();
+    draftStore.changed(draftRecord);
   };
-  const applyEditorResult = (textarea: HTMLTextAreaElement, edit: PasteEditResult) => {
-    setDraft(edit.value);
-    queueMicrotask(() => {
-      textarea.focus();
-      textarea.setSelectionRange(edit.selectionStart, edit.selectionEnd);
-    });
-  };
-  const handlePaste = (event: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) => {
-    const textarea = event.currentTarget;
-    const clipboard = event.clipboardData;
-    const pastedImages = [...(clipboard?.files ?? [])].filter((file) => file.type.startsWith("image/"));
-    if (pastedImages.length) {
-      event.preventDefault();
-      const limits = sharedConfig.limits.agentImage;
-      const current = images();
-      const accepted = pastedImages.filter((file) => ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.type));
-      if (accepted.length !== pastedImages.length) {
-        setError("invalid_agent_image");
-        return;
-      }
-      if (
-        current.length + accepted.length > limits.files ||
-        accepted.some((file) => file.size > limits.fileBytes) ||
-        [...current.map(({ file }) => file), ...accepted].reduce((total, file) => total + file.size, 0) > limits.requestBytes
-      ) {
-        setError("agent_image_limit_exceeded");
-        return;
-      }
-      setImages([...current, ...accepted.map((file) => ({ file, url: URL.createObjectURL(file) }))]);
-    }
-    const edit = draftRecord.pasteEditor.insert(draft(), textarea.selectionStart ?? draft().length, textarea.selectionEnd ?? draft().length, clipboard?.getData("text/plain") ?? "");
-    if (!edit) return;
-    event.preventDefault();
-    applyEditorResult(textarea, edit);
-  };
-  const handleEditorInput = (event: InputEvent & { currentTarget: HTMLTextAreaElement }) => {
-    const textarea = event.currentTarget;
-    const start = textarea.selectionStart ?? textarea.value.length;
-    const end = textarea.selectionEnd ?? textarea.value.length;
-    const edit = draftRecord.pasteEditor.reconcile(textarea.value, start, end);
-    if (edit.value === textarea.value && edit.selectionStart === start && edit.selectionEnd === end) {
-      setDraft(edit.value);
+  const pasteImages = (pastedImages: File[]) => {
+    const limits = sharedConfig.limits.agentImage;
+    const current = draftRecord.images;
+    const accepted = pastedImages.filter((file) => ["image/png", "image/jpeg", "image/gif", "image/webp"].includes(file.type));
+    if (accepted.length !== pastedImages.length) {
+      setError("invalid_agent_image");
       return;
     }
-    applyEditorResult(textarea, edit);
-  };
-  const protectPasteSelection = (event: Event & { currentTarget: HTMLTextAreaElement }) => {
-    const textarea = event.currentTarget;
-    const start = textarea.selectionStart ?? 0;
-    const end = textarea.selectionEnd ?? start;
-    if (start === end) {
-      const cursor = draftRecord.pasteEditor.snapCursor(draft(), start, "nearest");
-      if (cursor !== start) textarea.setSelectionRange(cursor, cursor);
+    if (
+      current.length + accepted.length > limits.files ||
+      accepted.some((file) => file.size > limits.fileBytes) ||
+      [...current.map(({ file }) => file), ...accepted].reduce((total, file) => total + file.size, 0) > limits.requestBytes
+    ) {
+      setError("agent_image_limit_exceeded");
       return;
     }
-    const selection = draftRecord.pasteEditor.expandSelection(draft(), start, end);
-    if (selection.start !== start || selection.end !== end) textarea.setSelectionRange(selection.start, selection.end);
-  };
-  const handleEditorKeyDown = (event: KeyboardEvent & { currentTarget: HTMLTextAreaElement }) => {
-    if (event.isComposing) return;
-    const textarea = event.currentTarget;
-    const start = textarea.selectionStart ?? 0;
-    const end = textarea.selectionEnd ?? start;
-    if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !event.shiftKey && start === end) {
-      const cursor = draftRecord.pasteEditor.snapCursor(draft(), start, event.key === "ArrowLeft" ? "backward" : "forward");
-      if (cursor !== start) {
-        event.preventDefault();
-        textarea.setSelectionRange(cursor, cursor);
-      }
-      return;
-    }
-    if (event.key === "Backspace" || event.key === "Delete") {
-      const edit = draftRecord.pasteEditor.delete(draft(), start, end, event.key === "Backspace" ? "backward" : "forward");
-      if (edit) {
-        event.preventDefault();
-        applyEditorResult(textarea, edit);
-      }
-      return;
-    }
-    // On touch keyboards Enter inserts a newline; the send button sends.
-    if (event.key === "Enter" && !event.shiftKey && !coarsePointer()) {
-      event.preventDefault();
-      void submit();
-    }
+    setImages([...current, ...accepted.map((file) => ({ file, url: URL.createObjectURL(file) }))]);
   };
   createEffect(
-    () => ({ id: props.issue.id, status: props.issue.status }),
-    ({ id, status }, previous) => {
+    () => ({ id: props.issue.id, status: props.issue.status, view: viewId() }),
+    ({ id, status, view }, previous) => {
       setIssueStatus(status);
-      if (previous?.id === id) {
+      if (previous?.id === id && previous.view === view) {
         if (previous.status === "resolved" && status === "open") connect(id);
         return;
       }
@@ -753,13 +640,12 @@ export function AgentPanel(props: {
   );
   onCleanup(() => {
     issueGeneration += 1;
-    document.removeEventListener("visibilitychange", syncStreamVisibility);
     discardMessageUpdates();
     streamController.dispose();
   });
 
   return (
-    <section ref={panel} class="agent-panel" aria-label={`${props.issue.id} Agent 会话`} tabindex={0} hidden={props.hidden} onKeyDown={handlePanelKeyDown}>
+    <section class="agent-panel" aria-label={`${props.issue.id} Agent 会话`} tabindex={0} hidden={props.hidden} onKeyDown={handlePanelKeyDown}>
       {/* Shown only on narrow screens, where the conversation pane hides the details: the Issue stays identifiable. */}
       <div class="agent-issue-bar">
         <span class="issue-key">{props.issue.id}</span>
@@ -768,44 +654,92 @@ export function AgentPanel(props: {
         </span>
         <Badge status={executionBadge[issueState().key]} text={issueState().label} />
       </div>
-      <div class="agent-transcript">
-        <div
-          ref={transcript}
-          class="agent-scroll ip-scrollbar"
-          onClick={focusConversation}
-          onScroll={(event) => {
-            const { clientHeight, scrollHeight, scrollTop } = event.currentTarget;
-            if (!clientHeight) return;
-            const nearLatest = scrollHeight - clientHeight - scrollTop < 32;
-            // A queued programmatic scroll can arrive after resize but before the ResizeObserver.
-            if (followLatest && !nearLatest && followedTop > 0 && Math.abs(scrollTop - followedTop) < 1) return;
-            setFollowLatest(nearLatest);
-            if (nearLatest) {
-              followedTop = scrollTop;
-              clearUnread();
-            }
-          }}
-        >
-          <div ref={conversation} class="agent-conversation" role="log">
-            <Conversation issue={props.issue} entries={entries()} running={processing()} userSubject={props.userSubject} />
-            <Show when={!entries().length && (snapshotReady() || (!error() && !streamError()))}>
-              <div class="agent-empty">
-                <Show when={snapshotReady()} fallback="正在加载对话…">
-                  <span>还没有对话</span>
-                  <Show when={props.issue.versionName}>
-                    <small>在这里与 Agent 讨论版本规划、范围和发布说明</small>
+      <Show when={activeRecord()} keyed>
+        {(record) => {
+          let mounted = true;
+          onCleanup(() => {
+            mounted = false;
+          });
+          // A delayed CLI response belongs to the record and stream generation that requested it.
+          const hooks = createMemo(() => {
+            const connection = snapshot();
+            const current = () => mounted && draftRecord === record && connection === snapshot() && connected();
+            return {
+              onDraft(text: string) {
+                if (current() && canDispatch()) setDraft(text);
+              },
+              onSubmit: () => current() && submit(),
+              onInterrupt() {
+                if (current()) interrupt();
+              },
+              onImages(files: File[]) {
+                if (current() && canDispatch()) pasteImages(files);
+              },
+              reconnect() {
+                if (current()) streamController.connect(record.issueId);
+              },
+            };
+          });
+          return (
+            <AsyncBoundary label="Pi 终端">
+              <Loading fallback={<div class="agent-empty">正在加载终端…</div>}>
+                <PiTerminal
+                  issueId={record.issueId}
+                  viewId={viewId()}
+                  channel={snapshot()?.channel}
+                  draft={draft()}
+                  readonly={!canDispatch()}
+                  bindSubmit={(send: (() => void) | undefined) => {
+                    if (mounted) setSendFromTerminal(() => send);
+                  }}
+                  onDraft={hooks().onDraft}
+                  onSubmit={hooks().onSubmit}
+                  onInterrupt={hooks().onInterrupt}
+                  onImages={hooks().onImages}
+                  reconnect={hooks().reconnect}
+                />
+              </Loading>
+            </AsyncBoundary>
+          );
+        }}
+      </Show>
+      <Modal open={transcriptVisible()} title="会话记录" width={900} onCancel={closeTranscript} onOk={closeTranscript} footer={<Button onClick={closeTranscript}>关闭</Button>}>
+        <div class="agent-panel agent-transcript">
+          <div
+            ref={transcript}
+            class="agent-scroll ip-scrollbar"
+            tabindex={0}
+            onScroll={(event) => {
+              const { clientHeight, scrollHeight, scrollTop } = event.currentTarget;
+              if (!clientHeight) return;
+              const nearLatest = scrollHeight - clientHeight - scrollTop < 32;
+              // A queued programmatic scroll can arrive after resize but before the ResizeObserver.
+              if (followLatest && !nearLatest && followedTop > 0 && Math.abs(scrollTop - followedTop) < 1) return;
+              setFollowLatest(nearLatest);
+              if (nearLatest) {
+                followedTop = scrollTop;
+                clearUnread();
+              }
+            }}
+          >
+            <div ref={conversation} class="agent-conversation" role="log">
+              <Conversation issue={props.issue} entries={entries()} running={processing()} userSubject={props.userSubject} />
+              <Show when={!entries().length}>
+                <div class="agent-empty">
+                  <Show when={snapshot()} fallback={streamError() ? errorText(streamError()) : "正在加载对话…"}>
+                    <span>还没有对话</span>
                   </Show>
-                </Show>
-              </div>
-            </Show>
+                </div>
+              </Show>
+            </div>
           </div>
+          <Show when={!atLatest()}>
+            <Button class={`agent-scroll-latest${unread() > 0 ? " has-unread" : ""}`} shape="round" size="small" icon={<ArrowDown size={14} />} onClick={scrollLatest}>
+              {unread() > 0 ? `${unread()} 条新消息` : "回到最新"}
+            </Button>
+          </Show>
         </div>
-        <Show when={!atLatest()}>
-          <Button class={`agent-scroll-latest${unread() > 0 ? " has-unread" : ""}`} shape="round" size="small" icon={<ArrowDown size={14} />} onClick={scrollLatest}>
-            {unread() > 0 ? `${unread()} 条新消息` : "回到最新"}
-          </Button>
-        </Show>
-      </div>
+      </Modal>
       <div class="agent-dock ip-scrollbar">
         <Show when={submitted()}>
           {(value) => (
@@ -817,7 +751,7 @@ export function AgentPanel(props: {
               </p>
               <Show when={!sending()}>
                 <div class="agent-submitted-actions">
-                  <Button size="small" disabled={!canSend()} title="用原消息 ID 重发；已接收的消息不会再执行一次" onClick={() => void retrySubmission()}>
+                  <Button size="small" disabled={!canDispatch()} title="用原消息 ID 重发；已接收的消息不会再执行一次" onClick={() => submit(true)}>
                     重试（同一消息）
                   </Button>
                   <Button size="small" disabled={Boolean(draft() || images().length)} title="草稿为空时可放回" onClick={() => releaseSubmission(true)}>
@@ -847,40 +781,39 @@ export function AgentPanel(props: {
                 </For>
               </div>
             </Show>
-            <textarea
-              ref={editor}
-              rows={2}
-              aria-label="发送给 Agent"
-              placeholder={canSend() ? "补充消息或粘贴图片…" : issueStatus() === "resolved" ? "工单已解决，重开后可发送" : undefined}
-              aria-describedby={roleRestricted() ? restrictionId : undefined}
-              value={draft()}
-              disabled={!canSend()}
-              onInput={handleEditorInput}
-              onPaste={handlePaste}
-              onSelect={protectPasteSelection}
-              onKeyDown={handleEditorKeyDown}
-            />
-            <Show when={roleRestricted()}>
-              <p id={restrictionId} class="agent-composer-notice" role="status">
-                开发工单只有开发角色可以发送消息；该工单的 Agent 会以开发人员的 Git 身份修改和推送代码。
+            <Show when={!canSend()}>
+              <p class="agent-composer-notice" role="status">
+                {issueStatus() === "resolved" ? "工单已解决，重开后可发送" : "开发工单只有开发角色可以发送消息；该工单的 Agent 会以开发人员的 Git 身份修改和推送代码。"}
               </p>
             </Show>
             <div class="agent-composer-actions">
               {/* Key hints only where the keys work: a disabled composer has none, and touch devices hide them. */}
               <span class="agent-composer-hints">
-                <Show when={canSend()}>
+                <Show when={connected() && sendFromTerminal() && canSend()}>
                   Enter 发送 · Shift+Enter 换行
                   <Show when={processing()}>
                     <span title="停止当前处理并取消后续排队，保留未发送草稿"> · Esc 停止</span>
                   </Show>
                 </Show>
               </span>
+              <Button size="small" type="text" onClick={() => setTranscriptOpen(true)}>
+                会话记录
+              </Button>
               <Show when={processing()}>
-                <Button size="small" danger onClick={interrupt}>
+                <Button size="small" danger disabled={!ready()} onClick={interrupt}>
                   停止
                 </Button>
               </Show>
-              <Button type="primary" size="small" aria-label="发送消息" loading={sending()} disabled={!canSubmit()} onClick={() => void submit()}>
+              <Button
+                type="primary"
+                size="small"
+                aria-label="发送消息"
+                loading={sending()}
+                disabled={!canSubmit()}
+                onClick={() => {
+                  if (canSubmit()) sendFromTerminal()?.();
+                }}
+              >
                 {sending() ? "发送中" : "发送"}
               </Button>
             </div>

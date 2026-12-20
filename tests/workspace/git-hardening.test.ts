@@ -8,6 +8,7 @@ import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { openApplicationDatabase } from "../../src/db/bootstrap.ts";
 import { environments, issueRepositories, issues, issueWorkspaces, serviceDeployments, services } from "../../src/db/schema.ts";
 import { createWorkspaceTool } from "../../src/agent/workspace-tool.ts";
+import { listEnvironmentServices } from "../../src/workspace/issue-services.ts";
 import { gitIdentityEnvironment } from "../../src/agent/pi-session.ts";
 import { executeLocalCommand, type CommandExecutor } from "../../src/process.ts";
 import { OperationError } from "../../src/operation-error.ts";
@@ -79,7 +80,8 @@ async function fixture() {
     workspacePath: prepared.workspacePath,
     manager: new WorktreeManager(state),
     browser: new SourceBrowser(database.db, state),
-    tool: await createWorkspaceTool(database.db, issue!, "dev", new IssueProjectManager(database.db, state), {
+    tool: createWorkspaceTool(database.db, issue!, "dev", new IssueProjectManager(database.db, state), {
+      environmentServices: listEnvironmentServices(database.db, issue!.environmentId),
       stateRoot: state,
       runtimeRoot: path.dirname(prepared.workspacePath),
       commitEnvironment: gitIdentityEnvironment({ name: "Fixture", email: "fixture@example.test" }),

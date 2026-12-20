@@ -12,27 +12,28 @@ const baseContext = {
   model: { provider: "test", modelId: "test", thinkingLevel: "medium" as const },
   codemode: "off" as const,
   capabilities: [] as Array<"dms" | "sls">,
-  canModifyCode: false,
 };
 
-test("gates code modification, development review and coding guidelines on the environment kind", () => {
+test("gates code modification, remote branch selection and coding guidelines on the environment kind", () => {
   for (const environmentKind of ["prod", "test", "dev"] as const) {
     const development = environmentKind === "dev";
-    // canModifyCode can be false in dev (for example before any repository is included); tools still follow the environment kind.
     const prompt = agentSystemPrompt({ ...baseContext, environmentKey: environmentKind }, { environmentKind, mcpTools: false });
     assert.equal(prompt.match(/# Karpathy Guidelines/g)?.length ?? 0, development ? 1 : 0);
-    assert.equal(prompt.includes("The project verification policy above takes precedence"), development);
+    assert.equal(prompt.includes("Commit or push only as explicitly requested"), development);
     assert.match(prompt, /tool availability and tool validation as hard authorization boundaries/);
     assert.match(prompt, /Reply to users in Simplified Chinese unless the user asks for another language/);
     // Native query and MCP guidance appear only when those tools are actually available.
     assert.doesNotMatch(prompt, /service_query|mcp__/);
-    assert.equal(prompt.includes("Development change review:"), development);
-    assert.equal(prompt.includes("workspace merge with those reviewed tips"), development);
+    assert.match(prompt, /omitting repositories adds service context only/);
+    assert.equal(prompt.includes("Development Git:"), development);
+    assert.equal(prompt.includes("remoteBranch"), development);
+    assert.equal(prompt.includes("workspace compare"), development);
+    assert.doesNotMatch(prompt, /Development change review:|Write every Git commit/);
     assert.equal(prompt.includes("shared read-only snapshots of recorded baselines"), !development);
-    assert.equal(prompt.includes("writable worktrees on its own branches and may be edited"), development);
+    assert.equal(prompt.includes("writable checkouts on this Issue's own branches"), development);
     assert.equal(prompt.includes("explicitly select the source environment for every query"), development);
     assert.equal(prompt.includes("Query and describe services only in the Issue's environment."), !development);
-    assert.equal(prompt.match(/Do not run dependency installation or a full build as a routine step/g)?.length, 1);
+    assert.match(prompt, /Never change the shared host/);
   }
   const withTools = agentSystemPrompt({ ...baseContext, capabilities: ["dms"] }, { environmentKind: "prod", mcpTools: true });
   assert.match(withTools, /service_query/);
@@ -94,65 +95,28 @@ test("injects the runtime time and gates repository and related-Issue workspace 
   assert.match(writable, /issue-hotfix, writable, recorded baseline: .* from prod/);
   assert.doesNotMatch(writable, /read-only/);
   assert.doesNotMatch(writable, /Project checks|full npm or Maven builds/);
-  assert.match(writable, /unless the user explicitly asks you to commit or push them/);
-  assert.match(writable, /workspace stage, unstage, commit or push/);
+  const empty = continuationPrompt("ISSUE-20260810-002", [], "/attachments", "Read the implementation", now);
+  assert.match(empty, /No repositories open.*workspace include/);
+  assert.doesNotMatch(empty, /read-only|writable/);
 });
 
-test("selects the work-mode playbook and states the verification ladder", () => {
+test("selects the work-mode guidance without prescribing a fixed investigation sequence", () => {
   const prompt = (
     workMode: "production_analysis" | "test_analysis" | "development_fix" | "development_feature" | undefined,
     environmentKind: "prod" | "test" | "dev" = workMode?.startsWith("development") ? "dev" : "prod",
   ) => agentSystemPrompt({ ...baseContext, environmentKey: environmentKind }, { environmentKind, mcpTools: false, workMode });
 
   const analysis = prompt("production_analysis");
-  assert.match(analysis, /Problem-solving method:/);
-  assert.match(analysis, /Trace a causal chain from that entry point to the symptom/);
-  assert.match(analysis, /Investigation method:/);
-  assert.match(analysis, /This Issue is read-only for code and data/);
-  assert.doesNotMatch(analysis, /Change impact checklist|Defect fix method|Feature development method/);
-  assert.equal(prompt("test_analysis").includes("Investigation method:"), true);
-
+  assert.match(analysis, /keep code and data read-only/);
+  assert.match(prompt("test_analysis"), /keep code and data read-only/);
   const fix = prompt("development_fix");
-  assert.match(fix, /Defect fix method:/);
-  assert.match(fix, /Change impact checklist/);
-  assert.match(fix, /The root cause must explain every observed symptom/);
-  assert.doesNotMatch(fix, /Investigation method:|Feature development method/);
-
+  assert.match(fix, /trace the reported symptom to its cause/);
   const feature = prompt("development_feature");
-  assert.match(feature, /Feature development method:/);
-  assert.match(feature, /behavior contract before coding/);
-  assert.match(feature, /Change impact checklist/);
-  assert.doesNotMatch(feature, /Defect fix method/);
-
-  // A stored environment/type pair without a work mode stays read-only and says so.
-  const unmapped = prompt(undefined, "dev");
-  assert.match(unmapped, /read-only outside the explicitly available tools/);
-  assert.match(unmapped, /Problem-solving method:/);
-
+  assert.match(feature, /expected behavior and acceptance cases/);
+  assert.match(prompt(undefined, "dev"), /Investigate only; do not modify code or data/);
   for (const value of [analysis, fix, feature]) {
     assert.match(value, /Verification policy:/);
-    assert.match(value, /node --check/);
-    assert.match(value, /python3 -m py_compile/);
-    assert.match(value, /mvn -o compile/);
-    assert.match(value, /Report exactly which checks you ran/);
+    assert.match(value, /Report the checks actually run/);
+    assert.doesNotMatch(value, /at least two plausible explanations|Change impact checklist/);
   }
-});
-
-test("states a version's facts in both the first and the continuing prompt", () => {
-  const repositories = [{ branch: "release/v1", baseBranch: "main", baseCommit: "abc123", path: "/work/orders", readOnly: false }];
-  const version = "Version: this is the main Issue of version v1.";
-  const first = initialPrompt({
-    issueKey: "ISSUE-20261206-001",
-    title: "v1",
-    description: "",
-    issueType: "feature_development",
-    repositories,
-    service: { key: "orders", name: "Orders" },
-    attachmentPath: "/work",
-    version,
-  });
-  assert.ok(first.includes(version));
-  assert.ok(first.indexOf(version) < first.indexOf("Repositories:"));
-  assert.ok(continuationPrompt("ISSUE-20261206-001", repositories, "/work", undefined, undefined, [], "related-issues", version).includes(version));
-  assert.ok(!continuationPrompt("ISSUE-20261206-001", repositories, "/work").includes("Version:"));
 });

@@ -344,15 +344,15 @@ test("input admitted during a retiring read-only round stays queued and its roun
     select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: fixtureIssueKey, status: "in_progress", serviceId: "service", environmentId: "environment" }] }) }) }),
   };
   const engine = new AgentEngine(database as never, unusedStateRoot);
-  const internal = engine as unknown as { schedule(issueId: string, operation: () => Promise<void>): void; run(issueId: string, message: string): Promise<void> };
+  const internal = engine as unknown as { schedule(issueId: string, operation: () => Promise<void>): void; run(issueId: string, request: { entryId: string }): Promise<void> };
   const manager = await createPrivateSessionManager(issueRoot(unusedStateRoot, fixtureIssueKey), issueRoot(unusedStateRoot, fixtureIssueKey));
   const scheduled: Array<() => Promise<void>> = [];
   const dispatched: string[] = [];
   internal.schedule = (_id, operation) => {
     scheduled.push(operation);
   };
-  internal.run = async (_id, message) => {
-    dispatched.push(message);
+  internal.run = async (_id, request) => {
+    dispatched.push(request.entryId);
   };
   agentRecord(internal, "issue-1").session = {
     streaming: true,
@@ -368,40 +368,7 @@ test("input admitted during a retiring read-only round stays queued and its roun
   // The preceding round retires its session; dispatch must prepare a new one using the durable input.
   agentRecord(internal, "issue-1").session = undefined;
   await scheduled[0]!();
-  assert.deepEqual(dispatched, ["follow-up"]);
-});
-
-test("a round whose session was stopped by another failure path is not finalized as complete", async () => {
-  const statusWrites: string[] = [];
-  const transaction = {
-    update: () => ({
-      set: (values: { status?: string }) => ({
-        where: () =>
-          updateDouble(() => {
-            if (values.status) statusWrites.push(values.status);
-            return [{ id: "issue-1", issueId: "issue-1" }];
-          }),
-      }),
-    }),
-  };
-  const database = { transaction: runTransaction(transaction) };
-  const engine = new AgentEngine(database as never, unusedStateRoot);
-  const internal = engine as unknown as {
-    promptExisting(issueId: string, managed: unknown, message: string): Promise<void>;
-  };
-  const managed = {
-    streaming: true,
-    session: { sessionManager: { getBranch: () => [] } },
-    async prompt() {
-      // A failed admission elsewhere stops the live session; Pi then resolves the aborted prompt normally.
-      agentRecord(internal, "issue-1").session = undefined;
-    },
-    async stop() {},
-  };
-  agentRecord(internal, "issue-1").session = managed;
-  await assert.rejects(internal.promptExisting("issue-1", managed, "work"), /agent_session_changed/);
-  // markRunning wrote in_progress/running; finalizeRun (ready/pending) never ran.
-  assert.deepEqual(statusWrites, ["in_progress", "running"]);
+  assert.deepEqual(dispatched, [admission.id]);
 });
 
 test("isolates publisher failures after recording a message for a live session", async () => {
@@ -514,82 +481,6 @@ test("finishes failed run cleanup before starting queued work", { timeout: 5_000
     assert.deepEqual(events, ["first", "cleanup-start", "cleanup-end", "second"]);
     assert.deepEqual(states, ["queued", "running", "queued", "running", "idle"]);
   } finally {
-    release();
-    await waitFor(() => !engine.isRunning("issue-1"));
-    await engine.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("reopens a session for a queued message after the preceding round failed", { timeout: 5_000 }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "issue-pilot-engine-queued-"));
-  await claimIssueRoot(root, fixtureIssueKey);
-  let started!: () => void, fail!: () => void, stopping!: () => void, release!: () => void;
-  const prompting = new Promise<void>((resolve) => {
-      started = resolve;
-    }),
-    failure = new Promise<void>((resolve) => {
-      fail = resolve;
-    });
-  const stopped = new Promise<void>((resolve) => {
-      stopping = resolve;
-    }),
-    gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-  const transaction = { update: () => ({ set: () => ({ where: () => updateDouble() }) }) };
-  const database = {
-    select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ key: fixtureIssueKey, status: "pending" }] }) }) }),
-    transaction: runTransaction(transaction),
-  };
-  const sessionFile = await fixtureSessionFile(root);
-  const engine = new AgentEngine(database as never, root),
-    recorded: string[] = [],
-    reopened: Array<string | undefined> = [];
-  const internal = engine as unknown as { run(issueId: string, message?: string): Promise<void>; roundInputKey(issueId: string): string };
-  internal.run = async (_issueId, message) => {
-    reopened.push(message);
-  };
-  // The live session was prepared from the round inputs the database double still yields.
-  internal.roundInputKey = () => "fixture-inputs";
-  agentRecord(internal, "issue-1").session = {
-    streaming: false,
-    inputKey: "fixture-inputs",
-    session: {
-      sessionManager: {
-        getSessionFile: () => sessionFile,
-        getBranch: () => [],
-        appendCustomEntry(_type: string, data: { message: string }) {
-          recorded.push(data.message);
-        },
-      },
-    },
-    async prompt() {
-      started();
-      await failure;
-      throw new Error("first_round_failed");
-    },
-    async stop() {
-      stopping();
-      await gate;
-    },
-  };
-  try {
-    await engine.send("issue-1", "first");
-    await prompting;
-    await engine.send("issue-1", "second");
-    fail();
-    await stopped;
-    await new Promise<void>((resolve) => {
-      setImmediate(resolve);
-    });
-    assert.deepEqual(reopened, []);
-    release();
-    await waitFor(() => !engine.isRunning("issue-1"));
-    assert.deepEqual(recorded, ["first", "second"]);
-    assert.deepEqual(reopened, ["second"]);
-  } finally {
-    fail();
     release();
     await waitFor(() => !engine.isRunning("issue-1"));
     await engine.close();

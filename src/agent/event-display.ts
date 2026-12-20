@@ -112,6 +112,7 @@ const webEventTypes: Record<AgentEvent["type"], boolean> = {
   summarization_retry_attempt_start: true,
   summarization_retry_finished: true,
   bash_execution_update: false,
+  session_bound: false,
   session_reset: true,
   issue_run_state: true,
   issue_user: true,

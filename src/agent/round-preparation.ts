@@ -4,14 +4,15 @@ import { eq } from "drizzle-orm";
 
 import type { Database } from "../db/client.ts";
 import { issueAttachments } from "../db/schema.ts";
-import type { AgentConfiguration, DeploymentConfig, IssueType } from "../domain/contracts.ts";
-import { isDevelopmentEnvironment, personGitIdentity } from "../domain/contracts.ts";
+import type { AgentConfiguration, DeploymentConfig } from "../domain/contracts.ts";
+import { isDevelopmentEnvironment } from "../domain/contracts.ts";
 import type { McpConfiguration } from "../mcp/client.ts";
 import type { AgentSessionContext } from "./context.ts";
 import { createAgentSessionContext } from "./context.ts";
 import { gitIdentityEnvironment, type GitCommitIdentity } from "./pi-session.ts";
 import type { RoundInputs } from "./round-inputs.ts";
-import type { PersonalGitEnvironment } from "../workspace/git-credentials.ts";
+import { NativeToolSession } from "./native-tools.ts";
+import type { ResolvePersonalGit } from "../workspace/git-credentials.ts";
 import { createWorkspaceTool } from "./workspace-tool.ts";
 import type { ServiceToolScope } from "./service-query-tool.ts";
 import { resolveIssueCapabilities } from "../configuration/user-credentials.ts";
@@ -27,7 +28,8 @@ export interface PrepareAgentRoundInput {
   /** The SQLite inputs this round was keyed by; preparation must not read them again. */
   inputs: RoundInputs;
   gitIdentity: GitCommitIdentity;
-  personalGit?: PersonalGitEnvironment;
+  personalGit: ResolvePersonalGit;
+  authorizePush: () => void;
   /** The round's abort signal; throws when the round is already cancelled. */
   signal: () => AbortSignal | undefined;
   /** Called after the workspace tool changes this round's read roots. */
@@ -44,8 +46,8 @@ export interface PreparedAgentRound {
   deploymentConfig: DeploymentConfig;
   serviceScopes: ServiceToolScope[];
   mcpConfigurations: McpConfiguration[];
-  workspaceTool: Awaited<ReturnType<typeof createWorkspaceTool>>;
-  commitIdentity: GitCommitIdentity;
+  nativeTools: NativeToolSession;
+  workspaceTool: ReturnType<typeof createWorkspaceTool>;
   readRoots: () => string[];
 }
 
@@ -57,9 +59,9 @@ export async function prepareAgentRound(input: PrepareAgentRoundInput): Promise<
   const agentConfiguration = model.configuration;
   const workDirectory = await assertIssueRoot(input.stateRoot, issue.key);
   input.signal();
-  const project = await input.projectManager.prepare(issue, environmentKind, personalGit?.env, input.signal());
+  const project = await input.projectManager.prepare(issue, environmentKind, { personalGit, signal: input.signal() });
   input.signal();
-  const sharedRepositories = project.repositories.every((repository) => repository.access === "read");
+  const sharedRepositories = !isDevelopmentEnvironment(environmentKind);
   await chmod(workDirectory, 0o700);
   await chmod(path.dirname(workDirectory), 0o700);
   const attachments = await database.select().from(issueAttachments).where(eq(issueAttachments.issueId, issue.id));
@@ -80,7 +82,6 @@ export async function prepareAgentRound(input: PrepareAgentRoundInput): Promise<
   const mcpConfigurations: McpConfiguration[] = inputs.mcpConfigurations;
   const context = createAgentSessionContext({
     issueKey: issue.key,
-    issueType: issue.type as IssueType,
     enabledCapabilities: inputs.enabledCapabilities,
     deploymentConfig,
     additionalDeploymentConfigs: serviceScopes.map((scope) => scope.config),
@@ -88,16 +89,17 @@ export async function prepareAgentRound(input: PrepareAgentRoundInput): Promise<
     agentConfiguration,
     serviceKey: service.key,
     environmentKey: service.environmentKey,
-    environmentKind,
-    repositoryAccess: project.repositories.map((repository) => repository.access),
   });
   let readRoots = project.readRoots;
-  const commitIdentity = owner.user.role === "developer" ? personGitIdentity(owner.user) : input.gitIdentity;
-  const workspaceTool = await createWorkspaceTool(database, issue, environmentKind, input.projectManager, {
+  const nativeTools = new NativeToolSession(workDirectory);
+  const workspaceTool = createWorkspaceTool(database, issue, environmentKind, input.projectManager, {
+    beforeMutation: () => nativeTools.beforeMutation(),
+    environmentServices: inputs.environmentServices,
     stateRoot: input.stateRoot,
     runtimeRoot: project.runtimeRoot,
-    ...(personalGit ? { personalGit } : {}),
-    commitEnvironment: gitIdentityEnvironment(commitIdentity),
+    personalGit,
+    authorizePush: input.authorizePush,
+    commitEnvironment: gitIdentityEnvironment(input.gitIdentity),
     networkDomains: agentConfiguration.runtime.networkAllowedDomains ?? [],
     onScopeChanged: (updatedRoots) => {
       if (updatedRoots) readRoots = updatedRoots;
@@ -113,8 +115,8 @@ export async function prepareAgentRound(input: PrepareAgentRoundInput): Promise<
     deploymentConfig,
     serviceScopes,
     mcpConfigurations,
+    nativeTools,
     workspaceTool,
-    commitIdentity,
     readRoots: () => readRoots,
   };
 }

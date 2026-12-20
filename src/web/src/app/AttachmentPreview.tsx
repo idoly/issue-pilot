@@ -42,11 +42,14 @@ export function AttachmentPreview<T extends PreviewAttachment>(props: {
   let imageViewport: HTMLDivElement | undefined;
   let imageDrag: { pointerId: number; x: number; y: number; scrollLeft: number; scrollTop: number } | undefined;
 
-  const reset = () => {
+  const release = () => {
     latest.cancel();
     copyTask.cancel();
     const url = untrack(objectUrl);
     if (url) URL.revokeObjectURL(url);
+  };
+  const reset = () => {
+    release();
     setObjectUrl("");
     setText("");
     setError("");
@@ -86,7 +89,7 @@ export function AttachmentPreview<T extends PreviewAttachment>(props: {
         task.finish();
       });
   });
-  onCleanup(reset);
+  onCleanup(release);
 
   const changeImageZoom = (requestedZoom: number, focusX?: number, focusY?: number) => {
     const previousZoom = imageZoom();

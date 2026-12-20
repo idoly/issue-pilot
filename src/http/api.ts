@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { errorChain, errorDiagnostic, hasErrorCode } from "../diagnostics.ts";
 import { constraintFailure } from "../db/constraints.ts";
+import websocket from "@fastify/websocket";
 import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance, type FastifyRequest, type FastifyServerOptions } from "fastify";
 
@@ -242,6 +243,14 @@ export async function buildApi(options: ApiOptions = {}): Promise<FastifyInstanc
       return reply.code(500).send({ error: "internal_error" });
     });
 
+    // Install before the gateway: a rejected upgrade still needs its raw socket closed.
+    await app.register(websocket, {
+      options: { maxPayload: 1024 * 1024, perMessageDeflate: false },
+      preClose(done) {
+        for (const client of this.websocketServer.clients) client.terminate();
+        this.websocketServer.close(done);
+      },
+    });
     const identityMode = options.identity ?? applicationConfig.http.identity;
     // A gateway deployment must bind every API, SSE and MCP request to an identity; implicit
     // selection would silently act as the oldest active user. /health and Web assets stay open.
