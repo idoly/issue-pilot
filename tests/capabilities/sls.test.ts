@@ -26,6 +26,8 @@ function fixture(pages: unknown[]) {
       assert.doesNotMatch(JSON.stringify(args), /fixture-key|fixture-secret/);
       assert.equal(options?.environment?.HOME, configPath.slice(0, configPath.lastIndexOf("/")));
       assert.equal(options?.environment?.ALIBABA_CLOUD_ACCESS_KEY_ID, undefined);
+      assert.equal(options?.environment?.ALIBABA_CLOUD_CLI_TELEMETRY_DISABLE, "1");
+      assert.equal(options?.environment?.ALIBABA_CLOUD_CLI_NO_UPDATE_NOTIFIER, "1");
       assert.equal(args[args.indexOf("--retry-count") + 1], "0");
       const body = JSON.parse(args[args.indexOf("--body") + 1]!);
       calls.push({ args, body, configPath });

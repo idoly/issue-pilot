@@ -2,8 +2,7 @@ import { addAbortListener, EventEmitter } from "node:events";
 import { devNull } from "node:os";
 import path from "node:path";
 import { createMcpExtension, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
+import { SdkHttpError, type JSONRPCMessage } from "@modelcontextprotocol/client";
 import { compile } from "@earendil-works/pi-schema";
 import { formats } from "@earendil-works/pi-schema/formats";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
@@ -106,38 +105,43 @@ export function createIssueMcpExtension(configurations: McpConfiguration[], code
       transport.onmessage = onMessage;
       transport.onerror = onError;
       transport.onclose = onClose;
+      // Pi times out JSON-RPC requests, but transport startup and the initialized
+      // notification have no request ID. Bound those steps, not the open SSE stream.
+      const handshake = async (step: () => Promise<void>) => {
+        const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(applicationParameters().mcpExecutionMs)]);
+        let cancellation: ReturnType<typeof addAbortListener> | undefined;
+        try {
+          signal.throwIfAborted();
+          await Promise.race([
+            step(),
+            new Promise<never>((_, reject) => {
+              cancellation = addAbortListener(signal, () => reject(signal.reason));
+            }),
+          ]);
+        } catch {
+          const reason = signal.aborted ? "mcp_timeout_or_aborted" : "mcp_connection_failed";
+          await close();
+          throw new Error(reason);
+        } finally {
+          cancellation?.[Symbol.dispose]();
+        }
+      };
       return {
-        async start() {
-          const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(applicationParameters().mcpExecutionMs)]);
-          let cancellation: ReturnType<typeof addAbortListener> | undefined;
-          try {
-            signal.throwIfAborted();
-            await Promise.race([
-              transport.start(),
-              new Promise<never>((_, reject) => {
-                cancellation = addAbortListener(signal, () => reject(new Error("mcp_timeout_or_aborted")));
-              }),
-            ]);
-          } catch {
-            await close();
-            throw new Error(signal.aborted ? "mcp_timeout_or_aborted" : "mcp_connection_failed");
-          } finally {
-            cancellation?.[Symbol.dispose]();
-          }
-        },
+        start: () => handshake(() => transport.start()),
         async send(message, options) {
           options?.signal?.throwIfAborted();
           if ("method" in message) {
+            if (message.method === "notifications/initialized") return handshake(() => transport.send(message as JSONRPCMessage));
             const input = message.params as { name?: string; arguments?: unknown; cursor?: string } | undefined;
             if (message.method === "tools/list" && "id" in message) requests.set(message.id, new Map(input?.cursor ? pages.get(input.cursor) : undefined));
             if (message.method === "tools/call" && !validators.get(input?.name ?? "")?.check(input?.arguments ?? {})) throw new Error("invalid_mcp_tool_input");
           }
           try {
-            await transport.send(message as JSONRPCMessage);
+            await transport.send(message as JSONRPCMessage, { requestSignal: options?.signal });
           } catch (error) {
             // Drop an expired transport so a later call reconnects. Do not replay an
             // operation whose execution result is unknown merely to hide the failure.
-            if (error instanceof StreamableHTTPError && error.code === 404) await close();
+            if (error instanceof SdkHttpError && error.status === 404) await close();
             // Keep the stable model-facing code; the cause stays diagnostic-only for logs.
             throw new Error("mcp_operation_failed", { cause: error });
           }

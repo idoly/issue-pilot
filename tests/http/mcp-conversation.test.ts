@@ -4,8 +4,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 
-const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
-const { StreamableHTTPClientTransport } = await import("@modelcontextprotocol/sdk/client/streamableHttp.js");
+const { Client, StreamableHTTPClientTransport } = await import("@modelcontextprotocol/client");
 const { createApiFixture, createIssue, createService } = await import("./fixture.ts");
 const { openDatabase } = await import("../../src/db/client.ts");
 const { agentSessions, issues } = await import("../../src/db/schema.ts");

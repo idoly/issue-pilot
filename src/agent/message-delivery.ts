@@ -11,6 +11,7 @@ export interface PendingAgentMessage {
   message: string;
   images: ImageContent[];
   scope: AgentMessageScope;
+  subject?: string;
 }
 
 export interface AgentMessageRequest {
@@ -75,7 +76,7 @@ export function pendingAgentMessages(manager: SessionManager, requestedId?: stri
     if (transition) states.set(transition.entryId, transition.state);
   }
   const pending: PendingAgentMessage[] = [];
-  const known = new Set(states.keys());
+  let known = !requestedId || states.has(requestedId);
   for (const entry of branch) {
     if (entry.type !== "custom" || entry.customType !== "issue-pilot-user") continue;
     if (!entry.data || typeof entry.data !== "object" || Array.isArray(entry.data)) continue;
@@ -88,11 +89,19 @@ export function pendingAgentMessages(manager: SessionManager, requestedId?: stri
     const images = data.images ?? [];
     if (!Array.isArray(images) || !images.every((image) => image && typeof image === "object" && image.type === "image" && typeof image.mimeType === "string" && typeof image.data === "string"))
       throw new Error("agent_message_state_invalid");
-    known.add(entry.id);
+    if (entry.id === requestedId) known = true;
     if ((states.get(entry.id) ?? deliveryStatus) !== "queued") continue;
-    pending.push({ id: entry.id, message: data.message, images: images as ImageContent[], scope: { serviceId: delivery.serviceId, environmentId: delivery.environmentId } });
+    const request = data.request === undefined ? undefined : object(data.request);
+    const subject = typeof request?.id === "string" && request.id ? request.subject : undefined;
+    pending.push({
+      id: entry.id,
+      message: data.message,
+      images: images as ImageContent[],
+      ...(typeof subject === "string" ? { subject } : {}),
+      scope: { serviceId: delivery.serviceId, environmentId: delivery.environmentId },
+    });
   }
-  if (requestedId && !known.has(requestedId)) throw new Error("agent_message_state_changed");
+  if (!known) throw new Error("agent_message_state_changed");
   return pending;
 }
 
@@ -117,14 +126,18 @@ function sameScope(message: PendingAgentMessage, scope: AgentMessageScope): bool
   return message.scope.serviceId === scope.serviceId && message.scope.environmentId === scope.environmentId;
 }
 
-/** Validate the current business scope before selecting the oldest unstarted input. */
-export function selectAgentMessage(manager: SessionManager, scope: AgentMessageScope, requestedId?: string): PendingAgentMessage | undefined {
+/** Validate the entire pending scope before selecting the oldest input or recording its start. */
+function pendingInScope(manager: SessionManager, scope: AgentMessageScope, requestedId?: string): PendingAgentMessage[] {
   const pending = pendingAgentMessages(manager, requestedId);
-  if (requestedId && !pending.some((message) => message.id === requestedId)) return undefined;
+  if (requestedId && !pending.some((message) => message.id === requestedId)) return [];
   const rejected = pending.filter((message) => !sameScope(message, scope));
   for (const message of rejected) manager.appendCustomEntry(deliveryType, { version: 1, entryId: message.id, state: "rejected", reason: "scope_changed" });
   if (rejected.length) throw new Error("agent_message_scope_changed");
-  return pending[0];
+  return pending;
+}
+
+export function selectAgentMessage(manager: SessionManager, scope: AgentMessageScope, requestedId?: string): PendingAgentMessage | undefined {
+  return pendingInScope(manager, scope, requestedId)[0];
 }
 
 /** Keep visible inputs, but never replay explicitly cancelled queued work on retry. Returns the cancelled entry IDs. */
@@ -157,10 +170,12 @@ export function inputDeliveryStates(entries: readonly ReceiptEntry[]): Map<strin
 }
 
 /** A started marker is conservative: a crash immediately afterwards must not replay the input. */
-export function startAgentMessage(manager: SessionManager, id: string, scope: AgentMessageScope): void {
-  const pending = selectAgentMessage(manager, scope, id);
+export function startAgentMessage(manager: SessionManager, id: string, scope: AgentMessageScope) {
+  // The caller holds the session queue through sync; the next FIFO entry is already known.
+  const [pending, next] = pendingInScope(manager, scope, id);
   if (pending?.id !== id) throw new Error("agent_message_state_changed");
   manager.appendCustomEntry(deliveryType, { version: 1, entryId: id, state: "started" });
+  return { subject: pending.subject, nextId: next?.id };
 }
 
 /**

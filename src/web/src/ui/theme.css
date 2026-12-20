@@ -3,11 +3,8 @@
  *
  * Light and dark values live together in light-dark(); `color-scheme` on the root picks one. The
  * color-scheme preference sets data-color-scheme on <html>; without it the page follows the system.
- * The brand preference sets data-brand. The five brands are the first design draft's eye-friendly
- * programming palettes: no pure-white glare, mid-dark charcoal/slate in dark mode and desaturated
- * matte accents, so long reading and editing sessions stay comfortable.
- * ui/theme.test.ts parses this file, so keep every color an oklch() literal or a
- * light-dark() pair of them.
+ * The brand preference sets data-brand. Keep palette values as oklch() or six-digit hex pairs
+ * for the contrast checks in theme.test.ts. Syntax roles may also reference a palette token.
  */
 :root {
   color-scheme: light dark;
@@ -73,132 +70,180 @@
   color-scheme: dark;
 }
 
-/* Flexoki Paper — warm paper / warm charcoal + mineral cyan. */
-:root[data-brand="flexoki"] {
-  --brand-h: 196;
-  --canvas: light-dark(oklch(0.954 0.011 88), oklch(0.215 0.007 76));
-  --surface: light-dark(oklch(0.98 0.008 88), oklch(0.255 0.008 76));
-  --sunken: light-dark(oklch(0.936 0.012 86), oklch(0.195 0.006 76));
-  --hover: light-dark(oklch(0.916 0.014 86), oklch(0.302 0.01 76));
-  --border: light-dark(oklch(0.882 0.013 86), oklch(0.34 0.01 76));
-  --border-strong: light-dark(oklch(0.822 0.015 84), oklch(0.415 0.012 76));
-  --text: light-dark(oklch(0.265 0.01 78), oklch(0.865 0.014 84));
-  --text-2: light-dark(oklch(0.455 0.012 78), oklch(0.735 0.013 82));
-  --text-3: light-dark(oklch(0.515 0.011 78), oklch(0.655 0.012 80));
+/* GitHub Light / Dark */
+:root[data-brand="github"] {
+  --brand-h: 255;
+  --canvas: light-dark(#f6f8fa, #010409);
+  --surface: light-dark(#ffffff, #161b22);
+  --sunken: light-dark(#ffffff, #0d1117);
+  --hover: light-dark(#edf1f5, #21262d);
+  --border: light-dark(#d0d7de, #30363d);
+  --border-strong: light-dark(#afb8c1, #484f58);
+  --text: light-dark(#1f2328, #e6edf3);
+  --text-2: light-dark(#424a53, #b1bac4);
+  --text-3: light-dark(#59636e, #9198a1);
 
-  --accent: light-dark(oklch(0.465 0.078 196), oklch(0.73 0.082 195));
-  --accent-hover: light-dark(oklch(0.405 0.078 196), oklch(0.78 0.086 195));
-  --accent-soft: light-dark(oklch(0.925 0.022 195), oklch(0.312 0.032 198));
-  --accent-text: light-dark(oklch(0.425 0.082 196), oklch(0.775 0.086 195));
-  --on-accent: light-dark(oklch(0.985 0.006 88), oklch(0.205 0.008 76));
-  --accent-line: light-dark(oklch(0.815 0.036 196), oklch(0.455 0.044 196));
+  --accent: light-dark(#0969da, #58a6ff);
+  --accent-hover: light-dark(#0550ae, #79c0ff);
+  --accent-soft: light-dark(#ddf4ff, #102945);
+  --accent-text: light-dark(#0550ae, #79c0ff);
+  --on-accent: light-dark(#ffffff, #0d1117);
+  --accent-line: light-dark(#80ccff, #1f6feb);
 
-  --ok: light-dark(oklch(0.46 0.098 135), oklch(0.765 0.092 135));
-  --ok-soft: light-dark(oklch(0.928 0.026 135), oklch(0.315 0.03 135));
-  --wait: light-dark(oklch(0.5 0.105 68), oklch(0.795 0.1 78));
-  --wait-soft: light-dark(oklch(0.938 0.032 82), oklch(0.325 0.034 76));
-  --fail: light-dark(oklch(0.49 0.13 26), oklch(0.745 0.115 26));
-  --fail-soft: light-dark(oklch(0.936 0.024 26), oklch(0.315 0.038 26));
-  --fail-line: light-dark(oklch(0.825 0.058 26), oklch(0.46 0.07 26));
-  --run: light-dark(oklch(0.475 0.115 265), oklch(0.765 0.088 265));
-  --run-soft: light-dark(oklch(0.93 0.024 265), oklch(0.315 0.036 265));
-  --shadow-color: light-dark(oklch(0.3 0.012 80), oklch(0.08 0.006 76));
+  --run: light-dark(#0550ae, #58a6ff);
+  --run-soft: light-dark(#ddf4ff, #102945);
+  --wait: light-dark(#895400, #e3b341);
+  --wait-soft: light-dark(#fff8c5, #33280e);
+  --fail: light-dark(#b4232c, #ff7b72);
+  --fail-soft: light-dark(#ffebe9, #391c22);
+  --fail-line: light-dark(#ff8182, #da3633);
+  --ok: light-dark(#116329, #56d364);
+  --ok-soft: light-dark(#dafbe1, #102e20);
+
+  --cat-1: light-dark(#056b66, #39c5cf);
+  --cat-2: light-dark(#0550ae, #79c0ff);
+  --cat-3: light-dark(#6639ba, #d2a8ff);
+  --cat-4: light-dark(#cf222e, #ff7b72);
+  --cat-5: light-dark(#953800, #ffa657);
+  --shadow-color: light-dark(#1f2328, #010409);
+
+  --syntax-keyword: var(--cat-4);
+  --syntax-string: light-dark(#032f62, #a5d6ff);
+  --syntax-number: var(--cat-2);
+  --syntax-type: var(--cat-4);
+  --syntax-function: var(--cat-3);
 }
 
-/* Nord Frost — soft snow / polar night blue-grey + glacial blue. */
-:root[data-brand="nord"] {
-  --brand-h: 242;
-  --canvas: light-dark(oklch(0.954 0.007 242), oklch(0.242 0.017 254));
-  --surface: light-dark(oklch(0.98 0.005 242), oklch(0.282 0.019 254));
-  --sunken: light-dark(oklch(0.935 0.009 244), oklch(0.22 0.015 255));
-  --hover: light-dark(oklch(0.916 0.012 244), oklch(0.328 0.022 254));
-  --border: light-dark(oklch(0.884 0.012 246), oklch(0.368 0.022 254));
-  --border-strong: light-dark(oklch(0.822 0.016 248), oklch(0.44 0.024 252));
-  --text: light-dark(oklch(0.285 0.022 252), oklch(0.885 0.01 245));
-  --text-2: light-dark(oklch(0.46 0.024 252), oklch(0.76 0.016 248));
-  --text-3: light-dark(oklch(0.515 0.022 252), oklch(0.68 0.018 250));
+/* One Dark Pro / complementary paper light */
+:root[data-brand="one-dark-pro"] {
+  --brand-h: 250;
+  --canvas: light-dark(#f0f1f4, #21252b);
+  --surface: light-dark(#fafafa, #2c313a);
+  --sunken: light-dark(#fafafa, #282c34);
+  --hover: light-dark(#e4e7ec, #2e333c);
+  --border: light-dark(#ced2da, #3e4451);
+  --border-strong: light-dark(#a9afbb, #545b6b);
+  --text: light-dark(#383a42, #abb2bf);
+  --text-2: light-dark(#494e59, #a1a9b8);
+  --text-3: light-dark(#606574, #969faf);
 
-  --accent: light-dark(oklch(0.468 0.084 242), oklch(0.765 0.068 218));
-  --accent-hover: light-dark(oklch(0.412 0.084 242), oklch(0.81 0.072 218));
-  --accent-soft: light-dark(oklch(0.922 0.02 236), oklch(0.335 0.032 240));
-  --accent-text: light-dark(oklch(0.432 0.086 242), oklch(0.805 0.07 218));
-  --on-accent: light-dark(oklch(0.985 0.004 242), oklch(0.225 0.016 254));
-  --accent-line: light-dark(oklch(0.815 0.035 240), oklch(0.47 0.042 228));
+  --accent: light-dark(#1265aa, #61afef);
+  --accent-hover: light-dark(#10528a, #85c5ff);
+  --accent-soft: light-dark(#dcecff, #293b50);
+  --accent-text: light-dark(#10528a, #85c5ff);
+  --on-accent: light-dark(#ffffff, #21252b);
+  --accent-line: light-dark(#92bce4, #456389);
 
-  --ok: light-dark(oklch(0.46 0.082 152), oklch(0.785 0.078 148));
-  --ok-soft: light-dark(oklch(0.928 0.022 152), oklch(0.332 0.028 150));
-  --wait: light-dark(oklch(0.5 0.098 70), oklch(0.825 0.088 82));
-  --wait-soft: light-dark(oklch(0.938 0.028 82), oklch(0.34 0.03 80));
-  --fail: light-dark(oklch(0.49 0.12 22), oklch(0.765 0.095 22));
-  --fail-soft: light-dark(oklch(0.936 0.022 22), oklch(0.332 0.034 22));
-  --fail-line: light-dark(oklch(0.825 0.052 22), oklch(0.475 0.064 22));
-  --run: light-dark(oklch(0.475 0.1 290), oklch(0.785 0.072 305));
-  --run-soft: light-dark(oklch(0.93 0.02 290), oklch(0.332 0.032 305));
-  --shadow-color: light-dark(oklch(0.28 0.022 252), oklch(0.1 0.015 254));
+  --run: light-dark(#006974, #56b6c2);
+  --run-soft: light-dark(#dcf3f5, #20383e);
+  --wait: light-dark(#895111, #e5c07b);
+  --wait-soft: light-dark(#fff1d8, #3d3426);
+  --fail: light-dark(#ad2c3f, #f08089);
+  --fail-soft: light-dark(#ffe9ec, #3d262e);
+  --fail-line: light-dark(#e599a3, #994451);
+  --ok: light-dark(#426921, #98c379);
+  --ok-soft: light-dark(#e7f4df, #1e3228);
+
+  --cat-1: light-dark(#006974, #56b6c2);
+  --cat-2: light-dark(#1265aa, #61afef);
+  --cat-3: light-dark(#8a349c, #ce82e2);
+  --cat-4: light-dark(#b32e49, #ed7b84);
+  --cat-5: light-dark(#914714, #d19a66);
+  --shadow-color: light-dark(#21252b, #13151a);
+
+  --syntax-keyword: var(--cat-3);
+  --syntax-string: var(--ok);
+  --syntax-number: var(--cat-5);
+  --syntax-type: var(--wait);
+  --syntax-function: var(--cat-2);
 }
 
-/* Catppuccin Latte / Frappe — soft latte mist / dusty grey-violet. */
-:root[data-brand="catppuccin"] {
-  --brand-h: 266;
-  --canvas: light-dark(oklch(0.948 0.008 265), oklch(0.246 0.02 272));
-  --surface: light-dark(oklch(0.976 0.005 265), oklch(0.285 0.022 272));
-  --sunken: light-dark(oklch(0.93 0.01 265), oklch(0.224 0.018 272));
-  --hover: light-dark(oklch(0.91 0.013 265), oklch(0.33 0.024 272));
-  --border: light-dark(oklch(0.878 0.013 266), oklch(0.372 0.024 272));
-  --border-strong: light-dark(oklch(0.818 0.016 266), oklch(0.445 0.026 270));
-  --text: light-dark(oklch(0.305 0.022 268), oklch(0.878 0.018 268));
-  --text-2: light-dark(oklch(0.462 0.022 268), oklch(0.762 0.02 268));
-  --text-3: light-dark(oklch(0.512 0.02 268), oklch(0.684 0.02 268));
+/* Dracula / complementary lavender light */
+:root[data-brand="dracula"] {
+  --brand-h: 300;
+  --canvas: light-dark(#f1eff8, #21222c);
+  --surface: light-dark(#fcfbff, #303140);
+  --sunken: light-dark(#f8f8f2, #282a36);
+  --hover: light-dark(#e8e5f3, #363749);
+  --border: light-dark(#d6d1e6, #44475a);
+  --border-strong: light-dark(#b5aecf, #6272a4);
+  --text: light-dark(#282a36, #f8f8f2);
+  --text-2: light-dark(#45465e, #c8cbe0);
+  --text-3: light-dark(#606181, #9daadd);
 
-  --accent: light-dark(oklch(0.468 0.115 266), oklch(0.768 0.092 262));
-  --accent-hover: light-dark(oklch(0.415 0.115 266), oklch(0.812 0.096 262));
-  --accent-soft: light-dark(oklch(0.922 0.025 268), oklch(0.34 0.038 266));
-  --accent-text: light-dark(oklch(0.435 0.118 266), oklch(0.812 0.09 262));
-  --on-accent: light-dark(oklch(0.985 0.004 265), oklch(0.225 0.018 272));
-  --accent-line: light-dark(oklch(0.815 0.045 266), oklch(0.48 0.052 264));
+  --accent: light-dark(#6633b9, #bd93f9);
+  --accent-hover: light-dark(#53259a, #d6b8ff);
+  --accent-soft: light-dark(#ece2ff, #3b3153);
+  --accent-text: light-dark(#54269a, #d6b8ff);
+  --on-accent: light-dark(#ffffff, #282a36);
+  --accent-line: light-dark(#bd93f9, #725598);
 
-  --ok: light-dark(oklch(0.46 0.095 148), oklch(0.79 0.088 145));
-  --ok-soft: light-dark(oklch(0.926 0.024 148), oklch(0.336 0.03 145));
-  --wait: light-dark(oklch(0.5 0.105 68), oklch(0.825 0.092 82));
-  --wait-soft: light-dark(oklch(0.936 0.03 80), oklch(0.342 0.032 80));
-  --fail: light-dark(oklch(0.49 0.13 18), oklch(0.77 0.102 18));
-  --fail-soft: light-dark(oklch(0.934 0.024 18), oklch(0.336 0.036 18));
-  --fail-line: light-dark(oklch(0.822 0.056 18), oklch(0.478 0.068 18));
-  --run: light-dark(oklch(0.475 0.12 295), oklch(0.79 0.09 300));
-  --run-soft: light-dark(oklch(0.928 0.024 295), oklch(0.338 0.036 300));
-  --shadow-color: light-dark(oklch(0.3 0.022 268), oklch(0.1 0.018 272));
+  --run: light-dark(#006880, #8be9fd);
+  --run-soft: light-dark(#def6ff, #233b49);
+  --wait: light-dark(#875004, #f1fa8c);
+  --wait-soft: light-dark(#fff3d8, #39392c);
+  --fail: light-dark(#b21d37, #ff7979);
+  --fail-soft: light-dark(#ffe8ee, #442934);
+  --fail-line: light-dark(#ff94a5, #b84357);
+  --ok: light-dark(#12663b, #50fa7b);
+  --ok-soft: light-dark(#daf9e7, #1d3e36);
+
+  --cat-1: light-dark(#006880, #8be9fd);
+  --cat-2: light-dark(#3655aa, #91baff);
+  --cat-3: light-dark(#6633b9, #bd93f9);
+  --cat-4: light-dark(#a61967, #ff79c6);
+  --cat-5: light-dark(#934500, #ffb86c);
+  --shadow-color: light-dark(#282a36, #101018);
+
+  --syntax-keyword: var(--cat-4);
+  --syntax-string: light-dark(#706000, #f1fa8c);
+  --syntax-number: var(--cat-3);
+  --syntax-type: var(--cat-1);
+  --syntax-function: var(--ok);
 }
 
-/* Gruvbox Material Soft — vintage parchment / warm pine + amber. */
-:root[data-brand="gruvbox"] {
-  --brand-h: 62;
-  --canvas: light-dark(oklch(0.944 0.02 92), oklch(0.236 0.01 74));
-  --surface: light-dark(oklch(0.968 0.017 92), oklch(0.275 0.011 74));
-  --sunken: light-dark(oklch(0.926 0.022 90), oklch(0.215 0.009 74));
-  --hover: light-dark(oklch(0.906 0.024 88), oklch(0.32 0.013 74));
-  --border: light-dark(oklch(0.868 0.023 88), oklch(0.36 0.014 74));
-  --border-strong: light-dark(oklch(0.806 0.025 84), oklch(0.432 0.016 74));
-  --text: light-dark(oklch(0.285 0.016 65), oklch(0.865 0.024 86));
-  --text-2: light-dark(oklch(0.452 0.02 68), oklch(0.752 0.022 82));
-  --text-3: light-dark(oklch(0.502 0.02 70), oklch(0.674 0.02 78));
+/* Tokyo Night Day / Night */
+:root[data-brand="tokyo-night"] {
+  --brand-h: 265;
+  --canvas: light-dark(#e1e2e7, #16161e);
+  --surface: light-dark(#eff0f5, #1f2335);
+  --sunken: light-dark(#e1e2e7, #1a1b26);
+  --hover: light-dark(#d5d8e3, #292e42);
+  --border: light-dark(#c1c5d4, #343b58);
+  --border-strong: light-dark(#a1a6c5, #414868);
+  --text: light-dark(#343b58, #c0caf5);
+  --text-2: light-dark(#424b72, #a9b1d6);
+  --text-3: light-dark(#515b80, #909cc7);
 
-  --accent: light-dark(oklch(0.465 0.102 54), oklch(0.778 0.102 72));
-  --accent-hover: light-dark(oklch(0.408 0.098 52), oklch(0.822 0.105 74));
-  --accent-soft: light-dark(oklch(0.916 0.032 72), oklch(0.332 0.036 70));
-  --accent-text: light-dark(oklch(0.425 0.102 52), oklch(0.818 0.102 74));
-  --on-accent: light-dark(oklch(0.98 0.012 92), oklch(0.215 0.01 74));
-  --accent-line: light-dark(oklch(0.805 0.048 64), oklch(0.475 0.052 70));
+  --accent: light-dark(#2546a4, #7aa2f7);
+  --accent-hover: light-dark(#183884, #9abaff);
+  --accent-soft: light-dark(#d1dcfa, #283457);
+  --accent-text: light-dark(#193b91, #a9c5ff);
+  --on-accent: light-dark(#ffffff, #1a1b26);
+  --accent-line: light-dark(#8cabea, #3d59a1);
 
-  --ok: light-dark(oklch(0.455 0.092 130), oklch(0.785 0.092 128));
-  --ok-soft: light-dark(oklch(0.92 0.028 128), oklch(0.328 0.032 128));
-  --wait: light-dark(oklch(0.49 0.105 74), oklch(0.82 0.102 84));
-  --wait-soft: light-dark(oklch(0.926 0.035 84), oklch(0.338 0.034 82));
-  --fail: light-dark(oklch(0.485 0.13 26), oklch(0.765 0.112 26));
-  --fail-soft: light-dark(oklch(0.926 0.026 28), oklch(0.328 0.038 26));
-  --fail-line: light-dark(oklch(0.812 0.058 28), oklch(0.47 0.068 26));
-  --run: light-dark(oklch(0.465 0.088 192), oklch(0.78 0.072 190));
-  --run-soft: light-dark(oklch(0.92 0.024 192), oklch(0.328 0.03 190));
-  --shadow-color: light-dark(oklch(0.3 0.018 72), oklch(0.09 0.008 74));
+  --run: light-dark(#005c83, #7dcfff);
+  --run-soft: light-dark(#d6e9f8, #1b3549);
+  --wait: light-dark(#814400, #e0af68);
+  --wait-soft: light-dark(#f9e9cd, #382e23);
+  --fail: light-dark(#a82049, #f7768e);
+  --fail-soft: light-dark(#ffdee7, #3d2234);
+  --fail-line: light-dark(#e88ca5, #9e4059);
+  --ok: light-dark(#385e09, #9ece6a);
+  --ok-soft: light-dark(#dceacb, #23362c);
+
+  --cat-1: light-dark(#00625e, #73daca);
+  --cat-2: light-dark(#2546a4, #7aa2f7);
+  --cat-3: light-dark(#7137a6, #bb9af7);
+  --cat-4: light-dark(#a82049, #f7768e);
+  --cat-5: light-dark(#8e3b00, #ff9e64);
+  --shadow-color: light-dark(#343b58, #101018);
+
+  --syntax-keyword: var(--cat-3);
+  --syntax-string: var(--ok);
+  --syntax-number: var(--cat-5);
+  --syntax-type: var(--run);
+  --syntax-function: var(--cat-2);
 }
 
 body {
@@ -213,15 +258,15 @@ body {
 [data-brand-swatch="everforest"] {
   --swatch: oklch(0.55 0.09 148);
 }
-[data-brand-swatch="flexoki"] {
-  --swatch: oklch(0.54 0.084 196);
+[data-brand-swatch="github"] {
+  --swatch: light-dark(#0969da, #58a6ff);
 }
-[data-brand-swatch="nord"] {
-  --swatch: oklch(0.56 0.08 236);
+[data-brand-swatch="one-dark-pro"] {
+  --swatch: light-dark(#1265aa, #61afef);
 }
-[data-brand-swatch="catppuccin"] {
-  --swatch: oklch(0.58 0.105 266);
+[data-brand-swatch="dracula"] {
+  --swatch: light-dark(#6633b9, #bd93f9);
 }
-[data-brand-swatch="gruvbox"] {
-  --swatch: oklch(0.6 0.105 62);
+[data-brand-swatch="tokyo-night"] {
+  --swatch: light-dark(#2546a4, #7aa2f7);
 }

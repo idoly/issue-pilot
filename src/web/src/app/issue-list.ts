@@ -1,8 +1,6 @@
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
-import { isIssueActive, loadVersionMerges, type IssueExecutionItem, type UserRole, type VersionMergeState } from "../data/client";
-import { createLatestTask } from "../data/latest";
+import { createMemo, createSignal, onCleanup } from "solid-js";
+import { isIssueActive, type IssueExecutionItem, type UserRole } from "../data/client";
 import type { ApplicationStream } from "./application-stream";
-import { errorText } from "./error-text";
 
 /** Queue scopes relative to the current user. Pins remain assignee-only regardless of scope. */
 export const QUEUE_SCOPES = ["assigned", "reported", "cc", "all"] as const;
@@ -41,95 +39,6 @@ export function inQueueScope(issue: QueueMembership, scope: QueueScope, subject:
 export function queueScopeContaining(issue: QueueMembership, subject: string, current: QueueScope): QueueScope {
   if (inQueueScope(issue, current, subject)) return current;
   return QUEUE_SCOPES.find((scope) => inQueueScope(issue, scope, subject)) ?? "all";
-}
-
-type VersionMember = Pick<IssueExecutionItem, "id" | "createdAt" | "dependsOn">;
-
-/**
- * A version's children, upstream first: a topological order of their dependencies on each other, ties by
- * creation time. Edges to Issues outside the given children are ignored; a cycle (which the server refuses)
- * keeps the remaining children in creation order instead of dropping them.
- */
-export function orderVersionChildren<T extends VersionMember>(children: readonly T[]): T[] {
-  const byCreation = [...children].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
-  const rank = new Map(byCreation.map((child, index) => [child.id, index]));
-  const waiting = new Map(byCreation.map((child) => [child.id, new Set(child.dependsOn.filter((id) => id !== child.id && rank.has(id)))]));
-  const ordered: T[] = [];
-  const placed = new Set<string>();
-  let ready = byCreation.filter((child) => !waiting.get(child.id)!.size);
-  while (ready.length) {
-    const next = ready.shift()!;
-    ordered.push(next);
-    placed.add(next.id);
-    for (const child of byCreation) {
-      const upstream = waiting.get(child.id)!;
-      if (placed.has(child.id) || !upstream.delete(next.id) || upstream.size) continue;
-      ready = [...ready, child].sort((left, right) => rank.get(left.id)! - rank.get(right.id)!);
-    }
-  }
-  return ordered.length === byCreation.length ? ordered : ordered.concat(byCreation.filter((child) => !placed.has(child.id)));
-}
-
-/** Versions in list order: each main Issue (it carries the version name) with its children in dependency order. */
-export function versionTree(items: readonly IssueExecutionItem[]): Array<{ main: IssueExecutionItem; children: IssueExecutionItem[] }> {
-  const childrenByParent = new Map<string, IssueExecutionItem[]>();
-  for (const item of items) if (item.parentId) childrenByParent.set(item.parentId, [...(childrenByParent.get(item.parentId) ?? []), item]);
-  return items.filter((item) => item.versionName).map((main) => ({ main, children: orderVersionChildren(childrenByParent.get(main.id) ?? []) }));
-}
-
-/** A version's services: its main Issue's entry service, then its children's, without repeats. */
-export function versionServices(main: Pick<IssueExecutionItem, "service">, children: ReadonlyArray<Pick<IssueExecutionItem, "service">>): Array<{ key: string; name: string }> {
-  const services = new Map([main, ...children].map(({ service }) => [service.key, service]));
-  return [...services.values()];
-}
-
-/** Children whose work is in the version branch, including those with newer commits not merged yet. */
-export function mergedChildCount(children: ReadonlyArray<Pick<IssueExecutionItem, "id">>, merges: Readonly<Record<string, VersionMergeState>>): number {
-  return children.filter(({ id }) => merges[id] === "merged" || merges[id] === "outdated").length;
-}
-
-/**
- * The version tree's child merge states. They are not in the summaries, so they are read again whenever a version
- * member's summary revision changes (a merge or revert advances every member's detail revision). A failed read keeps
- * the last states and reports the error.
- */
-export function createVersionMerges(items: () => readonly IssueExecutionItem[], enabled: () => boolean) {
-  const [merges, setMerges] = createSignal<Readonly<Record<string, VersionMergeState>>>();
-  const [error, setError] = createSignal("");
-  const task = createLatestTask();
-  const memberRevisions = createMemo(() =>
-    enabled()
-      ? items()
-          .filter((item) => item.versionName || item.parentId)
-          .map((item) => `${item.id}:${item.revision}`)
-          .join(",")
-      : undefined,
-  );
-  createEffect(memberRevisions, (members) => {
-    if (!members) {
-      task.cancel();
-      if (members === "") setMerges({});
-      return;
-    }
-    const request = task.begin();
-    void loadVersionMerges(request.signal)
-      .then((states) => {
-        if (!request.isCurrent()) return;
-        setMerges(states);
-        setError("");
-      })
-      .catch((failure: unknown) => {
-        if (request.isCurrent()) setError(errorText(failure));
-      })
-      .finally(() => request.finish());
-  });
-  onCleanup(() => task.cancel());
-  return { merges, error };
-}
-
-/** Unresolved children whose current content still needs an approval, never approved or changed since. */
-export function pendingApprovalCount(children: ReadonlyArray<Pick<IssueExecutionItem, "status" | "approval">>): number {
-  return children.filter((child) => child.status !== "resolved" && (child.approval?.state === "pending" || child.approval?.state === "stale")).length;
 }
 
 function reuseSummary(previous: IssueExecutionItem | undefined, summary: IssueExecutionItem): IssueExecutionItem {

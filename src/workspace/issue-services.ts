@@ -1,14 +1,15 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import type { Database, DatabaseReader } from "../db/client.ts";
-import { issues, issueServiceScopes, environments, services, serviceDeployments, serviceRepositories } from "../db/schema.ts";
+import { issueRepositories, issues, issueServiceScopes, issueWorkspaces, environments, services, serviceDeployments, serviceRepositories } from "../db/schema.ts";
 import { ENVIRONMENT_KINDS, isDevelopmentEnvironment } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
-import { loadDeploymentRepositories } from "./deployment.ts";
+import { loadDeploymentRepositories, type DeploymentRepository } from "./deployment.ts";
 
 type IssueScope = { id: string; serviceId: string; environmentId: string };
-export type ServiceScopeChange = { before: string[]; serviceId: string; operation: "include" | "remove" };
+type ServiceChange = { operation: "include"; repositories?: string[] } | { operation: "remove" };
+export type ServiceScopeChange = { before: string[]; serviceId: string } & ({ operation: "include"; selection: { alias: string; url: string; baseBranch: string }[] } | { operation: "remove" });
 
-export function proposedServiceIds({ before, serviceId, operation }: ServiceScopeChange): string[] {
+function proposedServiceIds({ before, serviceId, operation }: ServiceScopeChange): string[] {
   return operation === "include" ? [...new Set([...before, serviceId])] : before.filter((id) => id !== serviceId);
 }
 
@@ -52,26 +53,65 @@ export function issueServiceRepositoryUrls(database: DatabaseReader, issue: Issu
     .all();
   return new Set(rows.map((row) => row.url));
 }
-export function loadServiceRepositorySet(database: DatabaseReader, serviceIds: string[], environmentId: string) {
-  const primary = loadDeploymentRepositories(database, { serviceId: serviceIds[0]!, environmentId });
-  const repositories = [...primary.repositories];
-  const byUrl = new Map(repositories.map((row) => [row.repository.url, row]));
-  for (const serviceId of serviceIds.slice(1)) {
-    const additional = loadDeploymentRepositories(database, { serviceId, environmentId });
-    for (const row of additional.repositories) {
-      const existing = byUrl.get(row.repository.url);
-      if (existing && existing.baseBranch !== row.baseBranch) throw new DomainError("cross_service_repository_branch_conflict", "conflict");
-      if (!existing) {
-        byUrl.set(row.repository.url, row);
-        repositories.push(row);
-      }
+export function selectedRepositoryUrls(database: DatabaseReader, issueId: string) {
+  const recorded = database.select({ url: issueRepositories.url }).from(issueRepositories).where(eq(issueRepositories.issueId, issueId)).all();
+  return new Set(recorded.map(({ url }) => url));
+}
+
+/** Pin exactly the requested aliases before the first wait, including their configured baseline. */
+function repositorySelection(database: DatabaseReader, serviceId: string, environmentId: string, aliases: string[] = []) {
+  if (!aliases.length) return [];
+  const { repositories } = loadDeploymentRepositories(database, { serviceId, environmentId });
+  const byAlias = new Map(repositories.map((row) => [row.repository.alias, row]));
+  return [...new Set(aliases)].map((alias) => {
+    const row = byAlias.get(alias);
+    if (!row) throw new Error("workspace_repository_not_found");
+    return { alias, url: row.repository.url, baseBranch: row.baseBranch };
+  });
+}
+
+/** A repeated include is a no-op unless the previous attempt left the runtime unready. */
+export function planServiceChange(database: DatabaseReader, issue: IssueScope, serviceId: string, input: ServiceChange): ServiceScopeChange | undefined {
+  const before = issueServiceIds(database, issue);
+  if (input.operation === "remove") {
+    if (serviceId === issue.serviceId) throw new Error("entry_service_cannot_be_removed");
+    return before.includes(serviceId) ? { before, serviceId, operation: "remove" } : undefined;
+  }
+  const selection = repositorySelection(database, serviceId, issue.environmentId, input.repositories);
+  const selected = selectedRepositoryUrls(database, issue.id);
+  const changed = !before.includes(serviceId) || selection.some((row) => !selected.has(row.url));
+  if (!changed && database.select({ ready: issueWorkspaces.runtimeReady }).from(issueWorkspaces).where(eq(issueWorkspaces.issueId, issue.id)).get()?.ready) return undefined;
+  return { before, serviceId, operation: "include", selection };
+}
+
+/** Service membership grants a catalog, not a checkout. Re-resolve the proposal at commit. */
+export function loadIssueDeployments(database: DatabaseReader, issue: IssueScope, change?: ServiceScopeChange) {
+  const serviceIds = change ? proposedServiceIds(change) : issueServiceIds(database, issue);
+  if (serviceIds[0] !== issue.serviceId) throw new Error("issue_scope_changed");
+  const deployments = serviceIds.map((serviceId) => loadDeploymentRepositories(database, { serviceId, environmentId: issue.environmentId }));
+  const selected = selectedRepositoryUrls(database, issue.id);
+  if (change?.operation === "include") {
+    const target = deployments.find(({ deployment }) => deployment.serviceId === change.serviceId)!;
+    const byAlias = new Map(target.repositories.map((row) => [row.repository.alias, row]));
+    for (const { alias, url, baseBranch } of change.selection) {
+      const current = byAlias.get(alias);
+      if (current?.repository.url !== url || current.baseBranch !== baseBranch) throw new DomainError("issue_repository_configuration_changed", "conflict");
+      selected.add(url);
     }
   }
-  return { deployment: primary.deployment, repositories };
+  const byUrl = new Map<string, DeploymentRepository>();
+  for (const { repositories } of deployments) {
+    for (const row of repositories) {
+      const { url } = row.repository;
+      if (!selected.has(url)) continue;
+      const existing = byUrl.get(url);
+      if (existing && existing.baseBranch !== row.baseBranch) throw new DomainError("cross_service_repository_branch_conflict", "conflict");
+      if (!existing) byUrl.set(url, row);
+    }
+  }
+  return { repositories: [...byUrl.values()] };
 }
-export function loadIssueDeployments(database: DatabaseReader, issue: IssueScope) {
-  return loadServiceRepositorySet(database, issueServiceIds(database, issue), issue.environmentId);
-}
+
 export function participatingServices(database: DatabaseReader, issue: IssueScope) {
   const rows = database
     .select({ id: services.id, key: services.key, name: services.name })

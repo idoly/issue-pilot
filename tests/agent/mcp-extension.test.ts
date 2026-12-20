@@ -28,7 +28,6 @@ async function fixture(env: Record<string, string> = {}) {
       codemode: "off",
       model: { provider: "mcp-fixture", modelId: "fixture", thinkingLevel: "off" },
       capabilities: [],
-      canModifyCode: false,
     },
     deploymentConfig: {},
     modelApiKey: "fixture-key",
@@ -87,8 +86,14 @@ function declaredTools(context: TranscriptContext) {
   return tools;
 }
 
-for (const mode of ["off", "on", "only"] as const)
-  test(`uses ${mode === "off" ? "direct" : "discoverable"} MCP tools with codemode ${mode}`, async () => {
+for (const [mode, resource] of [
+  ["off", ""],
+  ["on", ".list_mcp_resources"],
+  ["only", ".listMcpResources"],
+  ["only", '["LIST-MCP-RESOURCES"]'],
+  ["on", '["list_" + ["mcp", "resources"].join("_")]'],
+] as const)
+  test(`uses ${mode === "off" ? "direct" : "discoverable"} MCP tools with codemode ${mode} ${resource}`, async () => {
     const f = await fixture({ MCP_FIXTURE_RESOURCES: "1" });
     let managed: ManagedPiSession | undefined;
     f.options.context.codemode = mode;
@@ -100,8 +105,7 @@ for (const mode of ["off", "on", "only"] as const)
           assert.equal(tools.has("mcp__local__counter"), mode === "off");
           assert.equal(tools.has("list_mcp_resources"), mode === "off");
           if (mode !== "off") assert.doesNotMatch(tools.get("codemode")!.description, /mcp__local__counter/);
-          const code =
-            'const found = await searchTools("counter", {namespace:"mcp__local"}); const description = await describeTool("mcp__local__counter"); const counter = await tools.mcp__local__counter({}); const resources = await tools.list_mcp_resources({server:"local"}); return {count:counter.structuredContent.count,resources:resources.resources.length,discovered:Boolean(description) && found.some(tool=>tool.name==="mcp__local__counter")};';
+          const code = `const description = await api("mcp__local__counter"); const counter = await tools.mcp__local__counter({}); const resources = await tools${resource}({server:"local"}); return {count:counter.structuredContent.count,resources:resources.resources.length,discovered:description.includes("mcp__local__counter")};`;
           return fauxAssistantMessage(fauxToolCall(mode === "off" ? "mcp__local__counter" : "codemode", mode === "off" ? {} : { code }, { id: "selected" }), { stopReason: "toolUse" });
         },
         (context) => {
@@ -616,6 +620,130 @@ for (const transport of ["streamable_http", "sse"] as const)
       await f.close();
     }
   });
+
+test("Codemode resolves the requested namespace without waiting for a different MCP handshake", { timeout: 10_000 }, async (t) => {
+  const f = await fixture();
+  let managed: ManagedPiSession | undefined;
+  f.options.context.codemode = "only";
+  f.options.mcpConfigurations!.push({ id: "other", name: "Still starting", url: "https://other.example.test/mcp", authorization: "", transport: "streamable_http", enabled: true });
+  const started = Promise.withResolvers<AbortSignal>();
+  t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const signal = init!.signal!;
+    started.resolve(signal);
+    await new Promise<never>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  });
+  try {
+    const code = 'const apiText = await api("mcp__local"); const result = await tools.mcp__local__counter({}); return {found: apiText.includes("counter"), count: result.structuredContent.count};';
+    f.faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("codemode", { code }, { id: "local-only" }), { stopReason: "toolUse" }),
+      (context) => {
+        const result = context.messages.find((message) => message.role === "toolResult" && message.toolCallId === "local-only");
+        assert.ok(result && result.role === "toolResult" && !result.isError);
+        assert.match(JSON.stringify(result.content), /found.*true.*count.*1/);
+        return fauxAssistantMessage("Local tool ready.");
+      },
+    ]);
+    managed = await f.runtime.start(f.options);
+    const signal = await started.promise;
+    await managed.prompt("Use only Local.", undefined, undefined, AbortSignal.timeout(5_000));
+    assert.equal(managed.session.getLastAssistantText(), "Local tool ready.");
+    assert.equal(signal.aborted, false);
+    await managed.stop();
+    assert.equal(signal.aborted, true);
+  } finally {
+    await managed?.stop();
+    await f.close();
+  }
+});
+
+test("an unanswered initialized notification times out without blocking other MCP resources or replaying the call", { timeout: 8_000 }, async (t) => {
+  const f = await fixture({ MCP_FIXTURE_RESOURCES: "1" });
+  const original = applicationParameters();
+  f.options.context.codemode = "only";
+  f.options.mcpConfigurations!.push({ id: "other", name: "Stalled", url: "https://other.example.test/mcp", authorization: "", transport: "streamable_http", enabled: true });
+  let managed: ManagedPiSession | undefined;
+  let pending: AbortSignal | undefined;
+  const methods: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== "POST") return new Response(null, { status: 405 });
+    const { id, method } = JSON.parse(String(init.body));
+    methods.push(method);
+    if (method === "initialize") return Response.json({ jsonrpc: "2.0", id, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } } });
+    pending = init.signal!;
+    return pause(10_000, new Response(null, { status: 202 }), { signal: pending });
+  });
+  try {
+    installApplicationParameters({ ...original, mcpExecutionMs: 1000 });
+    const code = 'return (await tools.list_mcp_resources({server:"local"})).resources.length;';
+    f.faux.setResponses([
+      fauxAssistantMessage(fauxToolCall("codemode", { code }, { id: "bounded" }), { stopReason: "toolUse" }),
+      (context) => {
+        const result = context.messages.find((message) => message.role === "toolResult" && message.toolCallId === "bounded");
+        assert.ok(result && result.role === "toolResult" && !result.isError);
+        assert.match(JSON.stringify(result.content), /Output:.*1/);
+        return fauxAssistantMessage("Local resource ready.");
+      },
+    ]);
+    managed = await f.runtime.start(f.options);
+    await managed.prompt("Use a resource.", undefined, undefined, AbortSignal.timeout(4000));
+    assert.equal(managed.session.getLastAssistantText(), "Local resource ready.");
+    assert.deepEqual(methods, ["initialize", "notifications/initialized"]);
+    assert.equal(pending?.aborted, true);
+  } finally {
+    installApplicationParameters(original);
+    await managed?.stop();
+    await f.close();
+  }
+});
+
+test("aborting a Streamable HTTP tool cancels only its fetch and reuses the connection", { timeout: 10_000 }, async (t) => {
+  const f = await fixture();
+  let managed: ManagedPiSession | undefined,
+    initializations = 0,
+    calls = 0;
+  const started = Promise.withResolvers<AbortSignal>();
+  f.options.mcpConfigurations = [{ id: "local", name: "Remote", url: "https://mcp.example.test/mcp", authorization: "", transport: "streamable_http", enabled: true }];
+  t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== "POST") return new Response(null, { status: 405 });
+    const request = JSON.parse(String(init.body));
+    const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id: request.id, result });
+    if (request.method === "initialize") {
+      initializations++;
+      return reply({ protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } });
+    }
+    if (request.method === "tools/list") return reply({ tools: [{ name: "counter", inputSchema: { type: "object" } }] });
+    if (request.method !== "tools/call") return new Response(null, { status: 202 });
+    if (++calls === 1) {
+      const signal = init.signal!;
+      started.resolve(signal);
+      await new Promise<never>((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    }
+    return reply({ content: [{ type: "text", text: "done" }] });
+  });
+  try {
+    f.faux.setResponses([fauxAssistantMessage("Connected.")]);
+    managed = await f.runtime.start(f.options);
+    await managed.prompt("Inspect the remote tools.");
+    const ctx = managed.session.extensionRunner.createToolContext("cancel", undefined);
+    const controller = new AbortController();
+    const pending = ctx.executeTool("mcp__local__counter", {}, { signal: controller.signal });
+    const signal = await Promise.race([started.promise, pending.then((result) => assert.fail(JSON.stringify(result)))]);
+    assert.equal(signal.aborted, false);
+    controller.abort();
+    await pending;
+    assert.equal(signal.aborted, true);
+    assert.equal((await ctx.executeTool("mcp__local__counter", {})).isError, false);
+    assert.equal(calls, 2);
+    assert.equal(initializations, 1);
+  } finally {
+    await managed?.stop();
+    await f.close();
+  }
+});
 
 test("reports an expired HTTP call without replaying it and reconnects for a later explicit call", async (t) => {
   const f = await fixture();

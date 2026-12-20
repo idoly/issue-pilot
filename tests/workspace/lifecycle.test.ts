@@ -47,6 +47,7 @@ import {
   WorkspaceRestoreRefusal,
   WorkspaceScopeMigrationRefusal,
 } from "../../src/workspace/lifecycle.ts";
+import { planServiceChange } from "../../src/workspace/issue-services.ts";
 import { IssueProjectManager, loadRelatedIssues } from "../../src/workspace/project.ts";
 import { IssueScopeTransitionManager, ScopeTransitionRefusal } from "../../src/workspace/scope-transition.ts";
 import { claimIssueRoot, classifyRepositoryState, gitRoot, issueRoot } from "../../src/workspace/state.ts";
@@ -1196,6 +1197,7 @@ test("releases clean workspaces while preserving attachments, sessions, and bran
     // Uncommitted work leaves with the worktree and returns, even after reopen attempts that roll back.
     const uncommitted = path.join(prepared[0]!.workspacePath, "uncommitted-fix.txt");
     await writeFile(uncommitted, "kept across release\n");
+    const beforeRelease = await directoryBytes(sessionRoot);
     const released = await lifecycle.releaseIssue(issue!.id);
     assert.equal(released.alreadyReleased, false);
     // Issues that read the released view see its release marker and rows in their round inputs, without being reserved.
@@ -1209,7 +1211,7 @@ test("releases clean workspaces while preserving attachments, sessions, and bran
     assert.equal((await lifecycle.inspectIssue(issue!.id)).blockedReason, "issue_runtime_entry_missing");
     await assert.rejects(lifecycle.releaseIssue(issue!.id), (error) => error instanceof WorkspaceReleaseRefusal && error.code === "issue_runtime_entry_missing");
     await writeFile(manifestPath, originalManifest);
-    assert.equal(released.releasedBytes > 0, true);
+    assert.equal(released.releasedBytes, Math.max(0, beforeRelease - (await directoryBytes(sessionRoot))));
     assert.equal(await readFile(checkpoint, "utf8"), '{"remaining":10}\n');
     await Promise.all(prepared.map(async (worktree) => assert.rejects(lstat(worktree.workspacePath), { code: "ENOENT" })));
     assert.equal(await readFile(durableAttachment, "utf8"), attachmentContent);
@@ -1422,9 +1424,12 @@ test("releases clean workspaces while preserving attachments, sessions, and bran
     await Promise.all(restoredRows.map((repository) => access(repository.localPath!)));
     await database.db.update(issueRepositories).set({ localPath: missingRepository.localPath }).where(eq(issueRepositories.id, missingRepository.id));
 
+    await database.db.update(issueWorkspaces).set({ releasedAt: new Date() }).where(eq(issueWorkspaces.issueId, issue!.id));
+    await assert.rejects(lifecycle.reopenIssue(issue!.id), (error) => error instanceof WorkspaceRestoreRefusal && error.code === "development_repository_state_invalid");
+    await database.db.update(issueWorkspaces).set({ releasedAt: null }).where(eq(issueWorkspaces.issueId, issue!.id));
     await database.db.delete(issueRepositories).where(eq(issueRepositories.issueId, issue!.id));
-    assert.equal((await lifecycle.inspectIssue(issue!.id)).blockedReason, "development_repository_state_invalid");
-    await assert.rejects(lifecycle.releaseIssue(issue!.id), (error: unknown) => error instanceof WorkspaceReleaseRefusal && error.code === "development_repository_state_invalid");
+    assert.equal((await lifecycle.inspectIssue(issue!.id)).blockedReason, "workspace_not_releasable");
+    await assert.rejects(lifecycle.releaseIssue(issue!.id), (error: unknown) => error instanceof WorkspaceReleaseRefusal && error.code === "workspace_not_releasable");
     await Promise.all(restoredRows.map((repository) => access(repository.localPath!)));
     await database.db.insert(issueRepositories).values(restoredRows);
 
@@ -1541,6 +1546,47 @@ test("releases clean workspaces while preserving attachments, sessions, and bran
   }
 });
 
+test("read-only rebind drops even common selections and the next round and development conversion stay empty", async (context) => {
+  const {
+    root,
+    database,
+    issues: [seed],
+  } = await seededLifecycle(context, ["ISSUE-20261206-303"], "test");
+  assert.ok(seed);
+  const [issue] = await database.update(issues).set({ type: "smart_analysis" }).where(eq(issues.id, seed.id)).returning();
+  assert.ok(issue);
+  const { serviceId } = issue;
+  const url = await createRemote(root, "common");
+  await registerTestRepositories(database, [url]);
+  const [repository] = await database.insert(serviceRepositories).values({ serviceId, alias: "common", url }).returning();
+  const environmentsByKind = new Map((await database.select().from(environments)).map(({ kind, id }) => [kind, id]));
+  await database.insert(serviceDeployments).values([
+    { serviceId, environmentId: environmentsByKind.get("prod")!, config: {} },
+    { serviceId, environmentId: environmentsByKind.get("dev")!, config: {} },
+  ]);
+  const deployments = await database.select().from(serviceDeployments).where(eq(serviceDeployments.serviceId, serviceId));
+  await database
+    .insert(serviceDeploymentRepositories)
+    .values(deployments.filter(({ environmentId }) => environmentId !== environmentsByKind.get("dev")).map(({ id }) => ({ deploymentId: id, repositoryId: repository!.id, baseBranch: "main" })));
+  const projects = new IssueProjectManager(database, root);
+  await projects.prepare(issue, "test", { change: planServiceChange(database, issue, serviceId, { operation: "include", repositories: ["common"] })! });
+  const lifecycle = new WorkspaceLifecycleManager(database, root, engine as never, workspaceLifecyclePolicy());
+  const transitions = new IssueScopeTransitionManager(database, engine as never, lifecycle);
+  const target = { serviceKey: "lifecycle-rows", workMode: "production_analysis" } as const;
+  const plan = await transitions.plan(issue.id, target);
+  assert.equal(plan.action, "rebind_read_only");
+  assert.deepEqual(plan.repositories, { retained: [], added: [], removed: [{ name: "common", url, baseBranch: "main" }] });
+  const rebound = await transitions.apply(issue.id, target, { expectedIssueUpdatedAt: plan.expectedIssueUpdatedAt, expectedPlanHash: plan.planHash }, issue.reporterSubject);
+  assert.deepEqual(transitions.history(issue.id)[0]!.repositories, { retained: [], added: [], removed: [url] });
+  assert.deepEqual(await database.select().from(issueRepositories), []);
+  await projects.prepare(rebound, "prod");
+  assert.deepEqual(await database.select().from(issueRepositories), []);
+  await database.update(issueWorkspaces).set({ status: "ready", runtimeReady: true }).where(eq(issueWorkspaces.issueId, issue.id));
+  const converted = await lifecycle.convertIssueToDevelopment(issue.id);
+  assert.equal(converted.environmentId, environmentsByKind.get("dev"));
+  assert.deepEqual(await database.select().from(issueRepositories), []);
+});
+
 test("converts a ready test analysis to a development defect while preserving Issue evidence", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-conversion-"));
   const database = await openApplicationDatabase(path.join(root, "issues.db"));
@@ -1599,7 +1645,7 @@ test("converts a ready test analysis to a development defect while preserving Is
     const worktrees = new WorktreeManager(root);
     const projects = new IssueProjectManager(database.db, root, worktrees);
     await claimIssueRoot(root, issue!.key);
-    const { runtimeRoot } = await projects.prepare(issue!, "test");
+    const { runtimeRoot } = await projects.prepare(issue!, "test", { change: planServiceChange(database.db, issue!, issue!.serviceId, { operation: "include", repositories: ["conversion"] })! });
     const sessionRoot = issueRoot(root, issue!.key);
     const sessionFile = path.join(sessionRoot, "analysis.jsonl");
     await mkdir(sessionRoot, { recursive: true, mode: 0o700 });
@@ -1737,7 +1783,8 @@ test("migrates ready development scopes while preserving retained changes and ro
         { key: "scope-target", name: "Scope Target" },
       ])
       .returning();
-    const retainedRemote = await createRemote(root, "scope-retained");
+    const retainedSeed = await createRemote(root, "scope-retained");
+    const retainedRemote = "git@fixture.invalid:scope-retained.git";
     const removedRemote = await createRemote(root, "scope-removed");
     const addedRemote = await createRemote(root, "scope-added");
     await registerTestRepositories(database.db, [retainedRemote, removedRemote, addedRemote]);
@@ -1787,7 +1834,11 @@ test("migrates ready development scopes while preserving retained changes and ro
     await database.db.insert(issueWorkspaces).values({ issueId: issue!.id });
     const projects = new IssueProjectManager(database.db, root);
     await claimIssueRoot(root, issue!.key);
-    await projects.prepare(issue!, "dev");
+    // Seed the SSH binding locally. The migration owner has no key or transport.
+    await projects.prepare(issue!, "dev", {
+      change: planServiceChange(database.db, issue!, issue!.serviceId, { operation: "include", repositories: ["retained-source", "removed"] })!,
+      personalGit: async () => ({ env: { GIT_SSH_COMMAND: `sh -c 'exec git upload-pack "$SEED"'`, GIT_SSH_VARIANT: "ssh", SEED: retainedSeed }, close: async () => {} }),
+    });
     await database.db.update(issueWorkspaces).set({ status: "ready", runtimeReady: true }).where(eq(issueWorkspaces.issueId, issue!.id));
 
     const unchangedAt = new Date("2026-08-01T00:00:00Z");
@@ -1840,10 +1891,7 @@ test("migrates ready development scopes while preserving retained changes and ro
       plan.repositories.retained.map(({ url }) => url),
       [retainedRemote],
     );
-    assert.deepEqual(
-      plan.repositories.added.map(({ url }) => url),
-      [addedRemote],
-    );
+    assert.deepEqual(plan.repositories.added, []);
     assert.deepEqual(
       plan.repositories.removed.map(({ url }) => url),
       [removedRemote],
@@ -1909,7 +1957,10 @@ test("migrates ready development scopes while preserving retained changes and ro
     );
     assert.equal(migrated.serviceId, targetService!.id);
     const migratedRepositories = await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id));
-    assert.deepEqual(migratedRepositories.map(({ url }) => url).sort(), [addedRemote, retainedRemote].sort());
+    assert.deepEqual(
+      migratedRepositories.map(({ url }) => url),
+      [retainedRemote],
+    );
     const migratedByUrl = new Map(migratedRepositories.map((repository) => [repository.url, repository]));
     assert.equal(migratedByUrl.get(retainedRemote)!.localPath, retainedPath);
     assert.equal(migratedByUrl.get(retainedRemote)!.workingBranch, originalByUrl.get(retainedRemote)!.workingBranch);
@@ -1921,15 +1972,25 @@ test("migrates ready development scopes while preserving retained changes and ro
     assert.match(await git(["-C", retainedPath, "status", "--porcelain"]), /README\.md/);
     assert.match(await git(["-C", retainedPath, "status", "--porcelain"]), /untracked\.txt/);
     await assert.rejects(access(removedPath));
-    await access(migratedByUrl.get(addedRemote)!.localPath!);
-    assert.equal(await git(["-C", migratedByUrl.get(addedRemote)!.localPath!, "branch", "--show-current"]), `hotfix-${issue!.key.toLowerCase()}`);
+    await projects.prepare(migrated, "dev");
+    assert.deepEqual(
+      (await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue!.id))).map(({ url }) => url),
+      [retainedRemote],
+    );
     assert.deepEqual(migrationEngine.enqueued, [issue!.id]);
     const transitionRows = await database.db.select().from(issueScopeTransitions).where(eq(issueScopeTransitions.issueId, issue!.id));
     assert.equal(transitionRows.length, 1);
     assert.equal(transitionRows[0]!.actorSubject, "migration-tester");
     assert.equal(transitionRows[0]!.action, "migrate_development");
     assert.equal(transitionRows[0]!.planHash, retryPlan.planHash);
-    assert.deepEqual(transitionRows[0]!.repositories, { retained: [retainedRemote], added: [addedRemote], removed: [removedRemote] });
+    assert.deepEqual(transitionRows[0]!.repositories, { retained: [retainedRemote], added: [], removed: [removedRemote] });
+
+    // The target-only checkout is created only after the user explicitly selects it.
+    await projects.prepare(migrated, "dev", { change: planServiceChange(database.db, migrated, migrated.serviceId, { operation: "include", repositories: ["added"] })! });
+    const selected = await database.db.select().from(issueRepositories).where(eq(issueRepositories.issueId, migrated.id));
+    assert.deepEqual(selected.map(({ url }) => url).sort(), [addedRemote, retainedRemote].sort());
+    const addedPath = selected.find(({ url }) => url === addedRemote)!.localPath!;
+    assert.equal(await git(["-C", addedPath, "branch", "--show-current"]), `hotfix-${issue!.key.toLowerCase()}`);
   } finally {
     await database.close();
     await rm(root, { recursive: true, force: true });
@@ -2093,6 +2154,47 @@ async function releasableDevelopmentIssue(root: string, database: Awaited<Return
   });
 }
 
+test("development without selected repositories counts toward storage but never releases and reopens only on its owned root", async (context) => {
+  const {
+    root,
+    database,
+    issues: [issue],
+  } = await seededLifecycle(context, ["ISSUE-20261206-302"]);
+  assert.ok(issue);
+  await database
+    .update(issues)
+    .set({ status: "resolved", resolvedAt: new Date(0) })
+    .where(eq(issues.id, issue.id));
+  const workspace = issueRoot(root, issue.key);
+  await writeFile(path.join(workspace, "notes.txt"), "keep");
+  const manager = new WorkspaceLifecycleManager(database, root, engine as never, { retentionMs: 0, highWaterBytes: 1, targetBytes: 0, maintenanceIntervalMs: 0, taskConcurrency: 1 });
+  const inspection = await manager.inspectIssue(issue.id);
+  assert.equal(inspection.releasable, false);
+  assert.equal(inspection.blockedReason, "workspace_not_releasable");
+  assert.ok(inspection.bytes > 0);
+  assert.deepEqual(await manager.maintain(), { totalBytes: inspection.bytes, released: [], blocked: [], failures: [] });
+  await assert.rejects(manager.releaseIssue(issue.id), (error) => error instanceof WorkspaceReleaseRefusal && error.code === "workspace_not_releasable");
+  assert.equal((await database.select().from(issueWorkspaces))[0]!.releasedAt, null);
+
+  await database.update(issueWorkspaces).set({ releasedAt: new Date() }).where(eq(issueWorkspaces.issueId, issue.id));
+  assert.equal((await manager.inspectIssue(issue.id)).blockedReason, "development_repository_state_invalid");
+  await assert.rejects(manager.releaseIssue(issue.id), (error) => error instanceof WorkspaceReleaseRefusal && error.code === "development_repository_state_invalid");
+  await assert.rejects(manager.reopenIssue(issue.id), (error) => error instanceof WorkspaceRestoreRefusal && error.code === "development_repository_state_invalid");
+  await database.update(issueWorkspaces).set({ releasedAt: null }).where(eq(issueWorkspaces.issueId, issue.id));
+  const preserved = path.join(root, "preserved");
+  await rename(workspace, preserved);
+  await assert.rejects(manager.reopenIssue(issue.id), (error) => error instanceof WorkspaceRestoreRefusal && error.code === "workspace_missing");
+  await symlink(preserved, workspace);
+  await assert.rejects(manager.reopenIssue(issue.id), /invalid_issue_root/);
+  await unlink(workspace);
+  await rename(preserved, workspace);
+  assert.deepEqual(engine.closed, []);
+  assert.equal((await manager.reopenIssue(issue.id)).status, "open");
+  assert.deepEqual(engine.closed, [issue.id]);
+  assert.deepEqual(await database.select().from(issueRepositories), []);
+  assert.equal(await readFile(path.join(workspace, "notes.txt"), "utf8"), "keep");
+});
+
 test("a resolved development Issue whose repository left its service is not reopened onto a new branch", async (context) => {
   const {
     root,
@@ -2203,10 +2305,7 @@ test("a failed release whose workspace cannot be measured does not stop maintena
     database,
     issues: [failing, releasable],
   } = await seededLifecycle(context, ["ISSUE-20261103-001", "ISSUE-20261103-002"]);
-  await database
-    .update(issues)
-    .set({ status: "resolved", resolvedAt: new Date(0) })
-    .where(eq(issues.id, failing!.id));
+  await releasableDevelopmentIssue(root, database, failing!, new Date(0));
   await writeFile(path.join(issueRoot(root, failing!.key), "evidence.txt"), "x".repeat(8192));
   await releasableDevelopmentIssue(root, database, releasable!, new Date(1000));
   // The maintenance pass measures the failing root once; its release inspection and the follow-up measurement then fail.

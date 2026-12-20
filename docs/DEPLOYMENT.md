@@ -16,7 +16,7 @@ Debian 13 amd64，以 `idoly` 运行。一个 Node API 在 **3000** 提供网页
 | 本机启停入口 | 应用目录中的 `restart.sh`（调用同目录的 `scripts/host/runner.py`） |
 | 发布、启停与巡检脚本 | 仓库内 `scripts/host/{runner.py,release.sh,health-probe.sh}` |
 | PID、锁和日志 | `~/.local/state/issue-pilot-host` |
-| 模型目录和 Pi 资源 | `~/.pi/agent` |
+| 模型目录和 Pi 资源 | 项目内置 XHGJ，其他资源位于 `~/.pi/agent` |
 | SSH 主机信任 | 运行用户的 `~/.ssh/known_hosts` |
 
 `restart.sh` 是本机私有入口，不在仓库中（已写入 `.git/info/exclude`），新 clone 不自带。它只调用运行目录里的 runner；runner 随发布快进更新，`release.sh` 用的也是同一个文件，不另外维护副本：
@@ -64,7 +64,7 @@ curl -fsS http://127.0.0.1:3000/health
 
 当前监听 `0.0.0.0:3000`。应用没有自带登录认证或逐工单 ACL，账号选择和 subject 头都不是认证。
 
-对不可信网络开放前，必须设置可信认证网关：保护网页、全部 API、下载、SSE、MCP，覆盖来访身份头并阻止绕过网关直连；SSE 应关闭代理缓冲并允许长连接。当前文档不代替网关配置。
+对不可信网络开放前，必须设置可信认证网关：保护网页、全部 API、下载、SSE 和 MCP，覆盖来访身份头并阻止绕过网关直连。SSE 关闭代理缓冲并允许长连接。当前文档不代替网关配置。
 
 根配置 `http.identity` 决定页面能否选择账号：
 
@@ -79,7 +79,7 @@ curl -fsS http://127.0.0.1:3000/health
 
 1. 准备[宿主机工具](TOOLS.md)及公共 Python 库，继续使用当前 JDK 8。
 2. 获取匹配的源码与锁文件，核对 `issue-pilot.config.ts` 的数据目录、监听和初始用户。初始用户只在空用户表生效。
-3. 为运行用户准备 `~/.pi/agent/models.json`，只填写真实的 provider、baseUrl、api、模型 ID 和能力；完整格式以锁定的 Pi SDK `docs/models-configuration.md` 为准。检查方法见[模型目录](ai/CONFIGURATION.md#operator-model-catalog)。模型请求 Key 随后在应用中保存。
+3. 使用[团队模型 XHGJ](CONFIGURATION.md#团队模型-xhgj) 时，直接在应用中选择模型并保存 Key，确保服务可访问团队网关。使用其他提供方时，在运行用户的 `~/.pi/agent/models.json` 中填写 provider、baseUrl、api、模型 ID 和能力。检查方法见[模型目录](ai/CONFIGURATION.md#operator-model-catalog)。
 4. 核验 SSH `known_hosts`；开发者的私钥由本人在应用中设置，不能依赖宿主 ssh-agent。
 5. 在该独立目录依次执行，任何一步失败就停止：
 
@@ -90,7 +90,7 @@ npm run build
 node src/http/production.ts
 ```
 
-`npm ci` 必须执行补丁校验。服务启动时还会核对 Pi SDK 和 zod 的运行时补丁内容，缺失时拒绝启动并提示 `dependency_patch_not_applied`（例如用了 `--ignore-scripts`）；此时重新执行 `npm ci` 或 `node scripts/apply-pi-sdk-patch.mjs`。API 首次启动会升级、初始化数据库；不用先运行 `db:migrate`。没有 `npm start`，Web build 也不会启动服务。
+`npm ci` 必须执行补丁校验。服务启动时还会核对 Pi SDK、Zod 和 SRT 的运行时补丁内容，缺失时拒绝启动并提示 `dependency_patch_not_applied`（例如用了 `--ignore-scripts`）；此时重新执行 `npm ci` 或 `node scripts/apply-pi-sdk-patch.mjs`。API 首次启动会升级、初始化数据库；不用先运行 `db:migrate`。没有 `npm start`，Web build 也不会启动服务。
 
 数据路径由根配置确定，不受当前 shell 目录影响；没有 state/database 环境变量覆盖，也不创建旧 `.issue-pilot` 兼容目录。
 
@@ -161,6 +161,10 @@ candidate=/absolute/path/to/release-checkout
 - 失败时 `/tmp/issue-pilot-release.*`（0700）保留预检材料，有迁移时含 0600 数据库副本；`/tmp` 是内存盘，检查后删除。活动检查拒绝或成功发布不保留。
 
 ### 依赖发布
+
+升级前在独立 checkout 以相同运行用户验证 [FUSE 工具](TOOLS.md#安装系统基础工具)。已有 Git 工作树保留原布局，无需批量转换。迁移 0088 将版本归属、审批和依赖信息归档，普通关联和会话保留，原为 `open` 或 `in_progress` 的版本主单转为待确认。详情见[存储契约](ai/STORAGE.md#relations-and-identifiers)。
+
+对话协议与运行依赖变更需协调发布 API、依赖和 Web。核对[宿主工具](TOOLS.md)，发布后以只读方式打开工单，切换后返回并确认对话恢复。
 
 `package.json`（含 postinstall）、`package-lock.json`、`patches/` 或 `scripts/apply-pi-sdk-patch.mjs` 与运行版本不同时，不加 `--dependencies` 的发布在停机前拒绝；加了却没有这类变化同样拒绝。不在运行目录安装依赖，也不手工替换 `node_modules`。
 

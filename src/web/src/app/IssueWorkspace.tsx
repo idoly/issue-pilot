@@ -10,11 +10,9 @@ import { IssueFiles } from "./IssueFiles";
 import { IssueMarkdown } from "./IssueMarkdown";
 import { useApplicationResources } from "./ApplicationResources";
 import { AttachmentPreview } from "./AttachmentPreview";
-import { CreateIssueDialog, type CreateIssuePreset } from "./CreateIssueDialog";
 import { FollowUpDialog } from "./FollowUpDialog";
 import { IssueEditDialog } from "./IssueEditDialog";
 import { ScopeTransitionDialog } from "./ScopeTransitionDialog";
-import { VersionSections } from "./VersionSections";
 
 import { attachmentPreviewKind } from "./file-preview";
 import { errorText } from "./error-text";
@@ -31,7 +29,6 @@ import {
   relativeTime,
   servicesForWorkMode,
   typeLabel,
-  versionStatus,
   workModeLabel,
 } from "./model";
 
@@ -82,7 +79,7 @@ export function IssueWorkspace(props: {
   onOpenSource: (repository?: string) => void;
   onUpdated: () => Promise<void>;
   onOpenIssue?: (issueKey: string) => void;
-  /** Opens an Issue created from this one, a production follow-up or a version child. */
+  /** Opens a production follow-up created from this Issue. */
   onCreatedFollowUp: (issueKey: string) => void;
   onEditDirtyChange?: (dirty: boolean) => void;
 }) {
@@ -95,7 +92,7 @@ export function IssueWorkspace(props: {
   const [statusError, setStatusError] = createSignal("");
   const [scopeOpen, setScopeOpen] = createSignal(false);
   const [followUpOpen, setFollowUpOpen] = createSignal(false);
-  let openFollowUp: (() => void) | undefined, openScope: (() => void) | undefined, openEdit: ((issue: IssueDetail) => void) | undefined, openCreate: ((preset?: CreateIssuePreset) => void) | undefined;
+  let openFollowUp: (() => void) | undefined, openScope: (() => void) | undefined, openEdit: ((issue: IssueDetail) => void) | undefined;
   const [previewAttachment, setPreviewAttachment] = createSignal<IssueAttachment | null>(null);
   const [descriptionExpanded, setDescriptionExpanded] = createSignal(false);
   const descriptionNeedsCollapse = () => props.issue.description.length > 180 || props.issue.description.split("\n").length > 4;
@@ -130,10 +127,10 @@ export function IssueWorkspace(props: {
     setRetrying(true);
     setRetryError("");
     try {
-      await retryIssue(issueId);
+      await retryIssue(issueId, props.issue.resetVersion ?? "unbound");
       if (issueGeneration === generation) await props.onUpdated();
     } catch (error) {
-      if (issueGeneration === generation) setRetryError(errorText(error));
+      if (issueGeneration === generation) setRetryError(errorText(error, { agent_session_changed: "会话已更新，请刷新后再重试。" }));
     } finally {
       if (issueGeneration === generation) setRetrying(false);
     }
@@ -193,16 +190,12 @@ export function IssueWorkspace(props: {
       status: props.issue.status,
       workspaceStatus: props.issue.workspace.status,
       agentRunning: props.issue.agentRunning,
-      inVersion: Boolean(props.issue.versionName || props.issue.parentId),
     });
   };
   const branchName = () => props.issue.repositories[0]?.workingBranch ?? props.issue.repositories[0]?.baseBranch ?? "-";
-  // A version's main Issue plans and completes the version; it has no code band and its children carry the branches.
-  const isVersion = () => Boolean(props.issue.versionName);
-  const headerState = () => (isVersion() ? versionStatus(props.issue) : executionState(props.issue));
-  const unresolvedChildren = createMemo(() => props.issueList.items().filter((item) => item.parentId === props.issue.id && item.status !== "resolved").length);
-  // A version that never ran a round starts from the conversation, not from a retry.
-  const offersRetry = () => mayRunAgent() && props.issue.workspace.retryable && !(isVersion() && props.issue.workspace.status === "not_created");
+  const branchDetails = () => props.issue.repositories.map((repo) => repo.name + ": " + repo.baseBranch + (repo.workingBranch ? " → " + repo.workingBranch : "")).join("\n");
+  const headerState = () => executionState(props.issue);
+  const offersRetry = () => mayRunAgent() && props.issue.workspace.retryable;
   return (
     <section ref={props.elementRef} class={`issue-workspace ip-scrollbar${props.sourcePanel ? ` source-detail-panel${props.sourcePanelOpen ? " details-open" : ""}` : ""}`} hidden={props.hidden}>
       <header class="issue-header">
@@ -210,7 +203,7 @@ export function IssueWorkspace(props: {
           <div class="issue-heading-meta">
             <span>{props.issue.id}</span>
             <Tag color={priorityColor[props.issue.priority]}>{props.issue.priority.toUpperCase()}</Tag>
-            <Tag>{isVersion() ? "版本" : typeLabel[props.issue.type]}</Tag>
+            <Tag>{typeLabel[props.issue.type]}</Tag>
             <Badge status={executionBadge[headerState().key]} text={headerState().label} />
           </div>
           <h1>{props.issue.title}</h1>
@@ -240,7 +233,7 @@ export function IssueWorkspace(props: {
           </dl>
         </div>
         <div class="issue-actions">
-          <Show when={props.issue.status === "pending" && !isVersion()}>
+          <Show when={props.issue.status === "pending"}>
             <Button
               class="issue-status-action"
               type="primary"
@@ -253,26 +246,6 @@ export function IssueWorkspace(props: {
             >
               确认解决
             </Button>
-          </Show>
-          <Show when={isVersion() && props.issue.status !== "resolved"}>
-            <Button
-              class="issue-status-action"
-              type="primary"
-              icon={<CheckCircle2 size={15} />}
-              loading={statusSaving()}
-              disabled={props.issue.revision === statusCommittedAt() || unresolvedChildren() > 0}
-              aria-describedby={unresolvedChildren() > 0 ? "version-completion-reason" : undefined}
-              onClick={() => {
-                void changeStatus("resolved");
-              }}
-            >
-              完成版本
-            </Button>
-            <Show when={unresolvedChildren() > 0}>
-              <small id="version-completion-reason" class="issue-action-reason">
-                {unresolvedChildren()} 个子工单未解决
-              </small>
-            </Show>
           </Show>
           <Show when={props.issue.status === "resolved"}>
             <Button
@@ -390,15 +363,6 @@ export function IssueWorkspace(props: {
           </For>
         </div>
       </section>
-      <Show keyed when={dialogContext()}>
-        <VersionSections
-          issue={props.issue}
-          issueList={props.issueList}
-          onOpenIssue={props.onOpenIssue}
-          onUpdated={props.onUpdated}
-          onCreateChild={() => openCreate?.({ kind: "child", parent: props.issue })}
-        />
-      </Show>
       <Show when={canEditRelatedIssues() || props.issue.relatedIssues.length}>
         <section class="repository-band" aria-labelledby="related-issues-title">
           <div class="band-title">
@@ -436,7 +400,7 @@ export function IssueWorkspace(props: {
           </div>
         </section>
       </Show>
-      <Show when={props.issue.collaboratingServices.length && !isVersion()}>
+      <Show when={props.issue.collaboratingServices.length}>
         <section class="repository-band" aria-label="协作服务">
           <div class="band-title">
             <Organization size={16} />
@@ -476,28 +440,14 @@ export function IssueWorkspace(props: {
         </section>
       </Show>
       {/* Repositories are recorded when the code is prepared; until then there is no branch to show. */}
-      <Show when={!isVersion() && props.issue.repositories.length}>
+      <Show when={props.issue.repositories.length}>
         <section class="repository-band" aria-labelledby="repositories-title">
           <div class="band-title">
             <GitBranch size={16} />
             <h2 id="repositories-title">代码分支</h2>
           </div>
           <div class="issue-branch-row">
-            <Show when={props.issue.parentId} fallback={<code title={branchName()}>{branchName()}</code>}>
-              {/* A version child records its baseline per repository: the version branch where origin had it, production elsewhere. */}
-              <span class="issue-branch-list">
-                <For each={props.issue.repositories}>
-                  {(repository) => (
-                    <span class="issue-branch-entry">
-                      <span>{repository.name}</span>
-                      <code title={`${repository.baseBranch} → ${repository.workingBranch ?? repository.baseBranch}`}>
-                        {repository.baseBranch} → {repository.workingBranch ?? repository.baseBranch}
-                      </code>
-                    </span>
-                  )}
-                </For>
-              </span>
-            </Show>
+            <code title={branchDetails()}>{branchName()}</code>
             <Show when={props.issue.workspace.sourceAvailable && !props.sourcePanel}>
               <Button class="icon-button" type="text" shape="circle" icon={<Code2 size={15} />} title="浏览工单代码" aria-label="浏览工单代码" onClick={() => props.onOpenSource()} />
             </Show>
@@ -512,15 +462,6 @@ export function IssueWorkspace(props: {
       <Show keyed when={dialogContext()}>
         <FollowUpDialog issue={props.issue} open={followUpOpen()} register={(open) => (openFollowUp = open)} onClose={() => setFollowUpOpen(false)} onCreated={props.onCreatedFollowUp} />
         <ScopeTransitionDialog issue={props.issue} open={scopeOpen()} register={(open) => (openScope = open)} onClose={() => setScopeOpen(false)} onApplied={props.onUpdated} />
-        <CreateIssueDialog
-          userSubject={currentUser()?.subject ?? ""}
-          issueList={props.issueList}
-          register={(open) => (openCreate = open)}
-          onCreated={(created) => {
-            props.issueList.created(created);
-            props.onCreatedFollowUp(created.id);
-          }}
-        />
         <IssueEditDialog
           issue={props.issue}
           issueList={props.issueList}

@@ -20,7 +20,7 @@ const editErrors: ErrorTexts = { issue_already_running: "工单正在处理，�
 // A relation change also reserves the old and new related Issues.
 const relationEditErrors: ErrorTexts = { issue_already_running: "本工单或所选关联工单正在处理，请等待处理结束后再保存。" };
 
-/** The one Issue edit draft: metadata, recipients, related Issues, a version child's dependencies, attachments and the optional save-and-reset. */
+/** The one Issue edit draft: metadata, recipients, related Issues, attachments and the optional save-and-reset. */
 export function IssueEditDialog(props: {
   issue: IssueDetail;
   issueList: IssueListResource;
@@ -39,7 +39,6 @@ export function IssueEditDialog(props: {
   const [assignee, setAssignee] = createSignal<string | null>(null);
   const [cc, setCc] = createSignal<string[]>([]);
   const [related, setRelated] = createSignal<string[]>([]);
-  const [dependencies, setDependencies] = createSignal<string[]>([]);
   const [attachments, setAttachments] = createSignal<File[]>([]);
   const [removedAttachmentIds, setRemovedAttachmentIds] = createSignal<string[]>([]);
   const [saving, setSaving] = createSignal(false);
@@ -61,7 +60,6 @@ export function IssueEditDialog(props: {
     setAssignee(issue.assigneeSubject);
     setCc(issue.ccRecipients.map((person) => person.subject));
     setRelated(issue.relatedIssues.map(({ id }) => id));
-    setDependencies([...issue.dependsOn]);
     setAttachments([]);
     setRemovedAttachmentIds([]);
     setError("");
@@ -74,20 +72,11 @@ export function IssueEditDialog(props: {
     props.onDirtyChange?.(false);
   });
 
-  // References and dependencies are disjoint sets that share the related-Issue limit.
-  const relatedCandidates = createMemo(() => props.issueList.items().filter((candidate) => candidate.id !== props.issue.id && !dependencies().includes(candidate.id)));
-  // Only a version's child depends on Issues, and only on other children of the same version.
-  const dependencyCandidates = createMemo(() =>
-    props.issue.parentId ? props.issueList.items().filter((candidate) => candidate.parentId === props.issue.parentId && candidate.id !== props.issue.id && !related().includes(candidate.id)) : [],
-  );
-  const relationLimitExceeded = () => related().length + dependencies().length > sharedConfig.limits.relatedIssues;
+  const relatedCandidates = createMemo(() => props.issueList.items().filter((candidate) => candidate.id !== props.issue.id));
+  const relationLimitExceeded = () => related().length > sharedConfig.limits.relatedIssues;
   const relatedChanged = () => {
     const before = new Set(base()?.relatedIssues.map(({ id }) => id));
     return related().length !== before.size || related().some((id) => !before.has(id));
-  };
-  const dependenciesChanged = () => {
-    const before = new Set(base()?.dependsOn);
-    return dependencies().length !== before.size || dependencies().some((id) => !before.has(id));
   };
   const dirty = () => {
     const current = base();
@@ -101,7 +90,6 @@ export function IssueEditDialog(props: {
         assignee() !== current.assigneeSubject ||
         cc().join("\0") !== current.ccRecipients.map((person) => person.subject).join("\0") ||
         relatedChanged() ||
-        dependenciesChanged() ||
         attachments().length > 0 ||
         removedAttachmentIds().length > 0),
     );
@@ -198,7 +186,6 @@ export function IssueEditDialog(props: {
           assigneeSubject: assignee(),
           ccSubjects: [...cc()],
           relatedIssueKeys: [...related()],
-          ...(props.issue.parentId ? { dependencyIssueKeys: [...dependencies()] } : {}),
           expectedEditVersion: current.editVersion,
         },
         [...removedAttachmentIds()],
@@ -214,7 +201,7 @@ export function IssueEditDialog(props: {
       else if (cause instanceof RequestError && cause.outcome === "unknown") setRecovery("unknown");
       else if (cause instanceof Error && cause.message === "issue_edit_conflict") setRecovery("metadata");
       else if (cause instanceof Error && cause.message === "agent_session_changed") setRecovery("session");
-      else setError(errorText(cause, relatedChanged() || dependenciesChanged() ? relationEditErrors : editErrors));
+      else setError(errorText(cause, relatedChanged() ? relationEditErrors : editErrors));
     } finally {
       if (!disposed) {
         setSaving(false);
@@ -348,13 +335,6 @@ export function IssueEditDialog(props: {
             <RelatedIssueSelect candidates={relatedCandidates()} value={related()} inputLabel="编辑关联工单" onChange={setRelated} />
             <small class="edit-issue-hint">关联工单的资料和可用对话会作为只读上下文；工作区未就绪时只能移除关联。</small>
           </label>
-          <Show when={props.issue.parentId}>
-            <label>
-              <span>依赖（同版本子工单）</span>
-              <RelatedIssueSelect candidates={dependencyCandidates()} value={dependencies()} inputLabel="编辑依赖" onChange={setDependencies} />
-              <small class="edit-issue-hint">依赖只做提示：上游未合入版本分支时会标出，不阻止开工或合入；不能形成循环。</small>
-            </label>
-          </Show>
           <AttachmentPicker
             files={attachments}
             existingFiles={() => (base()?.attachments ?? []).filter((attachment) => !removedAttachmentIds().includes(attachment.id))}

@@ -45,6 +45,7 @@ import { setCurrentUserSubject } from "../data/client";
 import { settle } from "../test-settle";
 import { chooseIdentity } from "../test-account";
 import { applicationEvents as applicationStream, serveIssueSnapshots } from "../test-stream";
+import { composer, inputDraft } from "./test-agent";
 
 function deferred<T>() {
   let resolve!: (value: T) => void, reject!: (error: Error) => void;
@@ -77,11 +78,6 @@ const summary = (): IssueExecutionItem => {
 };
 beforeEach(() => {
   current = {
-    versionName: null,
-    parentId: null,
-    dependsOn: [],
-    contentRevision: 0,
-    approval: null,
     workingDirectory: "/fixture/workspaces/issue",
     id: "ISSUE-20261109-001",
     title: "Sync fixture",
@@ -126,31 +122,36 @@ async function open() {
   render(() => <App initialView="issues" />);
   await screen.findByRole("heading", { name: current.title });
   const stream = agentStreams().at(-1)!;
+  replay(stream);
+  await settle();
+  return stream;
+}
+function replay(stream: EventSourceMock) {
   stream.emit("snapshot_ready", {
     agent: { provider: "test", model: "model", thinkingLevel: "medium" },
     footer: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, costSource: null, latestCacheHitRate: null, contextPercent: null, contextWindow: 0, autoCompact: true },
     runState: current.agentRunning ? "running" : "idle",
     issueStatus: current.status,
     issueRevision: api.stampDetail(current).revision,
+    sessionVersion: current.resetVersion ?? "unbound",
   });
-  return stream;
 }
 
 it("finishes cleanup in both the conversation and details even when the business status stays pending", async () => {
   current.agentRunning = true;
   current.resetVersion = "b".repeat(64); // This conversation stays bound after cleanup.
   const stream = await open();
-  expect(screen.getByTitle("停止当前处理并取消后续排队，保留未发送草稿")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "停止" })).toBeTruthy();
   stream.emit("message", { id: "complete", event: { type: "issue_status", status: "complete" } });
   await settle();
-  expect(screen.getByTitle("停止当前处理并取消后续排队，保留未发送草稿")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "停止" })).toBeTruthy();
   current.agentRunning = false;
   stream.emit("message", { id: "idle", event: { type: "issue_run_state", state: "idle" } });
   // The details follow the pushed summary, not the conversation's events.
   expect(api.detail).toHaveBeenCalledOnce();
   await push([summary()]);
   await waitFor(() => expect(api.detail).toHaveBeenCalledTimes(2));
-  await waitFor(() => expect(screen.queryByText(/Esc 停止/)).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "停止" })).toBeNull());
   await waitFor(() => expect(screen.getByRole("button", { name: "编辑工单" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: "编辑工单" }));
   expect(await screen.findByRole("button", { name: "重置" })).toHaveProperty("disabled", false);
@@ -281,7 +282,7 @@ it("releases a hidden document's stream and replays once on return without losin
   const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
   try {
     const source = await open();
-    fireEvent.input(screen.getByLabelText("发送给 Agent"), { target: { value: "unsent" } });
+    inputDraft(await composer(), "unsent");
     hidden.mockReturnValue(true);
     document.dispatchEvent(new Event("visibilitychange"));
     expect(source.closed).toBe(true);
@@ -290,8 +291,10 @@ it("releases a hidden document's stream and replays once on return without losin
     document.dispatchEvent(new Event("visibilitychange"));
     document.dispatchEvent(new Event("visibilitychange"));
     expect(agentStreams()).toHaveLength(2);
-    expect(screen.queryByText("Stale frame")).toBeNull();
-    expect(screen.getByLabelText("发送给 Agent")).toHaveProperty("value", "unsent");
+    replay(agentStreams()[1]!);
+    await settle();
+    expect((await screen.findByRole("log")).textContent).not.toContain("Stale frame");
+    expect((await composer()).value).toBe("unsent");
   } finally {
     hidden.mockRestore();
   }
@@ -308,31 +311,31 @@ it("reloads the same selected Issue when returning from another page", async () 
 
 it("applies pushed changes to other Issues and refreshes a same-second detail edit while retaining unsent conversation text", async () => {
   await open();
-  fireEvent.input(screen.getByLabelText("发送给 Agent"), { target: { value: "keep this draft" } });
+  inputDraft(await composer(), "keep this draft");
   const other = { ...summary(), id: "ISSUE-20261109-002", title: "Another updated Issue", status: "open" as const };
   current.description = "External detail change";
   current.revision = "detail-edited";
   await push([summary(), other]);
   await within(screen.getByLabelText("工单队列")).findByText(other.title);
   await screen.findByText(current.description);
-  expect(screen.getByLabelText("发送给 Agent")).toHaveProperty("value", "keep this draft");
+  expect((await composer()).value).toBe("keep this draft");
 });
 
 it("keeps the last queue and draft while disconnected, then replaces the list with the reconnect's snapshot", async () => {
   await open();
-  fireEvent.input(screen.getByLabelText("发送给 Agent"), { target: { value: "unsent" } });
+  inputDraft(await composer(), "unsent");
   const disconnected = applicationStream();
   disconnected.emit("error", {});
   expect(disconnected.closed).toBe(true);
   await settle();
   expect(within(screen.getByLabelText("工单队列")).getByText(current.title)).toBeTruthy();
   expect(screen.getByRole("heading", { name: current.title })).toBeTruthy();
-  expect(screen.getByLabelText("发送给 Agent")).toHaveProperty("value", "unsent");
+  expect((await composer()).value).toBe("unsent");
   current.title = "Changed while disconnected";
   await reconnect();
   await within(screen.getByLabelText("工单队列")).findByText(current.title);
   await screen.findByRole("heading", { name: current.title });
-  expect(screen.getByLabelText("发送给 Agent")).toHaveProperty("value", "unsent");
+  expect((await composer()).value).toBe("unsent");
 });
 
 it("shares one list between the queue and the homepage", async () => {

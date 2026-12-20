@@ -19,7 +19,6 @@ const context: AgentSessionContext = {
   model: { provider: "test-provider", modelId: "test-model", thinkingLevel: "medium" },
   codemode: "off",
   capabilities: ["dms", "sls"],
-  canModifyCode: false,
 };
 const config: DeploymentConfig = {
   dms: {

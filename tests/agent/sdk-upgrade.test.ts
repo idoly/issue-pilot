@@ -16,7 +16,6 @@ const context: AgentSessionContext = {
   model: { provider: "sdk-fixture", modelId: "sdk-model", thinkingLevel: "medium" },
   codemode: "off",
   capabilities: [],
-  canModifyCode: false,
 };
 
 test("SDK replays persistent sessions with current tools and canonical prompts without restoring obsolete tools", async () => {

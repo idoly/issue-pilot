@@ -14,6 +14,7 @@ import { validateIssueGitStore } from "../../src/workspace/issue-git.ts";
 import { issueNativeTools } from "../../src/agent/native-tools.ts";
 import { shellQuote } from "../../src/agent/issue-sandbox.ts";
 import { createWorkspaceTool } from "../../src/agent/workspace-tool.ts";
+import { listEnvironmentServices } from "../../src/workspace/issue-services.ts";
 import { gitIdentityEnvironment } from "../../src/agent/pi-session.ts";
 import { git } from "../helpers/git.ts";
 
@@ -62,17 +63,22 @@ test("conversation Git cannot create or switch branches and stages and commits o
       .insert(issueRepositories)
       .values({ issueId: issue!.id, url: source, baseBranch: "main", workingBranch: own.workingBranch, localPath: own.workspacePath, workspaceName: "repo", commitBefore: own.baseCommit });
     const options = {
+      environmentServices: listEnvironmentServices(database.db, issue!.environmentId),
       stateRoot: state,
       runtimeRoot,
       commitEnvironment: gitIdentityEnvironment({ name: "Fixture", email: "fixture@example.test" }),
       networkDomains: [],
     };
     const project = new IssueProjectManager(database.db, state);
-    const tool = await createWorkspaceTool(database.db, issue!, "dev", project, options);
+    const tool = createWorkspaceTool(database.db, issue!, "dev", project, options);
     for (const kind of ["prod", "test"] as const) {
-      const analysis = await createWorkspaceTool(database.db, issue!, kind, project, options);
-      for (const input of [{ operation: "sync" }, { operation: "merge", localTip: before, remoteTip: before }])
-        await assert.rejects(analysis.execute("fixture", { repository: "repo", ...input } as never, undefined, undefined, {} as never), /invalid_workspace_input/);
+      const analysis = createWorkspaceTool(database.db, issue!, kind, project, options);
+      assert.doesNotMatch(analysis.description, /remoteBranch|fast-forward|commit|push/);
+      for (const input of [{ operation: "compare" }, { operation: "sync" }, { operation: "merge", localTip: before, remoteTip: before }, { operation: "push" }]) {
+        for (const extra of [{}, { remoteBranch: "review/topic" }]) {
+          await assert.rejects(analysis.execute("fixture", { repository: "repo", ...input, ...extra } as never, undefined, undefined, {} as never), /invalid_workspace_input/);
+        }
+      }
     }
     const update = (input: Record<string, unknown>, signal?: AbortSignal) => tool.execute("fixture", { repository: "repo", ...input } as never, signal, undefined, {} as never);
     const bash = issueNativeTools({ writeRoot: runtimeRoot, stateRoot: state, readRoots: [path.join(shared, "objects")] }, () => ({ GIT_OPTIONAL_LOCKS: "0" })).find((tool) => tool.name === "bash")!;
@@ -113,6 +119,11 @@ test("conversation Git cannot create or switch branches and stages and commits o
     await assert.rejects(update({ operation: "switch", branch: "fixture-existing" }), /invalid_workspace_input/);
     await assert.rejects(update({ operation: "push", ref: "refs/heads/main" }), /invalid_workspace_input/);
     await assert.rejects(update({ operation: "push" }), /personal_git_ssh_credentials_required/);
+    for (const operation of ["sync", "push"]) {
+      await assert.rejects(update({ operation, remoteBranch: "review/topic" }), /personal_git_ssh_credentials_required/);
+      await assert.rejects(update({ operation, remoteBranch: "refs/heads/main" }), /invalid_workspace_remote_branch/);
+    }
+    await assert.rejects(update({ operation: "stage", paths: ["file.txt"], remoteBranch: "main" }), /invalid_workspace_input/);
     await assert.rejects(update({ operation: "sync", branch: "main" }), /invalid_workspace_input/);
     await assert.rejects(update({ operation: "merge", remoteTip: before }), /invalid_workspace_input/);
     await assert.rejects(update({ operation: "sync" }), /personal_git_ssh_credentials_required/);
@@ -140,6 +151,7 @@ test("conversation Git cannot create or switch branches and stages and commits o
       path.join(shared, "objects", "unexpected"),
       path.join(other.cachePath, "config"),
       path.join(own.cachePath, "config"),
+      path.join(own.cachePath, "gitdir"),
       path.join(own.cachePath, "hooks", "pre-commit"),
     ];
     const hostState = () => Promise.all(protectedFiles.map((file) => readFile(file, "utf8").catch((error: NodeJS.ErrnoException) => (error.code === "ENOENT" ? null : Promise.reject(error)))));
@@ -165,7 +177,7 @@ test("conversation Git cannot create or switch branches and stages and commits o
     await git(["-C", own.cachePath, "config", "--unset", "core.fsmonitor"]);
     const pointerFile = path.join(restored.workspacePath, ".git"),
       pointer = await readFile(pointerFile, "utf8");
-    const otherMetadata = path.join(other.cachePath, "worktrees", path.basename(other.workspacePath));
+    const otherMetadata = other.cachePath;
     const backPointer = await readFile(path.join(otherMetadata, "gitdir"), "utf8");
     await writeFile(pointerFile, `gitdir: ${otherMetadata}\n`);
     await assert.rejects(

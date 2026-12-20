@@ -5,8 +5,8 @@ import { issueRoot } from "../workspace/state.ts";
 import { listIssueWorkFiles, openIssueWorkFile } from "../workspace/work-files.ts";
 import { ISSUE_WORK_MODES, relatedIssueEntryName } from "../domain/contracts.ts";
 import { errorDiagnostic } from "../diagnostics.ts";
-import { choice, record, text } from "../domain/input.ts";
-import { authorizeWorkMode, requireCurrentUser, requireIssue, type ApiRouteContext } from "./route-context.ts";
+import { choice, closedRecord, record, strings, text } from "../domain/input.ts";
+import { authorizeWorkMode, requireAdmin, requireCurrentUser, requireIssue, type ApiRouteContext } from "./route-context.ts";
 import type { IdentityRequest } from "../configuration/access.ts";
 import { DomainError } from "../domain/errors.ts";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
@@ -92,6 +92,19 @@ export function registerWorkspaceRoutes(context: ApiRouteContext): void {
     if (now - lastRefreshAt < issuePilotConfig.http.workspaceStatisticsRefreshIntervalMs) throw new DomainError("workspace_statistics_refresh_too_frequent", "rate_limited");
     lastRefreshAt = now;
     return workspaceStats(true);
+  });
+
+  app.post<{ Params: { key: string } }>("/api/issues/:key/workspace/artifacts/preview", async (request) => {
+    const authorize = () => requireAdmin(database, request);
+    await authorize();
+    return workspaces.artifacts(requireIssue(database, request.params.key).id, authorize);
+  });
+  app.post<{ Params: { key: string } }>("/api/issues/:key/workspace/artifacts/clean", async (request) => {
+    const authorize = () => requireAdmin(database, request);
+    await authorize();
+    const tokens = strings(closedRecord(request.body, ["tokens"], "invalid_artifact_cleanup").tokens, "artifact_tokens");
+    if (!tokens.length || tokens.some((token) => !/^[a-f0-9]{64}$/.test(token))) throw new DomainError("invalid_artifact_cleanup", "bad_request");
+    return workspaces.artifacts(requireIssue(database, request.params.key).id, authorize, tokens);
   });
 
   const transitionTarget = (body: unknown) => {

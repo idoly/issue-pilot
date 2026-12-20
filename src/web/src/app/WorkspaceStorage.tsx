@@ -1,8 +1,8 @@
-import { Button, Skeleton } from "../ui";
+import { Button, Modal, Skeleton } from "../ui";
 import { Meter, MeterTrack, MeterIndicator, MeterValue } from "@ui-sdk/solid/meter";
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 
-import { loadWorkspaceStats, type IssueListItem, type WorkspaceStats } from "../data/client";
+import { cleanWorkspaceArtifacts, previewWorkspaceArtifacts, type WorkspaceArtifact, loadWorkspaceStats, type IssueListItem, type WorkspaceStats } from "../data/client";
 import { createLatestTask } from "../data/latest";
 import type { ApplicationStream } from "./application-stream";
 import { useApplicationResources } from "./ApplicationResources";
@@ -18,6 +18,57 @@ export function WorkspaceStorage(props: { issues: IssueListItem[]; stream?: Appl
   const [sampling, setSampling] = createSignal(false);
   const [sampleError, setSampleError] = createSignal("");
   const latest = createLatestTask();
+  const cleanupTask = createLatestTask();
+  const [cleanupKey, setCleanupKey] = createSignal("");
+  const [candidates, setCandidates] = createSignal<WorkspaceArtifact[]>([]);
+  const [selected, setSelected] = createSignal<string[]>([]);
+  const [scanning, setScanning] = createSignal(false);
+  const [cleaning, setCleaning] = createSignal(false);
+  const [cleanupError, setCleanupError] = createSignal("");
+  const [receipt, setReceipt] = createSignal("");
+  const selectedBytes = createMemo(() =>
+    candidates()
+      .filter((item) => selected().includes(item.token))
+      .reduce((sum, item) => sum + item.bytes, 0),
+  );
+  const preview = async (key: string) => {
+    const request = cleanupTask.begin();
+    setCleanupKey(key);
+    setReceipt("");
+    setScanning(true);
+    setCleanupError("");
+    setCandidates([]);
+    setSelected([]);
+    try {
+      const result = await previewWorkspaceArtifacts(key, request.signal);
+      if (request.isCurrent()) setCandidates(result.artifacts);
+    } catch (error) {
+      if (request.isCurrent()) setCleanupError(errorText(error));
+    } finally {
+      if (request.isCurrent()) setScanning(false);
+      request.finish();
+    }
+  };
+  const clean = async () => {
+    if (cleaning() || !selected().length) return;
+    const request = cleanupTask.begin();
+    setCleaning(true);
+    try {
+      const result = await cleanWorkspaceArtifacts(cleanupKey(), selected(), request.signal);
+      if (!request.isCurrent()) return;
+      setReceipt(`${cleanupKey()} 已清理 ${result.removed} 个文件，约 ${fileSize(result.releasedBytes)}`);
+      setCleanupKey("");
+      refresh();
+    } catch (error) {
+      if (!request.isCurrent()) return;
+      setSelected([]);
+      setCandidates([]);
+      setCleanupError(errorText(error));
+    } finally {
+      if (request.isCurrent()) setCleaning(false);
+      request.finish();
+    }
+  };
   const refresh = (force = false) => {
     const request = latest.begin();
     setLoading(true);
@@ -49,6 +100,7 @@ export function WorkspaceStorage(props: { issues: IssueListItem[]; stream?: Appl
     return () => {
       unsubscribe?.();
       latest.cancel();
+      cleanupTask.cancel();
     };
   });
 
@@ -130,6 +182,57 @@ export function WorkspaceStorage(props: { issues: IssueListItem[]; stream?: Appl
           </Button>
         </div>
       </header>
+      <Show when={receipt()}>
+        <p class="workspace-status" role="status">
+          {receipt()}
+        </p>
+      </Show>
+      <Modal
+        open={!!cleanupKey()}
+        title={`清理产物 · ${cleanupKey()}`}
+        okText={selected().length ? `清理约 ${fileSize(selectedBytes())}` : "清理所选"}
+        confirmLoading={cleaning()}
+        okButtonProps={{ danger: true, disabled: !selected().length || scanning() }}
+        onCancel={() => {
+          cleanupTask.cancel();
+          setCleanupKey("");
+        }}
+        onOk={() => void clean()}
+      >
+        <Show when={scanning()}>
+          <p role="status">正在检查构建目录和缓存…</p>
+        </Show>
+        <Show when={cleanupError()}>
+          <p role="alert">{cleanupError()}</p>
+          <Button size="small" onClick={() => void preview(cleanupKey())}>
+            重新预览
+          </Button>
+        </Show>
+        <Show when={!scanning() && !cleanupError()}>
+          <Show when={candidates().length} fallback={<p>未发现可清理的构建产物或下载缓存。</p>}>
+            <p>只清理所选目录中识别出的编译、打包文件或 Maven 下载缓存。清理后无法撤销，下次构建可能需要重新下载依赖。</p>
+            <For each={candidates()}>
+              {(item) => (
+                <label class="workspace-artifact">
+                  <input
+                    type="checkbox"
+                    checked={selected().includes(item.token)}
+                    disabled={cleaning()}
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
+                      setSelected((current) => (checked ? [...current, item.token] : current.filter((token) => token !== item.token)));
+                    }}
+                  />
+                  <code>{item.path}</code>
+                  <span>
+                    {item.fileCount} 个文件 · {fileSize(item.bytes)}
+                  </span>
+                </label>
+              )}
+            </For>
+          </Show>
+        </Show>
+      </Modal>
       <Show when={sampling()}>
         <p class="workspace-status" role="status">
           后台采样中，完成后自动更新
@@ -206,6 +309,7 @@ export function WorkspaceStorage(props: { issues: IssueListItem[]; stream?: Appl
                       <th scope="col">范围</th>
                       <th scope="col">占用</th>
                       <th scope="col">自动回收</th>
+                      <th scope="col">操作</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -213,7 +317,7 @@ export function WorkspaceStorage(props: { issues: IssueListItem[]; stream?: Appl
                       each={storedWorkspaces()}
                       fallback={
                         <tr>
-                          <td colspan={4} class="dashboard-empty">
+                          <td colspan={5} class="dashboard-empty">
                             当前没有占用空间的工单
                           </td>
                         </tr>
@@ -233,6 +337,11 @@ export function WorkspaceStorage(props: { issues: IssueListItem[]; stream?: Appl
                             >
                               {releaseState(workspace)}
                             </small>
+                          </td>
+                          <td>
+                            <Button type="text" size="small" aria-label={`清理产物 ${workspace.issueKey}`} onClick={() => void preview(workspace.issueKey)}>
+                              清理产物
+                            </Button>
                           </td>
                         </tr>
                       )}

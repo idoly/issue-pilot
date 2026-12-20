@@ -55,7 +55,6 @@ async function fixture(t: TestContext, blockFirst = false) {
   t.mock.method(internal.piRuntime, "start", async (options: StartPiSessionOptions) => ({
     session: { sessionManager: options.manager } as AgentSession,
     streaming: false,
-    setGitIdentity() {},
     async stop() {},
     async prompt(message: string, images: ImageContent[] = []) {
       const persisted = SessionManager.open(options.manager.getSessionFile()!);

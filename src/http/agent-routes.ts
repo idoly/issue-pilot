@@ -8,12 +8,12 @@ import { loadGlobalAgentConfiguration, selectAgentConfiguration } from "../confi
 import { loadIssueCredentialOwner } from "../configuration/user-credentials.ts";
 import { sessionTranscript, sessionTranscriptPage, subscribeBufferedAgentDisplayEvents, type RunEvent } from "../agent/events.ts";
 import { webAgentEvent, webDisplayEvent } from "../agent/event-display.ts";
-import { assertBoundSessionPath, openBoundSession } from "../agent/session-file.ts";
+import { assertSessionVersion, openBoundSession, sessionBindingVersion } from "../agent/session-file.ts";
 import { resetIssueSession, issueSessionHistory, readIssueSessionHistory } from "../agent/session-reset.ts";
 import { sessionFooterStats } from "../agent/footer.ts";
 import { readQueryResult } from "../agent/query-results.ts";
 import { agentSessions, issues } from "../db/schema.ts";
-import { issueRoot, pathExists } from "../workspace/state.ts";
+import { issueRoot } from "../workspace/state.ts";
 import { canWriteIssueCode, personGitIdentity, type AccessHolder, type EnvironmentKind } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
 import { record, text } from "../domain/input.ts";
@@ -23,6 +23,12 @@ import { openEventStream } from "./compression.ts";
 import { createOrderedSseWriter } from "./sse.ts";
 
 const agentImageMediaTypes = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+function agentSessionVersion(request: FastifyRequest): string | undefined {
+  const version = request.headers["x-issue-pilot-session-version"];
+  if (version === undefined || version === "unbound" || (typeof version === "string" && /^[0-9a-f]{64}$/.test(version))) return version;
+  throw new DomainError("invalid_agent_session_version", "bad_request");
+}
 
 function agentMessageText(value: unknown): string {
   if (typeof value === "string" && value.length > issuePilotConfig.limits.agentMessageChars) throw new DomainError("agent_message_too_long", "bad_request");
@@ -126,10 +132,14 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
   app.post<{ Params: { key: string } }>("/api/issues/:key/abort", async (request, reply) => {
     await requireCurrentUser(database, request);
     const issue = requireIssue(database, request.params.key);
-    await engine.abort(issue.id, async () => {
-      await requireCurrentUser(database, request);
-      requireIssue(database, issue.key);
-    });
+    await engine.abort(
+      issue.id,
+      async () => {
+        await requireCurrentUser(database, request);
+        requireIssue(database, issue.key);
+      },
+      agentSessionVersion(request),
+    );
     return reply.send({ ok: true });
   });
 
@@ -142,6 +152,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
       requireAgentCodeAccess(actor, await issueEnvironmentKind(database, currentIssue));
       // The engine can start any unresolved Issue; the detail view offers the same retry for pending ones.
       if (currentIssue.status === "resolved") throw new DomainError("issue_not_retryable", "conflict");
+      assertSessionVersion(database.db, issue.id, agentSessionVersion(request));
       reservation.enqueue(issue.id);
     });
     return reply.code(202).send({ ok: true });
@@ -176,9 +187,9 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
     }
     // A reset during asynchronous file preparation can make the selected binding obsolete.
     let sessionReset = false;
-    let stopWatchingReset: (() => void) | undefined = events.subscribe(issue.id, ({ event }) => {
-      if (event.type === "session_reset") sessionReset = true;
-    });
+    let stopWatchingBinding: (() => void) | undefined;
+    let awaitingBinding = false;
+    let firstBound: { id: string; sessionVersion: string } | undefined;
     let liveEvents: ReturnType<typeof subscribeBufferedAgentDisplayEvents> | undefined;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let hijacked = false;
@@ -190,17 +201,42 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
       if (stopStream) activeStreams.delete(stopStream);
       reply.raw.off("close", cleanup);
       if (heartbeat) clearInterval(heartbeat);
-      stopWatchingReset?.();
-      stopWatchingReset = undefined;
+      stopWatchingBinding?.();
+      stopWatchingBinding = undefined;
       liveEvents?.unsubscribe();
+    };
+    const failStream = (error: unknown) => {
+      try {
+        app.log.error(error);
+      } finally {
+        cleanup();
+        reply.raw.destroy();
+      }
     };
     reply.raw.once("close", cleanup);
     try {
-      const [binding] = await database.db.select().from(agentSessions).where(eq(agentSessions.issueId, issue.id)).limit(1);
+      const bindingQuery = () => database.db.select().from(agentSessions).where(eq(agentSessions.issueId, issue.id)).limit(1);
+      // Observe publication, not buffer drain: by activation the DB may already point at a replacement.
+      stopWatchingBinding = events.subscribe(issue.id, ({ id, event }) => {
+        if (event.type === "session_reset") sessionReset = true;
+        if (!awaitingBinding || sessionReset || firstBound || cleaned || reply.raw.destroyed) return;
+        if (event.type === "session_bound") {
+          firstBound = { id, sessionVersion: event.sessionVersion };
+          return;
+        }
+        // A durable admission or prompt start can also establish an existing binding. Never poll on deltas.
+        if (event.type !== "issue_user" && event.type !== "agent_start") return;
+        try {
+          const current = bindingQuery().get();
+          if (current) firstBound = { id, sessionVersion: sessionBindingVersion(issue.id, current.sessionFile) };
+        } catch (error) {
+          failStream(error);
+        }
+      });
+      // Synchronous SQLite read keeps the unbound check and live subscription in one turn.
+      const binding = bindingQuery().get();
       const root = issueRoot(stateRoot, issue.key);
-      if (binding) assertBoundSessionPath(binding.sessionFile, root);
-      const sessionReady = Boolean(binding && (await pathExists(binding.sessionFile)));
-      const manager = binding && sessionReady && !cleaned && !reply.raw.destroyed ? await openBoundSession(binding.sessionFile, root) : undefined;
+      const manager = binding && !cleaned && !reply.raw.destroyed ? await openBoundSession(binding.sessionFile, root) : undefined;
       // Opening the file can outlive the reader. Never subscribe after disconnect cleanup has run.
       if (cleaned || reply.raw.destroyed) {
         cleanup();
@@ -219,17 +255,13 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
       const footer = sessionFooterStats(manager, contextWindow, autoCompact, sessionContext);
       const currentEvents = events.replayCurrent(issue.id);
       const runState = engine.getRunState(issue.id);
-      liveEvents = subscribeBufferedAgentDisplayEvents(events, issue.id, {
-        maxPendingBytes: issuePilotConfig.http.sseQueuedBytes,
-        onFailure(error) {
-          try {
-            app.log.error(error);
-          } finally {
-            cleanup();
-            reply.raw.destroy();
-          }
-        },
-      });
+      awaitingBinding = !binding;
+      liveEvents = subscribeBufferedAgentDisplayEvents(events, issue.id, { maxPendingBytes: issuePilotConfig.http.sseQueuedBytes, onFailure: failStream });
+      if (cleaned) {
+        liveEvents.unsubscribe();
+        reply.hijack();
+        return;
+      }
       const [current] = await issueSummaryQuery(database.db).where(eq(issues.id, issue.id)).limit(1);
       if (!current) throw new DomainError("issue_not_found", "not_found");
       // Catalog loading and transcript validation can outlive the reader's authorization.
@@ -242,21 +274,17 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
       // Preparation can overlap preClose; only a stream registered before that hook may start.
       if (closing) throw new DomainError("agent_stream_closing", "unavailable");
       if (sessionReset) throw new DomainError("agent_session_changed", "conflict");
-      stopWatchingReset?.();
-      stopWatchingReset = undefined;
+      if (binding) {
+        stopWatchingBinding();
+        stopWatchingBinding = undefined;
+      }
       reply.hijack();
       hijacked = true;
       const stream = openEventStream(request, reply.raw);
       stopStream = () => stream.end();
       activeStreams.add(stopStream);
-      const writer = createOrderedSseWriter(stream, (error) => {
-        try {
-          app.log.error(error);
-        } finally {
-          cleanup();
-          reply.raw.destroy();
-        }
-      });
+      const writer = createOrderedSseWriter(stream, failStream);
+      const version = binding ? sessionBindingVersion(issue.id, binding.sessionFile) : "unbound";
       const sentEntries = new Set<string>();
       const sentTransient = new Set<string>();
       let replayComplete = false;
@@ -303,6 +331,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
       }
       writer.write(
         `event: snapshot_ready\ndata: ${JSON.stringify({
+          sessionVersion: version,
           agent: { provider, model, thinkingLevel },
           footer,
           runState,
@@ -313,7 +342,15 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
       if (cleaned) return;
       heartbeat = setInterval(() => writer.write("event: heartbeat\ndata: {}\n\n"), issuePilotConfig.http.sseHeartbeatMs);
       heartbeat.unref();
-      liveEvents.activate(send);
+      liveEvents.activate((event) => {
+        if (awaitingBinding && (event.event.type === "session_reset" || firstBound?.id === event.id)) {
+          awaitingBinding = false;
+          stopWatchingBinding?.();
+          stopWatchingBinding = undefined;
+          if (firstBound && event.event.type !== "session_reset") writer.write(`event: session_bound\ndata: ${JSON.stringify({ sessionVersion: firstBound.sessionVersion })}\n\n`);
+        }
+        if (event.event.type !== "session_bound") send(event);
+      });
       // Replay can exceed the live window; prune only after its buffered overlap is deduplicated.
       replayComplete = true;
       recentIds = [...sentTransient].slice(-recentEventLimit);
@@ -342,6 +379,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
     requireAgentCodeAccess(initial, await issueEnvironmentKind(database, issue));
     const id = request.headers["x-issue-pilot-message-id"] ?? crypto.randomUUID();
     if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new DomainError("invalid_agent_message_id", "bad_request");
+    const expectedSessionVersion = agentSessionVersion(request);
     const { message, images } = await readAgentMessage(request);
     // Reading the body and admission waits can outlive the sender's authorization and role, so the
     // engine's reauthorize callback reloads both the person and the Issue environment before admitting.
@@ -351,7 +389,7 @@ export function registerAgentRoutes(context: Pick<ApiRouteContext, "app" | "data
       return person;
     };
     const person = await requireCurrentUser(database, request);
-    await engine.send(issue.id, message, personGitIdentity(person), images, authorize, { id, subject: person.subject });
+    await engine.send(issue.id, message, personGitIdentity(person), images, authorize, { id, subject: person.subject }, expectedSessionVersion);
     return reply.code(202).send();
   });
 }

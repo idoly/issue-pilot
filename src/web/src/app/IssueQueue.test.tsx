@@ -10,21 +10,18 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn<typeof import("../data/client").createIssue>(),
   /** The summaries the server sends as each connection's snapshot. */
   list: vi.fn<() => Promise<IssueExecutionItem[]>>(),
-  versionMerges: vi.fn<typeof import("../data/client").loadVersionMerges>(),
-  role: "developer" as "developer" | "product",
 }));
 vi.mock("../data/client", async (original) => ({
   ...(await original<typeof import("../data/client")>()),
   listIssuePins: mocks.pins,
   setIssuePinned: mocks.pin,
   createIssue: mocks.create,
-  loadVersionMerges: mocks.versionMerges,
 }));
 vi.mock("./ApplicationResources", () => ({
   useApplicationResources: () => ({
     catalog: () => ({ services: [{ key: "orders", name: "Orders", deployments: [{ environmentKey: "prod" }, { environmentKey: "dev" }] }], environments: [{ key: "prod", name: "正式" }] }),
     people: () => [],
-    currentUser: () => ({ subject: "alice", role: mocks.role }),
+    currentUser: () => ({ subject: "alice", role: "developer" }),
     catalogError: () => "",
     peopleError: () => "",
   }),
@@ -45,11 +42,6 @@ function Queue(props: Omit<Parameters<typeof IssueQueue>[0], "issueList" | "scop
 
 const rows = (): IssueExecutionItem[] =>
   ["alice", "bob"].map((subject) => ({
-    versionName: null,
-    parentId: null,
-    dependsOn: [],
-    contentRevision: 0,
-    approval: null,
     id: subject,
     title: `${subject} task`,
     assignee: subject,
@@ -71,8 +63,6 @@ const rows = (): IssueExecutionItem[] =>
 beforeEach(() => {
   mocks.pins.mockResolvedValue([]);
   mocks.list.mockImplementation(async () => rows());
-  mocks.versionMerges.mockResolvedValue({});
-  mocks.role = "developer";
 });
 afterEach(() => {
   cleanup();
@@ -526,26 +516,6 @@ it("opens with a home count's status filter and filters execution state and unas
   expect(screen.queryByText("running task")).toBeNull();
 });
 
-it("says how many matching version Issues the flat list leaves out and offers the tree", async () => {
-  const base = rows()[0]!;
-  mocks.list.mockResolvedValue([
-    { ...base, id: "plain", title: "plain task", workspaceStatus: "failed" },
-    { ...base, id: "main", title: "main task", versionName: "1.0.0" },
-    { ...base, id: "child", title: "child task", parentId: "main", workspaceStatus: "failed" },
-  ]);
-  const versions = vi.fn<() => void>();
-  const view = render(() => <Queue selectedId="plain" userSubject="alice" initialStatus="failed" onSelect={() => {}} onShowVersions={versions} />);
-  await screen.findByText("plain task");
-  expect(screen.getByText("另有 1 张版本工单符合筛选")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "在版本中查看" }));
-  expect(versions).toHaveBeenCalledOnce();
-  view.unmount();
-  // An ordinary visit to the list keeps it free of the note.
-  render(() => <Queue selectedId="plain" userSubject="alice" onSelect={() => {}} onShowVersions={versions} />);
-  await screen.findByText("plain task");
-  expect(screen.queryByText(/张版本工单符合筛选/)).toBeNull();
-});
-
 it("offers the other Issues and a new one when the chosen scope is empty", async () => {
   const bob = rows()[1]!;
   mocks.list.mockResolvedValue([bob, { ...bob, id: "carol", title: "carol task", assigneeSubject: "carol" }]);
@@ -581,165 +551,4 @@ it("asks for the title and description of a new Issue first and marks what it re
   expect(required).toEqual(["标题*", "入口服务*"]);
   // The related-Issue label states the limit, not how many candidates exist.
   expect(within(dialog).getByText("关联工单（最多 20 个）")).toBeTruthy();
-});
-
-/** A version with three children (one depends on another) next to an ordinary Issue, newest first as the server lists them. */
-function versionRows(): IssueExecutionItem[] {
-  const base = rows()[0]!;
-  const approval = (state: "pending" | "approved" | "stale") => ({
-    state,
-    by: state === "pending" ? null : "李娜",
-    at: state === "pending" ? null : "2026-12-04T00:00:00Z",
-  });
-  const main: IssueExecutionItem = { ...base, id: "ISSUE-20261201-001", title: "v8.6.0 版本", versionName: "v8.6.0", environmentKey: "dev", type: "feature_development", revision: "main:1" };
-  const child = (id: string, title: string, createdAt: string, fields: Partial<IssueExecutionItem>): IssueExecutionItem => ({
-    ...base,
-    id,
-    title,
-    createdAt,
-    parentId: main.id,
-    environmentKey: "dev",
-    type: "feature_development",
-    revision: `${id}:1`,
-    ...fields,
-  });
-  const upstream = child("ISSUE-20261201-002", "入库审核时间刷数", "2026-12-01T00:00:00Z", { approval: approval("approved") });
-  const downstream = child("ISSUE-20261130-001", "入库单批量审核", "2026-11-30T00:00:00Z", { approval: approval("pending"), dependsOn: [upstream.id] });
-  const billing = child("ISSUE-20261202-001", "供应商对账单", "2026-12-02T00:00:00Z", { approval: approval("stale"), service: { key: "billing", name: "Billing" } });
-  return [billing, upstream, downstream, main, { ...base, id: "ordinary", title: "ordinary task" }];
-}
-const treeTitles = () =>
-  within(screen.getByRole("list", { name: "版本" }))
-    .getAllByRole("listitem")
-    .map((item) => item.querySelector(".version-folder-name strong, .queue-title")?.textContent);
-
-it("shows versions as folders of their children in dependency order and keeps selecting through the tree", async () => {
-  const members = versionRows();
-  mocks.list.mockResolvedValue(members);
-  // Merge state is not in the summaries; the tree reads it for its versions.
-  mocks.versionMerges.mockResolvedValue({ "ISSUE-20261201-002": "merged", "ISSUE-20261202-001": "outdated", "ISSUE-20261130-001": "unmerged" });
-  const [selected, setSelected] = createSignal("");
-  const [reveal, setReveal] = createSignal<Parameters<typeof IssueQueue>[0]["reveal"]>(undefined);
-  render(() => <Queue tree selectedId={selected()} userSubject="alice" reveal={reveal()} onSelect={setSelected} />);
-  await waitFor(() => expect(treeTitles()).toEqual(["v8.6.0", "入库审核时间刷数", "入库单批量审核", "供应商对账单"]));
-  // The first visible row is the version's main Issue.
-  await waitFor(() => expect(selected()).toBe("ISSUE-20261201-001"));
-  const folder = screen.getByText("v8.6.0").closest<HTMLElement>("[role=listitem]")!;
-  expect(folder.getAttribute("aria-current")).toBe("true");
-  expect(folder.textContent).toContain("待批准 2");
-  // Merged children include those with newer commits not merged yet.
-  await waitFor(() => expect(folder.textContent).toContain("2/3 已合入"));
-  expect(within(folder).getByText("Orders")).toBeTruthy();
-  expect(within(folder).getByText("Billing")).toBeTruthy();
-  const childRow = (title: string) => screen.getByText(title).closest<HTMLElement>("[role=listitem]")!;
-  // The upstream is merged, so the dependency is only named.
-  expect(childRow("入库单批量审核").textContent).toContain("依赖 入库审核时间刷数");
-  expect(childRow("入库单批量审核").querySelector(".version-state")?.textContent).toBe("待批准");
-  expect(childRow("供应商对账单").querySelector(".version-state")?.textContent).toBe("有新提交");
-  expect(childRow("入库审核时间刷数").querySelector(".version-state")?.textContent).toBe("已合入");
-  expect(screen.queryByText("ordinary task")).toBeNull();
-  // A merge advances the members' revisions, so the tree reads the states again.
-  mocks.versionMerges.mockResolvedValue({ "ISSUE-20261201-002": "unmerged", "ISSUE-20261202-001": "outdated", "ISSUE-20261130-001": "unmerged" });
-  feed.push({ changed: [{ ...members[1]!, revision: "ISSUE-20261201-002:2" }], removed: [] });
-  await waitFor(() => expect(childRow("入库单批量审核").textContent).toContain("上游未合入：入库审核时间刷数"));
-  expect(childRow("入库审核时间刷数").querySelector(".version-state")?.textContent).toBe("已批准");
-  expect(folder.textContent).toContain("1/3 已合入");
-
-  fireEvent.click(childRow("入库单批量审核"));
-  await waitFor(() => expect(selected()).toBe("ISSUE-20261130-001"));
-  await waitFor(() => expect(childRow("入库单批量审核").getAttribute("aria-current")).toBe("true"));
-
-  // Collapsing hides the children without changing the selection; expanding restores them.
-  fireEvent.click(within(folder).getByRole("button", { name: "收起版本 v8.6.0" }));
-  await waitFor(() => expect(treeTitles()).toEqual(["v8.6.0"]));
-  expect(within(folder).getByRole("button", { name: "展开版本 v8.6.0" }).getAttribute("aria-expanded")).toBe("false");
-  await settle();
-  expect(selected()).toBe("ISSUE-20261130-001");
-  fireEvent.click(within(folder).getByRole("button", { name: "展开版本 v8.6.0" }));
-  await waitFor(() => expect(treeTitles()).toHaveLength(4));
-  // Opening a child from elsewhere opens its collapsed folder.
-  fireEvent.click(within(folder).getByRole("button", { name: "收起版本 v8.6.0" }));
-  await waitFor(() => expect(treeTitles()).toHaveLength(1));
-  setReveal({
-    key: "ISSUE-20261202-001",
-    subject: "alice",
-    issue: { assigneeSubject: "alice", reporterSubject: "reporter", ccSubjects: [], status: "open", workspaceStatus: "ready", agentRunning: false },
-  });
-  await waitFor(() => expect(treeTitles()).toHaveLength(4));
-
-  // A matching child keeps its whole version; an explicit filter that hides everything clears the selection.
-  fireEvent.input(screen.getByLabelText("搜索工单"), { target: { value: "对账" } });
-  await settle();
-  expect(treeTitles()).toEqual(["v8.6.0", "入库审核时间刷数", "入库单批量审核", "供应商对账单"]);
-  fireEvent.input(screen.getByLabelText("搜索工单"), { target: { value: "no such issue" } });
-  await screen.findByText("没有匹配的版本");
-  await waitFor(() => expect(selected()).toBe(""));
-});
-
-it("creates a version from the tree with a validated version name that the title follows", async () => {
-  const created = { ...versionRows()[3]!, id: "ISSUE-20261206-009", versionName: "v8.7.0", title: "v8.7.0" };
-  mocks.create.mockResolvedValueOnce(created);
-  const [selected, setSelected] = createSignal("");
-  render(() => <Queue tree selectedId={selected()} userSubject="alice" onSelect={setSelected} />);
-  expect(screen.queryByRole("button", { name: "新建工单" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "新建版本" }));
-  const dialog = await screen.findByRole("dialog", { name: "新建版本" });
-  const save = within(dialog).getByRole("button", { name: "创建" });
-  fireEvent.input(within(dialog).getByLabelText("版本号"), { target: { value: "8.7 bad" } });
-  expect((await within(dialog).findByText(/版本号只能包含/)).textContent).toContain("最多 64 个字符");
-  expect(save).toHaveProperty("disabled", true);
-  fireEvent.input(within(dialog).getByLabelText("版本号"), { target: { value: "v8.7.0" } });
-  await waitFor(() => expect(within(dialog).getByLabelText("工单标题")).toHaveProperty("value", "v8.7.0"));
-  expect(within(dialog).queryByText(/版本号只能包含/)).toBeNull();
-  // A version's main Issue always plans from production; the dialog offers no work-mode choice.
-  expect(within(dialog).queryByLabelText("工单处理方式")).toBeNull();
-  await waitFor(() => expect(save).toHaveProperty("disabled", false));
-  fireEvent.click(save);
-  await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
-  const [input] = mocks.create.mock.calls[0]!;
-  expect(input).toMatchObject({ versionName: "v8.7.0", title: "v8.7.0", workMode: "production_analysis", serviceKey: "orders" });
-  expect(input).not.toHaveProperty("parentIssueKey");
-  await waitFor(() => expect(selected()).toBe(created.id));
-  expect(screen.queryByRole("dialog", { name: "新建版本" })).toBeNull();
-});
-
-it("creates a child from its version folder and offers no creation in the tree to other roles", async () => {
-  mocks.list.mockResolvedValue(versionRows());
-  render(() => <Queue tree selectedId="" keepExternalSelection userSubject="alice" onSelect={() => {}} />);
-  const folder = (await screen.findByText("v8.6.0")).closest<HTMLElement>("[role=listitem]")!;
-  fireEvent.click(within(folder).getByRole("button", { name: "新建子工单 v8.6.0" }));
-  const dialog = await screen.findByRole("dialog", { name: "新建子工单" });
-  expect(dialog.querySelector(".create-issue-parent")?.textContent).toContain("v8.6.0");
-  cleanup();
-  mocks.role = "product";
-  render(() => <Queue tree selectedId="" keepExternalSelection userSubject="alice" onSelect={() => {}} />);
-  const productFolder = (await screen.findByText("v8.6.0")).closest<HTMLElement>("[role=listitem]")!;
-  expect(within(productFolder).queryByRole("button", { name: "新建子工单 v8.6.0" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "新建版本" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "新建工单" })).toBeNull();
-  expect(screen.queryByRole("group", { name: "新建" })).toBeNull();
-});
-
-it("offers every version when the tree's scope holds none, and a new version only to roles that create them", async () => {
-  mocks.list.mockResolvedValue(versionRows().map((row) => ({ ...row, assigneeSubject: "bob" })));
-  render(() => <Queue tree selectedId="" keepExternalSelection userSubject="alice" onSelect={() => {}} />);
-  const empty = (await screen.findByText("分配给你的版本 0 个")).closest<HTMLElement>(".queue-scope-empty")!;
-  expect(within(empty).getByRole("button", { name: "新建版本" })).toBeTruthy();
-  fireEvent.click(within(empty).getByRole("button", { name: "查看全部（1）" }));
-  await screen.findByText("v8.6.0");
-  cleanup();
-  mocks.role = "product";
-  render(() => <Queue tree selectedId="" keepExternalSelection userSubject="alice" onSelect={() => {}} />);
-  const productEmpty = (await screen.findByText("分配给你的版本 0 个")).closest<HTMLElement>(".queue-scope-empty")!;
-  expect(within(productEmpty).queryByRole("button", { name: "新建版本" })).toBeNull();
-});
-
-it("keeps versions and their children out of the flat queue and its create button outside the version tree", async () => {
-  mocks.list.mockResolvedValue(versionRows());
-  render(() => <Queue selectedId="" keepExternalSelection userSubject="alice" onSelect={() => {}} />);
-  await screen.findByText("ordinary task");
-  expect(screen.queryByRole("list", { name: "版本" })).toBeNull();
-  expect(screen.getAllByRole("listitem").map((item) => item.querySelector(".queue-title")?.textContent)).toEqual(["ordinary task"]);
-  expect(screen.getByRole("button", { name: "新建工单" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "新建版本" })).toBeNull();
 });

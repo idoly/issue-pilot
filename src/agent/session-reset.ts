@@ -10,25 +10,10 @@ import { assertIssueRoot, issueRoot } from "../workspace/state.ts";
 import { ISSUE_STATUSES } from "../domain/contracts.ts";
 import { transitionIssue } from "../issues/status.ts";
 import { assertSessionFileComplete, createPrivateSessionManager, openRegularSessionFile, syncSessionFile } from "./pi-session.ts";
-import { assertBoundSessionPath, openBoundSession } from "./session-file.ts";
+import { assertBoundSessionPath, openBoundSession, ownSessionFile } from "./session-file.ts";
 import { DomainError } from "../domain/errors.ts";
 
 const resetEntry = "issue-pilot-session-reset";
-
-/** A bound session file that disappeared is a stable condition, not an internal error. */
-async function ownSessionFile<T>(operation: () => Promise<T>): Promise<T> {
-  try {
-    return await operation();
-  } catch (error) {
-    const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
-    if (code === "ENOENT" || code === "ENOTDIR") throw new Error("agent_session_file_missing", { cause: error });
-    throw error;
-  }
-}
-
-async function readSession(file: string, root: string) {
-  return ownSessionFile(() => openBoundSession(file, root));
-}
 
 /**
  * Creation writes the reset link immediately after the header. Stop at that first entry;
@@ -151,7 +136,7 @@ export async function readIssueSessionHistory(database: Database, stateRoot: str
   const history = await issueSessionHistory(database, stateRoot, issue);
   const entry = history.find((item) => item.sessionId === sessionId);
   if (!entry) throw new DomainError("agent_session_not_found", "not_found");
-  return readSession(entry.file, issueRoot(stateRoot, issue.key));
+  return openBoundSession(entry.file, issueRoot(stateRoot, issue.key));
 }
 
 type ReceiptEntry = { type: string; id?: unknown; customType?: unknown; data?: unknown };
@@ -261,7 +246,7 @@ async function archivedReceiptEntries(file: string, root: string, sessionId: str
   } finally {
     await descriptor.close();
   }
-  const manager = await readSession(file, root);
+  const manager = await openBoundSession(file, root);
   const entries = receiptEntries(manager.getEntries());
   // Pi may migrate an old format while opening it; cache only when the file kept the identity it was read with.
   const after = await ownSessionFile(() => stat(file));
@@ -298,7 +283,7 @@ export async function readIssueMessageReceipt(
     const recoverable = !entry.current && entry.incomplete;
     // The bound (current) file still receives appends; only archived generations use the index cache.
     const receipt = entry.current
-      ? agentMessageReceipt((await readSession(entry.file, root)).getEntries(), request)
+      ? agentMessageReceipt((await openBoundSession(entry.file, root)).getEntries(), request)
       : agentMessageReceipt(await archivedReceiptEntries(entry.file, root, entry.sessionId, recoverable), request);
     if (receipt) return receipt;
     incomplete ||= recoverable;

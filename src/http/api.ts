@@ -21,6 +21,7 @@ import { SerialQueue } from "../serial.ts";
 import { WorkspaceLifecycleManager, workspaceLifecyclePolicy, type WorkspaceLifecyclePolicy } from "../workspace/lifecycle.ts";
 import { IssueScopeTransitionManager } from "../workspace/scope-transition.ts";
 import { ApplicationStateLease } from "../state-lease.ts";
+import { manageCheckoutMounts } from "../workspace/checkout-overlay.ts";
 import { SourceBrowser } from "../workspace/source-browser.ts";
 import { registerAgentRoutes } from "./agent-routes.ts";
 import { registerAttachmentRoutes } from "./attachment-routes.ts";
@@ -146,6 +147,7 @@ export async function buildApi(options: ApiOptions = {}): Promise<FastifyInstanc
   let engine: AgentController | undefined;
   let modelRuntime: ReturnType<typeof createPiModelRuntime> | undefined;
   let stateLease: Pick<ApplicationStateLease, "start" | "close"> | undefined;
+  let closeCheckoutMounts: (() => Promise<void>) | undefined;
   let stopWorkspaceMaintenance: (() => Promise<void>) | undefined;
   const scopeQueue = new SerialQueue();
   let closingResources: Promise<void> | undefined;
@@ -153,7 +155,15 @@ export async function buildApi(options: ApiOptions = {}): Promise<FastifyInstanc
     (closingResources ??= (async () => {
       const failures: unknown[] = [];
       // Startup rollback and normal shutdown share ownership and ordering. Keep the lease until all writers stop.
-      for (const close of [() => stopWorkspaceMaintenance?.(), () => engine?.close?.(), () => scopeQueue.idle(), () => modelRuntime?.close(), () => connection?.close(), () => stateLease?.close()]) {
+      for (const close of [
+        () => stopWorkspaceMaintenance?.(),
+        () => engine?.close?.(),
+        () => scopeQueue.idle(),
+        () => closeCheckoutMounts?.(),
+        () => modelRuntime?.close(),
+        () => connection?.close(),
+        () => stateLease?.close(),
+      ]) {
         try {
           await close();
         } catch (error) {
@@ -171,6 +181,7 @@ export async function buildApi(options: ApiOptions = {}): Promise<FastifyInstanc
     // Bootstrap recovers persistent state, so claim the control socket first.
     stateLease = options.stateLease ?? new ApplicationStateLease(stateRoot);
     await stateLease.start();
+    closeCheckoutMounts = manageCheckoutMounts(stateRoot);
     const databaseStartedAt = performance.now();
     const database = await openApplicationDatabase(databaseFile);
     connection = database;

@@ -7,7 +7,6 @@ import { Statistics } from "./Statistics";
 import { WorkspaceStorage } from "./WorkspaceStorage";
 import { useApplicationResources } from "./ApplicationResources";
 import type { ApplicationStream } from "./application-stream";
-import type { IssueExecutionItem } from "../data/client";
 import { defaultQueueScope, inQueueScope, type IssueListResource, type QueueStatusFilter } from "./issue-list";
 
 type OverviewScope = "all" | "mine";
@@ -17,9 +16,8 @@ export function OverviewView(props: {
   issues: IssueListResource;
   stream?: ApplicationStream | undefined;
   onSelectIssue: (issueKey: string) => void;
-  /** Opens the queue with a count's status filter and the Issues it counted; `mine` opens it in the person's own scope. */
-  onOpenQueue?: (filter: QueueStatusFilter, counted: readonly IssueExecutionItem[], mine: boolean) => void;
-  onOpenVersions?: (mine: boolean) => void;
+  /** Open the matching queue in the same scope as the count. */
+  onOpenQueue?: (filter: QueueStatusFilter, mine: boolean) => void;
 }) {
   const { currentUser } = useApplicationResources();
   const [scope, setScope] = createSignal<OverviewScope>("all");
@@ -61,16 +59,10 @@ export function OverviewView(props: {
             {live() ? "实时更新" : "正在连接"}
           </span>
         </header>
-        <Dashboard
-          issues={scopedIssues()}
-          loading={props.issues.loading()}
-          onSelectIssue={props.onSelectIssue}
-          onOpenQueue={(filter, counted) => props.onOpenQueue?.(filter, counted, scope() === "mine")}
-          onOpenVersions={() => props.onOpenVersions?.(scope() === "mine")}
-        />
+        <Dashboard issues={scopedIssues()} loading={props.issues.loading()} onSelectIssue={props.onSelectIssue} onOpenQueue={(filter) => props.onOpenQueue?.(filter, scope() === "mine")} />
         <Statistics issues={scopedIssues()} />
         {/* Disk use and reclamation are operations work; only administrators can act on them. */}
-        <Show when={hasAdministratorAccess(currentUser())}>
+        <Show when={hasAdministratorAccess(currentUser()) && currentUser()?.subject} keyed>
           <WorkspaceStorage issues={props.issues.items()} stream={props.stream} />
         </Show>
       </div>

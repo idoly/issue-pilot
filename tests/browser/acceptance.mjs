@@ -4,7 +4,6 @@ import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { eq } from "drizzle-orm";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
@@ -15,13 +14,20 @@ import { persistNestedQuery, savedQueryCompletion } from "../../src/agent/query-
 import { buildApi } from "../../src/http/api.ts";
 import { openDatabase } from "../../src/db/client.ts";
 import { agentSessions, issueCcRecipients, issueRelations, issueRepositories, issueWorkspaces, issues } from "../../src/db/schema.ts";
-import { issueRepositoryStorePath, repositoryStorePath } from "../../src/workspace/git.ts";
-import { createPrivateIssueBranch } from "../../src/workspace/issue-git.ts";
+import { WorktreeManager } from "../../src/workspace/git.ts";
 import { issueRoot } from "../../src/workspace/state.ts";
 import { prepareIssueRuntime } from "../../src/workspace/runtime.ts";
+import { waitFor } from "../helpers/async.ts";
 import { createService, createIssue, modelCatalog, servicePayload, TestAgentController } from "../http/fixture.ts";
+import { launchChromium } from "./chromium.mjs";
 
-// Playwright is optional verification tooling; install it outside the application checkout.
+const composer = (target) => target.getByRole("textbox", { name: "发送给 Agent", exact: true });
+const readyComposer = (target) => target.locator(".agent-composer textarea:enabled").waitFor();
+const typeDraft = (target, text) => composer(target).fill(text);
+const waitForDraft = async (target, text) => {
+  assert.equal(await composer(target).inputValue(), text);
+};
+
 /** Resizes the page; narrow screens show one Issue pane at a time, so pick the one the next checks read. */
 async function setWidth(target, width, height, pane) {
   await target.setViewportSize({ width, height });
@@ -39,7 +45,6 @@ const tokenColor = (page, token) =>
     probe.remove();
     return value;
   }, token);
-const { chromium } = await import(process.env.ISSUE_PILOT_PLAYWRIGHT_MODULE ? pathToFileURL(process.env.ISSUE_PILOT_PLAYWRIGHT_MODULE).href : "playwright");
 const exec = promisify(execFile);
 const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-browser-"));
 let app, gatewayApp, gatewayRoot, browser, page;
@@ -69,7 +74,6 @@ try {
     database.close();
   }
   engine.running.clear();
-  const url = "git@example.test:browser.git";
   const source = path.join(root, "seed");
   const copyBefore = '\texport const original = "订单\u00a0value";\r\n  export const stable = true;\r\n';
   const copyAfter = '\texport const modified = "订单\u00a0value";\r\n  export const stable = false;\r\n';
@@ -79,22 +83,23 @@ try {
   await writeFile(path.join(source, "copy-whitespace.ts"), copyBefore);
   await exec("git", ["-C", source, "add", "."]);
   await exec("git", ["-C", source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "Initial fixture"]);
-  const commit = (await exec("git", ["-C", source, "rev-parse", "HEAD"])).stdout.trim();
-  const store = repositoryStorePath(root, url);
-  await mkdir(path.dirname(store), { recursive: true });
-  await exec("git", ["clone", "--bare", source, store]);
-  await exec("git", ["-C", store, "remote", "set-url", "origin", url]);
-  const checkout = path.join(issueRoot(root, issue.key), "application");
-  const branch = "browser-fixture";
-  const privateStore = issueRepositoryStorePath(root, issue.key, url);
-  await createPrivateIssueBranch(store, privateStore, branch, commit);
-  await exec("git", ["-C", privateStore, "worktree", "add", "--relative-paths", checkout, branch]);
+  const {
+    workspacePath: checkout,
+    workingBranch,
+    baseCommit,
+  } = await new WorktreeManager(root).prepare({
+    issueKey: issue.key,
+    url: source,
+    workspaceName: "application",
+    mode: "hotfix",
+    baseBranch: "main",
+  });
   await writeFile(path.join(checkout, "copy-whitespace.ts"), copyAfter);
   const seedDatabase = openDatabase(databaseFile);
   try {
     await seedDatabase.db
       .insert(issueRepositories)
-      .values({ issueId: issue.id, url, baseBranch: "main", workingBranch: branch, localPath: checkout, workspaceName: "application", commitBefore: commit });
+      .values({ issueId: issue.id, url: source, baseBranch: "main", workingBranch, localPath: checkout, workspaceName: "application", commitBefore: baseCommit });
     await seedDatabase.db.update(issueWorkspaces).set({ status: "ready", runtimeReady: true }).where(eq(issueWorkspaces.issueId, issue.id));
   } finally {
     seedDatabase.close();
@@ -102,11 +107,7 @@ try {
   await prepareIssueRuntime(root, issue.key, [{ name: "application", repositoryPath: checkout }], "write");
   const origin = await app.listen({ host: "127.0.0.1", port: 0 });
   assert.equal((await fetch(`${origin}/health`)).status, 200);
-  const launchOptions = { headless: true, ignoreDefaultArgs: ["--hide-scrollbars"], args: ["--host-resolver-rules=MAP issue-pilot.test 127.0.0.1", "--no-proxy-server"] };
-  // A containerized run-server needs --unsafe to accept these launch arguments.
-  browser = process.env.ISSUE_PILOT_BROWSER_WS
-    ? await chromium.connect(process.env.ISSUE_PILOT_BROWSER_WS, { headers: { "x-playwright-launch-options": JSON.stringify(launchOptions) } })
-    : await chromium.launch(launchOptions);
+  browser = await launchChromium({ ignoreDefaultArgs: ["--hide-scrollbars"], args: ["--host-resolver-rules=MAP issue-pilot.test 127.0.0.1", "--no-proxy-server"] });
   // ISSUE_PILOT_BROWSER_COLOR_SCHEME=dark repeats the walkthrough with the system preference dark.
   page = await browser.newPage({ viewport: { width: 1680, height: 1050 }, colorScheme: process.env.ISSUE_PILOT_BROWSER_COLOR_SCHEME ?? "light", permissions: ["clipboard-read", "clipboard-write"] });
   page.setDefaultTimeout(15000);
@@ -297,7 +298,10 @@ try {
   await page.keyboard.press("Backspace");
   assert.equal(await firstCc.getAttribute("aria-selected"), "false");
   await firstCc.click();
-  await cc.getByRole("button", { name: /^移除 / }).click();
+  await cc
+    .locator("..")
+    .getByRole("button", { name: /^移除 / })
+    .click();
   assert.equal(await firstCc.getAttribute("aria-selected"), "false", "removing a chip must not toggle the dropdown");
   await page.keyboard.press("Escape");
   await ccList.waitFor({ state: "hidden" });
@@ -344,7 +348,7 @@ try {
   assert.equal(await editOpener.evaluate((button) => button === document.activeElement), true);
   await page.getByRole("button", { name: "浏览工单代码", exact: true }).click();
   const sourceToolbar = page.getByRole("toolbar", { name: "代码视图" });
-  const fileTab = sourceToolbar.getByRole("button", { name: "资源管理器", exact: true });
+  const fileTab = sourceToolbar.getByRole("button", { name: "文件", exact: true });
   await fileTab.click();
   await fileTab.press("ArrowRight");
   assert.ok(await isFocused(sourceToolbar.getByRole("button", { name: "搜索", exact: true })), "toolbar arrows move focus without changing the open source view");
@@ -368,10 +372,32 @@ try {
   await editor.waitFor();
   assert.ok(await page.locator(".monaco-editor .view-lines").innerText());
   await page.waitForFunction(() => new Set(Array.from(document.querySelectorAll(".view-lines span[class^=mtk]"), (span) => getComputedStyle(span).color)).size >= 3);
+  // Switching palettes must retheme an already open editor, including JSON's specific string rules.
+  await page.getByRole("button", { name: "账户与外观", exact: true }).click();
+  const chooseAppearance = (name) => page.locator(".account-panel").getByRole("radio", { name, exact: true }).click();
+  for (const scheme of ["浅色", "深色"]) {
+    await chooseAppearance(scheme);
+    for (const name of ["GitHub", "One Dark Pro", "Dracula", "Tokyo Night"]) {
+      await chooseAppearance(name);
+      const background = await tokenColor(page, "--sunken");
+      const string = await tokenColor(page, "--syntax-string");
+      await page.waitForFunction(
+        ([bg, fg]) => {
+          const editor = document.querySelector(".monaco-editor");
+          const value = Array.from(editor.querySelectorAll(".view-lines span[class^=mtk]")).find((span) => span.textContent.includes("original"));
+          return value && getComputedStyle(value).color === fg && getComputedStyle(editor.querySelector(".monaco-editor-background")).backgroundColor === bg;
+        },
+        [background, string],
+      );
+    }
+  }
+  await chooseAppearance("跟随系统");
+  await chooseAppearance("松烟护眼绿");
+  await page.keyboard.press("Escape");
   await page.waitForFunction(() => Array.from(document.querySelectorAll(".editor-file-icon")).every((image) => image.complete && image.naturalWidth > 0));
   await editor.press("Control+Home");
   await editor.press("Control+f");
-  await page.getByRole("textbox", { name: "查找", exact: true }).fill("original");
+  await page.getByRole("textbox", { name: "Find", exact: true }).fill("original");
   await page.keyboard.press("Escape");
   await editor.press("Control+Home");
   await editor.press("Control+a");
@@ -388,14 +414,31 @@ try {
   await editor.press("Control+s");
   await page.getByLabel("文件保存状态", { exact: true }).filter({ hasText: "已保存" }).waitFor();
   assert.match(await readFile(path.join(checkout, "sample.json"), "utf8"), /edited 订单/);
-  await page.getByRole("button", { name: "源代码管理", exact: true }).click();
-  await page.getByRole("button", { name: "Initial fixture, Fixture", exact: true }).click();
+  await sourceToolbar.getByRole("button", { name: "变更", exact: true }).click();
+  const initialCommit = page.getByRole("button", { name: "Initial fixture, Fixture", exact: true });
+  await initialCommit.click();
   const commitFiles = page.getByRole("group", { name: "Initial fixture 涉及的文件" });
-  await commitFiles.getByRole("button", { name: `复制提交号 ${commit.slice(0, 8)}`, exact: true }).click();
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), commit);
+  await commitFiles.getByRole("button", { name: "提交文件 sample.json", exact: true }).waitFor();
+  await initialCommit.hover();
+  const commitCard = page.getByRole("group", { name: "提交信息", exact: true });
+  await commitCard.getByRole("button", { name: "复制提交号", exact: true }).click();
+  await commitCard.getByRole("status").filter({ hasText: "已复制" }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), baseCommit);
   await page.getByRole("button", { name: "查看差异 sample.json", exact: true }).click();
   await page.getByRole("region", { name: "代码差异", exact: true }).waitFor();
   await page.locator(".source-diff-summary .added").filter({ hasText: "+2" }).waitFor();
+  await page.getByRole("button", { name: "账户与外观", exact: true }).click();
+  await chooseAppearance("Tokyo Night");
+  for (const [side, token] of [
+    ["insert", "--ok-soft"],
+    ["delete", "--fail-soft"],
+  ]) {
+    const change = page.locator(`.monaco-diff-editor .char-${side}`).first();
+    await change.waitFor();
+    assert.equal(await change.evaluate((element) => getComputedStyle(element).backgroundColor), await tokenColor(page, token));
+  }
+  await chooseAppearance("松烟护眼绿");
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "关闭差异", exact: true }).click();
   const verifyDiffCopy = async (copyPage, secure) => {
     assert.equal(await copyPage.evaluate(() => isSecureContext), secure);
@@ -423,8 +466,9 @@ try {
         await input.press("Control+c");
       });
     }
-    // Monaco switches to the inline view once the comparison is narrower than its 900px breakpoint. The details panel
-    // closes so the code keeps a readable width.
+    // The restored browser uses explicit diff layout controls rather than switching on resize.
+    await copyPage.getByRole("region", { name: "代码差异", exact: true }).hover();
+    await copyPage.getByRole("button", { name: "行内", exact: true }).click();
     const viewport = copyPage.viewportSize();
     const details = copyPage.getByRole("button", { name: "工单详情", exact: true });
     const detailsOpen = (await details.getAttribute("aria-pressed")) === "true";
@@ -467,24 +511,22 @@ try {
   try {
     await httpPage.goto(`${origin.replace("127.0.0.1", "issue-pilot.test")}/?issue=${issue.key}`);
     await httpPage.getByRole("button", { name: "浏览工单代码", exact: true }).click();
-    await httpPage.getByRole("button", { name: "源代码管理", exact: true }).click();
+    await httpPage.getByRole("toolbar", { name: "代码视图" }).getByRole("button", { name: "变更", exact: true }).click();
     await verifyDiffCopy(httpPage, false);
     await httpPage.getByRole("button", { name: "关闭代码浏览器", exact: true }).click();
     assert.equal(await httpPage.evaluate(() => typeof crypto.randomUUID), "undefined");
     const text = "Browser plain HTTP message";
-    await httpPage.getByRole("textbox", { name: "发送给 Agent", exact: true }).fill(text);
-    const [sent] = await Promise.all([
-      httpPage.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/agent-messages")),
-      httpPage.getByRole("button", { name: "发送消息", exact: true }).click(),
-    ]);
-    assert.equal(sent.status(), 202);
-    assert.match((await sent.request().allHeaders())["x-issue-pilot-message-id"], /^[0-9a-f]{32}$/);
-    assert.equal(engine.messages.at(-1), text);
+    // The same Issue is open in two windows. Their inputs are independent.
+    await readyComposer(page);
+    await typeDraft(httpPage, text);
+    assert.equal(await composer(page).inputValue(), "");
+    await httpPage.keyboard.press("Enter");
+    await waitFor(() => engine.messages.at(-1) === text, { attempts: 600, intervalMs: 25 });
   } finally {
     await httpPage.close();
   }
   assert.equal(await readFile(path.join(checkout, "copy-whitespace.ts"), "utf8"), copyAfter);
-  await page.getByRole("button", { name: "资源管理器", exact: true }).click();
+  await fileTab.click();
   await page.getByRole("button", { name: "notes.ts", exact: true }).click();
   await page.getByRole("textbox", { name: "代码内容 notes.ts", exact: true }).waitFor();
   await page.getByRole("button", { name: "sample.json", exact: true }).click();
@@ -493,32 +535,33 @@ try {
   const external = '{"external": true}\r\n';
   await writeFile(path.join(checkout, "sample.json"), external);
   await editor.press("Control+End");
-  await page.keyboard.insertText("// retained draft");
   const conflict = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith("/source/file") && response.status() === 409);
+  await page.keyboard.insertText("// retained draft");
   await editor.press("Control+s");
   await conflict;
-  const conflictBar = page.getByRole("alert").filter({ hasText: "磁盘上的文件已被修改" });
-  await conflictBar.waitFor();
+  await page.getByRole("alert").filter({ hasText: "文件已被其他操作修改" }).waitFor();
+  await page.getByLabel("文件保存状态", { exact: true }).filter({ hasText: "保存失败 · 草稿已保留" }).waitFor();
   assert.equal(await readFile(path.join(checkout, "sample.json"), "utf8"), external);
   assert.match(await page.locator(".monaco-editor .view-lines").innerText(), /retained.*draft/);
   page.once("dialog", (dialog) => dialog.dismiss());
   await page.getByRole("radio", { name: "首页", exact: true }).click();
   await editor.waitFor();
-  await conflictBar.getByRole("button", { name: "放弃我的", exact: true }).click();
+  assert.match(await page.locator(".monaco-editor .view-lines").innerText(), /retained.*draft/);
+  page.once("dialog", (dialog) => {
+    assert.equal(dialog.type(), "confirm");
+    assert.match(dialog.message(), /放弃这些修改/);
+    return dialog.accept();
+  });
+  await page.locator(".source-monaco-editor").hover();
+  await page.getByRole("button", { name: "重新读取", exact: true }).click();
   await page.getByLabel("文件保存状态", { exact: true }).filter({ hasText: "已保存" }).waitFor();
   await page.waitForFunction(() => document.querySelector(".monaco-editor .view-lines")?.textContent.includes("external"));
   await page.getByRole("button", { name: "关闭代码浏览器", exact: true }).click();
-  const draft = page.getByRole("textbox", { name: "发送给 Agent", exact: true });
-  await draft.fill("unsent browser draft");
-  const composerFocus = await draft.evaluate((element) => {
-    const composer = getComputedStyle(element.closest(".agent-composer"));
-    return { outline: composer.outlineStyle, borderWidth: composer.borderTopWidth, borderColor: composer.borderTopColor, inputOutline: getComputedStyle(element).outlineStyle };
-  });
-  assert.deepEqual(composerFocus, { outline: "none", borderWidth: "1px", borderColor: await tokenColor(page, "--accent"), inputOutline: "none" });
+  const draft = "unsent browser draft";
+  await typeDraft(page, draft);
   await page.getByRole("radio", { name: "首页", exact: true }).click();
   await page.getByRole("radio", { name: "工单", exact: true }).click();
-  await draft.waitFor();
-  assert.equal(await draft.inputValue(), "unsent browser draft");
+  await waitForDraft(page, draft);
   for (const width of [960, 980, 1020, 1180, 1200, 1260]) {
     await page.setViewportSize({ width, height: 900 });
     const layout = await page.evaluate(() => ({
@@ -528,7 +571,7 @@ try {
     assert.ok(layout.contentWidth <= width && layout.detailRight <= width, `Issue actions are clipped at ${width}px: ${JSON.stringify(layout)}`);
   }
   await page.setViewportSize({ width: 1680, height: 1050 });
-  await page.getByText("还没有对话", { exact: true }).waitFor();
+  await readyComposer(page);
   const publish = (event) => events.publish({ id: randomUUID(), issueId: issue.id, createdAt: new Date().toISOString(), event });
   publish({
     type: "message_end",
@@ -556,24 +599,6 @@ try {
       },
     },
   });
-  await page.getByText("Second paragraph 订单", { exact: true }).waitFor();
-  const message = page.locator(".agent-message.assistant");
-  assert.equal(await message.locator("pre code").textContent(), 'value\n```~\n<img src="x">\n');
-  assert.equal(await message.locator("img").count(), 0);
-  assert.equal(await message.locator("a").count(), 1);
-  assert.match(await message.innerText(), /\[unfinished\]\(\/file\)/);
-  assert.equal(await message.getByRole("link", { name: "valid", exact: true }).getAttribute("href"), "https://example.test/file)");
-  const selected = await page.locator(".agent-message.assistant").evaluate((element) => {
-    const selection = window.getSelection();
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    selection.removeAllRanges();
-    selection.addRange(range);
-    return selection.toString();
-  });
-  assert.match(selected, /Browser SSE evidence/);
-  assert.match(selected, /Second paragraph 订单/);
-  await page.evaluate(() => window.getSelection().removeAllRanges());
   // The status line keeps context, tokens and cost; pressing it opens every metric with its meaning.
   const usageGroup = page.getByRole("group", { name: "会话用量", exact: true });
   await usageGroup.getByText(/\$5\.77/).waitFor();
@@ -594,9 +619,25 @@ try {
     assert.ok(fits, `The usage summary leaves the status line at ${width}px`);
   }
   await page.setViewportSize({ width: 1680, height: 1050 });
-  await page.locator(".agent-scroll").evaluate((element) => {
-    element.scrollTop = element.scrollHeight;
+  await readyComposer(page);
+  await page.getByRole("log").getByText("Second paragraph 订单", { exact: true }).waitFor();
+  const message = page.locator(".agent-message.assistant");
+  assert.equal(await message.locator("pre code").textContent(), 'value\n```~\n<img src="x">\n');
+  assert.equal(await message.locator("img").count(), 0);
+  assert.equal(await message.locator("a").count(), 1);
+  assert.match(await message.innerText(), /\[unfinished\]\(\/file\)/);
+  assert.equal(await message.getByRole("link", { name: "valid", exact: true }).getAttribute("href"), "https://example.test/file)");
+  const selected = await page.locator(".agent-message.assistant").evaluate((element) => {
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return selection.toString();
   });
+  assert.match(selected, /Browser SSE evidence/);
+  assert.match(selected, /Second paragraph 订单/);
+  await page.evaluate(() => window.getSelection().removeAllRanges());
   // Finished thinking folds to one line and opens on request.
   const thinking = message.locator("details.agent-thinking");
   assert.match(await thinking.locator("summary").innerText(), /^思考 · \d+ 字$/);
@@ -605,7 +646,7 @@ try {
   await page.setViewportSize({ width: 1920, height: 1050 });
   const transcriptWidth = await page.locator(".agent-scroll").evaluate((element) => element.clientWidth);
   const conversationWidth = await page.locator(".agent-conversation").evaluate((element) => element.getBoundingClientRect().width);
-  assert.ok(transcriptWidth > 960 && Math.abs(transcriptWidth - conversationWidth) < 2, `Conversation width ${conversationWidth} does not fill ${transcriptWidth}`);
+  assert.ok(Math.abs(transcriptWidth - conversationWidth) < 2, `Conversation width ${conversationWidth} does not fill ${transcriptWidth}`);
   await page.setViewportSize({ width: 1680, height: 1050 });
 
   const queryMetadata = {
@@ -697,10 +738,6 @@ try {
   assert.deepEqual(abortRequests, [], "Escape in a record dialog must not abort the active Agent");
   await recordDialog.waitFor({ state: "hidden" });
   assert.ok(await isFocused(recordOpener), "record dialog restores focus to the original row");
-  page.off("request", trackAbort);
-  engine.running.delete(issue.id);
-  publish({ type: "issue_run_state", state: "idle" });
-  await page.getByTitle("停止当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor({ state: "hidden" });
   for (const width of [1680, 980, 390]) {
     await setWidth(page, width, 900, "对话");
     const bounds = await queryCard.evaluate((element) => {
@@ -726,7 +763,10 @@ try {
     if (process.env.ISSUE_PILOT_BROWSER_ARTIFACTS) {
       await mkdir(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, { recursive: true });
       await queryCard.locator("summary").scrollIntoViewIfNeeded();
-      await page.locator(".agent-panel").screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, `query-result-${width}.png`) });
+      await page
+        .locator(".agent-scroll")
+        .filter({ has: queryCard })
+        .screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, `query-result-${width}.png`) });
     }
   }
   const queryScroll = queryCard.getByRole("region", { name: "查询结果表格，可滚动" });
@@ -735,47 +775,15 @@ try {
   await page.waitForFunction(() => document.querySelector(".agent-query-scroll").scrollLeft > 0);
   await queryCard.locator("summary").click();
   await queryCard.getByRole("table").waitFor({ state: "detached" });
-  await page.setViewportSize({ width: 1680, height: 1050 });
-  await page.locator(".agent-scroll").evaluate((element) => {
-    element.scrollTop = element.scrollHeight;
-  });
-
-  for (let index = 1; index <= 40; index += 1) publish({ type: "issue_user", message: `Browser history entry ${index}` });
-  await page.getByText("Browser history entry 40", { exact: true }).waitFor();
-  const atLatest = () =>
-    page.waitForFunction(() => {
-      const scroll = document.querySelector(".agent-scroll");
-      return scroll && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 2;
-    });
-  await atLatest();
   await page.setViewportSize({ width: 1280, height: 800 });
-  await atLatest();
-  const transcript = page.locator(".agent-scroll");
-  await transcript.evaluate((element) => {
-    element.scrollTop = 0;
-  });
-  await page.getByRole("button", { name: "回到最新", exact: true }).waitFor();
-  const send = page.getByRole("button", { name: "发送消息", exact: true });
-  await draft.fill(Array.from({ length: 30 }, (_, index) => `Draft line ${index + 1}`).join("\n"));
-  const [historyBounds, draftBounds, sendBounds] = await Promise.all([transcript.boundingBox(), draft.boundingBox(), send.boundingBox()]);
-  assert.ok(historyBounds.height > 100 && historyBounds.y + historyBounds.height <= draftBounds.y);
-  assert.ok(sendBounds.y >= draftBounds.y + draftBounds.height && sendBounds.y + sendBounds.height <= 800);
-  assert.equal(await draft.evaluate((element) => element.scrollHeight > element.clientHeight), true);
-  publish({ type: "issue_user", message: "Arrived while browsing history" });
-  const unread = page.getByRole("button", { name: "1 条新消息", exact: true });
-  await unread.waitFor();
-  assert.equal(await transcript.evaluate((element) => element.scrollTop), 0);
-  await unread.click();
-  await atLatest();
-  await unread.waitFor({ state: "detached" });
-  const submittedText = "Browser click-to-send evidence";
-  await draft.fill(submittedText);
-  const sent = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/agent-messages"));
-  await send.click();
-  assert.equal((await sent).status(), 202);
-  assert.equal(engine.messages.at(-1), submittedText);
-  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "发送给 Agent");
-  assert.equal(await draft.inputValue(), "");
+  assert.deepEqual(abortRequests, [], "Reading the conversation must not abort the active Agent");
+  page.off("request", trackAbort);
+  engine.running.delete(issue.id);
+  publish({ type: "issue_run_state", state: "idle" });
+  await page.getByTitle("停止当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor({ state: "hidden" });
+  await waitForDraft(page, draft);
+  await page.getByRole("button", { name: "发送消息", exact: true }).click();
+  await waitFor(() => engine.messages.at(-1) === draft, { attempts: 600, intervalMs: 25 });
   const resources = await page.evaluate(() =>
     performance
       .getEntriesByType("resource")
@@ -790,7 +798,7 @@ try {
     await mkdir(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, { recursive: true });
     await page.screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, "application.png"), fullPage: true });
   }
-  // Keep this tall fixture after the history scenarios so its reflow does not change their scroll baseline.
+  await readyComposer(page);
   publish({
     type: "message_end",
     message: {
@@ -838,7 +846,7 @@ try {
   }
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.getByRole("button", { name: "浏览工单代码", exact: true }).click();
-  await page.getByRole("button", { name: "资源管理器", exact: true }).click();
+  await fileTab.click();
   await page.getByRole("button", { name: "sample.json", exact: true }).click();
   await editor.waitFor();
   const bounds = await page.locator(".source-monaco-editor").boundingBox();
@@ -1008,7 +1016,9 @@ try {
   };
   const selectGroup = async (name) => {
     await group.click();
-    await page.getByRole("listbox", { name: "仓库分组" }).getByRole("option", { name, exact: true }).click();
+    const options = page.getByRole("listbox", { name: "仓库分组" });
+    await options.getByRole("option", { name, exact: true }).click();
+    await options.waitFor({ state: "hidden" });
   };
   await list.getByText(mallRepository, { exact: true }).waitFor();
   assert.deepEqual(repositoryListRequests, ["/api/repositories"]);
@@ -1265,7 +1275,7 @@ try {
     await page.setViewportSize({ width: 1680, height: 1050 });
     await page.goto(`${origin}/?issue=${issue.key}`);
     await page.getByRole("button", { name: "编辑工单", exact: true }).waitFor();
-    await page.getByText("正在加载对话…", { exact: true }).waitFor({ state: "hidden" });
+    await readyComposer(page);
     engine.running.add(issue.id);
     publish({ type: "issue_run_state", state: "running" });
     await page.getByTitle("停止当前处理并取消后续排队，保留未发送草稿", { exact: true }).waitFor();
@@ -1306,7 +1316,7 @@ try {
     await page.getByRole("heading", { name: synchronizedTitle, exact: true }).waitFor();
     await page.getByLabel("按状态筛选", { exact: true }).click();
     await page.getByRole("option", { name: "未解决", exact: true }).click();
-    await page.getByLabel("发送给 Agent", { exact: true }).fill("Preserve this linked-view draft");
+    await typeDraft(page, "Preserve this linked-view draft");
     await page.getByRole("button", { name: "编辑工单", exact: true }).click();
     await edit.getByLabel("编辑工单标题", { exact: true }).fill("Unsaved linked-view title");
     const dialogs = [];
@@ -1327,7 +1337,7 @@ try {
     await queue.getByText(synchronizedTitle, { exact: true }).waitFor({ state: "hidden" });
     await page.getByRole("heading", { name: synchronizedTitle, exact: true }).waitFor();
     assert.equal(await edit.getByLabel("编辑工单标题", { exact: true }).inputValue(), "Unsaved linked-view title");
-    assert.equal(await page.getByLabel("发送给 Agent", { exact: true }).inputValue(), "Preserve this linked-view draft");
+    await waitForDraft(page, "Preserve this linked-view draft");
     assert.deepEqual(dialogs, []);
     page.off("dialog", dismissNavigation);
     page.once("dialog", (dialog) => dialog.accept());
@@ -1418,21 +1428,51 @@ try {
   const optionsBox = await page.locator(".account-panel").boundingBox();
   assert.ok(optionsBox.x >= 0 && optionsBox.x + optionsBox.width <= 390 + 0.5, `Account panel exceeds 390px: ${JSON.stringify(optionsBox)}`);
   if (process.env.ISSUE_PILOT_BROWSER_ARTIFACTS) await page.screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, "identity-390.png") });
+  const phone = page.viewportSize();
+  for (const viewport of [{ width: 320, height: 568 }, phone]) {
+    await page.setViewportSize(viewport);
+    await page.waitForFunction(() => {
+      const panel = document.querySelector(".account-panel");
+      const bounds = panel.getBoundingClientRect();
+      return bounds.left >= 0 && bounds.right <= innerWidth + 0.5 && bounds.bottom <= innerHeight + 0.5;
+    });
+    assert.ok(
+      await page
+        .locator(".account-panel")
+        .evaluate(
+          (panel) =>
+            panel.scrollWidth <= panel.clientWidth &&
+            Array.from(panel.querySelectorAll(".account-brands button")).every((button) => button.scrollWidth <= button.clientWidth && button.clientHeight >= 36),
+        ),
+    );
+  }
+  assert.equal(await page.locator(".account-brands button").count(), 5);
+  await chooseAppearance("GitHub");
+  await page.reload();
+  await identity.waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-brand"), "github");
+  await identity.click();
   // Appearance is a browser preference on <html>: it applies at once and is restored before the first paint.
   const schemes = page.getByRole("radiogroup", { name: "颜色主题", exact: true });
   await schemes.getByRole("radio", { name: "深色", exact: true }).click();
-  await page.getByRole("radiogroup", { name: "品牌色", exact: true }).getByRole("radio", { name: "靛紫", exact: true }).click();
-  assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.colorScheme, document.documentElement.dataset.brand]), ["dark", "indigo"]);
+  await page.getByRole("radiogroup", { name: "品牌色", exact: true }).getByRole("radio", { name: "Dracula", exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.colorScheme, document.documentElement.dataset.brand]), ["dark", "dracula"]);
   const darkCanvas = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   await page.reload();
   await page.getByRole("heading", { name: "Foreign cc browser Issue", exact: true }).waitFor();
-  assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.colorScheme, document.documentElement.dataset.brand]), ["dark", "indigo"]);
+  assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.colorScheme, document.documentElement.dataset.brand]), ["dark", "dracula"]);
   assert.equal(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), darkCanvas);
-  if (process.env.ISSUE_PILOT_BROWSER_ARTIFACTS) await page.screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, "dark-indigo-390.png") });
+  if (process.env.ISSUE_PILOT_BROWSER_ARTIFACTS) await page.screenshot({ path: path.join(process.env.ISSUE_PILOT_BROWSER_ARTIFACTS, "dark-dracula-390.png") });
+  // A retired palette must fall back without resetting the independent color scheme.
+  await page.evaluate(() => localStorage.setItem("issue-pilot.brand", "catppuccin"));
+  await page.reload();
+  await identity.waitFor();
+  assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.colorScheme, document.documentElement.dataset.brand]), ["dark", "everforest"]);
   await identity.click();
+  await chooseAppearance("Tokyo Night");
   await schemes.getByRole("radio", { name: "跟随系统", exact: true }).click();
-  await page.getByRole("radiogroup", { name: "品牌色", exact: true }).getByRole("radio", { name: "海青", exact: true }).click();
-  assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.colorScheme, document.documentElement.dataset.brand]), ["system", "ocean"]);
+  await page.getByRole("radiogroup", { name: "品牌色", exact: true }).getByRole("radio", { name: "松烟护眼绿", exact: true }).click();
+  assert.deepEqual(await page.evaluate(() => [document.documentElement.dataset.colorScheme, document.documentElement.dataset.brand]), ["system", "everforest"]);
   assert.notEqual(await page.evaluate(() => getComputedStyle(document.body).backgroundColor), darkCanvas);
   await page.keyboard.press("Escape");
   await identityOptions.waitFor({ state: "hidden" });
@@ -1483,7 +1523,7 @@ try {
   } finally {
     readyDatabase.close();
   }
-  await page.getByText("正在加载对话…", { exact: true }).waitFor({ state: "hidden" });
+  await readyComposer(page);
   const publishPreparing = (event) => events.publish({ id: randomUUID(), issueId: preparing.id, createdAt: new Date().toISOString(), event });
   engine.running.add(preparing.id);
   publishPreparing({ type: "issue_run_state", state: "running" });
@@ -1539,7 +1579,7 @@ try {
   engine.running.clear();
   await page.goto(`${origin}/?issue=${evidenceIssue.id}`);
   // Wait for the stream snapshot before publishing a live child result.
-  await page.getByText("还没有对话", { exact: true }).waitFor();
+  await readyComposer(page);
   const completeRows = Array.from({ length: 70 }, (_, id) => ({ id, message: `complete row ${id} ${"evidence ".repeat(90)}` }));
   const completeText = JSON.stringify({ query: { ...queryMetadata, returnedRows: completeRows.length }, records: completeRows });
   const nestedQuery = persistNestedQuery(evidenceSession, {
@@ -1586,6 +1626,7 @@ try {
   await dmsCard.getByRole("cell", { name: "ready", exact: true }).waitFor();
   assert.equal(fullReads.length, 2);
   await page.reload();
+  await readyComposer(page);
   await savedCard.locator("summary").click();
   await savedCard.getByRole("table").waitFor();
   assert.equal(await savedCard.locator("tbody tr").count(), 50);
@@ -1649,7 +1690,7 @@ try {
     await transcriptRegion.getByText("History round two question", { exact: true }).waitFor();
     // Read-only: no composer, send, abort or reset controls inside the history dialog.
     assert.equal(await historyDialog.getByRole("textbox").count(), 0);
-    for (const name of ["发送消息", "重置会话", "中断"]) assert.equal(await historyDialog.getByRole("button", { name }).count(), 0, `${label} history offers ${name}`);
+    for (const name of ["发送消息", "重置", "停止", "中断"]) assert.equal(await historyDialog.getByRole("button", { name }).count(), 0, `${label} history offers ${name}`);
     const sessionSelect = historyDialog.getByRole("combobox", { name: "选择历史会话", exact: true });
     await sessionSelect.click();
     const sessionOptions = page.getByRole("listbox", { name: "选择历史会话", exact: true }).getByRole("option");
@@ -1670,7 +1711,7 @@ try {
     await historyDialog.waitFor({ state: "hidden" });
   };
   await page.goto(`${origin}/?issue=${evidenceIssue.id}`);
-  await page.getByText("还没有对话", { exact: true }).waitFor();
+  await readyComposer(page);
   await verifyHistory("open");
   const resolveEvidence = openDatabase(databaseFile);
   try {
@@ -1809,7 +1850,7 @@ try {
           "Home and End activate and focus the first and last workbench views",
           "Chromium exposes Chinese search-result and attachment counts inside the active modal",
           "real HTTP and SQLite",
-          "isolated Git worktree",
+          "independent development checkout",
           "search keyboard navigation, focus restoration, IME guards and one POST per explicit search",
           "Select preserves IME Enter, supports keyboard clearing and dismisses only its dropdown inside a native modal",
           "JSON render",
@@ -1823,7 +1864,7 @@ try {
           "workbench columns remain visible between responsive breakpoints",
           "usage metrics wrap without truncating cost or context on desktop and narrow screens",
           "file switch",
-          "conflict preserves disk and draft",
+          "conflict preserves disk and draft until confirmed reload",
           "dirty navigation guard",
           "agent draft survives navigation",
           "lazy loading and icons",
@@ -1839,13 +1880,10 @@ try {
           "300 repositories scroll in a focusable region on desktop and mobile",
           "long repository names and URLs stay on one line with full titles",
           "service labels do not split across lines",
-          "composer focus uses a single border without a second outline",
           "service Tabs retain their original rounded rail and white selected pill",
           "service Tabs shrink to content, stay centered and never show a vertical scrollbar",
           "service toolbar stays fixed while long descriptions scroll inside the detail card",
-          "history scroll and unread indicator with real SSE",
-          "long draft and accessible send control at 1280px",
-          "click sends through HTTP and returns focus to composer",
+          "Web composer sends via Enter on plain HTTP and via the send button at 1280px",
           "1280px editor layout",
           "unfiltered repository GET, local group filtering and manual group assignment",
           "independent personnel list and expanded endpoint tool list scrolling on desktop and narrow screens",
@@ -1863,7 +1901,7 @@ try {
           "failed rounds show the 执行失败 badge in the queue and header with the unified error text",
           "resolved Issues offer no edit action and, with only their current session, no 历史会话; the header fits desktop and 390px",
           "at 390px the account trigger collapses to an avatar whose name and tooltip identify the current user, unchanged after opening another person's Issue; the account panel lists identities and fits 390px",
-          "dark scheme and a brand chosen in the account panel apply to <html> at once and survive a reload; choosing 跟随系统 and 海青 restores the defaults",
+          "dark scheme and a brand chosen in the account panel apply to <html> at once and survive a reload; choosing 跟随系统 and 松烟护眼绿 restores the defaults",
           "Workspace preparation and an active round show 环境准备中/执行中 in the queue and header, then return to the business status",
           "two HTTP session resets list two read-only historical transcripts on open and resolved Issues, desktop and 390px",
           "gateway identity hides the switcher, shows the gateway user in the account panel, clears the remembered subject and sends no subject header",

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { isClassifiedOwnerFailure } from "../diagnostics.ts";
 import { domainError } from "../domain/errors.ts";
 import { relatedIssueEntryName } from "../domain/contracts.ts";
+import type { Stats } from "node:fs";
 import { chmod, link, lstat, readFile, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { issueRepositories } from "../db/schema.ts";
@@ -97,6 +98,13 @@ function entryName(name: string): string {
   if (!/^[a-z0-9._-]+$/i.test(name) || [".", "..", ".git", manifestName].includes(name.toLowerCase())) throw new Error("invalid_runtime_repository_name");
   return name;
 }
+async function assertRuntimeEntry(root: string, entry: RuntimeEntry, metadata: Stats) {
+  const selected = path.join(root, entry.name);
+  if (
+    entry.kind === "link" ? !metadata.isSymbolicLink() || path.resolve(root, await readlink(selected)) !== entry.value : !metadata.isFile() || digest(await readFile(selected, "utf8")) !== entry.value
+  )
+    throw new Error("issue_runtime_entry_changed");
+}
 /**
  * Generated links are not write-protected inside the Issue sandbox, so an absent link is rebuildable and reported in
  * `missingLinks`. A replaced link (other target or type) and any absent or changed generated file are still refused.
@@ -125,12 +133,7 @@ async function loadRuntime(root: string): Promise<{ entries: RuntimeEntry[]; mod
       continue;
     }
     if (!metadata) throw new Error("issue_runtime_entry_missing");
-    if (
-      entry.kind === "link"
-        ? !metadata.isSymbolicLink() || path.resolve(root, await readlink(selected)) !== entry.value
-        : !metadata.isFile() || digest(await readFile(selected, "utf8")) !== entry.value
-    )
-      throw new Error("issue_runtime_entry_changed");
+    await assertRuntimeEntry(root, entry, metadata);
     if (entry.kind === "file" && (metadata.mode & 0o7777) !== 0o400) modeMismatches.add(entry.name);
   }
   return { entries, modeMismatches, missingLinks };
@@ -164,6 +167,7 @@ export async function prepareIssueRuntime(
   repositories: IssueRuntimeRepository[],
   access: IssueRuntimeAccess,
   relatedIssues: RelatedIssueRuntime[] = [],
+  commit?: () => Promise<void>,
 ): Promise<string> {
   const root = await assertIssueRoot(stateRoot, issueKey);
   if (((await lstat(root)).mode & 0o7777) !== 0o700) await chmod(root, 0o700);
@@ -216,22 +220,26 @@ export async function prepareIssueRuntime(
       })
       .map(({ name }) => name),
   );
-  if (manifest && !manifest.modeMismatches.size && unchanged.size === entries.length && previous.length === entries.length) return root;
-  const updates = desired.filter(({ name }) => !unchanged.has(name));
+  if (manifest && !manifest.modeMismatches.size && unchanged.size === entries.length && previous.length === entries.length) {
+    await commit?.();
+    return root;
+  }
+  const updates = entries.filter(({ name }) => !unchanged.has(name));
   const operation = randomUUID(),
     backups: Array<{ original: string; backup: string }> = [],
-    installed: string[] = [],
+    installed: RuntimeEntry[] = [],
     staged: string[] = [];
   let committed = false,
     failed = false,
     failure: unknown,
     result: string | undefined;
   try {
-    for (const entry of updates) {
+    for (const entry of desired) {
+      if (unchanged.has(entry.name)) continue;
       const temporary = path.join(root, `.runtime-${operation}-${staged.length}`);
-      staged.push(temporary);
       if (entry.kind === "link") await symlink(path.relative(root, entry.content), temporary);
       else await writeFile(temporary, entry.content, { mode: 0o400, flag: "wx" });
+      staged.push(temporary);
     }
     for (const entry of previous) {
       // An absent generated link has nothing to back up; a path that reappeared since inspection fails the no-clobber link below.
@@ -244,13 +252,27 @@ export async function prepareIssueRuntime(
     for (let index = 0; index < updates.length; index++) {
       const target = path.join(root, updates[index]!.name);
       await link(staged[index]!, target);
-      installed.push(target);
-      await rm(staged[index]!);
+      installed.push(updates[index]!);
     }
-    const manifest = path.join(root, `.runtime-manifest-${operation}`);
-    staged.push(manifest);
-    await writeFile(manifest, JSON.stringify({ version: 1, entries }, null, 2) + "\n", { mode: 0o600, flag: "wx" });
-    await rename(manifest, path.join(root, manifestName));
+    const temporary = path.join(root, `.runtime-manifest-${operation}`);
+    const original = path.join(root, manifestName);
+    const content = JSON.stringify({ version: 1, entries }, null, 2) + "\n";
+    await writeFile(temporary, content, { mode: 0o600, flag: "wx" });
+    staged.push(temporary);
+    // Keep the old manifest available until the repository transaction succeeds.
+    const backup = path.join(root, `.runtime-old-${operation}-manifest`);
+    if (commit && manifest) {
+      await link(original, backup);
+      staged.push(backup);
+    }
+    await rename(temporary, original);
+    if (commit && manifest) {
+      staged.pop();
+      backups.unshift({ original, backup });
+    }
+    staged.pop(); // rename consumed the temporary manifest.
+    installed.push({ name: manifestName, kind: "file", value: digest(content) });
+    await commit?.();
     committed = true;
     for (const entry of backups) await rm(entry.backup);
     result = root;
@@ -259,15 +281,21 @@ export async function prepareIssueRuntime(
     if (committed) failure = new Error("issue_runtime_finalize_failed", { cause: error });
     else {
       const failures: unknown[] = [];
-      for (const target of installed.reverse())
+      for (const entry of installed.reverse())
         try {
+          const target = path.join(root, entry.name);
+          const metadata = await absent(target);
+          if (!metadata) continue;
+          await assertRuntimeEntry(root, entry, metadata);
           await rm(target);
         } catch (caught) {
           failures.push(caught);
         }
       for (const entry of backups.reverse())
         try {
-          await rename(entry.backup, entry.original);
+          // Never overwrite a path that appeared after publication.
+          await link(entry.backup, entry.original);
+          await rm(entry.backup);
         } catch (caught) {
           failures.push(caught);
         }

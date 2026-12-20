@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { oklchToSrgb, relativeLuminance } from "./color";
+import { brands } from "./preferences";
 
 // Parses theme.css and checks WCAG contrast for every brand in both schemes, so a new or retuned
 // brand cannot ship unreadable text.
@@ -17,38 +18,27 @@ function declarations(selector: string): Map<string, string> {
 }
 
 const base = declarations(":root");
-const brands = ["everforest", "flexoki", "nord", "catppuccin", "gruvbox"] as const;
 
-function tokens(brand: (typeof brands)[number]): Map<string, string> {
+function tokens(brand: (typeof brands)[number]["value"]): Map<string, string> {
   const merged = new Map(base);
   if (brand !== "everforest") for (const [name, value] of declarations(`:root[data-brand="${brand}"]`)) merged.set(name, value);
   return merged;
 }
 
-function evaluate(expression: string, values: Map<string, string>): number {
-  const substituted = expression.replace(/var\((--[a-z0-9-]+)\)/g, (_, name: string) => values.get(name) ?? Number.NaN.toString());
-  const product = /^calc\(([\d.]+)\s*\*\s*([\d.]+)\)$/.exec(substituted);
-  const value = product ? Number(product[1]) * Number(product[2]) : Number(substituted);
-  if (!Number.isFinite(value)) throw new Error(`cannot evaluate ${expression}`);
-  return value;
-}
-
-/** Splits a light-dark() pair (or a single oklch) into the color for one scheme. */
-function oklch(token: string, scheme: "light" | "dark", values: Map<string, string>): [number, number, number] {
+function luminance(token: string, scheme: "light" | "dark", values: Map<string, string>): number {
   const raw = values.get(token);
   if (!raw) throw new Error(`missing token ${token}`);
-  const colors = [...raw.matchAll(/oklch\(((?:[^()]|\([^()]*(?:\([^()]*\))?[^()]*\))*)\)/g)].map((match) => match[1]!);
-  const color = colors.length === 2 && scheme === "dark" ? colors[1]! : colors[0]!;
-  const parts = color
-    .split("/")[0]!
-    .trim()
-    .match(/calc\((?:[^()]|\([^()]*\))*\)|var\([^)]*\)|[\d.]+/g)!;
-  return [evaluate(parts[0]!, values), evaluate(parts[1]!, values), evaluate(parts[2]!, values)];
+  const alias = /^var\((--[a-z0-9-]+)\)$/.exec(raw);
+  if (alias) return luminance(alias[1]!, scheme, values);
+  const color = raw.startsWith("light-dark(") ? raw.slice("light-dark(".length, -1).split(",")[scheme === "dark" ? 1 : 0]!.trim() : raw;
+  if (/^#[a-f0-9]{6}$/i.test(color)) return relativeLuminance([1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16) / 255) as [number, number, number]);
+  const match = /^oklch\(([\d.]+) ([\d.]+) ([\d.]+)(?: \/ [\d.]+%)?\)$/.exec(color);
+  if (!match) throw new Error(`unsupported color ${color}`);
+  return relativeLuminance(oklchToSrgb(Number(match[1]), Number(match[2]), Number(match[3])));
 }
 
-function contrast(foreground: [number, number, number], background: [number, number, number]): number {
-  const [light, dark] = [relativeLuminance(oklchToSrgb(...foreground)), relativeLuminance(oklchToSrgb(...background))].sort((x, y) => y - x);
-  return (light! + 0.05) / (dark! + 0.05);
+function contrast(foreground: number, background: number): number {
+  return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
 }
 
 const readable: Array<[string, string[]]> = [
@@ -68,18 +58,24 @@ const readable: Array<[string, string[]]> = [
 const supporting: Array<[string, string[]]> = ["--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5"].map((token): [string, string[]] => [token, ["--canvas", "--surface"]]);
 
 describe("theme tokens", () => {
-  for (const brand of brands)
+  for (const { value: brand } of brands)
     for (const scheme of ["light", "dark"] as const)
       it(`keeps ${brand} ${scheme} text readable`, () => {
         const values = tokens(brand);
         const failures: string[] = [];
+        const syntax: Array<[string, string[]]> = values.has("--syntax-keyword")
+          ? ["syntax-keyword", "syntax-string", "syntax-number", "syntax-type", "syntax-function", "cat-1", "cat-2", "cat-4", "accent", "wait", "fail", "text-2", "text-3"].map((name) => [
+              `--${name}`,
+              ["--sunken", "--hover", "--ok-soft", "--fail-soft"],
+            ])
+          : [];
         for (const [minimum, pairs] of [
-          [4.5, readable],
+          [4.5, [...readable, ...syntax]],
           [3, supporting],
         ] as const)
           for (const [foreground, backgrounds] of pairs)
             for (const background of backgrounds) {
-              const ratio = contrast(oklch(foreground, scheme, values), oklch(background, scheme, values));
+              const ratio = contrast(luminance(foreground, scheme, values), luminance(background, scheme, values));
               if (ratio < minimum) failures.push(`${foreground} on ${background}: ${ratio.toFixed(2)} < ${minimum}`);
             }
         expect(failures).toEqual([]);

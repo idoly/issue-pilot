@@ -141,7 +141,6 @@ async function dgateSession(t: TestContext, codemode: "off" | "on" = "off") {
       codemode,
       model: { provider: "dgate-fixture", modelId: "fixture", thinkingLevel: "off" },
       capabilities: [],
-      canModifyCode: false,
     },
     deploymentConfig: {},
     modelApiKey: "fixture-key",
@@ -325,7 +324,6 @@ test("the system prompt names no MCP vendor", () => {
     codemode: "off" as const,
     model: { provider: "fixture", modelId: "fixture", thinkingLevel: "off" as const },
     capabilities: [],
-    canModifyCode: false,
   };
   assert.doesNotMatch(agentSystemPrompt(context, { environmentKind: "prod", mcpTools: true }), /Dgate|exec_sql/);
 });

@@ -57,6 +57,47 @@ async function fixture() {
     },
   };
 }
+test("retry checks the session under reservation and never queues against a newer binding", async (t) => {
+  const f = await fixture();
+  t.after(() => f.cleanup());
+  const url = "/api/issues/" + f.issue.key;
+  const retry = (version: string) => f.app.inject({ method: "POST", url: url + "/retry", headers: { ...headers, "x-issue-pilot-session-version": version } });
+  const before = (await f.editVersions()).expectedResetVersion;
+  const reset = await f.app.inject({ method: "POST", url: url + "/reset-session", headers, payload: { expectedSessionId: f.manager.getSessionId() } });
+  assert.equal(reset.statusCode, 200);
+  const count = f.engine.enqueued.length;
+  for (const stale of ["unbound", before]) {
+    const result = await retry(stale);
+    assert.equal(result.statusCode, 409);
+    assert.equal(result.json().error, "agent_session_changed");
+  }
+  assert.equal(f.engine.enqueued.length, count);
+  assert.equal((await retry((await f.editVersions()).expectedResetVersion)).statusCode, 202);
+  assert.equal(f.engine.enqueued.length, count + 1);
+});
+
+test("SSE refuses a missing bound file and replays the original history after recovery", { timeout: 10000 }, async (t) => {
+  const f = await fixture();
+  t.after(() => f.cleanup());
+  const file = f.manager.getSessionFile()!;
+  const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
+  const stream = () => fetch(address + "/api/issues/" + f.issue.key + "/agent-stream", { headers, signal: t.signal });
+  await rename(file, file + ".moved");
+  const failed = await stream();
+  if (failed.ok) await failed.body?.cancel();
+  assert.equal(failed.status, 500);
+  assert.equal((await failed.json()).error, "agent_session_file_missing");
+  await rename(file + ".moved", file);
+  const response = await stream();
+  assert.equal(response.status, 200);
+  let wire = "";
+  for await (const chunk of response.body!) {
+    wire += new TextDecoder().decode(chunk);
+    if (wire.includes("event: snapshot_ready")) break;
+  }
+  assert.match(wire, /Saved old question/);
+});
+
 test("reset preserves the old transcript and files, binds an empty session, and never starts work", async () => {
   const f = await fixture();
   try {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { DomainError } from "../../src/domain/errors.ts";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 
@@ -71,6 +71,66 @@ for (const step of ["before-enqueue", "after-enqueue", "summary"] as const)
       await f.cleanup();
     }
   });
+
+test("retired Issue fields and endpoints cannot create, edit or schedule work", async () => {
+  const f = await createApiFixture();
+  try {
+    await createService(f.app, "Orders", ["prod"]);
+    const issue = await createIssue(f.app, "orders", "prod");
+    f.engine.running.clear();
+    const url = `/api/issues/${issue.id}`;
+    const detail = (await f.app.inject({ url })).json();
+    const list = (await f.app.inject({ url: "/api/issues" })).json();
+    for (const row of [issue, detail, ...list])
+      for (const field of ["versionName", "parentId", "dependsOn", "contentRevision", "approval", "version"]) assert.equal(Object.hasOwn(row, field), false, field);
+
+    for (const request of [
+      { method: "POST", url: "/api/issues", payload: issuePayload("orders", "prod") },
+      { method: "PATCH", url, payload: { ...issueMetadataPayload("Must not persist"), expectedEditVersion: detail.editVersion } },
+    ] as const) {
+      for (const stale of [{ versionName: "v1" }, { versionName: null }, { parentIssueKey: issue.id }, { dependencyIssueKeys: [] }, { contentRevision: 0 }, { approval: null }, { dependsOn: [] }]) {
+        const response = await f.app.inject({ ...request, payload: { ...request.payload, ...stale } });
+        assert.equal(response.statusCode, 400, response.body);
+        assert.equal(response.json().error, "invalid_issue");
+      }
+      const form = new FormData();
+      form.append("files", new Blob(["Must not be stored"]), "rejected.txt");
+      form.append("issue", JSON.stringify({ ...request.payload, dependencyIssueKeys: [issue.id] }));
+      const multipart = new Request("http://fixture.test", { method: request.method, body: form });
+      const response = await f.app.inject({ ...request, headers: { "content-type": multipart.headers.get("content-type")! }, payload: Buffer.from(await multipart.arrayBuffer()) });
+      assert.equal(response.statusCode, 400, response.body);
+      assert.equal(response.json().error, "invalid_issue");
+    }
+    for (const field of ["versionName", "parentIssueKey", "issue"]) {
+      const form = new FormData();
+      form.append("issue", JSON.stringify(issuePayload("orders", "prod")));
+      form.append("files", new Blob(["staged first"]), "staged.txt");
+      form.append(field, new Blob(["invalid"]), "unexpected.txt");
+      const multipart = new Request("http://fixture.test", { method: "POST", body: form });
+      const response = await f.app.inject({
+        method: "POST",
+        url: "/api/issues",
+        headers: { "content-type": multipart.headers.get("content-type")! },
+        payload: Buffer.from(await multipart.arrayBuffer()),
+      });
+      assert.equal(response.statusCode, 400, response.body);
+      assert.equal(response.json().error, "invalid_issue");
+    }
+    assert.deepEqual(
+      (await readdir(path.join(f.root, "control"))).filter((name) => name.startsWith("attachment-upload-")),
+      [],
+    );
+    for (const action of ["approval", "version-merge", "version-revert"])
+      assert.equal((await f.app.inject({ method: "POST", url: `${url}/${action}`, payload: { contentRevision: 0 } })).statusCode, 404);
+    assert.equal((await f.app.inject({ url: "/api/version-merges" })).statusCode, 404);
+    assert.deepEqual((await f.app.inject({ url: "/api/issues" })).json(), list);
+    assert.deepEqual((await f.app.inject({ url })).json(), detail);
+    assert.equal(f.engine.enqueued.length, 1);
+    assert.deepEqual(f.engine.closedSessions, []);
+  } finally {
+    await f.cleanup();
+  }
+});
 
 test("every edit requires a valid version before metadata, attachments or session state can change", async () => {
   const f = await createApiFixture();
@@ -845,7 +905,7 @@ test("plans and applies read-only scope transitions with stale-plan protection",
     assert.equal(planResponse.statusCode, 200, planResponse.body);
     const plan = (await json(planResponse)) as { planHash: string; expectedIssueUpdatedAt: string; action: string; repositories: { added: unknown[]; removed: unknown[] } };
     assert.equal(plan.action, "rebind_read_only");
-    assert.equal(plan.repositories.added.length, 1);
+    assert.deepEqual(plan.repositories.added, []);
     assert.equal(plan.repositories.removed.length, 1);
 
     const stale = await fixture.app.inject({
@@ -886,7 +946,7 @@ test("plans and applies read-only scope transitions with stale-plan protection",
     assert.equal(detail.scopeTransitions[0]!.planHash, plan.planHash);
     assert.deepEqual(detail.scopeTransitions[0]!.from, { service: { key: "alpha", name: "Alpha" }, workMode: "test_analysis" });
     assert.deepEqual(detail.scopeTransitions[0]!.to, { service: { key: "beta", name: "Beta" }, workMode: "production_analysis" });
-    assert.deepEqual(detail.scopeTransitions[0]!.repositories, { retained: [], added: ["https://example.test/beta.git"], removed: ["https://example.test/alpha.git"] });
+    assert.deepEqual(detail.scopeTransitions[0]!.repositories, { retained: [], added: [], removed: ["https://example.test/alpha.git"] });
     assert.equal((await fixture.app.inject({ method: "POST", url: `/api/issues/${issue.id}/development` })).statusCode, 404);
 
     fixture.engine.running.clear();

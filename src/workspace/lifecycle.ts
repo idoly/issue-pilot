@@ -1,3 +1,4 @@
+import { cleanWorkspaceArtifacts, workspaceArtifacts } from "./build-artifacts.ts";
 import { OperationError } from "../operation-error.ts";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath, rename, rm } from "node:fs/promises";
@@ -18,7 +19,8 @@ import { DomainError, OPERATIONAL_FAILURE_CODES } from "../domain/errors.ts";
 import { SerialQueue } from "../serial.ts";
 import { executeLocalCommand } from "../process.ts";
 import { transitionIssue } from "../issues/status.ts";
-import { issueRepositoryWorkspaceNames, WorktreeManager, WorktreeRollbackFailure } from "./git.ts";
+import { moveWithDetachedCheckouts, mountCheckout } from "./checkout-overlay.ts";
+import { issueRepositoryStorePath, issueRepositoryWorkspaceNames, WorktreeManager, WorktreeRollbackFailure } from "./git.ts";
 import { developmentWorktreeMode, IssueProjectManager, replaceIssueRepositoryRows, type ExpectedRepository } from "./project.ts";
 import { inspectReleasedRepositories } from "./runtime.ts";
 import { issueServiceRepositoryUrls } from "./issue-services.ts";
@@ -111,12 +113,12 @@ function issueScopeState({ issue, workspace, environmentKind }: IssueRow): Issue
   return { environmentKind, issueType: issue.type, status: issue.status, workspaceStatus: workspace.status };
 }
 
-/** Complete apparent disk usage of a path in bytes; a missing path measures zero. */
+/** Count allocated blocks once. Exclude mounted views of the shared base and private upper directory. */
 export async function directoryBytes(candidate: string): Promise<number> {
   if (!(await pathExists(candidate))) return 0;
   const { diskUsageMs, diskUsageOutputBytes } = issuePilotConfig.limits.process;
   // A nonzero exit can include a lower bound. It cannot serve as a complete measurement.
-  const measured = await executeLocalCommand("du", ["-sk", "--", candidate], { timeout: diskUsageMs, maxOutputBytes: diskUsageOutputBytes });
+  const measured = await executeLocalCommand("du", ["-skx", "--", candidate], { timeout: diskUsageMs, maxOutputBytes: diskUsageOutputBytes });
   if (measured.code !== 0) throw new Error("workspace_disk_usage_failed", { cause: new Error(measured.stderr) });
   const stdout = measured.stdout;
   const kibibytes = Number(stdout.trim().split(/\s+/, 1)[0]);
@@ -327,6 +329,34 @@ export class WorkspaceLifecycleManager {
     this.statisticsError = null;
   }
 
+  async artifacts(issueId: string, authorize: () => Promise<string>, tokens?: string[]) {
+    const run = async (reservation: AgentReservation) => {
+      await authorize();
+      const { issue, workspace } = await this.issueRow(issueId);
+      if (isWorkspaceBusy(workspace.status)) throw new DomainError("workspace_busy", "conflict");
+      if (tokens) await reservation.closeSession(issueId);
+      const repositories = await this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issueId));
+      const subject = await authorize();
+      const groups = await workspaceArtifacts(this.stateRoot, issue.key, repositories, subject);
+      if ((await authorize()) !== subject) throw new DomainError("configuration_changed", "conflict");
+      if (!tokens) return { artifacts: groups.map(({ summary }) => summary) };
+      return cleanWorkspaceArtifacts(groups, tokens);
+    };
+    if (!tokens) return this.exclusive(() => this.engine.runExclusive([issueId], run));
+    try {
+      return await this.withIssueReservation(
+        issueId,
+        run,
+        (error) => {
+          throw error;
+        },
+        authorize,
+      );
+    } finally {
+      if (!this.stopping) void this.sampleStats().catch(() => undefined);
+    }
+  }
+
   async releaseIssue(issueId: string, authorize?: () => Promise<unknown>): Promise<WorkspaceReleaseResult> {
     return this.withIssueReservation(
       issueId,
@@ -390,7 +420,17 @@ export class WorkspaceLifecycleManager {
     this.statisticsError = null;
     this.notifyStatistics();
     return this.background(async () => {
-      const { policy, issueRows } = await this.queue.run(async () => ({ policy: this.policy, issueRows: await this.issueRows() }));
+      const { policy, issueRows, withRepositories } = await this.queue.run(async () => ({
+        policy: this.policy,
+        issueRows: await this.issueRows(),
+        withRepositories: new Set(
+          this.database
+            .selectDistinct({ issueId: issueRepositories.issueId })
+            .from(issueRepositories)
+            .all()
+            .map(({ issueId }) => issueId),
+        ),
+      }));
       const failures: Array<{ issueKey: string; error: unknown }> = [];
       // Measure per Issue: one unmeasurable tree must not abort maintenance.
       const measuredWorkspaces = await this.inBatches(issueRows, policy.taskConcurrency, async ({ issue }) => {
@@ -415,7 +455,8 @@ export class WorkspaceLifecycleManager {
       const attemptedIssues = new Set<string>();
       // An unmeasured workspace has no known bytes, so it is left for the next cycle instead of being released blind.
       const candidates = issueRows.filter(
-        ({ issue, environmentKind, workspace }) => environmentKind === "dev" && issue.status === "resolved" && (workspaceBytes.get(issue.id) ?? 0) > 0 && !workspace.releasedAt,
+        ({ issue, environmentKind, workspace }) =>
+          environmentKind === "dev" && issue.status === "resolved" && (workspaceBytes.get(issue.id) ?? 0) > 0 && !workspace.releasedAt && withRepositories.has(issue.id),
       );
       const releaseCandidate = async (candidate: IssueRow) => {
         const { id, key } = candidate.issue;
@@ -649,7 +690,8 @@ export class WorkspaceLifecycleManager {
     };
     const repositoryState = classifyRepositoryState(repositories);
     const workspaceRoot = issueRoot(this.stateRoot, issue.key);
-    if (repositoryState === "development_workspace") {
+    if (!repositories.length || repositoryState === "development_workspace") {
+      if (workspace.releasedAt) throw new WorkspaceRestoreRefusal("development_repository_state_invalid");
       // The root owner rejects redirected roots; only a missing root is the operator-facing refusal.
       await assertIssueRoot(this.stateRoot, issue.key).catch((error: unknown) => {
         if (error instanceof Error && error.message === "issue_root_missing") throw new WorkspaceRestoreRefusal("workspace_missing", { cause: error });
@@ -719,8 +761,6 @@ export class WorkspaceLifecycleManager {
         const { issue } = await this.issueRow(issueId);
         const [reference] = await this.database.select({ id: issueRelations.issueId }).from(issueRelations).where(eq(issueRelations.relatedIssueId, issueId)).limit(1);
         if (reference) throw new IssueDeletionRefusal("issue_is_related_context");
-        const [child] = await this.database.select({ id: issues.id }).from(issues).where(eq(issues.parentIssueId, issueId)).limit(1);
-        if (child) throw new IssueDeletionRefusal("version_has_children");
         const root = issueRoot(this.stateRoot, issue.key);
         const repositories = await this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issueId));
         const state = classifyRepositoryState(repositories);
@@ -745,14 +785,27 @@ export class WorkspaceLifecycleManager {
         // Private Git and its worktrees share this root. Stage them intact: database failure
         // restores the original files, permissions and index without reconstructing a checkout.
         // No Git operation runs at the temporary location or publishes the private branch.
-        await rename(root, staged);
+        const detached: { store: string; workspace: string }[] = [];
+        let moved = false;
         try {
+          await moveWithDetachedCheckouts(root, async (detach) => {
+            for (const repository of active) {
+              const store = issueRepositoryStorePath(this.stateRoot, issue.key, repository.url);
+              const workspace = repository.localPath!;
+              if (await detach(store, workspace)) detached.push({ store, workspace });
+            }
+            await rename(root, staged);
+            moved = true;
+          });
           this.database.transaction((transaction) => {
             transaction.delete(issues).where(eq(issues.id, issueId)).run();
           });
         } catch (error) {
           try {
-            await rename(staged, root);
+            if (moved) await rename(staged, root);
+            const results = await Promise.allSettled(detached.map(({ store, workspace }) => mountCheckout(store, workspace)));
+            const failures = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
+            if (failures.length) throw new AggregateError(failures);
           } catch (rollbackError) {
             throw new OperationError("issue_delete_rollback_failed", "unknown", { cause: new AggregateError([error, rollbackError]) });
           }
@@ -783,7 +836,8 @@ export class WorkspaceLifecycleManager {
     const repositoryState = classifyRepositoryState(repositories);
     // A released snapshot has no code bytes to subtract; only the resulting footprint is used.
     const inspection = await this.inspectLocked(issueRow, repositories, repositoryState === "development_snapshot" ? 0 : undefined);
-    if (["issue_not_resolved", "issue_already_running", "workspace_busy", "workspace_missing"].includes(inspection.blockedReason ?? "")) throw new WorkspaceReleaseRefusal(inspection.blockedReason!);
+    if (inspection.blockedReason && ["issue_not_resolved", "issue_already_running", "workspace_busy", "workspace_missing", "workspace_not_releasable"].includes(inspection.blockedReason))
+      throw new WorkspaceReleaseRefusal(inspection.blockedReason);
     let names: Map<string, string>;
     try {
       names = issueRepositoryWorkspaceNames(repositories);
@@ -865,7 +919,8 @@ export class WorkspaceLifecycleManager {
     else {
       const repositories = knownRepositories ?? (await this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issue.id)));
       const state = classifyRepositoryState(repositories);
-      if (state === "development_snapshot") {
+      if (!repositories.length && !workspace.releasedAt) blockedReason = "workspace_not_releasable";
+      else if (state === "development_snapshot") {
         if (!workspace.releasedAt) blockedReason = "development_repository_state_invalid";
         else
           try {

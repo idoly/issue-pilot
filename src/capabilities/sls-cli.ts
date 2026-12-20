@@ -90,6 +90,14 @@ function cliFailure(stderr: string): string {
   return providerErrors.get(code ?? "") ?? (status ? `sls_http_${status}` : undefined) ?? networkErrors.get(code ?? "") ?? "sls_query_failed";
 }
 
+/** A fresh HOME has no saved opt-outs. Neither version checks nor telemetry belong to a query. */
+export function aliyunEnvironment(directory: string): Record<string, string> {
+  const environment: Record<string, string> = { HOME: directory, ALIBABA_CLOUD_CLI_TELEMETRY_DISABLE: "1", ALIBABA_CLOUD_CLI_NO_UPDATE_NOTIFIER: "1" };
+  for (const name of ["PATH", "LANG", "LC_ALL", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"])
+    if (process.env[name] !== undefined) environment[name] = process.env[name]!;
+  return environment;
+}
+
 /** Invoke only the read-only GetLogsV2 action; credentials never enter argv or returned diagnostics. */
 export async function readSlsCli(configured: CapabilityConfig<"sls">, query: SlsQuery, signal: AbortSignal, executor: CommandExecutor = localCommandExecutor) {
   signal.throwIfAborted();
@@ -115,9 +123,7 @@ export async function readSlsCli(configured: CapabilityConfig<"sls">, query: Sls
       }),
       { mode: 0o600, flag: "wx" },
     );
-    const environment: Record<string, string> = { HOME: directory };
-    for (const name of ["PATH", "LANG", "LC_ALL", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR"])
-      if (process.env[name] !== undefined) environment[name] = process.env[name]!;
+    const environment = aliyunEnvironment(directory);
     const records: unknown[] = [];
     let recordsBytesUpperBound = 0;
     let analysis = false;

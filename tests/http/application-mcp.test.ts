@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createApiFixture, createIssue, createService } from "./fixture.ts";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { openDatabase } from "../../src/db/client.ts";
@@ -17,6 +16,33 @@ import { IssueWorkFileStore } from "../../src/workspace/work-files.ts";
 const text = (result: unknown): string => JSON.stringify(result);
 // Larger than one MCP response, yet within the read budget, so it must stay readable page by page.
 const largeLog = Array.from({ length: 150_000 }, (_, index) => `line ${index} ${"x".repeat(10)}`).join("\n");
+
+test("accepts legacy Streamable HTTP messages without a session", async () => {
+  const f = await createApiFixture();
+  try {
+    const headers = { accept: "application/json, text/event-stream", "content-type": "application/json" };
+    const init = await f.app.inject({
+      method: "POST",
+      url: "/mcp",
+      headers,
+      payload: { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "legacy", version: "1" } } },
+    });
+    assert.equal(init.statusCode, 200, init.body);
+    assert.equal(init.json().result.protocolVersion, "2025-03-26");
+    assert.equal(init.headers["mcp-session-id"], undefined);
+    const response = await f.app.inject({
+      method: "POST",
+      url: "/mcp",
+      headers,
+      payload: { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "issues_search", arguments: {} } },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(response.headers["cache-control"], "private, no-store");
+    assert.deepEqual(response.json(), { jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text: JSON.stringify({ total: 0, offset: 0, items: [], nextOffset: null }) }] } });
+  } finally {
+    await f.cleanup();
+  }
+});
 
 test("uses one opaque revision without exposing Workspace diagnostics in MCP projections", async () => {
   const f = await createApiFixture();
@@ -40,7 +66,7 @@ test("uses one opaque revision without exposing Workspace diagnostics in MCP pro
     assert.equal(detail.revision, summary.revision);
     assert.equal(detail.workspace.lastError, diagnostic);
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)) as Parameters<Client["connect"]>[0]);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)));
     for (const result of [await client.callTool({ name: "issue_get", arguments: { key: issue.id } }), await client.callTool({ name: "issues_search", arguments: { query: "Revision fixture" } })]) {
       assert.equal(result.isError, undefined, text(result));
       assert.ok(text(result).includes(String(issue.id)));
@@ -78,7 +104,7 @@ test("serves application reads over stateless Streamable HTTP without starting a
     workbookDownloads = 0;
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
     const transport = new StreamableHTTPClientTransport(new URL(`${address}/mcp`));
-    await client.connect(transport as Parameters<Client["connect"]>[0]);
+    await client.connect(transport);
     const listed = await client.listTools();
     const endpointResponse = await f.app.inject({ method: "GET", url: "/api/endpoints" });
     assert.equal(endpointResponse.statusCode, 200);
@@ -185,7 +211,7 @@ test("MCP reads listed nested work files while enforcing private-file and traver
     await writeFile(path.join(outside, "secret.csv"), "outside private bytes");
     await symlink(outside, path.join(root, "escape"));
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)) as Parameters<Client["connect"]>[0]);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)));
     detailReads = 0;
     const listing = await client.callTool({ name: "work_files", arguments: { key: issue.id, path: directory } });
     assert.equal(listing.isError, undefined);
@@ -228,16 +254,16 @@ test("MCP reads listed nested work files while enforcing private-file and traver
   }
 });
 
-test("MCP creates an Issue with text and binary attachments exceeding the former 1 MiB request limit", async () => {
+test("MCP creates an Issue with text and binary attachments exceeding the SDK’s 4 MiB request limit", async () => {
   const f = await createApiFixture(),
     client = new Client({ name: "attachment-fixture", version: "1" });
   const database = openDatabase(f.databaseFile);
   try {
     await createService(f.app, "MCP Attachments", ["test"]);
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)) as Parameters<Client["connect"]>[0]);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)));
     const csv = Buffer.from("编号,结果\n00123,完成\n"),
-      binary = Buffer.alloc(1100 * 1024, 0xa5),
+      binary = Buffer.alloc(4 * 1024 * 1024 + 1, 0xa5),
       largeText = Buffer.from(largeLog);
     const result = await client.callTool({
       name: "issue_create",
@@ -300,7 +326,7 @@ test("MCP attachment validation rejects invalid input before creating an Issue",
   try {
     await createService(f.app, "MCP Invalid Attachments", ["test"]);
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)) as Parameters<Client["connect"]>[0]);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)));
     for (const attachment of [
       { fileName: "../secret.txt", contentBase64: "YQ==" },
       { fileName: "folder\\secret.txt", contentBase64: "YQ==" },
@@ -330,7 +356,7 @@ test("MCP attachment failure rolls back files and Issue and permits an explicit 
   try {
     await createService(f.app, "MCP Rollback", ["test"]);
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)) as Parameters<Client["connect"]>[0]);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)));
     database.client.exec("CREATE TRIGGER reject_mcp_attachment BEFORE INSERT ON issue_attachments BEGIN SELECT RAISE(ABORT, 'private-attachment-failure'); END");
     const args = { title: "Rollback", serviceKey: "mcp-rollback", workMode: "test_analysis", attachments: [{ fileName: "evidence.txt", contentBase64: "ZXZpZGVuY2U=" }] };
     const failed = await client.callTool({ name: "issue_create", arguments: args });
@@ -375,7 +401,7 @@ test("pins the default MCP identity for internal API dispatch without falling ba
     assert.equal(created.statusCode, 201, created.body);
     assert.equal(JSON.parse((await f.app.inject({ method: "GET", url: "/api/me" })).body).subject, owner);
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)) as Parameters<Client["connect"]>[0]);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)));
     armed = true;
     const result = await client.callTool({ name: "users_list", arguments: {} });
     assert.equal(result.isError, true, JSON.stringify(result));
@@ -425,7 +451,7 @@ test("work_file_read rechecks the budget when a file grows after its listed size
       if (url.startsWith(`/api/issues/${issue.id}/files/download`)) await truncate(file, readBytes + 1);
     };
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)) as Parameters<Client["connect"]>[0]);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)));
     const result = await client.callTool({ name: "work_file_read", arguments: { key: issue.id, path: "growing.log" } });
     assert.equal(result.isError, undefined, text(result));
     const read = JSON.parse((result.content as Array<{ text: string }>)[0]!.text);
@@ -451,7 +477,7 @@ test("rejects MCP attachments above the in-memory budget before decoding them", 
   try {
     await createService(f.app, "MCP Budget", ["test"]);
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)) as Parameters<Client["connect"]>[0]);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)));
     const oversized = "A".repeat(Math.ceil((issuePilotConfig.limits.mcpServer.attachmentBytes * 4) / 3) + 5);
     const tooLarge = await client.callTool({
       name: "issue_create",

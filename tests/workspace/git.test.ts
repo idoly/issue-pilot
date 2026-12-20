@@ -16,7 +16,7 @@ import {
 } from "../../src/workspace/git.ts";
 import { publishIssueBranch } from "../../src/workspace/issue-git.ts";
 import { claimIssueRoot, issueRoot, sharedCheckoutsRoot } from "../../src/workspace/state.ts";
-import { git } from "../helpers/git.ts";
+import { createBareRemote, git } from "../helpers/git.ts";
 
 test("Git preparation rejects missing and redirected Issue roots before touching repositories", async () => {
   const state = await mkdtemp(join(tmpdir(), "issue-pilot-git-root-"));
@@ -44,6 +44,88 @@ test("Git preparation rejects missing and redirected Issue roots before touching
   } finally {
     await rm(state, { recursive: true, force: true });
   }
+});
+
+test("a damaged shared store cannot redirect publication to an enclosing checkout", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "issue-pilot-parent-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const state = join(root, "state"),
+    url = join(root, "origin"),
+    issueKey = "ISSUE-20261024-892";
+  await git(["init", "-b", "parent", root]);
+  await git(["-C", root, "commit", "--allow-empty", "-m", "parent"]);
+  const refs = await git(["-C", root, "show-ref"]);
+  await git(["init", "-b", "main", url]);
+  await git(["-C", url, "commit", "--allow-empty", "-m", "source"]);
+  await claimIssueRoot(state, issueKey);
+  const manager = new WorktreeManager(state);
+  const { workspacePath, workingBranch } = await manager.prepare({ issueKey, workspaceName: "repo", url, baseBranch: "main", mode: "hotfix" });
+  await unlink(join(repositoryStorePath(state, url), "HEAD"));
+  await assert.rejects(manager.remove(url, workspacePath, workingBranch!));
+  assert.equal(await git(["-C", root, "show-ref"]), refs);
+  await assert.rejects(access(join(root, ".git", "FETCH_HEAD")), { code: "ENOENT" });
+  await access(join(workspacePath, ".git"));
+});
+
+test("release refuses a legacy linked checkout whose store no longer declares itself bare", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "issue-pilot-linked-drift-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { remote: url } = await createBareRemote(root);
+  const state = join(root, "state");
+  const issueKey = "ISSUE-20261024-894";
+  await claimIssueRoot(state, issueKey);
+  const manager = new WorktreeManager(state);
+  const input = { issueKey, workspaceName: "repo", url, mode: "hotfix" as const };
+  const { cachePath, workspacePath, workingBranch } = await manager.prepare({ ...input, baseBranch: "main" });
+  const expectedCommit = await manager.remove(url, workspacePath, workingBranch!);
+  await git(["--git-dir", cachePath, "config", "core.bare", "true"]);
+  await git(["--git-dir", cachePath, "symbolic-ref", "HEAD", "refs/heads/main"]);
+  await manager.restoreLocal({ ...input, workspacePath, workingBranch: workingBranch!, expectedCommit });
+  const registration = await git(["-C", workspacePath, "rev-parse", "--absolute-git-dir"]);
+  assert.equal(registration.startsWith(join(cachePath, "worktrees") + "/"), true);
+  const file = join(workspacePath, "README.md");
+  await writeFile(file, "staged");
+  await git(["-C", workspacePath, "add", "README.md"]);
+  await writeFile(file, "unstaged");
+  await git(["--git-dir", cachePath, "config", "core.bare", "false"]);
+  const metadata = ["gitdir", "commondir", "HEAD", "index"].map((name) => join(registration, name));
+  const snapshot = () => Promise.all([join(workspacePath, ".git"), join(cachePath, "HEAD"), ...metadata, file].map((p) => readFile(p)));
+  const before = await snapshot();
+  await assert.rejects(manager.remove(url, workspacePath, workingBranch!, true), /workspace_git_binding_invalid/);
+  assert.deepEqual(await snapshot(), before);
+  await assert.rejects(git(["--git-dir", cachePath, "show-ref", "--exists", uncommittedCaptureRef(workingBranch!)]), { code: 2 });
+  await git(["--git-dir", cachePath, "config", "core.bare", "true"]);
+  assert.equal(await manager.remove(url, workspacePath, workingBranch!, true), expectedCommit);
+  await manager.restoreLocal({ ...input, workspacePath, workingBranch: workingBranch!, expectedCommit });
+  assert.equal(await readFile(file, "utf8"), "unstaged");
+  assert.equal(await git(["-C", workspacePath, "show", ":README.md"]), "staged");
+});
+
+test("a commit after publication prevents removal even with a clean tree and the same branch", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "issue-pilot-late-commit-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const state = join(root, "state"),
+    url = join(root, "origin"),
+    issueKey = "ISSUE-20261024-893";
+  await git(["init", "-b", "main", url]);
+  await git(["-C", url, "commit", "--allow-empty", "-m", "source"]);
+  await claimIssueRoot(state, issueKey);
+  const manager = new WorktreeManager(state);
+  const { workspacePath, workingBranch } = await manager.prepare({ issueKey, workspaceName: "repo", url, baseBranch: "main", mode: "hotfix" });
+  const internal = manager as unknown as { retainSnapshotCommit(store: string, commit: string): Promise<void> };
+  const retain = internal.retainSnapshotCommit.bind(manager);
+  t.mock.method(
+    internal,
+    "retainSnapshotCommit",
+    async (store: string, commit: string) => {
+      await retain(store, commit);
+      await git(["-C", workspacePath, "commit", "--allow-empty", "-m", "late commit"]);
+    },
+    { times: 1 },
+  );
+  await assert.rejects(manager.remove(url, workspacePath, workingBranch!), /working_branch_changed_during_release/);
+  assert.equal(await git(["-C", workspacePath, "log", "-1", "--format=%s"]), "late commit");
+  assert.equal(await manager.remove(url, workspacePath, workingBranch!), await git(["--git-dir", repositoryStorePath(state, url), "rev-parse", "refs/heads/" + workingBranch]));
 });
 
 test("creates an Issue branch only in its private store and publishes it on first use", async () => {
@@ -123,7 +205,9 @@ test("preparing an existing bound worktree leaves its valid Git metadata unchang
     await claimIssueRoot(join(root, "state"), input.issueKey);
     const prepared = await manager.prepare(input);
     const pointer = join(prepared.workspacePath, ".git");
-    const metadata = join(prepared.cachePath, "worktrees", basename(prepared.workspacePath));
+    const metadata = prepared.cachePath;
+    assert.equal(await git(["-C", prepared.workspacePath, "rev-parse", "--absolute-git-dir"]), metadata);
+    await assert.rejects(access(join(metadata, "worktrees")), { code: "ENOENT" });
     const backPointer = join(metadata, "gitdir");
     await writeFile(pointer, `gitdir: ${metadata}\n`);
     await writeFile(backPointer, `${pointer}\n`);
@@ -219,6 +303,85 @@ test("worktree removal preserves ignored files until they are explicitly removed
   }
 });
 
+test("release and rollback round-trip working bytes separately from Git's filtered index", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "issue-pilot-release-bytes-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { remote: url } = await createBareRemote(root, { files: { ".gitattributes": "*.txt text eol=lf\n*.ps1 text eol=crlf\n", "x.txt": "base\n", "script.ps1": "base\n" } });
+  const state = join(root, "state"),
+    issueKey = "ISSUE-20261220-993";
+  await claimIssueRoot(state, issueKey);
+  const manager = new WorktreeManager(state);
+  const req = { issueKey, url, mode: "hotfix" as const, baseBranch: "main", workspaceName: "repo" };
+  const { workingBranch, workspacePath, cachePath } = await manager.prepare(req);
+  await writeFile(join(cachePath, "info", "attributes"), "*.txt text eol=lf\n");
+  const working = join(workspacePath, "x.txt"),
+    script = join(workspacePath, "script.ps1");
+  const worktree = { ...req, workingBranch: workingBranch!, workspacePath };
+  const check = async (bytes: string) => {
+    assert.equal(await readFile(working, "utf8"), bytes);
+    assert.equal(await readFile(script, "utf8"), "base\n");
+  };
+  // Git reports clean because both files still hash to their committed blobs.
+  await writeFile(working, "base\r\n");
+  await writeFile(script, "base\n");
+  await git(["-C", workspacePath, "add", "x.txt", "script.ps1"]);
+  assert.equal(await git(["-C", workspacePath, "status", "--porcelain"]), "");
+  const expectedCommit = await manager.remove(url, workspacePath, workingBranch!, true);
+  await manager.restoreLocal({ ...worktree, expectedCommit });
+  await check("base\r\n");
+  await writeFile(working, "stage\r\n");
+  await git(["-C", workspacePath, "add", "x.txt"]);
+  const staged = await git(["-C", workspacePath, "write-tree"]);
+  await writeFile(working, "alpha\r\nbeta\r\n");
+  await assert.rejects(
+    manager.removeBatch({
+      ...req,
+      worktrees: [worktree],
+      preserveUncommitted: true,
+      finalize: async () => {
+        throw new Error("rollback");
+      },
+    }),
+    /rollback/,
+  );
+  await check("alpha\r\nbeta\r\n");
+  assert.equal(await git(["-C", workspacePath, "write-tree"]), staged);
+});
+
+test("a legacy filtered capture uses checkout attributes and survives a failed reopen", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "issue-pilot-legacy-capture-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { remote: url } = await createBareRemote(root, { files: { ".gitattributes": "*.ps1 text eol=crlf\n", "run.ps1": "base\n" } });
+  const state = join(root, "state"),
+    issueKey = "ISSUE-20261220-994";
+  await claimIssueRoot(state, issueKey);
+  const manager = new WorktreeManager(state);
+  const req = { issueKey, url, mode: "hotfix" as const, baseBranch: "main", workspaceName: "repo" };
+  const { workingBranch, workspacePath, cachePath, baseCommit } = await manager.prepare(req);
+  const local = ["-C", workspacePath];
+  const file = join(workspacePath, "run.ps1");
+  await writeFile(file, "changed\r\n");
+  await git([...local, "add", "run.ps1"]);
+  const staged = await git([...local, "commit-tree", await git([...local, "write-tree"]), "-p", baseCommit, "-m", "staged"]);
+  const legacy = await git([...local, "commit-tree", await git([...local, "write-tree"]), "-p", baseCommit, "-p", staged, "-m", "issue-pilot: uncommitted changes at release"]);
+  await manager.remove(url, workspacePath, workingBranch!, true);
+  await git(["--git-dir", cachePath, "update-ref", uncommittedCaptureRef(workingBranch!), legacy]);
+  const input = { ...req, workingBranch: workingBranch!, existingBaseCommit: baseCommit, expectedWorkingCommit: baseCommit };
+  await assert.rejects(
+    manager.prepareBatch({
+      worktrees: [input],
+      finalize: async () => {
+        assert.equal(await readFile(file, "utf8"), "changed\r\n");
+        throw new Error("legacy_rollback");
+      },
+    }),
+    { message: "legacy_rollback" },
+  );
+  await assert.rejects(access(workspacePath), { code: "ENOENT" });
+  await manager.prepare(input);
+  assert.equal(await readFile(file, "utf8"), "changed\r\n");
+});
+
 test("release captures every uncommitted file and reopening restores the exact working state", async () => {
   const root = await mkdtemp(join(tmpdir(), "issue-pilot-release-capture-"));
   try {
@@ -279,7 +442,7 @@ test("release captures every uncommitted file and reopening restores the exact w
     await git(["-C", workspace, "reset", "-q", "--hard"]);
     await git(["-C", workspace, "clean", "-q", "-fdx"]);
     await manager.removeBatch({ ...batch, preserveUncommitted: true });
-    assert.equal(await git(["-C", prepared.cachePath, "for-each-ref", uncommittedCaptureRef(branch)]), "");
+    assert.equal(await git(["-C", prepared.cachePath, "rev-parse", `${uncommittedCaptureRef(branch)}^{tree}`]), await git(["-C", prepared.cachePath, "rev-parse", `${tip}^{tree}`]));
     await manager.prepare(reopen);
     assert.equal(await status(), "");
 
@@ -532,6 +695,10 @@ test("shared snapshots are read-only, unregistered Git views that share unchange
     await writeFile(join(source, "changed.txt"), "first\n");
     await writeFile(join(source, "run.sh"), "#!/bin/sh\n", { mode: 0o755 });
     await symlink("changed.txt", join(source, "link"));
+    const outside = join(root, "outside");
+    await mkdir(outside);
+    await writeFile(join(outside, "same"), "same", { mode: 0o444 });
+    await symlink(outside, join(source, "previous-link"));
     await git(["-C", source, "add", "."]);
     await git(["-C", source, "commit", "-m", "first"]);
     await git(["clone", "--bare", source, remote]);
@@ -539,6 +706,10 @@ test("shared snapshots are read-only, unregistered Git views that share unchange
     const manager = new WorktreeManager(join(root, "state"));
     const first = await manager.prepareShared({ url: remote, baseBranch: "main" });
     await writeFile(join(source, "changed.txt"), "second\n");
+    await unlink(join(source, "previous-link"));
+    await mkdir(join(source, "previous-link"));
+    await writeFile(join(source, "previous-link/same"), "same");
+    await git(["-C", source, "add", "previous-link"]);
     await git(["-C", source, "commit", "-am", "second"]);
     await git(["-C", source, "push", "-q", "origin", "main"]);
     const second = await manager.prepareShared({ url: remote, baseBranch: "main" });
@@ -561,6 +732,7 @@ test("shared snapshots are read-only, unregistered Git views that share unchange
       lstat(join(second.workspacePath, "changed.txt")),
     ]);
     assert.equal(unchangedSecond.ino, unchangedFirst.ino);
+    assert.notEqual((await lstat(join(second.workspacePath, "previous-link/same"))).ino, (await lstat(join(outside, "same"))).ino);
     assert.notEqual(changedSecond.ino, changedFirst.ino);
     assert.equal(await readFile(join(second.workspacePath, "changed.txt"), "utf8"), "second\n");
     await WorktreeManager.assertSharedState(join(root, "state"));
@@ -586,6 +758,10 @@ test("the snapshot audit applies checkout conversions and accepts recorded gitli
       remote = join(root, "remote.git"),
       state = join(root, "state");
     await git(["init", "-b", "main", source]);
+    // The committed CRLF blob must also pass after a later attributes change.
+    await writeFile(join(source, "legacy.ps1"), "exit 1\r\n");
+    await git(["-C", source, "add", "legacy.ps1"]);
+    await git(["-C", source, "commit", "-m", "before attributes"]);
     await writeFile(join(source, ".gitattributes"), "*.ps1 text eol=crlf\n");
     await writeFile(join(source, "stop.ps1"), "Write-Host stop\nexit 0\n");
     await git(["-C", source, "add", "."]);
@@ -667,6 +843,27 @@ test("refuses to create a shared checkout through a redirected parent", async ()
   }
 });
 
+test("a tag cannot substitute for a deleted branch even with a warm cache", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "issue-pilot-missing-branch-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { remote: url, source } = await createBareRemote(root);
+  const state = join(root, "state");
+  const manager = new WorktreeManager(state);
+  const input = { url, baseBranch: "main" };
+  const cached = await manager.prepareShared(input);
+  await git(["-C", source, "commit", "--allow-empty", "-m", "new"]);
+  await git(["-C", source, "push", url, "HEAD:refs/heads/next", "HEAD:refs/tags/main"]);
+  await git(["--git-dir", url, "symbolic-ref", "HEAD", "refs/heads/next"]);
+  await git(["--git-dir", url, "update-ref", "-d", "refs/heads/main"]);
+  const issueKey = "ISSUE-20261220-991";
+  await claimIssueRoot(state, issueKey);
+  await assert.rejects(manager.prepareShared(input), /git_failed|workspace_git_remote_ref_invalid/);
+  await assert.rejects(manager.prepare({ ...input, issueKey, workspaceName: "repo", mode: "hotfix" }), /git_failed|workspace_git_remote_ref_invalid/);
+  assert.equal(await manager.openSharedCheckout(url, cached.baseCommit), cached.workspacePath);
+  await git(["-C", source, "push", url, "HEAD:refs/heads/main"]);
+  assert.equal((await manager.prepareShared(input)).baseCommit, await git(["-C", source, "rev-parse", "HEAD"]));
+});
+
 for (const development of [false, true])
   test(`uses the configured remote branch despite a shadowing tag for ${development ? "development" : "read-only"} preparation`, async () => {
     const root = await mkdtemp(join(tmpdir(), "issue-pilot-git-ref-shadow-"));
@@ -745,7 +942,7 @@ test("shares immutable latest baselines for read-only environments and creates p
     await git(["-C", hotfix.workspacePath, "commit", "-m", "branch snapshot"]);
     const commit = await git(["-C", hotfix.workspacePath, "rev-parse", "HEAD"]);
     assert.doesNotMatch(await readFile(join(hotfix.workspacePath, ".git"), "utf8"), new RegExp(root));
-    assert.doesNotMatch(await readFile(join(hotfix.cachePath, "worktrees", basename(hotfix.workspacePath), "gitdir"), "utf8"), new RegExp(root));
+    assert.doesNotMatch(await readFile(join(hotfix.cachePath, "gitdir"), "utf8"), new RegExp(root));
     assert.equal(await worktreeManager.remove(remote, hotfix.workspacePath, hotfix.workingBranch!), commit);
     const checkout = join(sharedCheckoutsRoot(stateRoot), basename(repositoryStorePath(stateRoot, remote)), commit);
     await assert.rejects(access(checkout), { code: "ENOENT" });
@@ -793,8 +990,48 @@ test("shares immutable latest baselines for read-only environments and creates p
     });
     assert.equal(await git(["-C", unexpected.workspacePath, "branch", "--show-current"]), unexpected.workingBranch);
 
+    // A released repository from the old layout remains bare. Its registered checkout has
+    // a separate index and needs Git's own remove/prune recovery on a failed release.
+    await worktreeManager.remove(remote, unexpected.workspacePath, unexpected.workingBranch!);
+    await git(["-C", unexpected.cachePath, "config", "core.bare", "true"]);
     const internal = worktreeManager as unknown as { git(args: string[]): Promise<string> };
     const runGit = internal.git.bind(worktreeManager);
+    const cancelled = new AbortController();
+    internal.git = async (args) => {
+      const result = await runGit(args);
+      if (args.includes("worktree") && args.includes("add")) {
+        cancelled.abort();
+        cancelled.signal.throwIfAborted();
+      }
+      return result;
+    };
+    await assert.rejects(
+      worktreeManager.withSignal(cancelled.signal, () =>
+        worktreeManager.prepare({
+          issueKey: "ISSUE-20260805-013",
+          workspaceName: "unexpected-name",
+          url: remote,
+          baseBranch: "main",
+          mode: "hotfix",
+          workingBranch: unexpected.workingBranch!,
+          expectedWorkingCommit: unexpectedCommit,
+        }),
+      ),
+      { name: "AbortError" },
+    );
+    internal.git = runGit;
+    await assert.rejects(access(unexpected.workspacePath), { code: "ENOENT" });
+    assert.ok(!(await git(["--git-dir", unexpected.cachePath, "worktree", "list", "--porcelain"])).includes(unexpected.workspacePath));
+    await worktreeManager.restoreLocal({
+      issueKey: "ISSUE-20260805-013",
+      workspaceName: "unexpected-name",
+      url: remote,
+      mode: "hotfix",
+      workingBranch: unexpected.workingBranch!,
+      expectedCommit: unexpectedCommit,
+      workspacePath: unexpected.workspacePath,
+    });
+    assert.match(await readFile(join(unexpected.workspacePath, ".git"), "utf8"), /worktrees\//);
     let simulatedRemoveFailure = false;
     internal.git = async (args) => {
       if (!simulatedRemoveFailure && args.includes("worktree") && args.includes("remove")) {
@@ -950,13 +1187,13 @@ test("interrupted first-time Git initialization leaves no partial store or regis
     const input = { issueKey: "ISSUE-20261118-902", workspaceName: "repo", url, baseBranch: "main", mode: "hotfix" as const };
     await claimIssueRoot(state, input.issueKey);
     const manager = new WorktreeManager(state),
-      internal = manager as unknown as { git(args: string[]): Promise<string> };
-    const run = internal.git.bind(manager);
-    for (const phase of ["init", "worktree add"]) {
+      internal = manager as unknown as { gitWith(env: Record<string, string>, args: string[]): Promise<string> };
+    const run = internal.gitWith.bind(manager);
+    for (const phase of ["init", "checkout"]) {
       const controller = new AbortController();
-      internal.git = async (args) => {
-        const result = await run(args);
-        if (!controller.signal.aborted && (phase === "init" ? args[0] === "init" : args.includes("worktree") && args.includes("add"))) {
+      internal.gitWith = async (env, args) => {
+        const result = await run(env, args);
+        if (!controller.signal.aborted && (phase === "init" ? args[0] === "init" : args.includes("read-tree"))) {
           controller.abort();
           controller.signal.throwIfAborted();
         }
@@ -970,7 +1207,7 @@ test("interrupted first-time Git initialization leaves no partial store or regis
       await assert.rejects(access(issueRepositoryStorePath(state, input.issueKey, url)), { code: "ENOENT" });
       await assert.rejects(access(join(issueRoot(state, input.issueKey), "repo")), { code: "ENOENT" });
     }
-    internal.git = run;
+    internal.gitWith = run;
     const prepared = await manager.prepare(input);
     assert.equal(await git(["-C", prepared.workspacePath, "rev-parse", "HEAD"]), prepared.baseCommit);
   } finally {

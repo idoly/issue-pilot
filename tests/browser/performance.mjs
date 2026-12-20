@@ -4,7 +4,6 @@ import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { eq } from "drizzle-orm";
@@ -13,10 +12,10 @@ import { createPrivateSessionManager } from "../../src/agent/pi-session.ts";
 import { openDatabase } from "../../src/db/client.ts";
 import { agentSessions, issueRepositories, issueWorkspaces, issues } from "../../src/db/schema.ts";
 import { buildApi } from "../../src/http/api.ts";
-import { issueRepositoryStorePath, repositoryStorePath } from "../../src/workspace/git.ts";
-import { createPrivateIssueBranch } from "../../src/workspace/issue-git.ts";
+import { WorktreeManager } from "../../src/workspace/git.ts";
 import { issueRoot } from "../../src/workspace/state.ts";
 import { createService, createIssue, modelCatalog, TestAgentController } from "../http/fixture.ts";
+import { launchChromium } from "./chromium.mjs";
 
 // No production origin or state-path option: every run owns its temporary SQLite/Git/JSONL.
 const { values } = parseArgs({ options: { runs: { type: "string", default: "3" }, profile: { type: "string", default: "all" }, compare: { type: "string" }, output: { type: "string" } } });
@@ -28,7 +27,6 @@ const profiles = {
   slow: { latency: 150, downloadThroughput: (1.6 * 1_000_000) / 8, uploadThroughput: 750_000 / 8, cpu: 4 },
 };
 const exec = promisify(execFile);
-const { chromium } = await import(process.env.ISSUE_PILOT_PLAYWRIGHT_MODULE ? pathToFileURL(process.env.ISSUE_PILOT_PLAYWRIGHT_MODULE).href : "playwright");
 const variants = [{ name: "current", webRoot: path.resolve(process.env.ISSUE_PILOT_BROWSER_WEB_ROOT ?? "src/web/dist") }];
 if (values.compare) variants.unshift({ name: "baseline", webRoot: path.resolve(values.compare) });
 const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-performance-"));
@@ -102,23 +100,20 @@ async function fixture(variant) {
       else result.longIssue = item;
     }
     const source = path.join(stateRoot, "seed");
-    const url = "https://example.test/performance.git";
     await exec("git", ["init", "-b", "main", source]);
     await writeFile(path.join(source, "sample.json"), '{"message":"performance fixture","enabled":true}\n');
     await exec("git", ["-C", source, "add", "."]);
     await exec("git", ["-C", source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "Fixture"]);
-    const commit = (await exec("git", ["-C", source, "rev-parse", "HEAD"])).stdout.trim();
-    const store = repositoryStorePath(stateRoot, url);
-    await mkdir(path.dirname(store), { recursive: true });
-    await exec("git", ["clone", "--bare", source, store]);
-    await exec("git", ["-C", store, "remote", "set-url", "origin", url]);
-    const checkout = path.join(issueRoot(stateRoot, result.issue.key), "application");
-    const privateStore = issueRepositoryStorePath(stateRoot, result.issue.key, url);
-    await createPrivateIssueBranch(store, privateStore, "performance", commit);
-    await exec("git", ["-C", privateStore, "worktree", "add", "--relative-paths", checkout, "performance"]);
+    const { workspacePath, workingBranch, baseCommit } = await new WorktreeManager(stateRoot).prepare({
+      issueKey: result.issue.key,
+      url: source,
+      workspaceName: "application",
+      mode: "hotfix",
+      baseBranch: "main",
+    });
     await database.db
       .insert(issueRepositories)
-      .values({ issueId: result.issue.id, url, baseBranch: "main", workingBranch: "performance", localPath: checkout, workspaceName: "application", commitBefore: commit });
+      .values({ issueId: result.issue.id, url: source, baseBranch: "main", workingBranch, localPath: workspacePath, workspaceName: "application", commitBefore: baseCommit });
     await database.db.update(issueWorkspaces).set({ status: "ready", runtimeReady: true }).where(eq(issueWorkspaces.issueId, result.issue.id));
   } finally {
     database.close();
@@ -135,7 +130,8 @@ function observeReadiness() {
   window.EventSource = class extends NativeEventSource {
     constructor(url, options) {
       super(url, options);
-      const streamPath = new URL(url, location.href).pathname;
+      const stream = new URL(url, location.href);
+      const streamPath = stream.pathname;
       snapshots.delete(streamPath);
       this.addEventListener("snapshot_ready", () => snapshots.set(streamPath, performance.now()));
     }
@@ -153,10 +149,10 @@ function observeReadiness() {
       const panel = document.querySelector(`[aria-label="${key} Agent 会话"]`);
       if (metrics.listMs === undefined && Array.from(document.querySelectorAll(".queue-item")).some(visible)) metrics.listMs = now;
       if (metrics.detailMs === undefined && panel && visible(Array.from(document.querySelectorAll("button")).find((button) => button.textContent.trim() === "编辑工单"))) metrics.detailMs = now;
-      const last = panel?.querySelector(".agent-message:last-child");
+      const rows = Array.from(panel?.querySelectorAll(".agent-message.assistant") ?? []).at(-1);
       const snapshot = snapshots.get(`/api/issues/${key}/agent-stream`);
       if (snapshot !== undefined) metrics.snapshotMs = snapshot - start;
-      if (metrics.conversationMs === undefined && snapshots.has(`/api/issues/${key}/agent-stream`) && visible(last) && last.textContent.includes(marker)) metrics.conversationMs = now;
+      if (metrics.conversationMs === undefined && snapshot !== undefined && visible(rows) && rows.textContent.includes(marker)) metrics.conversationMs = now;
       if (Object.keys(metrics).length < 5) requestAnimationFrame(check);
     };
     requestAnimationFrame(check);
@@ -220,7 +216,7 @@ async function measure(fixture, profileName, round) {
     await collect("return-navigation");
     const editorStart = await page.evaluate(() => performance.now());
     await page.getByRole("button", { name: "浏览工单代码", exact: true }).click();
-    await page.getByRole("button", { name: "文件", exact: true }).click();
+    await page.getByRole("toolbar", { name: "代码视图" }).getByRole("button", { name: "文件", exact: true }).click();
     await page.getByRole("button", { name: "sample.json", exact: true }).click();
     await page.getByRole("textbox", { name: "代码内容 sample.json", exact: true }).waitFor();
     // Verify the editor has content and accepts interaction; no file is changed or saved.
@@ -242,7 +238,7 @@ function median(numbers) {
 
 try {
   for (const variant of variants) await fixture(variant);
-  browser = process.env.ISSUE_PILOT_BROWSER_WS ? await chromium.connect(process.env.ISSUE_PILOT_BROWSER_WS) : await chromium.launch({ headless: true });
+  browser = await launchChromium();
   for (const profile of Object.keys(profiles).filter((name) => values.profile === "all" || name === values.profile)) {
     for (let round = 1; round <= runs; round++) {
       // AB / BA alternation limits order effects. Scenarios and browser contexts remain serial.

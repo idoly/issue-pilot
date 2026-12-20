@@ -10,6 +10,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
+import { aliyunEnvironment } from "../../src/capabilities/sls-cli.ts";
 import { readSlsLogs } from "../../src/capabilities/sls.ts";
 import { localCommandExecutor, type CommandExecutor } from "../../src/process.ts";
 
@@ -19,8 +20,6 @@ const query = { region: configured.region, project: configured.project, logstore
 const page = (data: unknown[], progress = "Complete") => ({ meta: { hasSQL: false, progress }, data });
 
 test("real aliyun CLI uses isolated HTTPS, pagination, diagnostics, budgets and cancellation", { timeout: 60_000 }, async (context) => {
-  const version = (await exec("aliyun", ["version"])).stdout.trim();
-  context.diagnostic(`aliyun ${version}`);
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-sls-protocol-"));
   const sockets = new Set<Socket>();
   const track = (socket: Socket) => {
@@ -29,6 +28,8 @@ test("real aliyun CLI uses isolated HTTPS, pagination, diagnostics, budgets and 
   };
   let server: ReturnType<typeof createServer> | undefined, proxy: ReturnType<typeof createProxy> | undefined;
   try {
+    const version = (await exec("aliyun", ["version"], { env: aliyunEnvironment(root) })).stdout.trim();
+    context.diagnostic(`aliyun ${version}`);
     const key = path.join(root, "key.pem"),
       certificate = path.join(root, "cert.pem");
     await exec("openssl", [

@@ -55,6 +55,7 @@ const limits = deepFreeze({
   },
   agentMessageChars: 50_000,
   relatedIssues: 20,
+  modelCatalog: { timeoutMs: 3_000, responseBytes: 2 * 1024 * 1024, cacheMs: 15 * 60_000 },
   agentImage: {
     fileBytes: 20 * 1024 * 1024,
     requestBytes: 40 * 1024 * 1024,
@@ -132,6 +133,7 @@ export const issuePilotConfig = /* @__PURE__ */ deepFreeze({
   workspace: {
     // Issue roots measured (du) or inspected at once by maintenance and statistics; one keeps the shared disk responsive.
     taskConcurrency: 1,
+    artifactScanEntries: 200_000,
   },
   // Defaults for parameters admins change under 配置 → 参数; saved values live in SQLite and apply without restart.
   parameters: {
@@ -156,6 +158,18 @@ export const issuePilotConfig = /* @__PURE__ */ deepFreeze({
   },
   defaults,
   runtime: {
+    // Team catalog in display order. Pi owns model metadata and the chat/decision protocols.
+    xhgj: {
+      baseUrl: "https://ai.flower-cli.com/v1",
+      chat: [
+        ["openai", "gpt-6.3-astra"],
+        ["anthropic", "claude-opus-5-5"],
+        ["google", "gemini-4-neon"],
+        ["deepseek", "deepseek-flash"],
+      ],
+      image: "gpt-image-2.6-sunburst",
+      classifier: "gpt-6-luna",
+    },
     sourceBrowser: { gitExecutable: "git", searchExecutable: "rg" },
   },
   limits,

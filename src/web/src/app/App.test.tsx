@@ -9,11 +9,6 @@ vi.mock("../data/client", async (importOriginal) => {
   const now = new Date().toISOString();
   const service = { key: "srm", name: "SRM" };
   const issue = (id: string, title: string, status: import("../data/client").IssueStatus, retryable = false): import("../data/client").IssueDetail => ({
-    versionName: null,
-    parentId: null,
-    dependsOn: [],
-    contentRevision: 0,
-    approval: null,
     id,
     revision: `${id}:1`,
     editVersion: "a".repeat(64),
@@ -351,6 +346,7 @@ import { App } from "./App";
 import { settle } from "../test-settle";
 import { accountTrigger, chooseIdentity } from "../test-account";
 import { applicationEvents, serveIssueSnapshots } from "../test-stream";
+import { composer, inputDraft } from "./test-agent";
 
 beforeEach(() => serveIssueSnapshots(() => issueFeed.summaries()));
 /** Changed summaries pushed by the server after a write, as on the application stream. */
@@ -363,6 +359,7 @@ const snapshot = (runState: "idle" | "queued" | "running", issueStatus: "open" |
   runState,
   issueStatus,
   issueRevision,
+  sessionVersion: "unbound",
 });
 
 /** The queue scope combobox; the selected label is part of its rendered text. */
@@ -496,8 +493,10 @@ describe("issue pilot workspace", () => {
     const queue = await screen.findByLabelText("工单队列");
     const source = await within(queue).findByText("ISSUE-20260810-041");
     fireEvent.click(source);
-    const composer = await screen.findByRole("region", { name: "ISSUE-20260810-041 Agent 会话" });
-    await fireEvent.input(within(composer).getByLabelText("发送给 Agent"), { target: { value: "保留草稿" } });
+    await screen.findByRole("region", { name: "ISSUE-20260810-041 Agent 会话" });
+    EventSourceMock.instances.at(-1)!.emit("snapshot_ready", snapshot("idle", "pending", "ISSUE-20260810-041:1"));
+    await settle();
+    inputDraft(await composer(), "保留草稿");
 
     if (origin === "search") {
       fireEvent.keyDown(window, { key: "k", code: "KeyK", altKey: true });
@@ -521,8 +520,8 @@ describe("issue pilot workspace", () => {
     // The opened Issue may have widened the queue scope; return to the assigned scope.
     await selectQueueScope("分配给我");
     fireEvent.click(await within(screen.getByLabelText("工单队列")).findByText("ISSUE-20260810-041"));
-    const restored = await screen.findByRole("region", { name: "ISSUE-20260810-041 Agent 会话" });
-    expect(within(restored).getByLabelText("发送给 Agent")).toHaveProperty("value", "保留草稿");
+    await screen.findByRole("region", { name: "ISSUE-20260810-041 Agent 会话" });
+    expect((await composer()).value).toBe("保留草稿");
   });
 
   test("rejects a response that arrives after the search popup is dismissed", async () => {
@@ -787,6 +786,25 @@ describe("issue pilot workspace", () => {
     expect(accountTrigger().getAttribute("title")).toContain("owner@example.test");
   });
 
+  test("opens all four work modes in one flat list from the dashboard's unresolved count", async () => {
+    const [first, second, third] = await issueFeed.summaries();
+    const rows = [
+      { ...first!, environmentKey: "dev", type: "defect_fix" as const },
+      { ...second!, environmentKey: "prod", type: "smart_analysis" as const },
+      { ...third!, environmentKey: "test", type: "smart_analysis" as const },
+      { ...second!, id: "ISSUE-20260810-037", title: "新增导出筛选", environmentKey: "dev", type: "feature_development" as const },
+    ];
+    issueFeed.summaries.mockResolvedValueOnce(rows);
+    render(() => <App />);
+    const summary = await screen.findByRole("region", { name: "当前运营状态" });
+    const count = within(summary).getByRole("button", { name: /^未解决/ });
+    await waitFor(() => expect(count.querySelector("strong")?.textContent).toBe("4"));
+    fireEvent.click(count);
+    const list = await screen.findByRole("list", { name: "工单" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(rows.length);
+    for (const { id } of rows) expect(within(list).getByText(id)).toBeTruthy();
+  });
+
   test("opens the 工单 queue filtered from a home page count", async () => {
     render(() => <App />);
     const summary = await screen.findByRole("region", { name: "当前运营状态" });
@@ -798,12 +816,7 @@ describe("issue pilot workspace", () => {
           .querySelector("strong")?.textContent,
       ).toBe("1"),
     );
-    // Developers approve version children too; the fixture has none waiting.
-    expect(
-      within(summary)
-        .getByRole("button", { name: /^待批准/ })
-        .querySelector("strong")?.textContent,
-    ).toBe("0");
+    expect(within(summary).getAllByRole("button")).toHaveLength(5);
     fireEvent.click(count("执行失败"));
     const statusFilter = () => within(screen.getByLabelText("工单队列")).getByLabelText("按状态筛选");
     await waitFor(() => expect(statusFilter().textContent).toContain("执行失败"));
@@ -830,7 +843,7 @@ describe("issue pilot workspace", () => {
   test.each([
     { role: "developer" as const, scope: "分配给我", counted: ["ISSUE-20260810-041"] },
     { role: "product" as const, scope: "我报告的", counted: ["ISSUE-20260810-041", "ISSUE-20260810-050"] },
-  ])("counts 我的 in the $role's own queue scope and opens the queue and the 版本 tree in it", async ({ role, scope, counted }) => {
+  ])("counts 我的 in the $role's own queue scope and lists every counted Issue in the flat queue", async ({ role, scope, counted }) => {
     const client = await import("../data/client");
     const rows = await issueFeed.summaries();
     // Reported by the viewer and handled by someone else: a developer's own queue leaves it out, a product user's lists it.
@@ -856,14 +869,6 @@ describe("issue pilot workspace", () => {
             .map((row) => /ISSUE-\d{8}-\d{3}/.exec(row.textContent ?? "")?.[0]),
         ).toEqual(counted),
       );
-      // 待批准 opens the 版本 tree in the same scope.
-      fireEvent.click(screen.getByRole("radio", { name: "首页" }));
-      const home = await screen.findByRole("radio", { name: "我的" });
-      if (home.getAttribute("aria-checked") !== "true") fireEvent.click(home);
-      await waitFor(() => expect(home.getAttribute("aria-checked")).toBe("true"));
-      fireEvent.click(count("待批准"));
-      await waitFor(() => expect(screen.getByRole("radio", { name: "版本" }).getAttribute("aria-checked")).toBe("true"));
-      expect(queueScope().textContent).toContain(scope);
     } finally {
       issueFeed.summaries.mockImplementation(summaries);
     }
@@ -1169,22 +1174,22 @@ describe("issue pilot workspace", () => {
     expect(screen.queryByText("生产")).toBeNull();
     expect(screen.queryByText("ISSUE-20260810-038")).toBeNull();
     const agentRegion = screen.getByRole("region", { name: "ISSUE-20260810-042 Agent 会话" });
-    expect(agentRegion.querySelector(".agent-conversation")).toBeTruthy();
-    expect(agentRegion.querySelector(".agent-composer")).toBeTruthy();
-    // The absolute working directory lives with the details' 工作目录 heading, not under the composer.
+    expect((await composer()).closest("section.agent-panel")?.getAttribute("aria-label")).toContain("ISSUE-20260810-042");
+    expect(agentRegion.querySelector(".agent-scroll")).toBeTruthy();
+    // The absolute working directory lives with the details' 工作目录 heading, not in the composer footer.
     expect(agentRegion.querySelector(".agent-status")?.textContent).not.toContain("/fixture/workspaces/issue");
     expect(screen.getByRole("heading", { name: "工作目录" }).getAttribute("title")).toContain("/fixture/workspaces/issue");
     expect(screen.getByRole("heading", { name: "代码分支" })).toBeTruthy();
     expect(screen.getByText("hotfix-issue")).toBeTruthy();
-    const agentInput = within(agentRegion).getByLabelText("发送给 Agent") as HTMLTextAreaElement;
-    const pastedMessage = Array.from({ length: 41 }, (_, index) => `line ${index + 1}`).join("\n");
-    fireEvent.paste(agentInput, { clipboardData: { getData: () => pastedMessage } });
-    await waitFor(() => expect(agentInput.value).toBe("[paste #1 +41 lines]"));
-    expect(within(agentRegion).queryByRole("button", { name: "发送" })).toBeNull();
-    fireEvent.keyDown(agentInput, { key: "Enter", code: "Enter", shiftKey: false });
+    EventSourceMock.instances.at(-1)!.emit("snapshot_ready", snapshot("idle", "open"));
+    await settle();
+    const agent = await composer();
+    inputDraft(agent, "检查订单状态");
+    await waitFor(() => expect(agent.value).toBe("检查订单状态"));
+    fireEvent.keyDown(agent, { key: "Enter" });
     const { fetchAttachment, sendAgentMessage } = await import("../data/client");
-    await waitFor(() => expect(sendAgentMessage).toHaveBeenCalledWith("ISSUE-20260810-042", pastedMessage, [], expect.any(String)));
-    fireEvent.input(agentInput, { target: { value: "还原后保留的 Agent 草稿" } });
+    await waitFor(() => expect(sendAgentMessage).toHaveBeenCalledWith("ISSUE-20260810-042", "检查订单状态", [], expect.any(String), "unbound"));
+    inputDraft(agent, "还原后保留的 Agent 草稿");
     const issueQueue = screen.getByLabelText("工单队列") as HTMLElement;
     const issueWorkspace = document.querySelector(".issue-workspace") as HTMLElement;
     fireEvent.click(screen.getByRole("button", { name: "浏览工单代码" }));
@@ -1234,7 +1239,7 @@ describe("issue pilot workspace", () => {
     expect(document.querySelector(".issue-workspace")).toBe(issueWorkspace);
     expect(issueWorkspace.classList.contains("source-detail-panel")).toBe(false);
     expect(screen.getByRole("region", { name: "ISSUE-20260810-042 Agent 会话" })).toBe(agentRegion);
-    expect(agentInput.value).toBe("还原后保留的 Agent 草稿");
+    expect((await composer()).value).toBe("还原后保留的 Agent 草稿");
     expect(screen.getByRole("heading", { name: "结算页提交后订单状态未刷新" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "预览 existing.csv" }));
     const previewDialog = await waitFor(() => screen.getByRole("dialog", { name: "existing.csv" }));
@@ -2013,7 +2018,7 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(content.dataset.pane).toBe("details"));
   });
 
-  test("starts product users on the Issues they reported and keeps each queue's own scope", async () => {
+  test("starts product users on the Issues they reported", async () => {
     const client = await import("../data/client");
     vi.mocked(client.loadCurrentUser).mockResolvedValueOnce({ subject: "fixture-user", name: "严欣", email: "owner@example.test", role: "product", identityLocked: false });
     render(() => <App initialView="issues" />);
@@ -2022,88 +2027,6 @@ describe("issue pilot workspace", () => {
     await within(queue).findByText("ISSUE-20260810-041");
     // Another person reported this one; product users see it under 全部.
     expect(within(queue).queryByText("ISSUE-20260810-038")).toBeNull();
-    fireEvent.click(screen.getByRole("radio", { name: "版本" }));
-    await waitFor(() => expect(queueScope().textContent).toContain("全部"));
-    fireEvent.click(screen.getByRole("radio", { name: "工单" }));
-    await waitFor(() => expect(queueScope().textContent).toContain("我报告的"));
-  });
-
-  test("switches the queue between the Issue list and the version tree from the 版本 navigation", async () => {
-    render(() => <App initialView="issues" />);
-    const queue = await screen.findByLabelText("工单队列");
-    await within(queue).findByRole("list", { name: "工单" });
-    fireEvent.click(screen.getByRole("radio", { name: "版本" }));
-    await waitFor(() => expect(screen.getByRole("radio", { name: "版本" }).getAttribute("aria-checked")).toBe("true"));
-    expect(screen.getByRole("radio", { name: "工单" }).getAttribute("aria-checked")).toBe("false");
-    // The fixtures have no versions; the tree replaces the flat list and offers a new version to the developer.
-    expect(await within(queue).findByText("没有匹配的版本")).toBeTruthy();
-    expect(within(queue).queryByRole("list", { name: "工单" })).toBeNull();
-    // The tree starts from every version, and the empty detail pane says where to choose one.
-    expect(queueScope().textContent).toContain("全部");
-    expect(await screen.findByText("从左侧选择版本")).toBeTruthy();
-    expect(within(queue).getByRole("button", { name: "新建版本" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: "工单" }));
-    await within(queue).findByRole("list", { name: "工单" });
-    expect(within(queue).getByRole("button", { name: "新建工单" })).toBeTruthy();
-    expect(screen.getByLabelText("工单队列")).toBe(queue);
-  });
-
-  test("opens a linked version child in the 版本 tree and a linked ordinary Issue back in the 工单 list", async () => {
-    const client = await import("../data/client");
-    const ordinary = (await client.getIssue("ISSUE-20260810-038"))!;
-    const main = { ...ordinary, id: "ISSUE-20261201-001", title: "v8.6.0", versionName: "v8.6.0", type: "feature_development" as const, environmentKey: "dev", revision: "main:1" };
-    const child = { ...ordinary, id: "ISSUE-20261201-002", title: "入库单批量审核", parentId: main.id, type: "feature_development" as const, environmentKey: "dev", revision: "child:1" };
-    child.relatedIssues = [{ ...ordinary, workspaceStatus: ordinary.workspace.status, agentRunning: false, resolvedAt: null }];
-    const existing = [...(await issueFeed.summaries()), main, child];
-    const summaries = issueFeed.summaries.getMockImplementation()!,
-      getIssue = vi.mocked(client.getIssue).getMockImplementation()!;
-    issueFeed.summaries.mockImplementation(async () => structuredClone(existing));
-    vi.mocked(client.getIssue).mockImplementation(async (id: string) => structuredClone(id === main.id ? main : id === child.id ? child : await getIssue(id)));
-    window.history.replaceState(null, "", `/?issue=${child.id}`);
-    try {
-      render(() => <App initialView="issues" />);
-      await screen.findByRole("heading", { name: child.title });
-      await waitFor(() => expect(screen.getByRole("radio", { name: "版本" }).getAttribute("aria-checked")).toBe("true"));
-      const tree = await within(screen.getByLabelText("工单队列")).findByRole("list", { name: "版本" });
-      await waitFor(() => expect(within(tree).getByText(child.title).closest('[role="listitem"]')?.getAttribute("aria-current")).toBe("true"));
-      fireEvent.click(await screen.findByRole("link", { name: `打开关联工单 ${ordinary.id}` }));
-      await screen.findByRole("heading", { name: ordinary.title });
-      await waitFor(() => expect(screen.getByRole("radio", { name: "工单" }).getAttribute("aria-checked")).toBe("true"));
-      const list = await within(screen.getByLabelText("工单队列")).findByRole("list", { name: "工单" });
-      expect(within(list).queryByText(child.title)).toBeNull();
-      expect(within(list).queryByText(main.title)).toBeNull();
-    } finally {
-      issueFeed.summaries.mockImplementation(summaries);
-      vi.mocked(client.getIssue).mockImplementation(getIssue);
-    }
-  });
-
-  test("opens the 版本 tree when a home count holds only version Issues", async () => {
-    const client = await import("../data/client");
-    const ordinary = (await client.getIssue("ISSUE-20260810-038"))!;
-    const main = { ...ordinary, id: "ISSUE-20261201-001", title: "v8.6.0", versionName: "v8.6.0", workspaceStatus: "ready" as const, revision: "main:1" };
-    const child = { ...ordinary, id: "ISSUE-20261201-002", title: "入库单批量审核", parentId: main.id, status: "pending" as const, workspaceStatus: "ready" as const, revision: "child:1" };
-    const existing = [...(await issueFeed.summaries()).filter((issue) => issue.status !== "pending"), main, child];
-    const summaries = issueFeed.summaries.getMockImplementation()!,
-      getIssue = vi.mocked(client.getIssue).getMockImplementation()!;
-    issueFeed.summaries.mockImplementation(async () => structuredClone(existing));
-    vi.mocked(client.getIssue).mockImplementation(async (id: string) => structuredClone(id === main.id ? main : id === child.id ? child : await getIssue(id)));
-    try {
-      render(() => <App />);
-      const pending = await waitFor(() => {
-        const button = within(screen.getByRole("region", { name: "当前运营状态" })).getByRole("button", { name: /^待确认/ });
-        expect(button.querySelector("strong")?.textContent).toBe("1");
-        return button;
-      });
-      fireEvent.click(pending);
-      await waitFor(() => expect(screen.getByRole("radio", { name: "版本" }).getAttribute("aria-checked")).toBe("true"));
-      const tree = await within(screen.getByLabelText("工单队列")).findByRole("list", { name: "版本" });
-      await within(tree).findByText(child.title);
-      expect(within(screen.getByLabelText("工单队列")).getByLabelText("按状态筛选").textContent).toContain("待确认");
-    } finally {
-      issueFeed.summaries.mockImplementation(summaries);
-      vi.mocked(client.getIssue).mockImplementation(getIssue);
-    }
   });
 
   test("waits for the current user before selecting an Issue", async () => {
@@ -2136,12 +2059,12 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(screen.getByText("处理中…")).toBeTruthy());
     const client = await import("../data/client");
     vi.mocked(client.sendAgentMessage).mockClear();
-    const composer = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
-    expect(composer.disabled).toBe(false);
-    fireEvent.input(composer, { target: { value: "working期间补充信息" } });
-    await waitFor(() => expect(composer.value).toBe("working期间补充信息"));
-    fireEvent.keyDown(composer, { key: "Enter", code: "Enter" });
-    await waitFor(() => expect(client.sendAgentMessage).toHaveBeenCalledWith("ISSUE-20260810-042", "working期间补充信息", [], expect.any(String)));
+    const agent = await composer();
+    expect(agent.disabled).toBe(false);
+    inputDraft(agent, "working期间补充信息");
+    await waitFor(() => expect(agent.value).toBe("working期间补充信息"));
+    fireEvent.keyDown(agent, { key: "Enter" });
+    await waitFor(() => expect(client.sendAgentMessage).toHaveBeenCalledWith("ISSUE-20260810-042", "working期间补充信息", [], expect.any(String), expect.any(String)));
     expect((screen.getByRole("button", { name: "编辑工单" }) as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.click(await screen.findByText("ISSUE-20260810-041"));
@@ -2188,7 +2111,7 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(content.dataset.pane).toBeUndefined());
   });
 
-  test("enters 工单 and 版本 from the navigation on the narrow-screen list and opens a linked Issue on its details", async () => {
+  test("enters 工单 from the navigation on the narrow-screen list and opens a linked Issue on its details", async () => {
     render(() => <App />);
     const content = document.getElementById("app-content")!;
     fireEvent.click(await screen.findByRole("radio", { name: "工单" }));
@@ -2196,10 +2119,6 @@ describe("issue pilot workspace", () => {
     await screen.findByRole("heading", { name: "结算页提交后订单状态未刷新" });
     expect(content.dataset.pane).toBe("queue");
     fireEvent.click(within(screen.getByLabelText("工单队列")).getByText("ISSUE-20260810-041"));
-    await waitFor(() => expect(content.dataset.pane).toBe("details"));
-    fireEvent.click(screen.getByRole("radio", { name: "版本" }));
-    await waitFor(() => expect(content.dataset.pane).toBe("queue"));
-    fireEvent.click(within(screen.getByRole("radiogroup", { name: "工单视图" })).getByRole("radio", { name: "详情" }));
     await waitFor(() => expect(content.dataset.pane).toBe("details"));
     fireEvent.click(screen.getByRole("radio", { name: "首页" }));
     const attention = await screen.findByRole("region", { name: "未解决工单" });
@@ -2340,7 +2259,8 @@ describe("issue pilot workspace", () => {
     pushIssues((await issueFeed.summaries()).filter((item) => item.id === "ISSUE-20260810-038"));
     resolveDetail({ ...resolvedIssue, status: "open", resolvedAt: null, revision: `${resolvedIssue.id}:open` });
     await waitFor(() => expect(screen.getByRole("button", { name: "编辑工单" })).toBeTruthy());
-    await waitFor(() => expect((screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement).disabled).toBe(false));
+    EventSourceMock.instances.at(-1)!.emit("snapshot_ready", snapshot("idle", "open", `${resolvedIssue.id}:open`));
+    await waitFor(async () => expect((await composer()).disabled).toBe(false));
     expect(updateIssueStatus).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("invalid_issue_status_transition")).toBeNull();
     expect(screen.queryByText("工单状态已变化，请按最新状态操作。")).toBeNull();

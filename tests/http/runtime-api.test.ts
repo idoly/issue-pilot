@@ -275,7 +275,6 @@ test("keeps SDK completions and merged deltas produced during snapshot preparati
         model: { provider: "stream-fixture", modelId: "model", thinkingLevel: "off" },
         codemode: "off",
         capabilities: [],
-        canModifyCode: false,
       },
       deploymentConfig: {},
       modelApiKey: "fixture-key",
@@ -286,23 +285,12 @@ test("keeps SDK completions and merged deltas produced during snapshot preparati
     const repeated = fauxAssistantMessage("Same reply.", { timestamp: Date.now() });
     faux.setResponses([fauxAssistantMessage(fauxToolCall("read", { path: "evidence.txt" }, { id: "snapshot-read" }), { stopReason: "toolUse" }), repeated, repeated]);
     await connection.db.insert(agentSessions).values({ issueId, sessionFile: manager.getSessionFile()! });
-    let duringRead: (() => Promise<void>) | undefined;
-    // SQLite reads are synchronous; the awaited Drizzle select is the asynchronous boundary of the snapshot read.
-    const prototype = Object.getPrototypeOf(connection.db.select().from(issues)) as { execute: (...args: unknown[]) => Promise<unknown> },
-      execute = prototype.execute;
-    context.mock.method(prototype, "execute", async function (this: unknown, ...args: unknown[]) {
-      const run = duringRead;
-      duringRead = undefined;
-      if (run) await run();
-      return execute.apply(this, args);
-    });
-    const subscribe = events.subscribe.bind(events);
+    // Run between subscribing to the binding and reading JSONL. The binding lookup itself is synchronous.
+    const open = fs.open;
     let prepared = false;
-    events.subscribe = (id, listener) => {
-      const unsubscribe = subscribe(id, listener);
-      if (prepared) return unsubscribe;
-      prepared = true;
-      duringRead = async () => {
+    context.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+      if (!prepared && args[0] === manager.getSessionFile()) {
+        prepared = true;
         await session.prompt("Read the evidence.");
         await session.prompt("Repeat the reply.");
         publish({ type: "agent_start" });
@@ -310,9 +298,10 @@ test("keeps SDK completions and merged deltas produced during snapshot preparati
         for (const delta of ["alpha", "beta"]) publish({ type: "message_update", usage: repeated.usage, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta } }, `partial-${delta}`);
         // A running tool stays in the current replay, so the snapshot includes this barrier.
         publish({ type: "tool_execution_start", toolCallId: "snapshot-barrier", toolName: "bash", args: { command: "true" } }, "snapshot-barrier");
-      };
-      return unsubscribe;
-    };
+      }
+      return open(...args);
+    });
+    syncBuiltinESMExports();
     const address = await fixture.app.listen({ host: "127.0.0.1", port: 0 });
     const response = await fetch(`${address}/api/issues/${key}/agent-stream`, { signal: context.signal });
     assert.equal(response.status, 200);
@@ -371,6 +360,7 @@ test("keeps SDK completions and merged deltas produced during snapshot preparati
     );
   } finally {
     context.mock.restoreAll();
+    syncBuiltinESMExports();
     await reader?.cancel().catch(() => undefined);
     await managed?.stop();
     connection.close();
@@ -447,7 +437,7 @@ for (const stage of ["model discovery", "snapshot read", "session validation"] a
           return list();
         });
       } else {
-        // SQLite reads are synchronous; the awaited Drizzle select is the asynchronous boundary of the snapshot read.
+        // The Issue summary read follows the binding observer and live buffer subscriptions.
         const prototype = Object.getPrototypeOf(connection.db.select().from(issues)) as { execute: (...args: unknown[]) => Promise<unknown> },
           execute = prototype.execute;
         context.mock.method(prototype, "execute", async function (this: unknown, ...args: unknown[]) {
@@ -473,14 +463,14 @@ for (const stage of ["model discovery", "snapshot read", "session validation"] a
       controller.abort();
       await rejected;
       await disconnected;
-      assert.equal(subscriptions, stage === "model discovery" ? 0 : 1);
+      assert.equal(subscriptions, stage === "model discovery" ? 0 : stage === "session validation" ? 1 : 2);
       assert.equal(unsubscriptions, subscriptions);
       release();
       await opened;
       await new Promise<void>((resolve) => {
         setImmediate(resolve);
       });
-      assert.equal(subscriptions, stage === "model discovery" ? 0 : 1);
+      assert.equal(subscriptions, stage === "model discovery" ? 0 : stage === "session validation" ? 1 : 2);
       assert.equal(unsubscriptions, subscriptions);
       assert.ok(abandoned);
       assert.equal(abandoned.headersSent, false);

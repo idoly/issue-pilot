@@ -26,7 +26,6 @@ async function fixture() {
       codemode: "on" as const,
       model: { provider: "base-fixture", modelId: "fixture", thinkingLevel: "off" as const },
       capabilities: [],
-      canModifyCode: false,
     },
     deploymentConfig: {},
     modelApiKey: "fixture-key",

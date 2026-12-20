@@ -5,7 +5,7 @@ import { createSignal, createStore, reconcile } from "solid-js";
 import { marked } from "marked";
 
 import { issuePilotConfig } from "../../../../issue-pilot.config";
-import type { AgentFooterStats, AgentRunState, IssueDetail, IssueStatus, RunEvent } from "../data/client";
+import type { IssueDetail, RunEvent } from "../data/client";
 import { EventSourceMock } from "../test-setup";
 import { AgentPanel, Conversation, ConversationItem } from "./AgentPanel";
 import { AgentDraftStore } from "./agent-drafts";
@@ -13,15 +13,11 @@ import { activityForEvent, ConversationProjection, conversationRows, resultText,
 import { describeTool } from "./tool-view";
 import { errorText } from "./error-text";
 import { settle } from "../test-settle";
+import { composer, inputDraft, pasteImages, ready, snapshot } from "./test-agent";
 
 function issueFixture(fields: Omit<Partial<IssueDetail>, "workspace"> & { workspace?: Partial<IssueDetail["workspace"]> } = {}): IssueDetail {
   const { workspace, ...rest } = fields;
   return {
-    versionName: null,
-    parentId: null,
-    dependsOn: [],
-    contentRevision: 0,
-    approval: null,
     id: "ISSUE-20260810-001",
     title: "Fixture",
     description: "",
@@ -62,30 +58,6 @@ function usageDetails(): string {
     return "";
   }
   return [...panel.querySelectorAll("dl > div")].map((line) => `${line.querySelector("dt")!.textContent}：${line.querySelector("dd")!.textContent}`).join("\n");
-}
-
-const emptyFooter: AgentFooterStats = {
-  input: 0,
-  output: 0,
-  cacheRead: 0,
-  cacheWrite: 0,
-  cost: 0,
-  costSource: null,
-  latestCacheHitRate: null,
-  contextPercent: null,
-  contextWindow: 0,
-  autoCompact: true,
-};
-
-/** A complete snapshot_ready payload. */
-function snapshot(fields: {
-  agent?: { provider: string; model: string; thinkingLevel: string };
-  footer?: AgentFooterStats;
-  runState: AgentRunState;
-  issueStatus: IssueStatus;
-  issueRevision?: string;
-}) {
-  return { agent: { provider: "", model: "", thinkingLevel: "" }, footer: emptyFooter, issueRevision: "revision-1", ...fields };
 }
 
 function applyAgentEvent(entries: ConversationEntry[], event: RunEvent): ConversationEntry[] {
@@ -155,7 +127,7 @@ describe("Agent conversation state", () => {
     }
   });
 
-  it("Escape cancels the visible active Issue once without clearing its draft; ignores composition, modifiers and hidden panels", async () => {
+  it("interrupts the active Issue once without clearing its draft and ignores a hidden composer", async () => {
     const issue = issueFixture({
       id: "ISSUE-20260810-099",
       title: "Cancel",
@@ -192,14 +164,17 @@ describe("Agent conversation state", () => {
       }),
     );
     try {
-      const editor = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
-      fireEvent.input(editor, { target: { value: "keep this unsent draft" } });
-      fireEvent.keyDown(editor, { key: "Escape", isComposing: true });
-      fireEvent.keyDown(editor, { key: "Escape", ctrlKey: true });
-      fireEvent.keyDown(editor, { key: "Escape", repeat: true });
+      ready("running");
+      const editor = await composer();
+      inputDraft(editor, "keep this unsent draft");
+      await settle();
+      const panel = screen.getByRole("region", { name: issue.id + " Agent 会话" });
+      fireEvent.keyDown(panel, { key: "Escape", isComposing: true });
+      fireEvent.keyDown(panel, { key: "Escape", ctrlKey: true });
+      fireEvent.keyDown(panel, { key: "Escape", repeat: true });
       expect(fetchRequest).not.toHaveBeenCalled();
       fireEvent.keyDown(editor, { key: "Escape" });
-      fireEvent.keyDown(editor, { key: "Escape" });
+      fireEvent.keyDown(panel, { key: "Escape" });
       expect(fetchRequest).toHaveBeenCalledOnce();
       expect(fetchRequest.mock.calls[0]?.[0]).toBe(`/api/issues/${issue.id}/abort`);
       expect(fetchRequest.mock.calls[0]?.[1]?.method).toBe("POST");
@@ -216,6 +191,78 @@ describe("Agent conversation state", () => {
       fetchRequest.mockRestore();
     }
   });
+  it("owns interrupt deduplication per Issue, not per mounted panel", async () => {
+    let respond!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      respond = resolve;
+    });
+    const fetchRequest = vi.spyOn(globalThis, "fetch").mockReturnValue(pending);
+    const drafts = new AgentDraftStore();
+    const a = issueFixture({ agentRunning: true });
+    const b = issueFixture({ id: "ISSUE-20260810-002", agentRunning: true });
+    const [current, setCurrent] = createSignal(a);
+    const mount = () =>
+      render(() =>
+        AgentPanel({
+          drafts,
+          get issue() {
+            return current();
+          },
+        }),
+      );
+    const cancel = async () => {
+      ready("running");
+      fireEvent.keyDown(await composer(), { key: "Escape" });
+    };
+    let view = mount();
+    try {
+      await cancel();
+      setCurrent(b);
+      await settle();
+      await cancel();
+      expect(fetchRequest.mock.calls.map(([url]) => url)).toEqual(["/api/issues/ISSUE-20260810-001/abort", "/api/issues/ISSUE-20260810-002/abort"]);
+      view.unmount();
+      view = mount();
+      await cancel();
+      expect(fetchRequest).toHaveBeenCalledTimes(2);
+    } finally {
+      respond(new Response(null, { status: 204 }));
+      await settle();
+      view.unmount();
+      fetchRequest.mockRestore();
+    }
+  });
+
+  it("releases empty visited records but keeps a composer draft across navigation", async () => {
+    const drafts = new AgentDraftStore();
+    const [current, setCurrent] = createSignal(issueFixture());
+    const view = render(() =>
+      AgentPanel({
+        drafts,
+        get issue() {
+          return current();
+        },
+      }),
+    );
+    try {
+      ready();
+      inputDraft(await composer(), "unfinished");
+      await settle();
+      const keepId = current().id;
+      const visited = [];
+      for (let i = 2; i < 12; i++) {
+        const id = "ISSUE-20260810-" + String(i).padStart(3, "0");
+        setCurrent(issueFixture({ id }));
+        await settle();
+        visited.push([id, drafts.get(id)] as const);
+      }
+      expect(drafts.get(keepId).text).toBe("unfinished");
+      expect(visited.filter(([id, record]) => drafts.isCurrent(id, record))).toHaveLength(1);
+    } finally {
+      view.unmount();
+    }
+  });
+
   it("keeps the server's display projection as is instead of bounding tool output a second time", () => {
     const source = `${"a".repeat(30_000)}${"b".repeat(30_000)}`;
     const entries = applyAgentEvent(
@@ -665,27 +712,7 @@ describe("Agent conversation state", () => {
     expect(tool.durationMs).toBe(50);
   });
 
-  it("leaves Enter to the touch keyboard on coarse pointers and sends with the button", async () => {
-    const matchMedia = window.matchMedia;
-    vi.spyOn(window, "matchMedia").mockImplementation((query: string) => Object.assign(matchMedia(query), { matches: query === "(pointer: coarse)" }));
-    const fetchRequest = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 202 }));
-    const view = render(() => AgentPanel({ issue: issueFixture(), drafts: new AgentDraftStore() }));
-    try {
-      const editor = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
-      fireEvent.input(editor, { target: { value: "first line" } });
-      // Not prevented: the browser inserts the newline.
-      expect(fireEvent.keyDown(editor, { key: "Enter", code: "Enter" })).toBe(true);
-      await settle();
-      expect(fetchRequest).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
-      await waitFor(() => expect(fetchRequest).toHaveBeenCalledOnce());
-    } finally {
-      view.unmount();
-      vi.restoreAllMocks();
-    }
-  });
-
-  it("checks expanded pasted text before sending and preserves the draft", async () => {
+  it("rejects oversized composer input and preserves the draft", async () => {
     const issue = issueFixture({
       id: "ISSUE-20260810-001",
       title: "Test",
@@ -706,17 +733,19 @@ describe("Agent conversation state", () => {
     });
     const fetchRequest = vi.spyOn(globalThis, "fetch");
     const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
-    const editor = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
-    fireEvent.paste(editor, { clipboardData: { files: [], getData: () => "a".repeat(issuePilotConfig.limits.agentMessageChars + 1) } });
-    await waitFor(() => expect(editor.value).toContain("[paste #1"));
-    fireEvent.keyDown(editor, { key: "Enter", code: "Enter" });
+    ready();
+    const editor = await composer();
+    const oversized = "a".repeat(issuePilotConfig.limits.agentMessageChars + 1);
+    inputDraft(editor, oversized);
+    await settle();
+    fireEvent.keyDown(editor, { key: "Enter" });
     expect(await screen.findByText(/超过 50,000 字符上限/)).toBeTruthy();
-    expect(editor.value).toContain("[paste #1");
+    expect(editor.value).toBe(oversized);
     expect(fetchRequest).not.toHaveBeenCalled();
     view.unmount();
   });
 
-  it("previews pasted images and sends multipart input with the button, without sending on composition or Shift+Enter", async () => {
+  it("previews composer images and sends multipart input once through the panel button", async () => {
     EventSourceMock.instances.length = 0;
     const issue = issueFixture({
       id: "ISSUE-20260810-001",
@@ -740,20 +769,19 @@ describe("Agent conversation state", () => {
     const revokeObjectUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
     const fetchRequest = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 202 }));
     const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
-    const editor = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
+    ready();
+    const editor = await composer();
     const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "clipboard.png", { type: "image/png" });
-    fireEvent.paste(editor, { clipboardData: { files: [image], getData: () => "" } });
+    pasteImages(editor, [image]);
     expect(await screen.findByAltText("clipboard.png")).toBeTruthy();
     expect(createObjectUrl).toHaveBeenCalledWith(image);
-    fireEvent.input(editor, { target: { value: "检查这张图片" } });
+    inputDraft(editor, "检查这张图片");
     await waitFor(() => expect(editor.value).toBe("检查这张图片"));
-    fireEvent.keyDown(editor, { key: "Enter", code: "Enter", isComposing: true });
-    fireEvent.keyDown(editor, { key: "Enter", code: "Enter", shiftKey: true });
     expect(fetchRequest).not.toHaveBeenCalled();
     const send = screen.getByRole("button", { name: "发送消息" }) as HTMLButtonElement;
     expect(send.disabled).toBe(false);
     fireEvent.click(send);
-    fireEvent.keyDown(editor, { key: "Enter", code: "Enter" });
+    fireEvent.keyDown(editor, { key: "Enter" });
     await waitFor(() => expect(fetchRequest).toHaveBeenCalledTimes(1));
     const body = fetchRequest.mock.calls[0]?.[1]?.body;
     expect(body).toBeInstanceOf(FormData);
@@ -795,18 +823,19 @@ describe("Agent conversation state", () => {
       const fetchRequest = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ error: code }), { status }));
       const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
       try {
-        const editor = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
+        ready();
+        const editor = await composer();
         const image = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "uncertain.png", { type: "image/png" });
-        fireEvent.paste(editor, { clipboardData: { files: [image], getData: () => "" } });
+        pasteImages(editor, [image]);
         await screen.findByAltText("uncertain.png");
-        fireEvent.input(editor, { target: { value: "check the uncertain operation" } });
+        inputDraft(editor, "check the uncertain operation");
         await waitFor(() => expect(editor.value).toBe("check the uncertain operation"));
-        fireEvent.keyDown(editor, { key: "Enter", code: "Enter" });
+        fireEvent.keyDown(editor, { key: "Enter" });
         expect(await screen.findByText(warning)).toBeTruthy();
         expect(editor.value).toBe("");
         expect(screen.getByText("check the uncertain operation")).toBeTruthy();
         expect(screen.getByAltText("uncertain.png")).toBeTruthy();
-        expect((screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement).disabled).toBe(code === "resolved_issue_cannot_run_agent");
+        expect(editor.disabled).toBe(code === "resolved_issue_cannot_run_agent");
         const retry = screen.getByRole("button", { name: "重试（同一消息）" });
         expect(retry).toHaveProperty("disabled", code === "resolved_issue_cannot_run_agent");
         expect(fetchRequest).toHaveBeenCalledTimes(1);
@@ -815,7 +844,7 @@ describe("Agent conversation state", () => {
       }
     });
 
-  it("retries the retained payload under its original admission ID on explicit request", async () => {
+  it("retries only on request, preserving the original admission ID and session binding across composer reconnect", async () => {
     const issue = issueFixture();
     const fetchRequest = vi
       .spyOn(globalThis, "fetch")
@@ -823,13 +852,27 @@ describe("Agent conversation state", () => {
       .mockResolvedValueOnce(new Response(null, { status: 204 }));
     const panel = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
     try {
-      const editor = screen.getByLabelText("发送给 Agent");
-      fireEvent.input(editor, { target: { value: "retained input" } });
-      fireEvent.keyDown(editor, { key: "Enter", code: "Enter" });
-      fireEvent.click(await screen.findByRole("button", { name: "重试（同一消息）" }));
+      ready();
+      const editor = await composer();
+      inputDraft(editor, "retained input");
+      fireEvent.keyDown(editor, { key: "Enter" });
+      const retry = await screen.findByRole("button", { name: "重试（同一消息）" });
+      EventSourceMock.instances.at(-1)!.emit("message", event({ type: "session_reset" }));
+      await waitFor(() => expect(retry).toHaveProperty("disabled", true));
+      const replay = { ...snapshot({ runState: "idle", issueStatus: "open" }), sessionVersion: "a".repeat(64) };
+      EventSourceMock.instances.at(-1)!.emit("snapshot_ready", replay);
+      await waitFor(() => expect(retry).toHaveProperty("disabled", false));
+      await settle();
+      expect(editor.value).toBe("");
+      expect(fetchRequest).toHaveBeenCalledOnce();
+      fireEvent.click(retry);
       await waitFor(() => expect(screen.queryByLabelText("已提交消息")).toBeNull());
-      const requests = fetchRequest.mock.calls.map(([, init]) => ({ id: new Headers(init?.headers).get("x-issue-pilot-message-id"), body: init?.body }));
+      const requests = fetchRequest.mock.calls.map(([, init]) => {
+        const headers = new Headers(init?.headers);
+        return { id: headers.get("x-issue-pilot-message-id"), binding: headers.get("x-issue-pilot-session-version"), body: init?.body };
+      });
       expect(requests[0]?.id).toBeTruthy();
+      expect(requests[0]?.binding).toBe("unbound");
       expect(requests).toEqual([requests[0], requests[0]]);
     } finally {
       panel.unmount();
@@ -875,7 +918,7 @@ describe("Agent conversation state", () => {
     EventSourceMock.instances.length = 0;
     for (const [fields, state] of [
       [{ title: "Narrow fixture", workspace: { status: "failed" as const } }, "执行失败"],
-      [{ title: "Version fixture", versionName: "1.2.0" }, "进行中"],
+      [{ title: "Pending fixture", status: "pending" }, "待确认"],
     ] as const) {
       const view = render(() => AgentPanel({ issue: issueFixture(fields), drafts: new AgentDraftStore() }));
       const bar = view.container.querySelector(".agent-issue-bar")!;
@@ -924,8 +967,8 @@ describe("Agent conversation state", () => {
     await waitFor(() => expect(usageDetails()).toContain("缓存读取 Token（会话累计）：900"));
     expect(screen.getByRole("dialog", { name: "会话用量" })).toBeTruthy();
     expect(usageGroup().querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
-    const editor = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
-    fireEvent.input(editor, { target: { value: "draft survives usage updates" } });
+    const editor = await composer();
+    inputDraft(editor, "draft survives usage updates");
     for (const [index, kind] of ["cache_warm", "native_auxiliary"].entries())
       source.emit(
         "message",
@@ -1139,34 +1182,34 @@ describe("Agent conversation state", () => {
     const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
     try {
       const source = EventSourceMock.instances[0]!;
-      expect(screen.queryByText(/Esc 停止/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
       source.emit("message", event({ type: "auto_retry_end", success: false, attempt: 3 }));
       source.emit("snapshot_ready", snapshot({ runState: "queued", issueStatus: "pending" }));
       await screen.findByText("排队中，等待执行名额…");
-      expect(screen.getByTitle("停止当前处理并取消后续排队，保留未发送草稿").textContent).toContain("Esc 停止");
+      expect(screen.getByRole("button", { name: "停止" })).toHaveProperty("disabled", false);
       expect(screen.queryByText("处理中…")).toBeNull();
       expect(screen.queryByText("重试失败")).toBeNull();
       source.emit("message", event({ type: "issue_run_state", state: "running" }));
       await screen.findByText("处理中…");
-      expect(screen.getByText(/Esc 停止/)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "停止" })).toBeTruthy();
       expect(screen.queryByText("排队中，等待执行名额…")).toBeNull();
       source.emit("message", event({ type: "issue_status", status: "complete" }));
       source.emit("message", event({ type: "agent_settled", aborted: false }));
       await settle();
       expect(screen.getByText("处理中…")).toBeTruthy();
-      expect(screen.getByText(/Esc 停止/)).toBeTruthy();
+      expect(screen.getByRole("button", { name: "停止" })).toBeTruthy();
       source.emit("message", event({ type: "issue_run_state", state: "queued" }));
       await screen.findByText("排队中，等待执行名额…");
       source.emit("message", event({ type: "issue_run_state", state: "idle" }));
       await waitFor(() => expect(screen.queryByText("排队中，等待执行名额…")).toBeNull());
       expect(screen.queryByText("处理中…")).toBeNull();
-      expect(screen.queryByText(/Esc 停止/)).toBeNull();
+      expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
     } finally {
       view.unmount();
     }
   });
 
-  it("renders the real EventSource lifecycle and active transcript", async () => {
+  it("enables the composer and shows the transcript only after snapshot_ready", async () => {
     EventSourceMock.instances.length = 0;
     const issue = issueFixture({
       id: "ISSUE-20260810-001",
@@ -1193,7 +1236,11 @@ describe("Agent conversation state", () => {
     source.emit("message", event({ type: "message_end", message: assistant([{ type: "text", text: "Rendered from Pi" }], "stop") }, "message-live"));
     source.emit("ready", { agent: { provider: "stale", model: "stale-model", thinkingLevel: "high" }, runState: "idle", issueStatus: "resolved" });
     await settle();
-    expect((screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement).disabled).toBe(false);
+    const editor = await composer();
+    expect(editor.disabled).toBe(true);
+    expect(screen.queryByText("Rendered from Pi")).toBeNull();
+    fireEvent.keyDown(editor, { key: "Enter" });
+    expect(screen.getByRole("button", { name: "发送消息" })).toHaveProperty("disabled", true);
     expect(screen.getByText("无模型")).toBeTruthy();
     expect(EventSourceMock.instances).toHaveLength(1);
     source.emit(
@@ -1216,49 +1263,26 @@ describe("Agent conversation state", () => {
         issueStatus: "in_progress",
       }),
     );
-    await waitFor(() => expect(screen.getByText("Rendered from Pi")).toBeTruthy());
-    expect(EventSourceMock.instances).toHaveLength(1);
-    source.emit("message", event({ type: "issue_status", status: "complete" }, "status-live"));
-    const panel = screen.getByRole("region", { name: "ISSUE-20260810-001 Agent 会话" });
-    const transcript = panel.querySelector(".agent-scroll") as HTMLDivElement;
-    let viewportHeight = 300;
-    Object.defineProperties(transcript, {
-      scrollHeight: { configurable: true, value: 1_000 },
-      clientHeight: { configurable: true, get: () => viewportHeight },
-      scrollTop: { configurable: true, value: 0, writable: true },
-      scrollTo: {
-        configurable: true,
-        value: ({ top }: ScrollToOptions) => {
-          transcript.scrollTop = top!;
-        },
-      },
-    });
-    fireEvent.keyDown(panel, { key: "Enter" });
-    expect(transcript.scrollTop).toBe(700);
-    viewportHeight = 200;
-    // A scroll event for the old bottom position reaches the panel before resize observation.
-    fireEvent.scroll(transcript);
     await settle();
-    expect(screen.queryByRole("button", { name: "回到最新" })).toBeNull();
-    transcript.scrollTop = 0;
-    fireEvent.scroll(transcript);
-    source.emit("message", event({ type: "issue_user", message: "Arrived after scrolling" }, "message-unread"));
-    await waitFor(() => expect(screen.getByRole("button", { name: "1 条新消息" })).toBeTruthy());
+    expect(editor.disabled).toBe(false);
+    expect(editor.value).toBe("");
+    inputDraft(editor, "draft survives replay");
+    await waitFor(() => expect(screen.getByRole("button", { name: "发送消息" })).toHaveProperty("disabled", false));
+    expect(EventSourceMock.instances).toHaveLength(1);
+    expect(screen.getByText("Rendered from Pi")).toBeTruthy();
+    source.emit("message", event({ type: "issue_status", status: "complete" }, "status-live"));
     expect(screen.getByRole("group", { name: "会话用量" }).textContent?.trim()).toBe("上下文 33% · ↑11M ↓1.3M · $385.21");
     expect(screen.getByText("model")).toBeTruthy();
-    const composer = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
-    fireEvent.input(composer, { target: { value: "draft survives replay" } });
     source.emit("message", event({ type: "compaction_end", reason: "manual", aborted: false, willRetry: false, result: undefined }, "compaction-reconnect"));
     await waitFor(() => expect(EventSourceMock.instances).toHaveLength(2));
     expect(source.closed).toBe(true);
-    expect((screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement).value).toBe("draft survives replay");
-    expect(screen.queryByRole("button", { name: "停止" })).toBeNull();
-    expect(screen.queryByLabelText("放大 Agent")).toBeNull();
+    expect((await composer()).value).toBe("draft survives replay");
     view.unmount();
     expect(source.closed).toBe(true);
 
     const resolvedView = render(() => AgentPanel({ issue: { ...issue, status: "resolved" }, drafts: new AgentDraftStore() }));
-    expect((screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement).disabled).toBe(true);
+    EventSourceMock.instances.at(-1)!.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: "resolved" }));
+    expect((await composer()).disabled).toBe(true);
     resolvedView.unmount();
   });
 
@@ -1294,75 +1318,21 @@ describe("Agent conversation state", () => {
     const first = EventSourceMock.instances[0]!;
     first.emit("open");
     first.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: "resolved" }));
-    expect((screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement).disabled).toBe(true);
+    expect((await composer()).disabled).toBe(true);
 
     setIssue({ ...initial, status: "open" });
 
     await waitFor(() => expect(EventSourceMock.instances).toHaveLength(2));
     expect(first.closed).toBe(true);
     expect(first.closeCalls).toBe(1);
-    expect((screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement).disabled).toBe(false);
     const second = EventSourceMock.instances[1]!;
     expect(second.url).toBe(first.url);
     second.emit("open");
     second.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: "open" }));
-    expect((screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement).disabled).toBe(false);
+    expect((await composer()).disabled).toBe(false);
 
     view.unmount();
     expect(second.closed).toBe(true);
-  });
-
-  it("focuses the conversation without hijacking native tool-card keyboard focus", async () => {
-    EventSourceMock.instances.length = 0;
-    const issue = issueFixture({
-      id: "ISSUE-20260810-001",
-      title: "Test",
-      description: "",
-      editVersion: "a".repeat(64),
-      priority: "p1",
-      type: "defect_fix",
-      status: "pending",
-      assignee: null,
-      assigneeSubject: null,
-      service: { key: "service", name: "Service" },
-      updatedAt: new Date().toISOString(),
-      repositories: [],
-      attachments: [],
-      environmentKey: "prod",
-      workingDirectory: "/fixture/workspaces/issue",
-      workspace: { status: "ready", sourceAvailable: false },
-    });
-    const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
-    const panel = screen.getByRole("region", { name: "ISSUE-20260810-001 Agent 会话" });
-    const conversation = panel.querySelector(".agent-conversation") as HTMLDivElement;
-    const scroller = panel.querySelector(".agent-scroll") as HTMLDivElement;
-    const scrollTo = vi.spyOn(scroller, "scrollTo");
-    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 900 });
-
-    fireEvent.click(conversation);
-    expect(document.activeElement).toBe(panel);
-    fireEvent.keyDown(panel, { key: " ", code: "Space" });
-    expect(scrollTo).not.toHaveBeenCalled();
-    fireEvent.keyDown(panel, { key: "Enter", code: "Enter" });
-    expect(scrollTo).toHaveBeenCalledWith({ top: 900, behavior: "auto" });
-
-    const editor = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
-    editor.focus();
-    fireEvent.keyDown(editor, { key: "Enter", code: "Enter" });
-    expect(scrollTo).toHaveBeenCalledTimes(1);
-    const source = EventSourceMock.instances[0]!;
-    source.emit("open");
-    source.emit("message", event({ type: "tool_execution_end", toolCallId: "keyboard-tool", toolName: "read", result: { content: [] }, isError: false }));
-    source.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: "pending" }));
-    await waitFor(() => expect(panel.querySelector("summary.agent-tool-head")).toBeTruthy());
-    const summary = panel.querySelector("summary.agent-tool-head") as HTMLElement;
-    scrollTo.mockClear();
-    summary.focus();
-    fireEvent.click(summary);
-    expect(document.activeElement).toBe(summary);
-    fireEvent.keyDown(summary, { key: "Enter", code: "Enter" });
-    expect(scrollTo).not.toHaveBeenCalled();
-    view.unmount();
   });
 
   it("preserves completed message nodes and selection when another assistant message starts", async ({ onTestFinished }) => {
@@ -1394,6 +1364,7 @@ describe("Agent conversation state", () => {
     source.emit("open");
     source.emit("message", event({ type: "message_end", message: assistant([{ type: "text", text: "Stable completed text" }], "stop") }, "completed"));
     source.emit("snapshot_ready", snapshot({ runState: "running", issueStatus: "in_progress" }));
+    await screen.findByRole("log");
     const paragraph = await screen.findByText("Stable completed text");
     const text = paragraph.firstChild!;
     const range = document.createRange();
@@ -1451,13 +1422,8 @@ describe("Agent conversation state", () => {
     source.emit("open");
     source.emit("snapshot_ready", snapshot({ runState: "running", issueStatus: "in_progress" }));
     await settle();
-    const scroller = view.container.querySelector(".agent-scroll") as HTMLDivElement;
-    Object.defineProperties(scroller, {
-      scrollHeight: { configurable: true, value: 1_000 },
-      clientHeight: { configurable: true, value: 200 },
-      scrollTop: { configurable: true, value: 0, writable: true },
-    });
-    fireEvent.scroll(scroller);
+    const record = await screen.findByRole("log");
+    requestFrame.mockClear();
     source.emit("message", event({ type: "message_start", message: assistant([], "pending") }, "stream-start"));
     source.emit("message", event({ type: "message_update", usage, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "First " } }, "stream-first"));
     source.emit("message", event({ type: "message_update", usage, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "second" } }, "stream-second"));
@@ -1469,13 +1435,12 @@ describe("Agent conversation state", () => {
     frames.delete(frameId);
     scheduled(performance.now());
     await waitFor(() => expect(screen.getByText("First second")).toBeTruthy());
-    expect(screen.getByRole("button", { name: "1 条新消息" })).toBeTruthy();
     // Streaming text uses the final Markdown renderer, once per frame, so finishing does not reflow the message.
-    const answer = view.container.querySelector(".agent-message.assistant > .markdown-body")!;
+    const answer = record.querySelector(".agent-message.assistant > .markdown-body")!;
     expect(answer.textContent?.trim()).toBe("First second");
     expect(markdownParse).toHaveBeenCalledTimes(2);
-    const assistantNode = view.container.querySelector(".agent-message.assistant");
-    const thinking = view.container.querySelector<HTMLDetailsElement>(".agent-thinking")!;
+    const assistantNode = record.querySelector(".agent-message.assistant");
+    const thinking = record.querySelector<HTMLDetailsElement>(".agent-thinking")!;
     expect(thinking.open).toBe(true);
     expect(thinking.querySelector("summary")?.textContent).toBe("思考 · 9 字");
     expect(thinking.querySelector(".markdown-body")?.textContent?.trim()).toBe("Reasoning");
@@ -1484,9 +1449,9 @@ describe("Agent conversation state", () => {
     frames.get(frameId)!(performance.now());
     frames.delete(frameId);
     await screen.findByText("First second queued");
-    expect(view.container.querySelector(".agent-message.assistant")).toBe(assistantNode);
-    expect(view.container.querySelector(".agent-message.assistant > .markdown-body")).toBe(answer);
-    expect(view.container.querySelector(".agent-thinking")).toBe(thinking);
+    expect(record.querySelector(".agent-message.assistant")).toBe(assistantNode);
+    expect(record.querySelector(".agent-message.assistant > .markdown-body")).toBe(answer);
+    expect(record.querySelector(".agent-thinking")).toBe(thinking);
     expect(markdownParse).toHaveBeenCalledTimes(3);
     for (let index = 0; index < 10; index += 1) {
       source.emit("message", event({ type: "message_update", usage, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "!" } }, `stream-${index}`));
@@ -1494,8 +1459,8 @@ describe("Agent conversation state", () => {
       frames.get(frameId)!(performance.now());
       frames.delete(frameId);
       await screen.findByText(`First second queued${"!?".repeat(index + 1)}`);
-      expect(view.container.querySelector(".agent-message.assistant")).toBe(assistantNode);
-      expect(view.container.querySelector(".agent-message.assistant > .markdown-body")).toBe(answer);
+      expect(record.querySelector(".agent-message.assistant")).toBe(assistantNode);
+      expect(record.querySelector(".agent-message.assistant > .markdown-body")).toBe(answer);
     }
     // One render per frame, however many deltas arrived in it.
     expect(markdownParse).toHaveBeenCalledTimes(13);
@@ -1518,9 +1483,9 @@ describe("Agent conversation state", () => {
       ),
     );
     await waitFor(() => expect(screen.getByText("Final response")).toBeTruthy());
-    expect(view.container.querySelector(".agent-message.assistant > .markdown-body")).toBe(answer);
+    expect(record.querySelector(".agent-message.assistant > .markdown-body")).toBe(answer);
     expect(cancelFrame).toHaveBeenCalledWith(frameId);
-    expect(view.container.querySelector(".agent-message.assistant")).toBe(assistantNode);
+    expect(record.querySelector(".agent-message.assistant")).toBe(assistantNode);
     // Thinking folds to its summary once the message is complete.
     await waitFor(() => expect(thinking.open).toBe(false));
     expect(thinking.querySelector("summary")?.textContent).toBe("思考 · 15 字");
@@ -1528,12 +1493,8 @@ describe("Agent conversation state", () => {
     thinking.open = true;
     fireEvent(thinking, new Event("toggle"));
     await screen.findByText("Final reasoning");
-    expect(view.container.querySelector(".markdown-body img")?.hasAttribute("onerror")).toBe(false);
+    expect(record.querySelector(".markdown-body img")?.hasAttribute("onerror")).toBe(false);
     expect(screen.queryByText("First second queued")).toBeNull();
-    expect(screen.getByRole("button", { name: "1 条新消息" })).toBeTruthy();
-    scroller.scrollTop = 800;
-    fireEvent.scroll(scroller);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "1 条新消息" })).toBeNull());
   });
 
   it("discards pending streaming deltas when a reconnect snapshot replaces the conversation", async ({ onTestFinished }) => {
@@ -1575,6 +1536,8 @@ describe("Agent conversation state", () => {
     const first = EventSourceMock.instances[0]!;
     first.emit("open");
     first.emit("snapshot_ready", snapshot({ runState: "running", issueStatus: "in_progress" }));
+    await screen.findByRole("log");
+    requestFrame.mockClear();
     first.emit("message", event({ type: "message_update", usage, assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "ghost" } }, "ghost"));
     expect(requestFrame).toHaveBeenCalledTimes(1);
     const staleFrame = frames.get(frameId)!;
@@ -1612,78 +1575,87 @@ describe("Agent conversation state", () => {
     });
     const drafts = new AgentDraftStore();
     const first = render(() => AgentPanel({ issue, drafts }));
-    const firstEditor = first.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
-    fireEvent.input(firstEditor, { target: { value: "unsent question" } });
-    expect(firstEditor.value).toBe("unsent question");
+    ready();
+    const firstEditor = await composer();
+    inputDraft(firstEditor, "unsent question");
+    await waitFor(() => expect(firstEditor.value).toBe("unsent question"));
     first.unmount();
     EventSourceMock.instances.length = 0;
     const second = render(() => AgentPanel({ issue, drafts }));
     onTestFinished(() => second.unmount());
-    const secondEditor = second.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
-    expect(secondEditor.value).toBe("unsent question");
+    ready();
+    const restored = await composer();
+    expect(restored.value).toBe("unsent question");
     drafts.clearAll();
-    await waitFor(() => expect((second.getByLabelText("发送给 Agent") as HTMLTextAreaElement).value).toBe(""));
+    await settle();
+    const fresh = await composer();
+    expect(fresh.value).toBe("");
   });
 
-  it("shows an in-flight send after a remount and surfaces its failure there without another remount", async ({ onTestFinished }) => {
-    EventSourceMock.instances.length = 0;
-    const issue = issueFixture({
-      id: "ISSUE-20260810-002",
-      title: "Pending send fixture",
-      description: "",
-      editVersion: "a".repeat(64),
-      priority: "p1",
-      type: "defect_fix",
-      status: "open",
-      assignee: null,
-      assigneeSubject: null,
-      service: { key: "service", name: "Service" },
-      updatedAt: new Date().toISOString(),
-      repositories: [],
-      attachments: [],
-      environmentKey: "dev",
-      workingDirectory: "/fixture/workspaces/issue",
-      workspace: { status: "ready", sourceAvailable: false },
+  for (const when of ["before", "after"])
+    it(`keeps the send error and new draft when the request fails ${when} remount`, async ({ onTestFinished }) => {
+      EventSourceMock.instances.length = 0;
+      const issue = issueFixture({
+        id: "ISSUE-20260810-002",
+        title: "Pending send fixture",
+        description: "",
+        editVersion: "a".repeat(64),
+        priority: "p1",
+        type: "defect_fix",
+        status: "open",
+        assignee: null,
+        assigneeSubject: null,
+        service: { key: "service", name: "Service" },
+        updatedAt: new Date().toISOString(),
+        repositories: [],
+        attachments: [],
+        environmentKey: "dev",
+        workingDirectory: "/fixture/workspaces/issue",
+        workspace: { status: "ready", sourceAvailable: false },
+      });
+      let respond!: (response: Response) => void;
+      const fetchRequest = vi.spyOn(globalThis, "fetch").mockImplementation(
+        () =>
+          new Promise<Response>((resolve) => {
+            respond = resolve;
+          }),
+      );
+      onTestFinished(() => fetchRequest.mockRestore());
+      const drafts = new AgentDraftStore();
+      const first = render(() => AgentPanel({ issue, drafts }));
+      ready();
+      const firstEditor = await composer();
+      inputDraft(firstEditor, "slow question");
+      await settle();
+      fireEvent.keyDown(firstEditor, { key: "Enter" });
+      await waitFor(() => expect(fetchRequest).toHaveBeenCalledTimes(1));
+      const rejectSend = () => respond(new Response(JSON.stringify({ error: "agent_session_file_missing" }), { status: 409 }));
+      first.unmount();
+      if (when === "before") rejectSend();
+      await waitFor(() => expect(drafts.get(issue.id).sending).toBe(when === "after"));
+      EventSourceMock.instances.length = 0;
+      const second = render(() => AgentPanel({ issue, drafts }));
+      onTestFinished(() => second.unmount());
+      ready();
+      const secondEditor = await composer();
+      expect(secondEditor.disabled).toBe(false);
+      inputDraft(secondEditor, "new independent draft");
+      if (when === "after") rejectSend();
+      await second.findByText("会话文件缺失，消息未接收。请保留草稿并联系管理员检查会话绑定。");
+      expect(secondEditor.value).toBe("new independent draft");
+      expect(second.getByText("slow question")).toBeTruthy();
+      expect(secondEditor.disabled).toBe(false);
+      expect(second.getByText("会话文件缺失，消息未接收。请保留草稿并联系管理员检查会话绑定。")).toBeTruthy();
+      const messageId = new Headers(fetchRequest.mock.calls[0]![1]!.headers).get("X-Issue-Pilot-Message-Id");
+      expect(messageId).toBeTruthy();
+      // The retained message is never resent on its own: retry under the same ID, restore into an empty draft, or discard.
+      expect(second.getByRole("button", { name: "重试（同一消息）" })).toBeTruthy();
+      expect(second.getByRole("button", { name: "放回草稿" })).toHaveProperty("disabled", true);
+      fireEvent.click(second.getByRole("button", { name: "丢弃" }));
+      await waitFor(() => expect(second.queryByText("slow question")).toBeNull());
+      expect(secondEditor.value).toBe("new independent draft");
+      expect(fetchRequest).toHaveBeenCalledTimes(1);
     });
-    let respond!: (response: Response) => void;
-    const fetchRequest = vi.spyOn(globalThis, "fetch").mockImplementation(
-      () =>
-        new Promise<Response>((resolve) => {
-          respond = resolve;
-        }),
-    );
-    onTestFinished(() => fetchRequest.mockRestore());
-    const drafts = new AgentDraftStore();
-    const first = render(() => AgentPanel({ issue, drafts }));
-    const firstEditor = first.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
-    fireEvent.input(firstEditor, { target: { value: "slow question" } });
-    await waitFor(() => expect(firstEditor.value).toBe("slow question"));
-    fireEvent.keyDown(firstEditor, { key: "Enter", code: "Enter" });
-    await waitFor(() => expect(fetchRequest).toHaveBeenCalledTimes(1));
-    // Navigate away while the message is still in flight, then come back.
-    first.unmount();
-    EventSourceMock.instances.length = 0;
-    const second = render(() => AgentPanel({ issue, drafts }));
-    onTestFinished(() => second.unmount());
-    const secondEditor = second.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
-    expect(secondEditor.disabled).toBe(false);
-    fireEvent.input(secondEditor, { target: { value: "new independent draft" } });
-    respond(new Response(JSON.stringify({ error: "agent_session_file_missing" }), { status: 409 }));
-    await second.findByText("会话文件缺失，消息未接收。请保留草稿并联系管理员检查会话绑定。");
-    expect(secondEditor.value).toBe("new independent draft");
-    expect(second.getByText("slow question")).toBeTruthy();
-    expect(secondEditor.disabled).toBe(false);
-    expect(second.getByText("会话文件缺失，消息未接收。请保留草稿并联系管理员检查会话绑定。")).toBeTruthy();
-    const messageId = new Headers(fetchRequest.mock.calls[0]![1]!.headers).get("X-Issue-Pilot-Message-Id");
-    expect(messageId).toBeTruthy();
-    // The retained message is never resent on its own: retry under the same ID, restore into an empty draft, or discard.
-    expect(second.getByRole("button", { name: "重试（同一消息）" })).toBeTruthy();
-    expect(second.getByRole("button", { name: "放回草稿" })).toHaveProperty("disabled", true);
-    fireEvent.click(second.getByRole("button", { name: "丢弃" }));
-    await waitFor(() => expect(second.queryByText("slow question")).toBeNull());
-    expect(secondEditor.value).toBe("new independent draft");
-    expect(fetchRequest).toHaveBeenCalledTimes(1);
-  });
 
   for (const code of ["agent_session_file_missing", "resolved_issue_cannot_run_agent"])
     it(`discards the old identity's failed send after ${code} without restoring images or disabling the new editor`, async ({ onTestFinished }) => {
@@ -1722,23 +1694,29 @@ describe("Agent conversation state", () => {
         createUrl.mockRestore();
         revokeUrl.mockRestore();
       });
-      const editor = view.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
+      ready();
+      const editor = await composer();
       const image = new File(["fixture image"], "old.png", { type: "image/png" });
-      fireEvent.paste(editor, { clipboardData: { files: [image], getData: () => "" } });
+      pasteImages(editor, [image]);
       await view.findByAltText("old.png");
       const old = drafts.get(issue.id);
-      fireEvent.input(editor, { target: { value: "old identity's question" } });
-      fireEvent.keyDown(editor, { key: "Enter", code: "Enter" });
+      inputDraft(editor, "old identity's question");
+      await settle();
+      fireEvent.keyDown(editor, { key: "Enter" });
       await waitFor(() => expect(fetchRequest).toHaveBeenCalledOnce());
       drafts.clearAll();
-      await waitFor(() => expect(editor.disabled).toBe(false));
-      fireEvent.input(editor, { target: { value: "new identity's draft" } });
+      await settle();
+      const current = await composer();
+      expect(current.disabled).toBe(true);
+      ready();
+      expect(current.disabled).toBe(false);
+      inputDraft(current, "new identity's draft");
       respond(new Response(JSON.stringify({ error: code }), { status: 409 }));
       await waitFor(() => expect(old.sending).toBe(false));
       expect(revokeUrl).toHaveBeenCalledWith("blob:old-identity");
       expect(old.images).toEqual([]);
-      expect(editor.disabled).toBe(false);
-      expect(editor.value).toBe("new identity's draft");
+      expect(current.disabled).toBe(false);
+      expect(current.value).toBe("new identity's draft");
       expect(drafts.get(issue.id).error).toBe("");
     });
 
@@ -1769,6 +1747,7 @@ describe("Agent conversation state", () => {
       first.emit("open");
       first.emit("message", event({ type: "message_end", message: assistant([{ type: "text", text: "Stable before disconnect" }], "stop") }, "message-before"));
       first.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: "pending" }));
+      await screen.findByRole("log");
       await vi.advanceTimersByTimeAsync(0);
       expect(screen.getByText("Stable before disconnect")).toBeTruthy();
 
@@ -1827,6 +1806,7 @@ describe("Agent conversation loading", () => {
       EventSourceMock.instances.length = 0;
       const view = render(() => AgentPanel({ issue, drafts: new AgentDraftStore() }));
       try {
+        await screen.findByRole("log");
         const source = EventSourceMock.instances[0]!;
         expect(screen.queryByText("还没有对话")).toBeNull();
         source.emit("open");
@@ -1862,18 +1842,16 @@ describe("Agent conversation loading", () => {
         await vi.advanceTimersByTimeAsync(0);
         const diagnostic = screen.getByRole("alert").textContent;
         expect(diagnostic).toBeTruthy();
-        expect(screen.queryByText("还没有对话")).toBeNull();
-        expect(screen.queryByText("正在加载对话…")).toBeNull();
         first.emit("snapshot_ready", {});
         await vi.advanceTimersByTimeAsync(issuePilotConfig.web.agentStreamReconnectMs);
         const second = EventSourceMock.instances[1]!;
         second.emit("open");
         await vi.advanceTimersByTimeAsync(0);
         expect(screen.getByRole("alert").textContent).toBe(diagnostic);
-        expect(screen.queryByText("还没有对话")).toBeNull();
         second.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: "pending" }));
         await vi.advanceTimersByTimeAsync(0);
         expect(screen.queryByRole("alert")).toBeNull();
+        await screen.findByRole("log");
         expect(screen.getByText("还没有对话")).toBeTruthy();
         expect(screen.queryByText("正在加载对话…")).toBeNull();
       } finally {
@@ -1881,20 +1859,6 @@ describe("Agent conversation loading", () => {
         vi.useRealTimers();
       }
     });
-
-  it("says what a version's empty conversation is for", async () => {
-    EventSourceMock.instances.length = 0;
-    const view = render(() => AgentPanel({ issue: { ...issue, versionName: "v8.6.0" }, drafts: new AgentDraftStore() }));
-    try {
-      const source = EventSourceMock.instances[0]!;
-      source.emit("open");
-      source.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: "open" }));
-      expect(await screen.findByText("还没有对话")).toBeTruthy();
-      expect(view.container.querySelector(".agent-empty")?.textContent).toBe("还没有对话在这里与 Agent 讨论版本规划、范围和发布说明");
-    } finally {
-      view.unmount();
-    }
-  });
 
   it("requires the new Issue snapshot and ignores readiness from the old stream", async () => {
     vi.useFakeTimers();
@@ -1913,7 +1877,8 @@ describe("Agent conversation loading", () => {
       first.emit("open");
       first.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: "pending" }));
       await vi.advanceTimersByTimeAsync(0);
-      expect(screen.getByText("还没有对话")).toBeTruthy();
+      const firstEditor = await composer();
+      expect(firstEditor.closest("section.agent-panel")?.getAttribute("aria-label")).toContain(issue.id);
       setCurrent({ ...issue, id: "ISSUE-20261107-002" });
       await vi.advanceTimersByTimeAsync(0);
       const second = EventSourceMock.instances[1]!;
@@ -1923,12 +1888,19 @@ describe("Agent conversation loading", () => {
       first.emit("error");
       await vi.advanceTimersByTimeAsync(0);
       expect(first.closed).toBe(true);
-      expect(screen.queryByText("还没有对话")).toBeNull();
-      expect(screen.getByText("正在加载对话…")).toBeTruthy();
+      const next = await composer();
+      expect(next.closest("section.agent-panel")?.getAttribute("aria-label")).toContain("ISSUE-20261107-002");
+      expect(firstEditor.isConnected).toBe(false);
+      expect(next.disabled).toBe(true);
       expect(screen.queryByRole("alert")).toBeNull();
       second.emit("message", event({ type: "issue_user", message: "New Issue question" }, "new-question"));
       second.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: "pending" }));
       await vi.advanceTimersByTimeAsync(0);
+      expect(next.disabled).toBe(false);
+      inputDraft(next, "new draft");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(next.value).toBe("new draft");
+      await screen.findByRole("log");
       expect(screen.getByText("New Issue question")).toBeTruthy();
       expect(screen.queryByText("还没有对话")).toBeNull();
       expect(screen.queryByText("正在加载对话…")).toBeNull();
@@ -1938,26 +1910,26 @@ describe("Agent conversation loading", () => {
     }
   });
 
-  it("disables the composer for a non-developer on a code-writable Issue without touching analysis Issues", async () => {
+  it("makes the composer read-only for a non-developer on a code-writable Issue without touching analysis Issues", async () => {
     const issue = issueFixture();
-    const denied = render(() => AgentPanel({ issue, drafts: new AgentDraftStore(), codeWriteAllowed: false }));
-    const composer = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
-    expect(composer.disabled).toBe(true);
-    // One explanation, linked to the composer; no placeholder repeats it and no key hints offer keys that do nothing.
-    expect(composer.hasAttribute("placeholder")).toBe(false);
-    expect(document.getElementById(composer.getAttribute("aria-describedby")!)?.textContent).toContain("开发工单只有开发角色可以发送消息");
+    const drafts = new AgentDraftStore();
+    drafts.get(issue.id).text = "unsent";
+    const denied = render(() => AgentPanel({ issue, drafts, codeWriteAllowed: false }));
+    ready();
+    const restricted = await composer();
+    expect(restricted.disabled).toBe(true);
+    inputDraft(restricted, "blocked edit");
+    fireEvent.keyDown(restricted, { key: "Enter" });
+    expect(drafts.get(issue.id).text).toBe("unsent");
     expect(screen.getAllByText(/只有开发角色|仅开发角色/)).toHaveLength(1);
-    expect(screen.queryByText(/Enter 发送/)).toBeNull();
     expect((screen.getByRole("button", { name: "发送消息" }) as HTMLButtonElement).disabled).toBe(true);
     denied.unmount();
 
     const analysis = issueFixture({ environmentKey: "prod" });
     const allowed = render(() => AgentPanel({ issue: analysis, drafts: new AgentDraftStore(), codeWriteAllowed: true }));
-    const analysisComposer = screen.getByLabelText("发送给 Agent") as HTMLTextAreaElement;
-    expect(analysisComposer.disabled).toBe(false);
-    expect(analysisComposer.hasAttribute("aria-describedby")).toBe(false);
+    ready();
+    expect((await composer()).disabled).toBe(false);
     expect(screen.queryByText(/开发工单只有开发角色可以发送消息/)).toBeNull();
-    expect(screen.getByText(/Enter 发送/)).toBeTruthy();
     allowed.unmount();
   });
 });
@@ -2108,10 +2080,11 @@ describe("Conversation rows", () => {
       source.emit("message", round[0]!);
       source.emit("message", envelope({ type: "message_end", message: { ...assistant([call("a", "a.ts")], "aborted"), errorMessage: "Request was aborted" } }, "abort", 5));
       source.emit("snapshot_ready", snapshot({ runState: "running", issueStatus: "open" }));
-      await waitFor(() => expect(view.container.querySelector(".agent-tool .agent-tool-state")?.textContent).toBe("执行中"));
+      const record = await screen.findByRole("log");
+      await waitFor(() => expect(record.querySelector(".agent-tool .agent-tool-state")?.textContent).toBe("执行中"));
       source.emit("message", event({ type: "issue_run_state", state: "idle" }));
-      await waitFor(() => expect(view.container.querySelector(".agent-tool .agent-tool-state")?.textContent).toBe("未完成"));
-      expect(view.container.querySelector(".agent-tool")?.classList.contains("running")).toBe(false);
+      await waitFor(() => expect(record.querySelector(".agent-tool .agent-tool-state")?.textContent).toBe("未完成"));
+      expect(record.querySelector(".agent-tool")?.classList.contains("running")).toBe(false);
     } finally {
       view.unmount();
     }
@@ -2124,6 +2097,7 @@ describe("Conversation rows", () => {
       const source = EventSourceMock.instances[0]!;
       source.emit("message", envelope({ type: "issue_user", message: "Replayed cancelled", delivery: "rejected" }, "old", 0));
       source.emit("snapshot_ready", snapshot({ runState: "running", issueStatus: "open" }));
+      await screen.findByRole("log");
       source.emit("message", envelope({ type: "issue_user", message: "Pulled later", delivery: "queued" }, "pulled", 1));
       source.emit("message", envelope({ type: "issue_user", message: "Cancelled later", delivery: "queued" }, "cancelled", 2));
       const bubble = async (text: string) => (await screen.findByText(text)).closest(".agent-message.user")!;
@@ -2140,7 +2114,7 @@ describe("Conversation rows", () => {
     }
   });
 
-  it("renders the round end and the user message time, and stops a running round from the composer", async () => {
+  it("renders the round end and the user message time, and stops a running round from the footer", async () => {
     EventSourceMock.instances.length = 0;
     const fetchRequest = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
     const view = render(() => AgentPanel({ issue: issueFixture({ agentRunning: true }), drafts: new AgentDraftStore() }));
@@ -2148,21 +2122,23 @@ describe("Conversation rows", () => {
       const source = EventSourceMock.instances[0]!;
       for (const item of round.slice(0, 5)) source.emit("message", item);
       source.emit("snapshot_ready", snapshot({ runState: "running", issueStatus: "open" }));
-      await screen.findByText("Check it");
-      expect(view.container.querySelectorAll(".agent-tools")).toHaveLength(1);
-      expect(view.container.querySelectorAll(".agent-tools .agent-tool")).toHaveLength(2);
-      expect(view.container.querySelector(".agent-message.user time")?.getAttribute("datetime")).toBe(at(0));
-      expect(view.container.querySelector(".agent-round-end")).toBeNull();
       // The visible text is the accessible name (WCAG 2.5.3).
       const stop = screen.getByRole("button", { name: "停止" });
+      await waitFor(() => expect(stop).toHaveProperty("disabled", false));
       expect(stop.hasAttribute("aria-label")).toBe(false);
       fireEvent.click(stop);
       expect(fetchRequest).toHaveBeenCalledOnce();
       expect(fetchRequest.mock.calls[0]?.[0]).toBe("/api/issues/ISSUE-20260810-001/abort");
+      const record = await screen.findByRole("log");
+      await screen.findByText("Check it");
+      expect(record.querySelectorAll(".agent-tools")).toHaveLength(1);
+      expect(record.querySelectorAll(".agent-tools .agent-tool")).toHaveLength(2);
+      expect(record.querySelector(".agent-message.user time")?.getAttribute("datetime")).toBe(at(0));
+      expect(record.querySelector(".agent-round-end")).toBeNull();
       source.emit("message", round[5]!);
       source.emit("message", event({ type: "issue_run_state", state: "idle" }));
       const marker = await waitFor(() => {
-        const found = view.container.querySelector(".agent-round-end");
+        const found = record.querySelector(".agent-round-end");
         expect(found).toBeTruthy();
         return found!;
       });

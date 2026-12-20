@@ -81,7 +81,7 @@ export function ApplicationResourcesProvider(props: ParentProps) {
   window.addEventListener("beforeunload", beforeUnload);
   onCleanup(() => {
     window.removeEventListener("beforeunload", beforeUnload);
-    agentDrafts.clearAll();
+    agentDrafts.dispose();
   });
   let lastSubject: string | null | undefined;
   createEffect(

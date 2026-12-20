@@ -80,9 +80,23 @@ node --test --test-concurrency=2 tests/http/issue-api.test.ts tests/http/applica
 
 ## 可重复的真实浏览器验收
 
-`npm run test:browser` 使用临时工单、Git、HTTP/SSE 和生产 Web 构建，需要独立安装的 Playwright。可通过 `ISSUE_PILOT_PLAYWRIGHT_MODULE` 指向其 `index.mjs`，通过 `ISSUE_PILOT_BROWSER_WEB_ROOT` 选择独立构建，`ISSUE_PILOT_BROWSER_ARTIFACTS` 选择临时截图目录，`ISSUE_PILOT_BROWSER_COLOR_SCHEME=dark` 以系统深色重跑整套验收。设置 `ISSUE_PILOT_BROWSER_WS` 时连接测试容器内的 Playwright `run-server`；验收需要以 `--unsafe` 启动该服务，以便传入浏览器启动参数。
+在独立 checkout 完成生产构建后，以普通用户运行：
 
-本机保留 `mcr.microsoft.com/playwright:v1.64.1-noble` 测试镜像。已有只读 smoke 入口：
+```bash
+npm run test:browser
+```
+
+交互验收和性能对照共用[浏览器启动脚本](../tests/browser/chromium.mjs)。项目开发依赖 `playwright-core` 直接启动本机 `/usr/bin/chromium-headless-shell`，启用 Chromium 沙箱，无需另装 Playwright、下载浏览器或连接容器。可用 `AGENT_BROWSER_EXECUTABLE_PATH` 指定其他本机可执行文件，用 `ISSUE_PILOT_BROWSER_WEB_ROOT` 指定 Web 构建目录（默认 `src/web/dist`）。
+
+交互验收使用临时工单、Git 和 HTTP/SSE 服务。可用 `ISSUE_PILOT_BROWSER_ARTIFACTS` 指定临时截图目录，用 `ISSUE_PILOT_BROWSER_COLOR_SCHEME=dark` 模拟系统深色。验收会在浅色和深色下切换 GitHub、One Dark Pro、Dracula、Tokyo Night，核对已打开编辑器的背景和 JSON 字符串颜色，再恢复默认的「跟随系统」和「松烟护眼绿」。
+
+同一命令也运行[工单对话验收](../tests/browser/agent.mjs)。用临时数据库、真实 Chromium、Pi SDK 和模拟模型核对跨工单草稿、发送期间输入、重连去重、工具展开、窄屏和重置后的版本冲突。[并行隔离测试](../tests/agent/issue-isolation.test.ts)核对两个工单同时执行本地工具时的读写范围、凭证和独立取消。
+
+升级 Pi 或 Node 时，用生产构建跑上述验收，核对[消息接收](../tests/agent/message-admission.test.ts)与[流式回放](../tests/http/runtime-api.test.ts)。
+
+### 运行中服务的独立只读检查
+
+本机保留 `mcr.microsoft.com/playwright:v1.64.1-noble` 测试镜像。以下容器检查独立于上述自动化测试：
 
 ```bash
 python3 /home/idoly/.local/share/issue-pilot-runtime/verify-browser-container.py
@@ -98,7 +112,7 @@ python3 /home/idoly/.local/share/issue-pilot-runtime/verify-browser-container.py
 npm run test:performance -- --runs=3 --output=/tmp/issue-pilot-performance.json
 ```
 
-沿用 `ISSUE_PILOT_PLAYWRIGHT_MODULE` 和 `ISSUE_PILOT_BROWSER_WEB_ROOT`。可通过 `ISSUE_PILOT_BROWSER_WS` 连接本机测试容器内的 Playwright `run-server`，测试服务仍在主机运行；容器需能访问主机回环地址。没有服务地址或业务数据目录参数，夹具始终使用临时 SQLite、JSONL 和 Git，退出时清理。输出文件必须不存在，不覆盖已有报告。
+浏览器和 Web 构建目录设置同上。没有服务地址或业务数据目录参数，夹具始终使用临时 SQLite、JSONL 和 Git，退出时清理。输出文件必须不存在，不覆盖已有报告。
 
 场景包含 30 张工单、4 轮短会话和 150 轮长会话，记录列表出现、详情可操作、SSE 快照到达、末条消息可见以及编辑器可操作的时间。每轮使用新的浏览器 context，随后在同一 context 热缓存刷新、切换长会话、返回原工单并打开编辑器。正常网络与 150 ms 延迟、1.6 Mbps 下行、750 Kbps 上行、4 倍 CPU 降速分别测量；`--profile=local` 或 `--profile=slow` 可缩小范围。
 
@@ -106,10 +120,10 @@ npm run test:performance -- --runs=3 --output=/tmp/issue-pilot-performance.json
 
 ## SSH 与真实 SLS CLI 协议验收
 
-- `npm run test:ssh`：rootless Podman 启动临时 OpenSSH 服务；缺少夹具不能当作通过。
+- `npm run test:ssh`：rootless Podman 启动临时 OpenSSH。Linux 已安装 `bwrap` 和 `/usr/sbin/sshd` 时，可明确使用 `npm run test:ssh -- --local`：以普通用户在独立文件系统中运行同一套验收，只监听回环，使用临时密钥和仓库，不读取主机 SSH 配置。
 - `npm run test:sls-cli`：真实 aliyun CLI 配临时 HTTPS／CONNECT 服务，需要 OpenSSL，不访问真实云服务。
 
-二者均在 `tests/integration/`，不进入 `npm test`，也不自动探测宿主机 sshd 后跳过验收。前提和清理方式见[测试夹具](../tests/fixtures/README.md)。不构建应用镜像，不使用远端 CI。
+二者均在 `tests/integration/`，不进入 `npm test`，缺少指定夹具时直接失败，不回退、不跳过。前提和清理方式见[测试夹具](../tests/fixtures/README.md)。不构建应用镜像，不使用远端 CI。
 
 ## 代码与数据库
 

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { afterEach, expect, test, vi } from "vitest";
 
-import { loadWorkspaceStats, type IssueListItem, type WorkspaceStats } from "../data/client";
+import { previewWorkspaceArtifacts, cleanWorkspaceArtifacts, loadWorkspaceStats, type IssueListItem, type WorkspaceStats } from "../data/client";
 import { WorkspaceStorage } from "./WorkspaceStorage";
 import { fakeStream } from "../test-stream";
 import { settle } from "../test-settle";
@@ -9,6 +9,8 @@ import { settle } from "../test-settle";
 vi.mock("./ApplicationResources", () => ({ useApplicationResources: () => ({ catalog: () => ({ environments: [{ key: "prod", name: "正式" }] }) }) }));
 vi.mock("../data/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../data/client")>()),
+  previewWorkspaceArtifacts: vi.fn<typeof previewWorkspaceArtifacts>(),
+  cleanWorkspaceArtifacts: vi.fn<typeof cleanWorkspaceArtifacts>(),
   loadWorkspaceStats: vi.fn<typeof import("../data/client").loadWorkspaceStats>(),
 }));
 
@@ -21,11 +23,6 @@ afterEach(() => {
 
 function issue(overrides: Partial<IssueListItem>): IssueListItem {
   return {
-    versionName: null,
-    parentId: null,
-    dependsOn: [],
-    contentRevision: 0,
-    approval: null,
     id: "fixture",
     title: "Fixture",
     priority: "p1",
@@ -232,4 +229,40 @@ test("retention starts at resolution and old Issue keys do not imply eligibility
   render(() => <WorkspaceStorage issues={[]} />);
   // Resolution is already November 16 in the configured Asia/Shanghai time zone.
   expect(await screen.findByText("保留至 2026/11/23")).toBeTruthy();
+});
+
+test("artifact cleanup previews one Issue and sends only explicit selections, with a fresh preview after a conflict", async () => {
+  const key = "ISSUE-20261220-100";
+  const stats: WorkspaceStats = {
+    sampledAt: "2026-12-20T08:00:00.000Z",
+    totalBytes: 8192,
+    sharedGitBytes: 0,
+    policy: { retentionHours: 168, highWaterBytes: 0, targetBytes: 0, maintenanceIntervalMinutes: 15 },
+    workspaces: [{ issueKey: key, issueStatus: "open", workspaceStatus: "ready", resolvedAt: null, bytes: 8192, releasable: false, blockedReason: "issue_not_resolved" }],
+  };
+  vi.mocked(loadWorkspaceStats).mockResolvedValue({ snapshot: stats, sampling: false, error: null });
+  vi.mocked(previewWorkspaceArtifacts).mockResolvedValue({
+    artifacts: [
+      { path: "orders/target", fileCount: 1, bytes: 4096, token: "output" },
+      { path: ".maven-cache", fileCount: 3, bytes: 4096, token: "cache" },
+    ],
+  });
+  vi.mocked(cleanWorkspaceArtifacts).mockRejectedValueOnce(new Error("workspace_artifacts_changed")).mockResolvedValue({ releasedBytes: 4096, removed: 1 });
+  render(() => <WorkspaceStorage issues={[]} />);
+  fireEvent.click(await screen.findByRole("button", { name: "清理产物 " + key }));
+  await screen.findByText("orders/target");
+  expect(screen.getByRole("button", { name: "清理所选" })).toHaveProperty("disabled", true);
+  expect(cleanWorkspaceArtifacts).not.toHaveBeenCalled();
+  const choose = async () => {
+    fireEvent.click(await screen.findByRole("checkbox", { name: /orders\/target/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /清理约/ }));
+  };
+  await choose();
+  await screen.findByText(/文件或工单已变化/);
+  expect(cleanWorkspaceArtifacts).toHaveBeenCalledWith(key, ["output"], expect.any(AbortSignal));
+  fireEvent.click(screen.getByRole("button", { name: "重新预览" }));
+  await choose();
+  await screen.findByText(/已清理 1 个文件/);
+  expect(previewWorkspaceArtifacts).toHaveBeenCalledTimes(2);
+  expect(loadWorkspaceStats).toHaveBeenCalledTimes(2);
 });

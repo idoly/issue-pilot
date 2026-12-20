@@ -199,7 +199,8 @@ textarea {
 .account-panel {
   z-index: 50;
   display: grid;
-  width: 300px;
+  width: min(344px, calc(100vw - 24px));
+  grid-template-columns: minmax(0, 1fr);
   max-height: var(--available-height, 80vh);
   overflow: auto;
   gap: 2px;
@@ -287,6 +288,7 @@ textarea {
 }
 .account-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   padding: 8px;
 }
@@ -333,6 +335,7 @@ textarea {
   background: var(--hover);
 }
 .account-schemes button {
+  min-height: 36px;
   padding: 5px 0;
   border: 0;
   border-radius: 7px;
@@ -349,32 +352,35 @@ textarea {
 }
 .account-brands {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
   gap: 4px;
 }
 .account-brands button {
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  padding: 6px 0;
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  gap: 7px;
+  padding: 6px 8px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
   color: var(--text-2);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 13px;
   cursor: pointer;
 }
 .account-brands button:hover {
   background: var(--hover);
 }
 .account-brands button[aria-checked="true"] {
-  border-color: var(--border-strong);
-  color: var(--text);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 .account-brands i {
-  width: 20px;
-  height: 20px;
+  flex: none;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: var(--swatch);
   box-shadow: inset 0 0 0 1px var(--border-strong);
@@ -682,18 +688,6 @@ textarea {
   color: var(--accent-text);
   transform: translate(2px, -50%);
 }
-/* Matching version Issues live in the 版本 tree; the flat list says how many and offers it. */
-.queue-version-hint {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 2px 4px 2px 12px;
-  border-bottom: 1px solid var(--border);
-  background: var(--sunken);
-  color: var(--text-2);
-  font-size: 12px;
-}
 .queue-empty,
 .queue-loading,
 .queue-error {
@@ -718,159 +712,6 @@ textarea {
 .queue-loading-status {
   margin: 12px 0 0;
   font-size: 12px;
-}
-/* Version tree: a version folder row and its children, indented on a guide line. */
-.version-tree {
-  display: grid;
-  gap: 1px;
-}
-.queue-item.version-folder,
-.queue-item.version-child {
-  grid-template-columns: 18px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 8px;
-}
-.queue-item.version-child {
-  /* The tree grid stretches the indented row to the remaining width; 100% would overflow by the indent. */
-  width: auto;
-  margin-left: 18px;
-  padding-left: 10px;
-}
-/* The guide line runs under the folder's chevron, just outside the child row. */
-.queue-item.version-child::before,
-.queue-item.version-child::after {
-  position: absolute;
-  left: -1px;
-  background: var(--border-strong);
-  content: "";
-}
-.queue-item.version-child::before {
-  top: -1px;
-  bottom: -1px;
-  width: 1px;
-}
-.queue-item.version-child::after {
-  top: 50%;
-  width: 8px;
-  height: 1px;
-}
-.queue-item.version-child.last::before {
-  bottom: 50%;
-}
-.version-toggle {
-  display: grid;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  place-items: center;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-3);
-  cursor: pointer;
-}
-.version-toggle:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-.version-toggle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.version-toggle > .ui-icon {
-  transition: transform var(--motion-ui);
-}
-.version-toggle[aria-expanded="true"] > .ui-icon {
-  transform: rotate(90deg);
-}
-.version-folder-name,
-.version-child-name {
-  display: grid;
-  min-width: 0;
-  gap: 2px;
-}
-.version-folder-name strong {
-  overflow: hidden;
-  color: var(--text);
-  font-size: 13.5px;
-  font-weight: 620;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.version-folder-meta,
-.version-child-meta,
-.version-issue-meta {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 4px;
-  overflow: hidden;
-  color: var(--text-3);
-  font-size: 11.5px;
-  line-height: 16px;
-  white-space: nowrap;
-}
-.version-chip {
-  flex: none;
-  padding: 0 6px;
-  border-radius: 5px;
-  background: var(--hover);
-  color: var(--text-2);
-  font-size: 11.5px;
-  line-height: 18px;
-}
-.version-pending {
-  flex: none;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: var(--wait-soft);
-  color: var(--wait);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 18px;
-  white-space: nowrap;
-}
-.version-child .ui-badge,
-.version-issue-row .ui-badge {
-  justify-self: center;
-}
-.version-child .ui-badge-status-text,
-.version-issue-row .ui-badge-status-text {
-  display: none;
-}
-.version-child .queue-title {
-  font-size: 13px;
-}
-/* The key stays whole; the dependency hint beside it gives way. */
-.version-child-meta > .issue-key {
-  flex: none;
-}
-.version-dependency {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.version-dependency.waiting {
-  color: var(--wait);
-}
-.version-state {
-  flex: none;
-  font-size: 11.5px;
-  font-weight: 550;
-  white-space: nowrap;
-}
-.version-state.done {
-  color: var(--ok);
-}
-.version-state.wait {
-  color: var(--wait);
-}
-.version-state.run {
-  color: var(--run);
-}
-.version-state.fail {
-  color: var(--fail);
 }
 .create-issue-form {
   display: grid;
@@ -1431,108 +1272,6 @@ textarea {
   gap: 4px;
 }
 .related-issue-row .ui-badge-status-text {
-  font-size: 12px;
-  line-height: 16px;
-}
-/* Version details: the main Issue's branches and children, a child's version, approval and dependencies. */
-.version-facts {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 4px 12px;
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 20px;
-}
-.version-facts dt {
-  color: var(--text-3);
-}
-.version-facts dd {
-  min-width: 0;
-  margin: 0;
-  color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-.band-title .version-band-action {
-  margin-left: auto;
-}
-.version-issue-list {
-  display: grid;
-  gap: 2px;
-}
-.version-issue-row {
-  display: grid;
-  min-height: 34px;
-  grid-template-columns: 10px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px;
-  padding: 3px 6px;
-  border-radius: 7px;
-}
-.version-issue-row:hover {
-  background: var(--hover);
-}
-.version-issue-name {
-  display: grid;
-  min-width: 0;
-  gap: 1px;
-}
-.version-issue-link {
-  overflow: hidden;
-  color: var(--text);
-  font-size: 12.5px;
-  font-weight: 550;
-  line-height: 18px;
-  text-decoration: none;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.version-issue-link:hover {
-  color: var(--accent-text);
-  text-decoration: underline;
-}
-.version-issue-link:focus-visible {
-  border-radius: 3px;
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.version-facts .version-approval {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  color: var(--wait);
-}
-.version-facts .version-approval.approved {
-  color: var(--ok);
-}
-.version-facts .version-approval > span {
-  display: inline-flex;
-  min-width: 0;
-  align-items: center;
-  gap: 4px;
-}
-.version-band .workspace-error {
-  margin: 6px 0 0;
-  padding: 8px 10px;
-}
-.create-issue-parent {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 8px;
-  color: var(--text-2);
-  font-size: 12px;
-}
-.create-issue-parent strong {
-  overflow: hidden;
-  color: var(--accent-text);
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.create-field-error {
-  color: var(--fail);
   font-size: 12px;
   line-height: 16px;
 }
@@ -2472,266 +2211,12 @@ textarea {
   color: var(--text-2);
 }
 
-/* Paired short fields in the creation forms; version and child creation fold rarely used ones under 更多. */
-.create-pair,
-.create-more-fields {
+.create-pair {
   display: grid;
   min-width: 0;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: start;
   gap: 8px 12px;
-}
-.create-more-fields > :last-child {
-  grid-column: 1 / -1;
-}
-.create-field {
-  display: grid;
-  align-content: start;
-  min-width: 0;
-  gap: 6px;
-  color: var(--text-2);
-  font-size: 12px;
-}
-.create-more > summary {
-  width: fit-content;
-  padding: 4px 0;
-  color: var(--accent-text);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.create-more > summary:focus-visible {
-  border-radius: 3px;
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.create-more[open] > summary {
-  margin-bottom: 8px;
-}
-/* Version branch per repository and the children's single actions. */
-.band-title .version-branch-name {
-  overflow: hidden;
-  color: var(--text-2);
-  font: 550 12px / 18px var(--mono-font);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.version-branch-list {
-  display: grid;
-  gap: 2px;
-}
-.version-branch-row {
-  display: flex;
-  min-width: 0;
-  min-height: 26px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 2px 6px;
-  color: var(--text);
-  font-size: 13px;
-}
-.version-branch-row > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.version-branch-row small {
-  flex: none;
-  color: var(--text-3);
-  font-size: 12px;
-}
-.version-branch-row small.created {
-  color: var(--ok);
-}
-.version-issue-row.version-child-row {
-  grid-template-columns: 10px minmax(0, 1fr) auto auto;
-}
-.version-row-action {
-  display: flex;
-  min-width: 48px;
-  justify-content: flex-end;
-}
-.version-more {
-  min-width: 28px;
-  padding: 0;
-}
-.version-folder-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.version-merged {
-  color: var(--text-2);
-}
-.version-add-child {
-  display: grid;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  place-items: center;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-3);
-  cursor: pointer;
-}
-.version-add-child:hover {
-  background: var(--hover);
-  color: var(--accent-text);
-}
-.version-add-child:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
-}
-.band-title .version-parent-link {
-  overflow: hidden;
-  color: var(--accent-text);
-  font-size: 12.5px;
-  font-weight: 620;
-  text-decoration: none;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.band-title .version-parent-link:hover {
-  text-decoration: underline;
-}
-.band-title .version-parent-link:focus-visible {
-  border-radius: 3px;
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.version-dependency-list,
-.version-merge-list {
-  display: grid;
-  gap: 2px;
-}
-.version-dependency-row,
-.version-merge-row {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-}
-.version-dependency-row .version-issue-link {
-  min-width: 0;
-}
-.version-merge-repository {
-  color: var(--text);
-}
-.version-merge-row code {
-  overflow: hidden;
-  color: var(--text-2);
-  font: 12px / 18px var(--mono-font);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.version-merge-row small {
-  flex: none;
-  color: var(--text-3);
-  font-size: 12px;
-}
-.version-merge-row .version-state.done {
-  color: var(--ok);
-}
-.version-merge-row .version-state.wait {
-  color: var(--wait);
-}
-.version-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-}
-.version-actions .muted {
-  font-size: 12px;
-}
-.issue-action-reason {
-  flex: 1 0 100%;
-  color: var(--text-3);
-  font-size: 12px;
-  line-height: 16px;
-}
-.issue-branch-list {
-  display: grid;
-  min-width: 0;
-  gap: 2px;
-}
-.issue-branch-entry {
-  display: flex;
-  min-width: 0;
-  align-items: baseline;
-  gap: 8px;
-  color: var(--text);
-  font-size: 12.5px;
-}
-.issue-branch-entry > span {
-  flex: none;
-}
-/* Merge and revert confirmation. */
-.version-push {
-  display: grid;
-  gap: 10px;
-  font-size: 13px;
-  line-height: 20px;
-}
-.version-push p {
-  margin: 0;
-}
-.version-push-target {
-  display: flex;
-  min-width: 0;
-  align-items: baseline;
-  gap: 8px;
-}
-.version-push-target strong {
-  overflow: hidden;
-  color: var(--text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.version-push-target code,
-.version-push-subject code {
-  color: var(--text-2);
-  font: 12px / 18px var(--mono-font);
-  overflow-wrap: anywhere;
-}
-.version-push-repositories {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--sunken);
-  list-style: none;
-}
-.version-push-repositories li {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 8px;
-  color: var(--text-2);
-}
-.version-push-repository {
-  color: var(--text);
-  font-weight: 550;
-}
-.version-push-subject {
-  display: grid;
-  gap: 2px;
-}
-.version-push-subject > span,
-.version-push-note {
-  color: var(--text-2);
-  font-size: 12.5px;
-}
-.version-push .workspace-error {
-  margin: 0;
-}
-.version-push-error {
-  white-space: pre-line;
 }
 .create-required {
   margin-left: 2px;

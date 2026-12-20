@@ -5,19 +5,16 @@ import { createAgentSessionContext, sessionToolAllowlist } from "../../src/agent
 
 const agent = { provider: "test-provider", model: "test-model", thinkingLevel: "medium" as const, codemode: "off" as const, runtime: {} };
 
-function context(environmentKind: "dev" | "prod", repositoryAccess: Array<"read" | "write"> = ["write"], issueType = environmentKind === "dev" ? "defect_fix" : "smart_analysis") {
+function context(environmentKey: "dev" | "prod") {
   return createAgentSessionContext({
     issueKey: "ISSUE-20260804-001",
-    issueType: issueType as "defect_fix" | "smart_analysis",
     agentConfiguration: agent,
     enabledCapabilities: ["sls"],
     deploymentConfig: {
       sls: { region: "cn-test", project: "orders-test", logstores: ["application"], accessKeyId: "reader", accessKeySecret: "secret" },
     },
     serviceKey: "orders",
-    environmentKey: environmentKind,
-    environmentKind,
-    repositoryAccess,
+    environmentKey,
   });
 }
 
@@ -29,11 +26,7 @@ test("keeps Agent session context small and credential-free", () => {
 });
 
 test("keeps repository policy independent from the native coding tool set", () => {
-  assert.equal(context("prod").canModifyCode, false);
-  assert.deepEqual(sessionToolAllowlist(context("dev")), ["read", "bash", "edit", "write", "grep", "find", "ls", "service_query"]);
-  assert.equal(context("dev").canModifyCode, true);
-  assert.equal(context("dev", []).canModifyCode, false);
-  assert.deepEqual(sessionToolAllowlist(context("dev", [])), ["read", "bash", "edit", "write", "grep", "find", "ls", "service_query"]);
+  assert.deepEqual(sessionToolAllowlist(context("dev")), sessionToolAllowlist(context("prod")));
 });
 
 test("all Issue types use ordinary working files without a publication permission", () => {

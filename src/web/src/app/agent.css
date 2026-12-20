@@ -737,9 +737,6 @@ details.agent-tool-input > .agent-code {
   color: var(--text-3);
   text-align: center;
 }
-.agent-empty small {
-  font-size: 12px;
-}
 .agent-scroll-latest {
   --ui-button-default-color: var(--text);
   --ui-button-default-bg: var(--surface);
@@ -897,6 +894,8 @@ details.agent-tool-input > .agent-code {
 }
 .agent-composer-actions {
   display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   gap: 8px;

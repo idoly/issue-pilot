@@ -2,8 +2,8 @@ import { SerialQueue } from "../serial.ts";
 import { DomainError } from "../domain/errors.ts";
 import { setTimeout as delay } from "node:timers/promises";
 import { addAbortListener } from "node:events";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
+import { SSEClientTransport } from "@modelcontextprotocol/client";
+import { connectToolClient, type McpTool } from "../mcp/client.ts";
 
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { applicationParameters } from "../configuration/parameters.ts";
@@ -14,12 +14,7 @@ import { validateReadOnlySql } from "./sql.ts";
 
 const limits = issuePilotConfig.limits.capability.dms;
 
-export type DmsMcpTool = {
-  name: string;
-  description?: string;
-  inputSchema: { type: "object" } & Record<string, unknown>;
-  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
-};
+type DmsMcpTool = McpTool & { inputSchema: { type: "object" } };
 
 export interface DmsMcpSession {
   listTools(signal: AbortSignal): Promise<DmsMcpTool[]>;
@@ -136,7 +131,6 @@ export async function connectDmsMcp(
   // A malformed stored target is local configuration drift, not an upstream refusal.
   if (target.protocol !== "https:" || target.username || target.password || target.search || target.hash) throw new DomainError("invalid_dms_mcp_target", "internal");
   const headers = { Authorization: configured.authorization };
-  let connection: { client: Client; closeTransport: () => Promise<void> } | undefined;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const handshakeController = new AbortController();
     const handshakeTimer = attempt === 0 ? setTimeout(() => handshakeController.abort(new DOMException("DMS handshake timed out", "TimeoutError")), firstHandshakeMs) : undefined;
@@ -154,31 +148,10 @@ export async function connectDmsMcp(
       ),
       requestInit: { headers },
     });
-    const originalClose = transport.close.bind(transport);
-    let closing: Promise<void> | undefined;
-    const closeTransport = () => (closing ??= Promise.resolve().then(originalClose));
-    // The SDK closes in the background after failed initialization. Share its cleanup
-    // with this owner, which must await and report the original rejection before retrying.
-    transport.close = () => closeTransport().catch(() => undefined);
-    const candidate = new Client({ name: "issue-pilot", version: "0.1.0" });
-    let cancellation: ReturnType<typeof addAbortListener> | undefined;
     try {
-      attemptSignal.throwIfAborted();
-      await Promise.race([
-        candidate.connect(transport),
-        new Promise<never>((_, reject) => {
-          cancellation = addAbortListener(attemptSignal, () => reject(attemptSignal.reason));
-        }),
-      ]);
-      if (signal.aborted) throw signal.reason;
-      connection = { client: candidate, closeTransport };
-      break;
+      return await connectToolClient(transport, attemptSignal, "dms_mcp");
     } catch (error) {
-      try {
-        await closeTransport();
-      } catch (cleanupError) {
-        throw dmsFailure("dms_mcp_connection_cleanup_failed", { cause: new AggregateError([error, cleanupError]) });
-      }
+      if (error instanceof DomainError && error.code === "dms_mcp_connection_cleanup_failed") throw error;
       if (signal.aborted) throw cancellationError(signal);
       if (httpFailure) {
         const minimumDelay = httpFailure.retryAfterMs ?? limits.retryDelayMs;
@@ -191,7 +164,6 @@ export async function connectDmsMcp(
         throw dmsFailure("dms_mcp_connection_failed");
       }
     } finally {
-      cancellation?.[Symbol.dispose]();
       clearTimeout(handshakeTimer);
     }
     if (backoff !== undefined) {
@@ -202,40 +174,7 @@ export async function connectDmsMcp(
       }
     }
   }
-  if (!connection) throw dmsFailure("dms_mcp_timeout");
-  const { client: connectedClient, closeTransport } = connection;
-  return {
-    async listTools(requestSignal) {
-      const tools: DmsMcpTool[] = [];
-      const cursors = new Set<string>();
-      let cursor: string | undefined;
-      do {
-        const result = await connectedClient.listTools(cursor ? { cursor } : undefined, {
-          signal: requestSignal,
-          timeout: applicationParameters().dmsExecutionMs,
-          maxTotalTimeout: applicationParameters().dmsExecutionMs,
-        });
-        tools.push(...(result.tools as DmsMcpTool[]));
-        // A remote server may page forever; keep discovery within the same tool budget as other MCP clients.
-        if (tools.length > issuePilotConfig.limits.capability.mcp.tools) throw dmsFailure("dms_mcp_too_many_tools");
-        cursor = result.nextCursor;
-        if (cursor && (cursor.length > 1024 || cursors.has(cursor))) throw dmsFailure("dms_mcp_invalid_cursor");
-        if (cursor) cursors.add(cursor);
-      } while (cursor);
-      return tools;
-    },
-    async callTool(name, args, requestSignal) {
-      return connectedClient.callTool({ name, arguments: args }, undefined, {
-        signal: requestSignal,
-        timeout: applicationParameters().dmsExecutionMs,
-        maxTotalTimeout: applicationParameters().dmsExecutionMs,
-      });
-    },
-    async close() {
-      await connectedClient.close();
-      await closeTransport();
-    },
-  };
+  throw dmsFailure("dms_mcp_timeout");
 }
 
 function isReadOnlyScriptTool(tool: DmsMcpTool): boolean {

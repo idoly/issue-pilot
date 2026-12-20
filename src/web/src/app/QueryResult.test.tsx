@@ -3,7 +3,10 @@ import { createSignal, createStore, reconcile } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IssueDetail, RunEvent } from "../data/client";
 import * as client from "../data/client";
-import { ConversationItem } from "./AgentPanel";
+import { AgentPanel } from "./AgentPanel";
+import { AgentDraftStore } from "./agent-drafts";
+import { EventSourceMock } from "../test-setup";
+import { snapshot } from "./test-agent";
 import { ConversationProjection, resultText, type ConversationEntry } from "./conversation";
 import { QueryResult } from "./QueryResult";
 import { settle } from "../test-settle";
@@ -615,9 +618,8 @@ describe("SLS result view", () => {
   });
 
   for (const saved of [false, true])
-    it(`mounts ${saved ? "replayed" : "live"} results only when the tool card is expanded`, async () => {
+    it(`mounts ${saved ? "replayed" : "live"} results only when expanded in the conversation`, async () => {
       const entry = tool();
-      const projection = new ConversationProjection([{ ...entry, result: undefined, status: "running" }]);
       const event: RunEvent["event"] = saved
         ? {
             type: "message_end",
@@ -632,13 +634,7 @@ describe("SLS result view", () => {
             },
           }
         : { type: "tool_execution_end", toolCallId: entry.toolCallId, toolName: entry.name, result: entry.result!, isError: false };
-      projection.apply({ id: "completion", issueId: "fixture", createdAt: entry.startedAt, event });
       const issue: IssueDetail = {
-        versionName: null,
-        parentId: null,
-        dependsOn: [],
-        contentRevision: 0,
-        approval: null,
         id: "ISSUE-20261114-001",
         title: "Query result",
         description: "",
@@ -667,10 +663,19 @@ describe("SLS result view", () => {
         workingDirectory: "/fixture/workspaces/issue",
         workspace: { status: "ready", sourceAvailable: false, runtimeReady: true, lastError: null, retryable: false },
       };
-      const view = render(() => <ConversationItem issue={issue} entry={projection.snapshot()[0]!} />);
+      const view = render(() => <AgentPanel issue={issue} drafts={new AgentDraftStore()} />);
       try {
-        expect(view.container.querySelector("pre, table, .agent-query-result")).toBeNull();
-        const card = view.container.querySelector("details")!;
+        const source = EventSourceMock.instances.at(-1)!;
+        const envelope = { issueId: issue.id, createdAt: entry.startedAt };
+        source.emit("message", { ...envelope, id: "start", event: { type: "tool_execution_start", toolCallId: entry.toolCallId, toolName: entry.name, args: entry.arguments } });
+        const completion = { ...envelope, id: "completion", event };
+        if (saved) source.emit("message", completion);
+        source.emit("snapshot_ready", snapshot({ runState: "idle", issueStatus: issue.status, issueRevision: issue.revision }));
+        if (!saved) source.emit("message", completion);
+        await settle();
+        const record = await screen.findByRole("log");
+        expect(record.querySelector("pre, table, .agent-query-result, textarea")).toBeNull();
+        const card = record.querySelector<HTMLDetailsElement>(".agent-scroll details.agent-tool")!;
         card.open = true;
         fireEvent(card, new Event("toggle"));
         await screen.findByRole("table");

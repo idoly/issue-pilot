@@ -2,6 +2,8 @@
 // inputs SQLite holds still produce the key it was prepared from, and otherwise prepares afresh. Writers never
 // reserve Issues or close sessions for this.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -44,7 +46,7 @@ import { modelCatalog } from "../http/fixture.ts";
 const sharedModel = { provider: "enterprise-ai", model: "engineering-model", thinkingLevel: "high", codemode: "off" } as const;
 
 /** A real engine and database for one development Issue that reads a related one; Git preparation and Pi are faked. */
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, hooks: { prepare?: () => Promise<void>; stop?: () => Promise<void> } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), "issue-pilot-session-reuse-"));
   const file = path.join(root, "issues.db");
   const database = await openApplicationDatabase(file);
@@ -111,7 +113,10 @@ async function fixture(t: TestContext) {
     readRoots: [],
     runtimeReady: true,
   };
-  t.mock.method(internal.projectManager, "prepare", async () => project);
+  t.mock.method(internal.projectManager, "prepare", async () => {
+    await hooks.prepare?.();
+    return project;
+  });
   const starts: StartPiSessionOptions[] = [];
   const stopped: number[] = [];
   let promptHook: (() => Promise<void>) | undefined;
@@ -120,12 +125,12 @@ async function fixture(t: TestContext) {
     const managed: ManagedPiSession = {
       session: { sessionManager: options.manager, abort: async () => {} } as unknown as AgentSession,
       streaming: false,
-      setGitIdentity() {},
       async prompt() {
         await promptHook?.();
       },
       async stop() {
         stopped.push(index);
+        await hooks.stop?.();
       },
     };
     return managed;
@@ -156,12 +161,56 @@ async function fixture(t: TestContext) {
     },
     idle,
     async cleanup() {
-      await engine.close();
-      await database.close();
-      await rm(root, { recursive: true, force: true });
+      try {
+        await engine.close();
+      } finally {
+        await database.close();
+        await rm(root, { recursive: true, force: true });
+      }
     },
   };
 }
+
+test("only the current owner's delivered message can initiate a push; mixed turns and an older session grant no authority", async (t) => {
+  const f = await fixture(t);
+  try {
+    const send = (id: string, subject: string) => f.engine.send(f.issue.id, id, undefined, [], undefined, { id, subject });
+    const push = () => f.starts.at(-1)!.workspaceTool!.execute("push", { operation: "push", repository: "orders" }, undefined, undefined, {} as never);
+    // The test Issue has no selected repository: an authorized push reaches the Git owner, never a remote.
+    const refusals: string[] = [];
+    const inspect = async () => {
+      try {
+        await push();
+      } catch (error) {
+        refusals.push((error as Error).message);
+      }
+    };
+    f.setPromptHook(inspect);
+    await send("review", "other");
+    await f.idle();
+    await send("first", "owner");
+    await f.idle();
+    await inspect();
+    f.setPromptHook(async () => {
+      await send("follow-up", "other");
+      await f.starts.at(-1)!.pullInput!();
+      await inspect();
+    });
+    await send("mixed", "owner");
+    await f.idle();
+    f.setPromptHook(async () => {
+      await f.database.db.update(issues).set({ assigneeSubject: "other" }).where(eq(issues.id, f.issue.id));
+      await inspect();
+    });
+    await send("reassign", "owner");
+    await f.idle();
+    assert.deepEqual(f.reported, []);
+    assert.equal(f.starts.length, 1);
+    assert.deepEqual(refusals, ["workspace_git_push_owner_required", "workspace_git_read_only", "workspace_git_push_owner_required", "workspace_git_push_owner_required", "issue_scope_changed"]);
+  } finally {
+    await f.cleanup();
+  }
+});
 
 /** Writes a service's deployment the way service configuration does: new config and a new service revision. */
 async function writeDeployment(database: Awaited<ReturnType<typeof openApplicationDatabase>>, serviceId: string, deploymentId: string, config: object) {
@@ -295,6 +344,29 @@ test("an idle development session is reused while its round inputs are unchanged
   }
 });
 
+test("workspace discovery and query scopes use the same snapshot across preparation waits", async (t) => {
+  const f = await fixture(t, {
+    async prepare() {
+      await f.database.db
+        .update(services)
+        .set({ name: "New billing name", revision: sql`${services.revision} + 1` })
+        .where(eq(services.id, f.billing.id));
+    },
+  });
+  try {
+    for (const expected of ["billing", "New billing name"]) {
+      await f.round("read service notes");
+      const { workspaceTool, serviceScopes } = f.starts.at(-1)!;
+      const result = await workspaceTool!.execute("notes", { operation: "describe", service: "billing", environment: "prod" }, undefined, undefined, {} as never);
+      assert.equal(serviceScopes!.find((row) => row.serviceKey === "billing")!.serviceName, expected);
+      assert.equal((result.structuredContent as { name: string }).name, expected);
+    }
+    assert.equal(f.starts.length, 2);
+  } finally {
+    await f.cleanup();
+  }
+});
+
 test("configuration writes during a round succeed without touching it, reach the next round, and parameters never rebuild sessions", async (t) => {
   const f = await fixture(t);
   const original = applicationParameters();
@@ -412,6 +484,153 @@ test("an idle session is released after the idle time, never while work uses it,
     await f.cleanup();
   }
 });
+
+test("a queued message reopens the same history only after the failed session finishes stopping", { timeout: 15_000 }, async (t) => {
+  const started = Promise.withResolvers<void>();
+  const fail = Promise.withResolvers<void>();
+  const stopping = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const failure = new Error("first_round_failed");
+  const f = await fixture(t, {
+    stop: async () => {
+      stopping.resolve();
+      await release.promise;
+    },
+  });
+  try {
+    const delivered: number[] = [];
+    f.setPromptHook(async () => {
+      delivered.push(f.starts.length);
+      if (delivered.length !== 1) return;
+      started.resolve();
+      await fail.promise;
+      throw failure;
+    });
+    await f.engine.send(f.issue.id, "first");
+    await started.promise;
+    await f.engine.send(f.issue.id, "second");
+    fail.resolve();
+    await stopping.promise;
+    await delay(0);
+    assert.deepEqual(delivered, [1]);
+    assert.equal(f.starts.length, 1);
+    release.resolve();
+    await f.idle();
+    assert.deepEqual(f.reported, [failure]);
+    assert.deepEqual(f.stopped, [0]);
+    assert.deepEqual(delivered, [1, 2]);
+    const manager = f.starts[1]!.manager;
+    assert.equal(manager.getSessionFile(), f.starts[0]!.manager.getSessionFile());
+    const inputs = manager.getBranch().flatMap((e) => (e.type === "custom" && e.customType === "issue-pilot-user" ? [(e.data as { message: string }).message] : []));
+    assert.deepEqual(inputs, ["first", "second"]);
+  } finally {
+    fail.resolve();
+    release.resolve();
+    await f.cleanup();
+  }
+});
+
+test("a failed admission during preparation cannot clear the future session's developer identity", async (t) => {
+  const preparing = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const f = await fixture(t, {
+    prepare: async () => {
+      preparing.resolve();
+      await release.promise;
+    },
+  });
+  try {
+    await f.engine.send(f.issue.id, "first");
+    await preparing.promise;
+    await f.engine.send(f.issue.id, "/queued", { name: "Other", email: "other@example.test" });
+    const append = fs.appendFileSync;
+    const failure = t.mock.method(fs, "appendFileSync", (file: fs.PathOrFileDescriptor, data: string | Uint8Array, options?: fs.WriteFileOptions) => {
+      if (String(file).startsWith(f.root) && String(data).includes('"issue-pilot-user"')) throw new Error("fixture_admission_failed");
+      return append(file, data, options);
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(f.engine.send(f.issue.id, "failed"), /fixture_admission_failed/);
+    } finally {
+      failure.mock.restore();
+      syncBuiltinESMExports();
+    }
+    release.resolve();
+    await f.idle();
+    assert.deepEqual(f.reported, []);
+    assert.equal(f.starts.length, 1);
+    assert.equal(f.starts[0]!.gitIdentity?.name, "Owner");
+    assert.equal(f.starts[0]!.manager.getBranch().filter((e) => e.type === "custom" && e.customType === "issue-pilot-user-delivery").length, 2);
+  } finally {
+    release.resolve();
+    await f.cleanup();
+  }
+});
+
+test("queued commands reuse the session prepared ahead of them and replace it once after a model change", async (t) => {
+  const preparing = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const f = await fixture(t, {
+    prepare: async () => {
+      preparing.resolve();
+      await release.promise;
+    },
+  });
+  try {
+    const starts: number[] = [];
+    f.setPromptHook(async () => {
+      starts.push(f.starts.length);
+      if (starts.length === 3) await f.database.db.update(globalAgentConfiguration).set({ apiKey: "rotated", revision: 1 });
+    });
+    await f.engine.send(f.issue.id, "first");
+    await preparing.promise;
+    for (const command of ["/one", "/two", "/three", "/four"]) await f.engine.send(f.issue.id, command);
+    release.resolve();
+    await f.idle();
+    assert.deepEqual(f.reported, []);
+    assert.deepEqual(starts, [1, 1, 1, 2, 2]);
+    assert.deepEqual(f.stopped, [0]);
+    assert.equal(f.starts[1]!.modelApiKey, "rotated");
+  } finally {
+    release.resolve();
+    await f.cleanup();
+  }
+});
+
+for (const fail of [false, true]) {
+  test(`shutdown drains detached idle cleanup (failure: ${fail})`, async (t) => {
+    const release = Promise.withResolvers<void>();
+    const failure = new Error("idle_stop_failed");
+    const f = await fixture(t, {
+      stop: async () => {
+        await release.promise;
+        if (fail) throw failure;
+      },
+    });
+    const original = applicationParameters();
+    installApplicationParameters({ ...original, sessionIdleMs: 20 });
+    try {
+      await f.round("first");
+      await waitFor(() => f.stopped.length === 1);
+      let settled = false;
+      const closing = f.engine.close().finally(() => {
+        settled = true;
+      });
+      await delay(0);
+      const premature = settled;
+      release.resolve();
+      if (fail) await assert.rejects(closing, (error) => error instanceof AggregateError && error.message === "agent_close_failed" && error.errors[0] === failure);
+      else await closing;
+      assert.equal(premature, false);
+      assert.deepEqual(f.stopped, [0]);
+    } finally {
+      release.resolve();
+      installApplicationParameters(original);
+      if (fail) await assert.rejects(f.cleanup(), /agent_close_failed/);
+      else await f.cleanup();
+    }
+  });
+}
 
 test("closing the engine cancels idle timers and stops kept sessions once", async (t) => {
   const f = await fixture(t);

@@ -407,8 +407,26 @@
   color: var(--text-2);
   font: 13px / 20px var(--ui-font);
 }
+.ui-select-multiple {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+/* Keep removal buttons outside the native trigger, sharing its row and leaving the chevron clear. */
+.ui-select-multiple > .ui-select-selector,
+.ui-select-tokens {
+  grid-area: 1 / 1;
+}
+.ui-select-tokens {
+  padding: 6px 32px 6px 11px;
+  pointer-events: none;
+}
+.ui-select-tokens button {
+  pointer-events: auto;
+}
 .ui-select-selector {
   display: flex;
+  color: inherit;
+  text-align: start;
   width: 100%;
   min-width: 0;
   min-height: 32px;
@@ -491,6 +509,9 @@
 }
 .ui-select:has(> .ui-select-clear) > .ui-select-selector {
   padding-right: 40px;
+}
+.ui-select:has(> .ui-select-clear) > .ui-select-tokens {
+  padding-right: 62px;
 }
 .ui-select > .ui-select-clear {
   position: absolute;

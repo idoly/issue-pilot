@@ -244,6 +244,15 @@ test("released source and work file routes work without per-Issue checkout links
     } finally {
       await db.close();
     }
+    const draft = path.join(prepared.workspacePath, "draft.txt");
+    await writeFile(draft, "draft\n");
+    const workingChanges = await fixture.app.inject({ url: `${base}/source/issue-diff`, headers: { "x-issue-pilot-repository": "repo" } });
+    assert.equal(workingChanges.statusCode, 200, workingChanges.body);
+    assert.deepEqual(
+      workingChanges.json<{ files: Array<{ path: string }> }>().files.map(({ path }) => path),
+      ["draft.txt"],
+    );
+    await rm(draft);
     await writeFile(path.join(root, "notes.txt"), "ordinary work file");
     const release = await fixture.app.inject({ method: "DELETE", url: `${base}/workspace` });
     assert.equal(release.statusCode, 200, release.body);
@@ -261,7 +270,7 @@ test("released source and work file routes work without per-Issue checkout links
     // The released snapshot compares its recorded base with the released commit.
     const issueChanges = await fixture.app.inject({ url: `${base}/source/issue-diff`, headers: { "x-issue-pilot-repository": "repo" } });
     assert.equal(issueChanges.statusCode, 200, issueChanges.body);
-    assert.deepEqual(issueChanges.json(), { base: prepared.baseCommit, versionBranch: null, files: [], truncated: false });
+    assert.deepEqual(issueChanges.json(), { base: prepared.baseCommit, files: [], truncated: false });
     const files = await fixture.app.inject({ url: `${base}/files` });
     assert.equal(files.statusCode, 200, files.body);
     assert.ok(files.json().some((entry: { path: string; kind: string }) => entry.path === "repo" && entry.kind === "directory"));

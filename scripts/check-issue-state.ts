@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { applicationConfig } from "../src/config.ts";
 import { assertIssueRoot, assertIssueStateLayout } from "../src/workspace/state.ts";
 import { issueRepositoryStorePath, repositoryStorePath, WorktreeManager } from "../src/workspace/git.ts";
-import { readIssueBranchCommit, validateIssueGitStore, validateIssueWorktreeBinding } from "../src/workspace/issue-git.ts";
+import { readIssueBranchCommit, releasedCheckoutLayout, validateIssueGitStore, validateIssueWorktreeBinding } from "../src/workspace/issue-git.ts";
 
 async function checkDevelopmentGit(root: string, database: DatabaseSync): Promise<void> {
   const rows = database
@@ -54,7 +54,8 @@ async function checkDevelopmentGit(root: string, database: DatabaseSync): Promis
       try {
         await validateIssueGitStore(own, url);
         const tip = await readIssueBranchCommit(own, branch);
-        if (local) await validateIssueWorktreeBinding(own, local, branch);
+        if (local) await validateIssueWorktreeBinding(own, local, branch, { offline: true });
+        else await releasedCheckoutLayout(own, branch);
         counts.privateVerified++;
         counts[!sharedTip ? "mirrorUnavailable" : sharedTip === tip ? "mirrorEqual" : "mirrorDifferent"]++;
       } catch {

@@ -8,6 +8,7 @@ import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { openApplicationDatabase } from "../../src/db/bootstrap.ts";
 import { environments, issueRepositories, issues, issueWorkspaces, serviceDeployments, services } from "../../src/db/schema.ts";
 import { createWorkspaceTool } from "../../src/agent/workspace-tool.ts";
+import { listEnvironmentServices } from "../../src/workspace/issue-services.ts";
 import { gitIdentityEnvironment } from "../../src/agent/pi-session.ts";
 import { executeLocalCommand, type CommandExecutor } from "../../src/process.ts";
 import { OperationError } from "../../src/operation-error.ts";
@@ -15,7 +16,7 @@ import { errorChain, errorDiagnostic } from "../../src/diagnostics.ts";
 import { assertNoEmbeddedRepository, trustedGitArgs } from "../../src/workspace/git-command.ts";
 import { IssueProjectManager } from "../../src/workspace/project.ts";
 import { SourceBrowser } from "../../src/workspace/source-browser.ts";
-import { claimIssueRoot } from "../../src/workspace/state.ts";
+import { assertSharedCheckout, claimIssueRoot } from "../../src/workspace/state.ts";
 import { WorktreeManager } from "../../src/workspace/git.ts";
 import { git } from "../helpers/git.ts";
 
@@ -79,7 +80,8 @@ async function fixture() {
     workspacePath: prepared.workspacePath,
     manager: new WorktreeManager(state),
     browser: new SourceBrowser(database.db, state),
-    tool: await createWorkspaceTool(database.db, issue!, "dev", new IssueProjectManager(database.db, state), {
+    tool: createWorkspaceTool(database.db, issue!, "dev", new IssueProjectManager(database.db, state), {
+      environmentServices: listEnvironmentServices(database.db, issue!.environmentId),
       stateRoot: state,
       runtimeRoot: path.dirname(prepared.workspacePath),
       commitEnvironment: gitIdentityEnvironment({ name: "Fixture", email: "fixture@example.test" }),
@@ -172,7 +174,7 @@ test("repository-controlled fsmonitor never runs during trusted Git inspection",
     // Opening a shared snapshot runs no Git in it; the offline audit compares files without running repository programs.
     const shared = await f.manager.prepareShared({ url: f.source, baseBranch: "main" });
     await hostileNestedRepository(path.join(shared.workspacePath, "embedded"), f.marker);
-    await f.manager.assertSharedCheckout(shared.workspacePath, shared.baseCommit, shared.cachePath);
+    await assertSharedCheckout(shared.workspacePath, shared.baseCommit, shared.cachePath);
     await assert.rejects(WorktreeManager.assertSharedState(path.join(f.root, "state")), /shared_checkout_changed/);
     assert.equal(await markerExists(f.marker), false, "shared checkout inspection must not run a nested fsmonitor");
   } finally {

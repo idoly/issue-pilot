@@ -107,13 +107,13 @@ test("shares one offline Pi catalog refresh and lists every model of the Operato
   assert.deepEqual(refreshes, [{ allowNetwork: false }]);
   assert.deepEqual(first, second);
   assert.deepEqual(
-    first.map(({ provider, id, contextWindow }) => ({ provider, id, contextWindow })),
+    first.filter((model) => model.provider !== "xhgj").map(({ provider, id, contextWindow }) => ({ provider, id, contextWindow })),
     [
       { provider: "a-provider", id: "first", contextWindow: 64_000 },
       { provider: "z-provider", id: "second", contextWindow: 64_000 },
     ],
   );
-  assert.ok(first.every(({ thinkingLevels }) => thinkingLevels.includes("off") && thinkingLevels.includes("high")));
+  assert.ok(first.filter((model) => model.provider !== "xhgj").every(({ thinkingLevels }) => thinkingLevels.includes("off") && thinkingLevels.includes("high")));
 
   await catalog.list();
   assert.deepEqual(refreshes, [{ allowNetwork: false }, { allowNetwork: false }]);

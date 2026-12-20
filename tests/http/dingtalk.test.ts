@@ -3,8 +3,7 @@ import fs, { readdir } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
 import { test } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { eq } from "drizzle-orm";
 import { openApplicationDatabase } from "../../src/db/bootstrap.ts";
 import { applicationSettings, userPreferences, dingtalkIssueImports, issues, mcpServices, serviceDeployments, subjects } from "../../src/db/schema.ts";
@@ -130,7 +129,7 @@ test("MCP dingtalk_import dispatches the same single-record workflow and duplica
     f.state.row.cells.status = { name: "开发中" };
     f.state.row.cells.owner = "Other Person";
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`), { requestInit: { headers: { "X-Issue-Pilot-Subject": f.user.subject } } }) as Parameters<Client["connect"]>[0]);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`), { requestInit: { headers: { "X-Issue-Pilot-Subject": f.user.subject } } }));
     const { startAgent: _start, priority: _priority, ...args } = f.payload;
     for (const status of ["created", "existing"]) {
       const response = await client.callTool({ name: "dingtalk_import", arguments: args });
@@ -156,7 +155,7 @@ test("MCP imports select an active handler while preserving caller identity and 
   try {
     await f.database.db.insert(subjects).values({ subject: "handler", displayName: "Handler", role: "developer" });
     const address = await f.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`), { requestInit: { headers: { "X-Issue-Pilot-Subject": f.user.subject } } }) as Parameters<Client["connect"]>[0]);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`), { requestInit: { headers: { "X-Issue-Pilot-Subject": f.user.subject } } }));
     const listed = await client.listTools();
     const schema = listed.tools.find((tool) => tool.name === "dingtalk_import")!.inputSchema;
     assert.ok(schema.properties?.assigneeSubject);

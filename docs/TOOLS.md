@@ -17,7 +17,7 @@
 | pip | 25.1.1 | `python3 -m pip`，命令也在 `~/.local/bin` |
 | openpyxl / et_xmlfile | 3.1.5 / 2.0.0 | 运行用户的 Python 包目录 |
 | Git | 2.56.0 | `/usr/bin/git` |
-| aliyun CLI | 3.5.2 | `/usr/local/bin/aliyun` |
+| aliyun CLI | 3.6.4 | `/usr/local/bin/aliyun` |
 | 全局 Pi | 与应用 SDK 独立维护 | `~/.local/bin/pi` |
 | Podman | 5.4.2 | `/usr/bin/podman`，仅用于测试 |
 
@@ -30,11 +30,12 @@
 ```bash
 sudo apt-get update
 sudo apt-get install --yes ca-certificates curl openssl locales python3 python3-pip \
-  bubblewrap socat proxychains4 ripgrep fd-find openssh-client rsync
+  bubblewrap socat proxychains4 ripgrep fd-find openssh-client rsync fuse-overlayfs fuse3
 ```
 
 - `bubblewrap`、`socat`、`proxychains4`：工单沙箱和网络代理必需。
-- `rg`、`fdfind`、SSH、rsync：搜索、仓库和文件操作。
+- `rg`、`fdfind`、SSH 用于搜索和仓库操作。生成共享检出需要本机 `rsync`，无需 rsync 服务。
+- 新开发仓库用 `fuse-overlayfs` 合并基础文件与工单改动。运行用户需要能访问 `/dev/fuse` 并执行 `fusermount3`。部署前在独立 checkout 运行 `node --test tests/workspace/checkout-overlay.test.ts`，验证挂载、隔离和卸载。
 - 内核必须允许当前运行用户使用沙箱需要的命名空间。
 - Podman 按测试需要安装，不是应用部署依赖：`sudo apt-get install --yes podman`。
 
@@ -70,6 +71,10 @@ export PATH="/usr/local/node/bin:$JAVA_HOME/bin:$MAVEN_HOME/bin:$HOME/.local/bin
 
 使用 `Asia/Shanghai` 时区和 UTF-8 locale；当前默认 `zh_CN.UTF-8`，保留 `en_US.UTF-8`。新机器先生成所选 locale，登录后检查 `locale charmap`。中文浏览器测试还需要浏览器环境有中文字体。
 
+## 浏览器测试
+
+[交互验收和性能对照](DEVELOPMENT.md#可重复的真实浏览器验收)使用项目开发依赖 `playwright-core` 和本机 `/usr/bin/chromium-headless-shell`（可用 `AGENT_BROWSER_EXECUTABLE_PATH` 指定路径）。以普通用户运行，保持 Chromium 沙箱开启，无需另装 Playwright 或下载浏览器。运行中服务的只读检查另用 Playwright 容器。
+
 ## 安装公共 Python 库
 
 使用应用运行用户，在有 `requirements.txt` 的源码目录中执行：
@@ -103,7 +108,8 @@ python3 -c 'import openpyxl, et_xmlfile; print(openpyxl.__version__)'
 以应用运行用户检查：
 
 ```bash
-command -v node npm java javac mvn python3 git aliyun pi bwrap socat proxychains4 rg fdfind ssh rsync
+command -v node npm java javac mvn python3 git aliyun pi bwrap socat proxychains4 rg fdfind ssh rsync fuse-overlayfs fusermount3
+test -r /dev/fuse && test -w /dev/fuse
 node --version
 npm --version
 java -version

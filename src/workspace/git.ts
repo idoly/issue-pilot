@@ -1,15 +1,26 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { chmod, link, lstat, mkdir, mkdtemp, opendir, readdir, readFile, readlink, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, opendir, readdir, readlink, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { normalizeIssueKey } from "../domain/contracts.ts";
 import { executeLocalCommand } from "../process.ts";
 import { KeyedSerialQueue } from "../serial.ts";
-import { indexGitlinkChanges, runGit, trustedGitArgs, trustedGitEnvironment } from "./git-command.ts";
-import { createPrivateIssueBranch, publishIssueBranch, readIssueBranchCommit, readIssueMergeHead, readLinkedWorktreeHead, validateIssueGitStore, validateIssueWorktreeBinding } from "./issue-git.ts";
-import { assertIssueRoot, issueRoot, listSharedCheckouts, pathExists, repositoriesRoot, sharedCheckoutsRoot, workspacesRoot } from "./state.ts";
+import { checkoutOverlay, moveWithDetachedCheckouts, mountCheckout, useCheckoutOverlay } from "./checkout-overlay.ts";
+import { fetchOriginBranch, indexGitlinkChanges, runGit, trustedGitArgs, trustedGitEnvironment } from "./git-command.ts";
+import {
+  createPrivateIssueBranch,
+  publishIssueBranch,
+  readIssueBranchCommit,
+  releasedCheckoutLayout,
+  readIssueMergeHead,
+  readIssueCheckoutHead,
+  issueCheckoutMetadata,
+  validateIssueGitStore,
+  validateIssueWorktreeBinding,
+} from "./issue-git.ts";
+import { assertSharedCheckout, assertIssueRoot, issueRoot, listSharedCheckouts, pathExists, repositoriesRoot, sharedCheckoutsRoot, workspacesRoot } from "./state.ts";
 
 /** Development branches are named after the Issue key: hotfix-<key> or feature-<key>. */
 export type WorktreeMode = "hotfix" | "feature";
@@ -43,6 +54,12 @@ export interface PreparedWorktree {
   baseCommit: string;
 }
 
+interface WorktreeTrees {
+  head: string;
+  staged: string;
+  tree: string;
+}
+
 /** Ownership collected while preparing, used only if the batch is rolled back. */
 interface PreparedWorktreeAttempt {
   prepared: PreparedWorktree;
@@ -50,7 +67,7 @@ interface PreparedWorktreeAttempt {
   createdWorktree: boolean;
   repositoryKey: string;
   /** Release capture applied to the created worktree; its files are still held by the capture ref. */
-  restoredCapture?: string;
+  restoredCapture?: WorktreeTrees;
 }
 
 export interface RestoreWorktreeInput {
@@ -186,34 +203,11 @@ export async function managedGitDirectoryExists(directory: string): Promise<bool
 
 const repositoryQueue = new KeyedSerialQueue();
 
-/** Trailers that record a version merge (Issue and source tip) or revert (Issue and reverted commits) in a squash commit. */
-export const versionTrailers = { issue: "Issue-Pilot-Issue", source: "Issue-Pilot-Source", reverts: "Issue-Pilot-Reverts" } as const;
-
-export interface VersionBranchCommit {
-  commit: string;
-  issue: string[];
-  source: string[];
-  reverts: string[];
-}
-
 export const retainedSnapshotRef = (commit: string) => `refs/issue-pilot/snapshots/${commit}`;
 /** Working-tree state captured at release: first parent HEAD, second parent the staged tree, own tree every file. */
+const rawCaptureSubject = "issue-pilot: raw worktree at release";
 export const uncommittedCaptureRef = (branch: string) => `refs/issue-pilot/uncommitted/${branch}`;
 const captureIdentity = { GIT_AUTHOR_NAME: "Issue Pilot", GIT_AUTHOR_EMAIL: "issue-pilot@localhost", GIT_COMMITTER_NAME: "Issue Pilot", GIT_COMMITTER_EMAIL: "issue-pilot@localhost" };
-
-/** Snapshots share file inodes, so every file is read-only; linked files (more than one name) already are. */
-async function sealSnapshotFiles(directory: string, root = directory): Promise<void> {
-  for (const entry of await readdir(directory, { withFileTypes: true })) {
-    const selected = resolve(directory, entry.name);
-    if (entry.isDirectory()) {
-      if (directory !== root || entry.name !== ".git") await sealSnapshotFiles(selected, root);
-      continue;
-    }
-    if (!entry.isFile()) continue;
-    const metadata = await lstat(selected);
-    if (metadata.nlink === 1) await chmod(selected, metadata.mode & 0o100 ? 0o555 : 0o444);
-  }
-}
 
 /**
  * Offline audit: a snapshot must hold exactly its commit's paths and modes, and Git must hash every file back
@@ -253,15 +247,23 @@ async function assertCheckoutMatchesObjects(checkout: string, tree: string): Pro
   if (!files.length) return;
   // hash-object reads one path per line, so a path containing a newline cannot be audited this way.
   if (files.some(({ path }) => path.includes("\n"))) throw new Error("shared_checkout_not_reproducible");
-  const result = await executeLocalCommand("git", trustedGitArgs(["-C", checkout, "hash-object", "--stdin-paths"]), {
-    input: Buffer.from(files.map(({ path }) => `${path}\n`).join("")),
-    timeout: issuePilotConfig.limits.process.gitOperationMs,
-    maxOutputBytes: null,
-    environment: trustedGitEnvironment(),
-  });
-  if (result.killed || result.code !== 0) throw new Error("shared_checkout_not_reproducible", { cause: new Error(result.stderr) });
-  const objects = result.stdout.split("\n").filter(Boolean);
-  if (objects.length !== files.length || files.some(({ object }, index) => objects[index] !== object)) throw new Error("shared_checkout_not_reproducible");
+  // Committed CRLF can predate .gitattributes. Exact blob bytes are valid even when a later
+  // clean filter would rewrite them. Only ask Git to normalize real checkout conversions.
+  let pending = files;
+  for (const flags of [["--no-filters"], []]) {
+    const result = await executeLocalCommand("git", trustedGitArgs(["-C", checkout, "hash-object", "--stdin-paths", ...flags]), {
+      input: Buffer.from(pending.map(({ path }) => `${path}\n`).join("")),
+      timeout: issuePilotConfig.limits.process.gitOperationMs,
+      maxOutputBytes: null,
+      environment: trustedGitEnvironment(),
+    });
+    if (result.killed || result.code !== 0) throw new Error("shared_checkout_not_reproducible", { cause: new Error(result.stderr) });
+    const objects = result.stdout.split("\n").filter(Boolean);
+    if (objects.length !== pending.length) throw new Error("shared_checkout_not_reproducible");
+    pending = pending.filter(({ object }, index) => objects[index] !== object);
+    if (!pending.length) return;
+  }
+  throw new Error("shared_checkout_not_reproducible");
 }
 
 export class WorktreeManager {
@@ -272,14 +274,15 @@ export class WorktreeManager {
   /** Explicit offline audit. Normal reads validate only the selected checkout. */
   static async assertSharedState(stateRoot: string): Promise<void> {
     const manager = new WorktreeManager(stateRoot);
-    for (const { checkout, commit, commonDirectory } of await listSharedCheckouts(manager.stateRoot)) {
-      try {
-        await manager.assertSharedCheckout(checkout, commit, commonDirectory);
-        await assertCheckoutMatchesObjects(checkout, await manager.git(["--no-lazy-fetch", "--no-replace-objects", "-C", commonDirectory, "ls-tree", "-rtz", commit]));
-      } catch (error) {
-        throw new Error(`shared_checkout_changed:${relative(manager.stateRoot, checkout)}`, { cause: error });
+    for (const kind of ["checkouts", "bases"] as const)
+      for (const { checkout, commit, commonDirectory } of await listSharedCheckouts(manager.stateRoot, kind)) {
+        try {
+          await assertSharedCheckout(checkout, commit, commonDirectory);
+          await assertCheckoutMatchesObjects(checkout, await manager.git(["--no-lazy-fetch", "--no-replace-objects", "--git-dir", commonDirectory, "ls-tree", "-rtz", commit]));
+        } catch (error) {
+          throw new Error(`shared_checkout_changed:${relative(manager.stateRoot, checkout)}`, { cause: error });
+        }
       }
-    }
   }
 
   withGitEnvironment<T>(env: Record<string, string>, operation: () => Promise<T>): Promise<T> {
@@ -292,13 +295,11 @@ export class WorktreeManager {
   }
   private readonly stateRoot: string;
   private readonly repositoriesRoot: string;
-  private readonly sharedCheckoutsRoot: string;
   private readonly workspacesRoot: string;
 
   constructor(stateRoot: string) {
     this.stateRoot = resolve(stateRoot);
     this.repositoriesRoot = repositoriesRoot(this.stateRoot);
-    this.sharedCheckoutsRoot = sharedCheckoutsRoot(this.stateRoot);
     this.workspacesRoot = workspacesRoot(this.stateRoot);
   }
 
@@ -329,25 +330,38 @@ export class WorktreeManager {
       const cachePath = await developmentRepositoryStorePath(this.stateRoot, issueKey, url);
       const changed = await this.inspectWorktreeLocked(resolvedWorkspace, cachePath, expectedBranch);
       if (changed && !preserveUncommitted) throw new Error("workspace_has_changes");
-      // The capture ref always describes this removal, so restoring the worktree never revives an older capture.
-      // The worktree stays untouched until the capture is recorded.
-      await this.git([
-        "-C",
-        cachePath,
-        "update-ref",
-        ...(changed ? [uncommittedCaptureRef(expectedBranch), await this.captureUncommittedLocked(resolvedWorkspace, cachePath)] : ["-d", uncommittedCaptureRef(expectedBranch)]),
-      ]);
+      // A clean status can hide bytes normalized by Git. Preserve the actual checkout even then.
+      const captureRef = uncommittedCaptureRef(expectedBranch);
+      const capture = preserveUncommitted ? await this.captureUncommittedLocked(resolvedWorkspace) : undefined;
+      await this.git(["--git-dir", cachePath, "update-ref", ...(capture ? [captureRef, capture] : ["-d", captureRef])]);
+      // Pack only after the new capture is reachable. Leave shared objects in the shared store.
+      if (capture) await this.git(["--git-dir", cachePath, "repack", "-d", "-l", "-q"]);
       const commit = (await this.git(["-C", resolvedWorkspace, "rev-parse", "HEAD"])).trim();
       const shared = resolve(this.repositoriesRoot, repositoryKey);
       const published = await publishIssueBranch(shared, cachePath, expectedBranch, true);
       if (published !== commit) throw new Error("working_branch_changed_during_release");
       await this.retainSnapshotCommit(shared, commit);
+      // Publication can take time. Recheck the captured files and the precise ref before removal.
+      const dirty = await this.inspectWorktreeLocked(resolvedWorkspace, cachePath, expectedBranch);
+      if (capture) {
+        if (
+          (await this.git(["--git-dir", cachePath, "rev-parse", "--verify", captureRef])).trim() !== capture ||
+          !(await this.matchesCaptureLocked(resolvedWorkspace, await this.captureTrees(resolvedWorkspace, capture)))
+        )
+          throw new Error("workspace_has_changes");
+      } else if (dirty) throw new Error("workspace_has_changes");
+      await validateIssueWorktreeBinding(cachePath, resolvedWorkspace, expectedBranch);
+      if ((await readIssueBranchCommit(cachePath, expectedBranch)) !== commit) throw new Error("working_branch_changed_during_release");
+      if ((await issueCheckoutMetadata(cachePath, resolvedWorkspace)) === cachePath) {
+        await this.removeCheckout(cachePath, resolvedWorkspace, commit);
+        return commit;
+      }
       try {
-        await this.git(["-C", cachePath, "worktree", "remove", ...(changed ? ["--force"] : []), resolvedWorkspace]);
+        await this.git(["--git-dir", cachePath, "worktree", "remove", ...(dirty ? ["--force"] : []), resolvedWorkspace]);
       } catch (error) {
         if (await pathExists(resolvedWorkspace)) throw error;
         try {
-          await this.git(["-C", cachePath, "worktree", "prune", "--expire", "now"]);
+          await this.git(["--git-dir", cachePath, "worktree", "prune", "--expire", "now"]);
         } catch (pruneError) {
           throw new WorktreeRemovalFailure(commit, new AggregateError([error, pruneError], "worktree_remove_failed"));
         }
@@ -359,7 +373,7 @@ export class WorktreeManager {
   /** Refuse state that neither a clean removal nor a release capture can represent; report whether ordinary changes exist. */
   private async inspectWorktreeLocked(resolvedWorkspace: string, store: string, expectedBranch: string): Promise<boolean> {
     if (!(await pathExists(resolvedWorkspace))) throw new Error("workspace_repository_missing");
-    await readLinkedWorktreeHead(store, resolvedWorkspace).catch((error: unknown) => {
+    await readIssueCheckoutHead(store, resolvedWorkspace).catch((error: unknown) => {
       throw new Error("workspace_git_binding_invalid", { cause: error });
     });
     if (await readIssueMergeHead(store, resolvedWorkspace)) throw new Error("workspace_has_changes");
@@ -433,18 +447,16 @@ export class WorktreeManager {
   }
 
   /** Record every file of the worktree and its staged tree as a commit, without touching the worktree or its index. */
-  private async captureUncommittedLocked(workspace: string, store: string): Promise<string> {
+  private async captureUncommittedLocked(workspace: string): Promise<string> {
     const { head, staged, tree } = await this.worktreeTreesLocked(workspace);
     const local = ["--no-lazy-fetch", "--no-replace-objects", "-C", workspace];
     const stagedCommit = (await this.gitWith(captureIdentity, [...local, "commit-tree", staged, "-p", head, "-m", "issue-pilot: staged changes at release"])).trim();
-    const capture = (await this.gitWith(captureIdentity, [...local, "commit-tree", tree, "-p", head, "-p", stagedCommit, "-m", "issue-pilot: uncommitted changes at release"])).trim();
-    // Ignored dependency trees can add many loose objects; pack them, leaving objects the shared store already has.
-    await this.git(["-C", store, "repack", "-d", "-l", "-q"]);
+    const capture = (await this.gitWith(captureIdentity, [...local, "commit-tree", tree, "-p", head, "-p", stagedCommit, "-m", rawCaptureSubject])).trim();
     return capture;
   }
 
   /** HEAD, the staged tree and a tree of every file in the worktree (tracked, untracked and ignored). */
-  private async worktreeTreesLocked(workspace: string): Promise<{ head: string; staged: string; tree: string }> {
+  private async worktreeTreesLocked(workspace: string, restore?: string): Promise<WorktreeTrees> {
     const local = ["--no-lazy-fetch", "--no-replace-objects", "-C", workspace];
     const control = resolve(this.stateRoot, "control");
     if (!(await managedGitDirectoryExists(control))) await mkdir(control, { recursive: true, mode: 0o700 });
@@ -458,8 +470,15 @@ export class WorktreeManager {
           throw new Error("workspace_has_changes", { cause: error });
         })
       ).trim();
-      await this.gitWith(index, [...local, "read-tree", "HEAD"]);
-      await this.gitWith(index, [...local, "add", "--all", "--force", "--", "."]).catch((error: unknown) => {
+      // A private Git directory also excludes info/attributes, which outranks --attr-source.
+      // Use the existing object pool and a fresh index, so stat-cache hits cannot mask conversions.
+      const objects = (await this.git([...local, "rev-parse", "--path-format=absolute", "--git-path", "objects"])).trimEnd();
+      await this.git(["init", "--quiet", "--bare", "--template=", "--object-format=sha1", directory]);
+      const raw = { ...index, GIT_DIR: directory, GIT_WORK_TREE: workspace, GIT_OBJECT_DIRECTORY: objects, GIT_CONFIG_GLOBAL: "/dev/null", GIT_ATTR_NOSYSTEM: "1" };
+      const empty = (await this.gitWith(raw, [...local, "hash-object", "-t", "tree", "--stdin"])).trim();
+      const args = [...local, "--attr-source=" + empty];
+      await this.gitWith(raw, [...args, "read-tree", head]);
+      await this.gitWith(raw, [...args, "add", "--all", "--force", "--", "."]).catch((error: unknown) => {
         throw new Error("workspace_git_inspection_failed", { cause: error });
       });
       // A nested repository would be recorded as a gitlink without its files and then lost with the worktree.
@@ -467,27 +486,36 @@ export class WorktreeManager {
         throw new Error("workspace_git_inspection_failed", { cause: error });
       });
       if (gitlinks.length) throw new Error("workspace_has_changes");
-      return { head, staged, tree: (await this.gitWith(index, [...local, "write-tree"])).trim() };
+      const tree = (await this.gitWith(index, [...local, "write-tree"])).trim();
+      // Compare against the materialized bytes, even when checkout transformed a blob unchanged by the capture.
+      if (restore) await this.gitWith(raw, [...args, "read-tree", "--reset", "-u", restore]);
+      return { head, staged, tree };
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
   }
 
-  private async matchesCaptureLocked(workspace: string, capture: string): Promise<boolean> {
-    const current = await this.worktreeTreesLocked(workspace);
+  private async captureTrees(workspace: string, capture: string) {
     const [head, staged, tree] = (await this.git(["-C", workspace, "rev-parse", `${capture}^1`, `${capture}^2^{tree}`, `${capture}^{tree}`])).trim().split("\n");
-    return current.head === head && current.staged === staged && current.tree === tree;
+    return { head: head!, staged: staged!, tree: tree! };
+  }
+
+  private async matchesCaptureLocked(workspace: string, expected: WorktreeTrees): Promise<boolean> {
+    const current = await this.worktreeTreesLocked(workspace);
+    return current.head === expected.head && current.staged === expected.staged && current.tree === expected.tree;
   }
 
   /** A fresh worktree of a released branch gets back the files and staged state captured at its release. */
-  private async restoreUncommittedLocked(workspace: string, store: string, branch: string): Promise<string | undefined> {
-    const capture = (await this.git(["-C", store, "for-each-ref", "--format=%(objectname)", uncommittedCaptureRef(branch)])).trim();
+  private async restoreUncommittedLocked(workspace: string, store: string, branch: string) {
+    const [capture, subject] = (await this.git(["--git-dir", store, "for-each-ref", "--format=%(objectname)%00%(subject)", uncommittedCaptureRef(branch)])).trim().split("\0");
     if (!capture) return undefined;
-    const [parent, head, staged] = (await this.git(["-C", workspace, "rev-parse", `${capture}^1`, "HEAD", `${capture}^2^{tree}`])).trim().split("\n");
-    if (parent !== head) throw new Error("workspace_uncommitted_capture_mismatch");
-    await this.git(["-C", workspace, "read-tree", "--reset", "-u", capture]);
-    await this.git(["-C", workspace, "read-tree", "--reset", staged!]);
-    return capture;
+    const expected = await this.captureTrees(workspace, capture);
+    if (expected.head !== (await this.git(["-C", workspace, "rev-parse", "HEAD"])).trim()) throw new Error("workspace_uncommitted_capture_mismatch");
+    // Older captures contain clean-filtered blobs and still need ordinary checkout conversions.
+    if (subject === rawCaptureSubject) await this.worktreeTreesLocked(workspace, capture);
+    else await this.git(["-C", workspace, "read-tree", "--reset", "-u", capture]);
+    await this.git(["-C", workspace, "read-tree", "--reset", expected.staged]);
+    return subject === rawCaptureSubject ? expected : this.worktreeTreesLocked(workspace);
   }
 
   private validatedWorkspacePath(workspacePath: string): string {
@@ -549,11 +577,12 @@ export class WorktreeManager {
     const { prepared, createdPrivateStore } = attempt;
     const { cachePath, workspacePath, workingBranch } = prepared;
     if (createdPrivateStore && (await readIssueBranchCommit(cachePath, workingBranch!)) !== prepared.baseCommit) throw new Error("working_branch_changed_outside_issue");
-    if (await this.worktreeEntryExists(workspacePath)) {
+    if (attempt.createdWorktree && (await this.worktreeEntryExists(workspacePath))) {
       const changed = await this.inspectWorktreeLocked(workspacePath, cachePath, workingBranch!);
       // Restored files may be discarded only while they are still exactly the capture that holds them.
-      if (changed && !(attempt.restoredCapture && (await this.matchesCaptureLocked(workspacePath, attempt.restoredCapture)))) throw new Error("workspace_has_changes");
-      await this.git(["-C", cachePath, "worktree", "remove", ...(changed ? ["--force"] : []), workspacePath]);
+      if (attempt.restoredCapture ? !(await this.matchesCaptureLocked(workspacePath, attempt.restoredCapture)) : changed) throw new Error("workspace_has_changes");
+      if ((await issueCheckoutMetadata(cachePath, workspacePath)) === cachePath) await this.removeCheckout(cachePath, workspacePath, prepared.baseCommit);
+      else await this.git(["--git-dir", cachePath, "worktree", "remove", ...(changed ? ["--force"] : []), workspacePath]);
     }
     if (createdPrivateStore) {
       await rm(cachePath, { recursive: true });
@@ -615,11 +644,11 @@ export class WorktreeManager {
     const store = repositoryStorePath(this.stateRoot, url);
     const ref = retainedSnapshotRef(commit);
     try {
-      const retained = (await this.git(["-C", store, "show-ref", "--verify", "--hash", "--", ref])).trim();
+      const retained = (await this.git(["--git-dir", store, "show-ref", "--verify", "--hash", "--", ref])).trim();
       if (retained === commit) return;
     } catch (error) {
       if (!publishedBranch || Number((error as NodeJS.ErrnoException).code) !== 128) throw error;
-      const absent = await this.git(["-C", store, "show-ref", "--exists", ref]).then(
+      const absent = await this.git(["--git-dir", store, "show-ref", "--exists", ref]).then(
         () => false,
         (probe: NodeJS.ErrnoException) => {
           if (Number(probe.code) !== 2) throw probe;
@@ -654,7 +683,7 @@ export class WorktreeManager {
     return repositoryQueue.run(`${this.stateRoot}:${repositoryKey}`, operation);
   }
 
-  private async updateCache(input: PrepareSharedCheckoutInput, repositoryKey: string): Promise<string> {
+  private async updateCache(input: PrepareSharedCheckoutInput, repositoryKey: string) {
     await this.assertBranchReference(input.baseBranch);
     const cachePath = resolve(this.repositoriesRoot, repositoryKey);
     if (!(await managedGitDirectoryExists(cachePath))) {
@@ -663,7 +692,7 @@ export class WorktreeManager {
       const staging = await mkdtemp(resolve(this.repositoriesRoot, `${repositoryKey}.preparing-`));
       try {
         await this.git(["init", "--bare", "--object-format=sha1", staging]);
-        await this.git(["-C", staging, "remote", "add", "origin", input.url]);
+        await this.git(["--git-dir", staging, "remote", "add", "origin", input.url]);
         await rename(staging, cachePath);
       } catch (error) {
         try {
@@ -675,13 +704,14 @@ export class WorktreeManager {
       }
     }
     // The hash identifies the expected store, not the source its origin actually fetches.
-    const origins = await this.git(["-C", cachePath, "remote", "get-url", "--all", "origin"]).catch((error: unknown) => {
+    const origins = await this.git(["--git-dir", cachePath, "remote", "get-url", "--all", "origin"]).catch((error: unknown) => {
       if (error instanceof Error && error.name === "AbortError") throw error;
       throw new Error("repository_cache_origin_invalid", { cause: error });
     });
     if (origins !== `${input.url}\n`) throw new Error("repository_cache_origin_invalid");
     try {
-      await this.git(["-C", cachePath, "fetch", "--prune", "origin", input.baseBranch]);
+      const baseCommit = await fetchOriginBranch(input.baseBranch, (args) => this.git(["--git-dir", cachePath, ...args]));
+      return { cachePath, baseCommit };
     } catch (error) {
       // Keep the Git failure (exit code/stderr, never the key, which stays in a private file) for diagnosis;
       // logs go through errorDiagnostic, which reports only this stable code. Cancellation is not a fetch failure.
@@ -689,18 +719,16 @@ export class WorktreeManager {
       if (this.gitEnvironment.getStore()) throw new Error("personal_git_fetch_failed", { cause: error });
       throw error;
     }
-    return cachePath;
   }
 
   private async prepareSharedLocked(input: PrepareSharedCheckoutInput, repositoryKey: string): Promise<PreparedWorktree> {
-    const cachePath = await this.updateCache(input, repositoryKey);
-    const baseCommit = (await this.git(["-C", cachePath, "rev-parse", `refs/remotes/origin/${input.baseBranch}`])).trim();
+    const { cachePath, baseCommit } = await this.updateCache(input, repositoryKey);
     const workspacePath = await this.prepareCommitCheckout(cachePath, repositoryKey, baseCommit);
     return { cachePath, workspacePath, baseBranch: input.baseBranch, workingBranch: null, baseCommit };
   }
 
   private async retainSnapshotCommit(store: string, commit: string): Promise<void> {
-    const local = ["--no-lazy-fetch", "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "-C", store];
+    const local = ["--no-lazy-fetch", "--no-replace-objects", "-c", "core.hooksPath=/dev/null", "--git-dir", store];
     await this.git([...local, "rev-list", "--objects", "--missing=error", "--quiet", "--max-count=1", commit]);
     const ref = retainedSnapshotRef(commit);
     const previous = await this.git([...local, "show-ref", "--exists", ref]).then(
@@ -713,21 +741,21 @@ export class WorktreeManager {
     await this.git([...local, "update-ref", ref, commit, previous]);
   }
 
-  private sharedCheckoutPath(repositoryKey: string, commit: string): string {
+  private sharedCheckoutPath(repositoryKey: string, commit: string, kind: "checkouts" | "bases" = "checkouts"): string {
     if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error("shared_checkout_changed");
-    return resolve(this.sharedCheckoutsRoot, repositoryKey, commit);
+    return resolve(sharedCheckoutsRoot(this.stateRoot, kind), repositoryKey, commit);
   }
 
-  private async prepareCommitCheckout(cachePath: string, repositoryKey: string, commit: string): Promise<string> {
-    const workspacePath = this.sharedCheckoutPath(repositoryKey, commit);
+  private async prepareCommitCheckout(cachePath: string, repositoryKey: string, commit: string, kind: "checkouts" | "bases" = "checkouts"): Promise<string> {
+    const workspacePath = this.sharedCheckoutPath(repositoryKey, commit, kind);
     const checkoutParent = dirname(workspacePath);
 
-    if (await managedGitDirectoryExists(workspacePath)) await this.assertSharedCheckout(workspacePath, commit, cachePath);
+    if (await managedGitDirectoryExists(workspacePath)) await assertSharedCheckout(workspacePath, commit, cachePath);
     else {
-      if (await managedGitDirectoryExists(this.sharedCheckoutsRoot)) await managedGitDirectoryExists(checkoutParent);
+      if (await managedGitDirectoryExists(sharedCheckoutsRoot(this.stateRoot, kind))) await managedGitDirectoryExists(checkoutParent);
       await mkdir(checkoutParent, { recursive: true });
       if ((await realpath(checkoutParent)) !== checkoutParent) throw new Error("shared_checkout_changed");
-      await this.buildSnapshot(cachePath, workspacePath, commit);
+      await this.buildSnapshot(cachePath, workspacePath, commit, kind);
     }
     return workspacePath;
   }
@@ -738,26 +766,31 @@ export class WorktreeManager {
    * by one rename, so its presence means it is complete. Unchanged files are hard links into the newest
    * existing snapshot of the same repository.
    */
-  private async buildSnapshot(cachePath: string, workspacePath: string, commit: string): Promise<void> {
+  private async buildSnapshot(cachePath: string, workspacePath: string, commit: string, kind: "checkouts" | "bases"): Promise<void> {
     const local = ["--no-lazy-fetch", "--no-replace-objects"];
     await this.retainSnapshotCommit(cachePath, commit);
     const control = resolve(this.stateRoot, "control");
     if (!(await managedGitDirectoryExists(control))) await mkdir(control, { recursive: true, mode: 0o700 });
     if (!(await managedGitDirectoryExists(control))) throw new Error("shared_checkout_changed");
     const staging = await mkdtemp(resolve(control, "shared-checkout-"));
-    const tree = resolve(staging, "checkout");
-    const gitDirectory = resolve(tree, ".git");
-    const index = { GIT_INDEX_FILE: resolve(gitDirectory, "index") };
+    const source = resolve(staging, "checkout");
+    const index = { GIT_INDEX_FILE: resolve(staging, "index") };
     try {
-      await mkdir(gitDirectory, { recursive: true });
-      await this.gitWith(index, [...local, "--git-dir", cachePath, "--work-tree", tree, "read-tree", "--reset", "-u", commit]);
-      await this.linkUnchangedFiles(cachePath, dirname(workspacePath), commit, tree);
-      await sealSnapshotFiles(tree);
-      // Record the final inodes and modes so Git status in the snapshot is clean without rewriting the index.
-      await this.gitWith(index, [...local, "--git-dir", cachePath, "--work-tree", tree, "update-index", "-q", "--refresh"]);
+      await mkdir(source);
+      await this.gitWith(index, [...local, "--git-dir", cachePath, "--work-tree", source, "read-tree", "--reset", "-u", commit]);
+      const tree = resolve(staging, "snapshot");
+      const basis = await this.snapshotBasis(cachePath, dirname(workspacePath), resolve(staging, "basis"));
+      // Overlay lower files need writable modes for copy-up. Never expose the lower directory to the Issue.
+      await this.rsync(["-rlpc", ...(kind === "checkouts" ? ["--chmod=Fa=rX"] : []), ...(basis ? ["--link-dest=" + basis] : []), "--", source + sep, tree]);
+      const gitDirectory = resolve(tree, ".git");
+      await mkdir(gitDirectory);
+      if (kind === "checkouts") {
+        await this.gitWith(index, [...local, "--git-dir", cachePath, "--work-tree", tree, "update-index", "-q", "--refresh"]);
+        await chmod(index.GIT_INDEX_FILE, 0o444);
+        await rename(index.GIT_INDEX_FILE, resolve(gitDirectory, "index"));
+      }
       await writeFile(resolve(gitDirectory, "HEAD"), `${commit}\n`, { mode: 0o444 });
       await writeFile(resolve(gitDirectory, "commondir"), `${relative(resolve(workspacePath, ".git"), cachePath)}\n`, { mode: 0o444 });
-      await chmod(resolve(gitDirectory, "index"), 0o444);
       await rename(tree, workspacePath);
     } catch (error) {
       try {
@@ -767,69 +800,177 @@ export class WorktreeManager {
       }
       throw error;
     }
-    await rmdir(staging);
+    await rm(staging, { recursive: true });
   }
 
-  /** Disk sharing only: a file is linked when the newest valid sibling snapshot holds it unchanged at the same path. */
-  private async linkUnchangedFiles(cachePath: string, checkoutParent: string, commit: string, tree: string): Promise<void> {
+  private async snapshotBasis(cachePath: string, checkoutParent: string, basis: string): Promise<string | undefined> {
     let sibling: { path: string; commit: string; modified: number } | undefined;
     for (const entry of await readdir(checkoutParent, { withFileTypes: true })) {
-      if (!entry.isDirectory() || entry.name === commit || !/^[a-f0-9]{40}$/.test(entry.name)) continue;
+      if (!entry.isDirectory() || !/^[a-f0-9]{40}$/.test(entry.name)) continue;
       const candidate = resolve(checkoutParent, entry.name);
       const modified = (await lstat(candidate)).mtimeMs;
       if (!sibling || modified > sibling.modified) sibling = { path: candidate, commit: entry.name, modified };
     }
     if (!sibling) return;
-    // An abnormal sibling is reported when it is opened; it is only never used as a link source.
+    // A damaged sibling is diagnosed when opened. Never use it as a link source.
     if (
-      !(await this.assertSharedCheckout(sibling.path, sibling.commit, cachePath).then(
+      !(await assertSharedCheckout(sibling.path, sibling.commit, cachePath).then(
         () => true,
         () => false,
       ))
     )
       return;
-    const local = ["--no-lazy-fetch", "--no-replace-objects", "-C", cachePath];
-    const listing = { maxOutputBytes: null, strictStdoutUtf8: true } as const;
-    let entries: string, changes: string;
+    // --link-dest follows intermediate symlinks if a link became a directory. Build a private
+    // hard-linked basis of regular files only (no -l), so lookup cannot leave the old checkout.
+    await this.rsync(["-rpq", "--exclude=/.git", "--link-dest=" + sibling.path, "--", sibling.path + sep, basis]);
+    return basis;
+  }
+
+  private async rsync(args: string[]) {
+    const signal = this.gitSignal.getStore();
+    const result = await executeLocalCommand("rsync", args, {
+      timeout: issuePilotConfig.limits.process.gitOperationMs,
+      ...(signal ? { signal } : {}),
+      environment: { PATH: "/usr/bin:/bin" },
+    });
+    signal?.throwIfAborted();
+    if (result.killed || result.code !== 0) throw new Error("shared_checkout_link_failed", { cause: new Error(result.stderr) });
+  }
+
+  /** Move the files, index and reverse pointer as a unit. Unknown paths never become ours. */
+  private async moveCheckout(store: string, workspace: string, staging: string, opening: boolean, overlay: boolean): Promise<void> {
+    const pairs = [
+      [resolve(staging, "index"), resolve(store, "index")],
+      [resolve(staging, "gitdir"), resolve(store, "gitdir")],
+      ...(overlay ? [[resolve(staging, "overlay"), checkoutOverlay(store)] as const] : []),
+      [resolve(staging, "tree"), workspace],
+    ] as const;
+    const moved: [string, string][] = [];
+    const move = async (from: string, to: string) => {
+      if (await this.worktreeEntryExists(to)) throw new Error("workspace_path_already_exists");
+      if (overlay && from === workspace) await chmod(from, 0o700);
+      await rename(from, to);
+    };
     try {
-      entries = await this.gitOutput([...local, "ls-tree", "-r", "-z", "--full-tree", commit], listing);
-      changes = await this.gitOutput([...local, "diff-tree", "-r", "-z", "--name-only", "--no-renames", sibling.commit, commit], listing);
-    } catch (error) {
-      // Paths that are not valid UTF-8 cannot be named losslessly here; keep the plain copies.
-      if (error instanceof Error && error.message === "command_stdout_not_utf8") return;
-      throw error;
-    }
-    const changed = new Set(changes.split("\0"));
-    for (const record of entries.split("\0")) {
-      const match = /^(?:100644|100755) blob [a-f0-9]{40}\t([\s\S]+)$/.exec(record);
-      if (!match || changed.has(match[1]!)) continue;
-      const source = resolve(sibling.path, match[1]!);
-      const target = resolve(tree, match[1]!);
-      const [existing, written] = await Promise.all([lstat(source), lstat(target)]);
-      if (!existing.isFile() || !written.isFile() || existing.size !== written.size) continue;
-      const replacement = `${target}.issue-pilot-link`;
-      try {
-        await link(source, replacement);
-      } catch (error) {
-        // EMLINK: the shared inode reached the filesystem's link limit; EEXIST: the temporary name is a tracked path.
-        if (["EMLINK", "EEXIST"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
-        throw error;
+      for (const [temporary, active] of opening ? pairs : [...pairs].reverse()) {
+        const [from, to] = opening ? [temporary, active] : [active, temporary];
+        await move(from, to);
+        moved.push([from, to]);
       }
-      await rename(replacement, target);
+    } catch (error) {
+      const failures = [error];
+      for (const [from, to] of moved.reverse()) {
+        try {
+          await move(to, from);
+        } catch (rollback) {
+          failures.push(rollback);
+        }
+      }
+      if (failures.length > 1) throw new WorktreeRollbackFailure(new AggregateError(failures));
+      throw error;
     }
   }
 
-  /** Cheap structural check; the offline audit compares content. Snapshot files are read-only. */
-  async assertSharedCheckout(checkout: string, commit: string, cachePath: string): Promise<void> {
-    const gitDirectory = resolve(checkout, ".git");
-    const [root, git] = await Promise.all([lstat(checkout), lstat(gitDirectory)]).catch((error: unknown) => {
-      throw new Error("shared_checkout_changed", { cause: error });
+  private async removeCheckout(store: string, workspace: string, commit: string) {
+    const staging = await mkdtemp(resolve(dirname(store), "release-"));
+    try {
+      let overlay = false;
+      try {
+        await moveWithDetachedCheckouts(dirname(workspace), async (detach) => {
+          overlay = await detach(store, workspace);
+          await this.moveCheckout(store, workspace, staging, false, overlay);
+        });
+      } catch (error) {
+        if (overlay && !(error instanceof WorktreeRollbackFailure))
+          await mountCheckout(store, workspace).catch((cleanup) => {
+            throw new WorktreeRollbackFailure(new AggregateError([error, cleanup]));
+          });
+        throw error;
+      }
+    } catch (error) {
+      if (!(error instanceof WorktreeRollbackFailure))
+        await rmdir(staging).catch((cleanup) => {
+          throw new WorktreeRollbackFailure(new AggregateError([error, cleanup]));
+        });
+      throw error;
+    }
+    // If final cleanup fails the durable capture/branch can already restore the checkout.
+    await rm(staging, { recursive: true }).catch((error) => {
+      throw new WorktreeRemovalFailure(commit, error);
     });
-    if (!root.isDirectory() || !git.isDirectory() || (await realpath(checkout)) !== checkout) throw new Error("shared_checkout_changed");
-    const [head, common] = await Promise.all([readFile(resolve(gitDirectory, "HEAD"), "utf8"), readFile(resolve(gitDirectory, "commondir"), "utf8")]).catch((error: unknown) => {
-      throw new Error("shared_checkout_changed", { cause: error });
+  }
+
+  private async openCheckout(store: string, workspace: string, branch: string, rollback = false) {
+    if ((await releasedCheckoutLayout(store, branch)) === "linked") {
+      // Older stores have one linked registration. A cancelled Git process may already have created it.
+      if (rollback) await this.git(["--git-dir", store, "worktree", "prune", "--expire", "now"]);
+      try {
+        await this.git(["--git-dir", store, "worktree", "add", "--relative-paths", workspace, branch]);
+      } catch (error) {
+        try {
+          await this.withSignal(undefined, async () => {
+            if (!(await this.worktreeEntryExists(workspace))) return;
+            await validateIssueWorktreeBinding(store, workspace, branch);
+            if (await this.inspectWorktreeLocked(workspace, store, branch)) throw new Error("workspace_has_changes");
+            await this.git(["--git-dir", store, "worktree", "remove", workspace]);
+          });
+        } catch (cleanup) {
+          throw new WorktreeRollbackFailure(new AggregateError([error, cleanup], "worktree_rollback_failed"));
+        }
+        throw error;
+      }
+      return;
+    }
+    const staging = await mkdtemp(resolve(dirname(store), "prepare-"));
+    const tree = resolve(staging, "tree");
+    try {
+      if (await this.worktreeEntryExists(checkoutOverlay(store))) throw new Error("workspace_overlay_invalid");
+      const overlay = useCheckoutOverlay(this.stateRoot);
+      await mkdir(tree, { mode: overlay ? 0o700 : 0o755 });
+      const index = { GIT_INDEX_FILE: resolve(staging, "index") };
+      let files = tree;
+      if (overlay) {
+        const key = basename(store);
+        const tip = await readIssueBranchCommit(store, branch);
+        await this.prepareCommitCheckout(resolve(this.repositoriesRoot, key), key, tip, "bases");
+        const layer = resolve(staging, "overlay");
+        files = resolve(layer, "upper");
+        await mkdir(files, { recursive: true, mode: 0o700 });
+        await mkdir(resolve(layer, "work"));
+        await writeFile(resolve(layer, "base"), tip + "\n", { mode: 0o400 });
+        await this.gitWith(index, ["--git-dir", store, "read-tree", tip]);
+      } else await this.gitWith(index, ["--git-dir", store, "--work-tree", tree, "read-tree", "-m", "-u", "HEAD"]);
+      await writeFile(resolve(files, ".git"), "gitdir: " + relative(workspace, store) + "\n", { flag: "wx", mode: 0o600 });
+      await writeFile(resolve(staging, "gitdir"), relative(store, resolve(workspace, ".git")) + "\n", { flag: "wx", mode: 0o600 });
+      this.gitSignal.getStore()?.throwIfAborted();
+      await this.moveCheckout(store, workspace, staging, true, overlay);
+      if (overlay) {
+        try {
+          await mountCheckout(store, workspace);
+          await this.git(["-C", workspace, "update-index", "--refresh"]);
+          this.gitSignal.getStore()?.throwIfAborted();
+        } catch (error) {
+          try {
+            await moveWithDetachedCheckouts(dirname(workspace), async (detach) => {
+              await detach(store, workspace);
+              await this.moveCheckout(store, workspace, staging, false, true);
+            });
+          } catch (cleanup) {
+            throw new WorktreeRollbackFailure(new AggregateError([error, cleanup]));
+          }
+          throw error;
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof WorktreeRollbackFailure))
+        await rm(staging, { recursive: true }).catch((cleanup) => {
+          throw new WorktreeRollbackFailure(new AggregateError([error, cleanup]));
+        });
+      throw error;
+    }
+    await rmdir(staging).catch((error) => {
+      throw new WorktreeRollbackFailure(error);
     });
-    if (head !== `${commit}\n` || resolve(gitDirectory, common.trim()) !== cachePath) throw new Error("shared_checkout_changed");
   }
 
   private async restoreLocalLocked(input: RestoreWorktreeInput, issueKey: string): Promise<void> {
@@ -841,8 +982,7 @@ export class WorktreeManager {
     if (!input.workingBranch.startsWith(issueBranchPrefix(input.mode))) throw new Error("invalid_issue_branch_prefix");
     const commit = await readIssueBranchCommit(cachePath, input.workingBranch);
     if (commit !== input.expectedCommit) throw new Error("working_branch_changed_during_release");
-    await this.git(["-C", cachePath, "worktree", "prune", "--expire", "now"]);
-    await this.git(["-C", cachePath, "worktree", "add", "--relative-paths", workspacePath, input.workingBranch]);
+    await this.openCheckout(cachePath, workspacePath, input.workingBranch, true);
     await this.restoreUncommittedLocked(workspacePath, cachePath, input.workingBranch);
   }
 
@@ -856,8 +996,11 @@ export class WorktreeManager {
 
     const workspaceExists = await this.worktreeEntryExists(workspacePath);
     if (workspaceExists && !input.existingWorkspacePath && (!input.workingBranch || input.expectedWorkingCommit)) throw new Error("workspace_path_already_exists");
-    if (workspaceExists && !(await pathExists(resolve(workspacePath, ".git")))) throw new Error("workspace_is_not_git_worktree");
     const privateStore = issueRepositoryStorePath(this.stateRoot, issueKey, input.url);
+    if (workspaceExists) {
+      await mountCheckout(privateStore, workspacePath);
+      if (!(await pathExists(resolve(workspacePath, ".git")))) throw new Error("workspace_is_not_git_worktree");
+    }
     const reuseStore = input.workingBranch !== undefined || (await managedGitDirectoryExists(privateStore));
     const baseRef = `refs/remotes/origin/${input.baseBranch}`;
     let baseCommit: string;
@@ -867,18 +1010,18 @@ export class WorktreeManager {
       if (input.expectedWorkingCommit !== undefined && tip !== input.expectedWorkingCommit) throw new Error("working_branch_changed_during_release");
       if (!input.workingBranch) {
         // A repository previously removed from this Issue can be included again with its own history.
-        const sharedStore = await this.updateCache(input, repositoryKey);
-        await this.git(["-C", privateStore, "fetch", "--no-tags", sharedStore, `+${baseRef}:${baseRef}`]);
+        const { cachePath: sharedStore, baseCommit: baseline } = await this.updateCache(input, repositoryKey);
+        await this.git(["--git-dir", privateStore, "fetch", "--no-tags", sharedStore, `+${baseRef}:${baseRef}`]);
         // The private store borrows the new baseline objects through alternates, as at creation; retain them in the shared store.
-        await this.retainSnapshotCommit(sharedStore, (await this.git(["-C", privateStore, "rev-parse", "--verify", `${baseRef}^{commit}`])).trim());
+        await this.retainSnapshotCommit(sharedStore, baseline);
       }
-      baseCommit = input.existingBaseCommit ?? (await this.git(["-C", privateStore, "merge-base", `refs/heads/${workingBranch}`, baseRef])).trim();
+      baseCommit = input.existingBaseCommit ?? (await this.git(["--git-dir", privateStore, "merge-base", `refs/heads/${workingBranch}`, baseRef])).trim();
     } else {
       if (workspaceExists) throw new Error("workspace_git_store_missing");
-      const sharedStore = await this.updateCache(input, repositoryKey);
+      const { cachePath: sharedStore, baseCommit: baseline } = await this.updateCache(input, repositoryKey);
       // A key-derived branch already published means this Issue's private store went missing; it is not adopted.
       if (await this.hasBranch(sharedStore, workingBranch)) throw new Error("workspace_git_store_missing");
-      baseCommit = (await this.git(["-C", sharedStore, "rev-parse", baseRef])).trim();
+      baseCommit = baseline;
       // The private branch borrows these objects. Keep the baseline even if origin is force-pushed.
       await this.retainSnapshotCommit(sharedStore, baseCommit);
       await createPrivateIssueBranch(sharedStore, privateStore, workingBranch, baseCommit);
@@ -887,17 +1030,19 @@ export class WorktreeManager {
     const attempt: PreparedWorktreeAttempt = {
       prepared: { cachePath: privateStore, workspacePath, baseBranch: input.baseBranch, workingBranch, baseCommit },
       createdPrivateStore: !reuseStore,
-      createdWorktree: !workspaceExists,
+      createdWorktree: false,
       repositoryKey,
     };
     if (workspaceExists) await validateIssueWorktreeBinding(privateStore, workspacePath, workingBranch);
     else {
       try {
-        await this.git(["-C", privateStore, "worktree", "add", "--relative-paths", workspacePath, workingBranch]);
+        await this.openCheckout(privateStore, workspacePath, workingBranch);
+        attempt.createdWorktree = true;
         // Reopening a released branch; other preparations never apply a capture.
         const restored = input.expectedWorkingCommit === undefined ? undefined : await this.restoreUncommittedLocked(workspacePath, privateStore, workingBranch);
         if (restored) attempt.restoredCapture = restored;
       } catch (error) {
+        if (error instanceof WorktreeRollbackFailure) throw error;
         try {
           await this.withSignal(undefined, () => this.discardPrepared(attempt));
         } catch (cleanup) {
@@ -916,108 +1061,9 @@ export class WorktreeManager {
     return desiredPath;
   }
 
-  /** Whether origin has this branch: a version child's baseline in each repository depends on it. */
-  async hasRemoteBranch(url: string, branch: string): Promise<boolean> {
-    await this.assertBranchReference(branch);
-    if (url.startsWith("-")) throw new Error("invalid_repository_configuration");
-    try {
-      await this.git(["ls-remote", "--exit-code", url, `refs/heads/${branch}`]);
-      return true;
-    } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") throw error;
-      if (error && typeof error === "object" && "code" in error && error.code === 2) return false;
-      if (this.gitEnvironment.getStore()) throw new Error("personal_git_fetch_failed", { cause: error });
-      throw error;
-    }
-  }
-
-  /**
-   * Fetch a version branch from origin into the shared mirror under the repository queue. `tip` is null when origin
-   * has no such branch; `tracking` is the mirror's tracking ref afterwards, which a later publication swaps from.
-   */
-  async fetchVersionBranch(url: string, branch: string): Promise<{ tip: string | null; tracking: string | null }> {
-    if (url.startsWith("-")) throw new Error("invalid_repository_configuration");
-    const repositoryKey = repositoryHash(url, 20);
-    return this.serialized(repositoryKey, async () => {
-      if (!(await this.hasRemoteBranch(url, branch))) {
-        const store = resolve(this.repositoriesRoot, repositoryKey);
-        return { tip: null, tracking: (await managedGitDirectoryExists(store)) ? await this.trackingCommit(store, branch) : null };
-      }
-      const tip = await this.trackingCommit(await this.updateCache({ url, baseBranch: branch }, repositoryKey), branch);
-      if (!tip) throw new Error("repository_cache_fetch_incomplete");
-      return { tip, tracking: tip };
-    });
-  }
-
-  /**
-   * Push a commit built in an Issue's private store to a version branch without force, so a branch that moved since
-   * it was fetched refuses it, then record it in the mirror: import the commit and compare-and-swap the tracking ref
-   * from the value the caller fetched. A failure after the push is `version_mirror_update_failed`: origin has it.
-   */
-  async publishVersionBranch(url: string, privateStore: string, commit: string, branch: string, expectedTracking: string | null): Promise<void> {
-    if (url.startsWith("-") || !/^[a-f0-9]{40}$/.test(commit)) throw new Error("invalid_repository_configuration");
-    await this.assertBranchReference(branch);
-    const repositoryKey = repositoryHash(url, 20);
-    return this.serialized(repositoryKey, async () => {
-      try {
-        await this.git(["-C", privateStore, "push", "--no-follow-tags", "--recurse-submodules=no", "--", "origin", `${commit}:refs/heads/${branch}`]);
-      } catch (error) {
-        if (error instanceof Error && error.name === "AbortError") throw error;
-        const stderr = String((error as { stderr?: unknown } | null)?.stderr ?? "");
-        throw new Error(/\[rejected\]|non-fast-forward|fetch first/.test(stderr) ? "version_branch_moved" : "version_push_failed", { cause: error });
-      }
-      try {
-        const store = resolve(this.repositoriesRoot, repositoryKey);
-        await this.git(["-C", store, "fetch", "--no-tags", "--no-write-fetch-head", privateStore, commit]);
-        await this.git(["-C", store, "update-ref", `refs/remotes/origin/${branch}`, commit, expectedTracking ?? "0".repeat(40)]);
-      } catch (error) {
-        throw new Error("version_mirror_update_failed", { cause: error });
-      }
-    });
-  }
-
-  /**
-   * The mirror's copy of a version branch: its tip and its commits newest first, keeping only commits that carry an
-   * Issue trailer and leaving out those reachable from `exclude`. Null when the mirror has no such branch. Local only:
-   * nothing is fetched.
-   */
-  async versionBranchHistory(url: string, branch: string, exclude: readonly string[]): Promise<{ tip: string; commits: VersionBranchCommit[] } | null> {
-    await this.assertBranchReference(branch);
-    const store = repositoryStorePath(this.stateRoot, url);
-    if (!(await managedGitDirectoryExists(store))) return null;
-    const tip = await this.trackingCommit(store, branch);
-    if (!tip) return null;
-    const trailer = (key: string) => `%(trailers:key=${key},valueonly,separator=%x2C)`;
-    const format = `--format=%H%x1f${trailer(versionTrailers.issue)}%x1f${trailer(versionTrailers.source)}%x1f${trailer(versionTrailers.reverts)}%x1e`;
-    const output = await this.gitOutput(
-      ["--no-lazy-fetch", "--no-replace-objects", "-C", store, "log", "--no-show-signature", "--ignore-missing", `--grep=^${versionTrailers.issue}: `, format, tip, "--not", ...exclude, "--"],
-      { maxOutputBytes: null },
-    );
-    const values = (field: string | undefined) => (field ? field.split(",").map((value) => value.trim()) : []).filter(Boolean);
-    const commits = output
-      .split("\x1e")
-      .map((record) => record.trim())
-      .filter(Boolean)
-      .map((record) => {
-        const [commit, issue, source, reverts] = record.split("\x1f");
-        if (!commit || !/^[a-f0-9]{40}$/.test(commit)) throw new Error("version_branch_history_invalid");
-        return { commit, issue: values(issue), source: values(source), reverts: values(reverts) };
-      });
-    return { tip, commits };
-  }
-
-  private async trackingCommit(store: string, branch: string): Promise<string | null> {
-    try {
-      return (await this.git(["-C", store, "rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}^{commit}`])).trim();
-    } catch (error) {
-      if (error && typeof error === "object" && "code" in error && error.code === 1) return null;
-      throw error;
-    }
-  }
-
   private async hasBranch(cachePath: string, branch: string): Promise<boolean> {
     try {
-      await this.git(["-C", cachePath, "show-ref", "--exists", `refs/heads/${branch}`]);
+      await this.git(["--git-dir", cachePath, "show-ref", "--exists", `refs/heads/${branch}`]);
       return true;
     } catch (error) {
       if (error && typeof error === "object" && "code" in error && error.code === 2) return false;
@@ -1036,15 +1082,11 @@ export class WorktreeManager {
   }
 
   private git(args: string[]): Promise<string> {
-    return this.gitOutput(args);
+    return this.gitWith({}, args);
   }
 
   private gitWith(environment: Record<string, string>, args: string[]): Promise<string> {
-    return this.gitOutput(args, { environment });
-  }
-
-  private gitOutput(args: string[], options: { environment?: Record<string, string>; maxOutputBytes?: null; strictStdoutUtf8?: boolean } = {}): Promise<string> {
     const signal = this.gitSignal.getStore();
-    return runGit(args, { ...options, environment: { ...this.gitEnvironment.getStore(), ...options.environment }, ...(signal ? { signal } : {}) });
+    return runGit(args, { environment: { ...this.gitEnvironment.getStore(), ...environment }, ...(signal ? { signal } : {}) });
   }
 }

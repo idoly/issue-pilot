@@ -141,7 +141,7 @@ export function ModelCredentialDialog(props: {
             </Show>
           </div>
         </Show>
-        <Show when={providers().length} fallback={<div class="settings-target-feedback">全局 Pi models.json 未提供可用 provider。</div>}>
+        <Show when={providers().length} fallback={<div class="settings-target-feedback">模型目录中没有可用的提供方。</div>}>
           <label>
             <span>Provider</span>
             <Select aria-label="Provider" value={provider()} options={providers().map((value) => ({ value, label: value }))} onChange={selectProvider} />

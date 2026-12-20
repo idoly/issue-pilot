@@ -35,7 +35,6 @@ async function fixture(mode: AgentCodemodeMode, overrides: Partial<StartPiSessio
       codemode: mode,
       model: { provider: "codemode-fixture", modelId: "fixture", thinkingLevel: "off" },
       capabilities: [],
-      canModifyCode: false,
     },
     deploymentConfig: {},
     modelApiKey: "fixture-key",
@@ -472,15 +471,15 @@ for (const autoResize of [true, false])
     }
   });
 
-test("keeps updated Git identities across native Bash calls and rejects invalid updates", async () => {
+test("native Bash keeps the Git identity prepared at startup across calls", async () => {
   const f = await fixture("off");
   let managed;
   f.options.gitIdentity = { name: " First Agent ", email: " first@example.test " };
   try {
     managed = await f.runtime.start(f.options);
-    for (const [index, expected] of ["First Agent <first@example.test>", "Second Agent <second@example.test>", "Second Agent <second@example.test>"].entries()) {
-      if (index === 1) managed.setGitIdentity({ name: " Second Agent ", email: " second@example.test " });
-      if (index === 2) assert.throws(() => managed!.setGitIdentity({ name: "", email: "invalid@example.test" }), /invalid_git_commit_identity/);
+    f.options.gitIdentity.name = "Changed after startup";
+    for (const index of [0, 1]) {
+      const expected = "First Agent <first@example.test>";
       f.faux.setResponses([
         fauxAssistantMessage(fauxToolCall("bash", { command: "git var GIT_AUTHOR_IDENT" }, { id: `identity-${index}` }), { stopReason: "toolUse" }),
         (context) => {

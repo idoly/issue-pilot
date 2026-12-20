@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { issuePilotConfig } from "../../../../issue-pilot.config";
 import {
-  approveIssue,
+  abortAgent,
   fetchAttachment,
   fetchIssueWorkFile,
   applyIssueScopeTransition,
@@ -25,6 +25,7 @@ import {
   saveSourceFile,
   searchSource,
   sendAgentMessage,
+  retryIssue,
   setCurrentUserSubject,
   setIdentityLocked,
   setIssuePinned,
@@ -161,8 +162,6 @@ describe("API client", () => {
         assigneeSubject: null,
         ccSubjects: [],
         relatedIssueKeys: ["ISSUE-20260809-099"],
-        parentIssueKey: "ISSUE-20260801-001",
-        dependencyIssueKeys: ["ISSUE-20260802-001"],
       },
       [file],
     );
@@ -173,25 +172,11 @@ describe("API client", () => {
     expect((init!.body as FormData).get("issue")).toContain('"title":"Investigate"');
     expect(JSON.parse(String((init!.body as FormData).get("issue")))).toMatchObject({
       relatedIssueKeys: ["ISSUE-20260809-099"],
-      parentIssueKey: "ISSUE-20260801-001",
-      dependencyIssueKeys: ["ISSUE-20260802-001"],
     });
     const submittedFile = (init!.body as FormData).get("files") as File;
     expect(submittedFile.name).toBe("evidence.txt");
     expect(submittedFile.type).toBe("text/plain");
     expect(await submittedFile.text()).toBe("evidence");
-  });
-
-  it("approves a child Issue at the content revision the approver saw", async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ id: "ISSUE-20260810-002" }));
-    vi.stubGlobal("fetch", fetch);
-    setCurrentUserSubject("alice");
-    await approveIssue("ISSUE-20260810-002", 4);
-    const [path, init] = fetch.mock.calls[0]!;
-    expect(path).toBe("/api/issues/ISSUE-20260810-002/approval");
-    expect(init?.method).toBe("POST");
-    expect(JSON.parse(String(init?.body))).toEqual({ contentRevision: 4 });
-    expect(new Headers(init?.headers).get("X-Issue-Pilot-Subject")).toBe("alice");
   });
 
   it("accepts only a known post-commit code and a valid Issue key as a creation receipt", async () => {
@@ -399,17 +384,12 @@ describe("API client", () => {
   });
 
   it("reads an Issue's cumulative change and rejects invalid line counts", async () => {
-    const response = { base: "a".repeat(40), versionBranch: null, files: [{ status: "added", path: "logo.png", previousPath: null, additions: null, deletions: 0 }], truncated: false };
+    const response = { base: "a".repeat(40), files: [{ status: "added", path: "logo.png", previousPath: null, additions: null, deletions: 0 }], truncated: false };
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(Response.json(response));
     vi.stubGlobal("fetch", fetch);
     await expect(loadSourceIssueDiff("ISSUE-20260810-001", "orders")).resolves.toEqual(response);
     expect(fetch.mock.calls[0]![0]).toBe("/api/issues/ISSUE-20260810-001/source/issue-diff");
-    fetch.mockResolvedValueOnce(Response.json({ ...response, versionBranch: "dev-v1" }));
-    await expect(loadSourceIssueDiff("ISSUE-20260810-001", "orders")).resolves.toEqual({ ...response, versionBranch: "dev-v1" });
     fetch.mockResolvedValueOnce(Response.json({ ...response, files: [{ ...response.files[0], additions: -1 }] }));
-    await expect(loadSourceIssueDiff("ISSUE-20260810-001", "orders")).rejects.toThrow("source_issue_diff_response_invalid");
-    const { versionBranch: _omitted, ...withoutBranch } = response;
-    fetch.mockResolvedValueOnce(Response.json(withoutBranch));
     await expect(loadSourceIssueDiff("ISSUE-20260810-001", "orders")).rejects.toThrow("source_issue_diff_response_invalid");
   });
 
@@ -437,6 +417,25 @@ describe("API client", () => {
     expect(fetch.mock.calls[0]![0]).toBe("/api/issues/ISSUE-20260810-001/scope-transition/plan");
     expect(fetch.mock.calls[1]![0]).toBe("/api/issues/ISSUE-20260810-001/scope-transition/apply");
     expect(JSON.parse(String(fetch.mock.calls[1]![1]?.body))).toEqual({ ...target, expectedIssueUpdatedAt: plan.expectedIssueUpdatedAt, expectedPlanHash: plan.planHash });
+  });
+
+  it.each([undefined, "unbound", "ab".repeat(32)])("passes session version %s on messages, abort and retry", async (version) => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetch);
+    const key = "ISSUE-20260810-001";
+    const id = "01".repeat(16);
+    await sendAgentMessage(key, "Continue", [], id, version);
+    await sendAgentMessage(key, "Image", [new File(["image"], "image.png", { type: "image/png" })], id, version);
+    await abortAgent(key, version);
+    if (version) await retryIssue(key, version);
+    expect(fetch).toHaveBeenCalledTimes(version ? 4 : 3);
+    for (const [, init] of fetch.mock.calls) {
+      const headers = new Headers(init?.headers);
+      expect(headers.get("X-Issue-Pilot-Session-Version")).toBe(version ?? null);
+      expect(headers.get("X-Issue-Pilot-Message-Id")).toBe(init?.body === undefined ? null : id);
+    }
+    expect(fetch.mock.calls[1]![1]?.body).toBeInstanceOf(FormData);
+    expect(fetch.mock.calls[2]![0]).toBe("/api/issues/ISSUE-20260810-001/abort");
   });
 
   it("accepts a user message for Pi session delivery", async () => {

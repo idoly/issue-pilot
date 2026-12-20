@@ -69,7 +69,9 @@ describe("local UI controls", () => {
         <button>外部</button>
       </div>
     ));
-    fireEvent.click(screen.getByRole("combobox", { name: "成员" }));
+    const trigger = screen.getByRole("combobox", { name: "成员" });
+    expect(trigger).toBeInstanceOf(HTMLButtonElement);
+    fireEvent.click(trigger);
     const filter = await screen.findByRole("combobox", { name: "搜索 成员" });
     await screen.findByText("找到 2 项");
     fireEvent.input(filter, { target: { value: "Nobody" } });
@@ -81,6 +83,14 @@ describe("local UI controls", () => {
     fireEvent.click(screen.getByRole("option", { name: "Bob" }));
     await waitFor(() => expect(value()).toEqual(["bob"]));
     expect(screen.getByRole("listbox")).toBeTruthy();
+    const remove = screen.getByRole("button", { name: "移除 bob" });
+    expect(trigger.contains(remove)).toBe(false);
+    fireEvent.pointerDown(remove, { button: 0, pointerType: "mouse" });
+    fireEvent.click(remove);
+    await waitFor(() => expect(value()).toEqual([]));
+    expect(screen.getByRole("listbox")).toBeTruthy();
+    fireEvent.click(screen.getByRole("option", { name: "Bob" }));
+    await waitFor(() => expect(value()).toEqual(["bob"]));
     const outside = screen.getByRole("button", { name: "外部" });
     fireEvent.pointerDown(outside, { button: 0, pointerType: "mouse" });
     fireEvent.click(outside);
@@ -184,7 +194,10 @@ describe("local UI controls", () => {
       />
     ));
     const trigger = screen.getByRole("combobox");
-    fireEvent.keyDown(trigger, { key: "Enter" });
+    expect(trigger).toBeInstanceOf(HTMLButtonElement);
+    trigger.focus();
+    // jsdom does not synthesize native button activation for an uncancelled Enter.
+    if (fireEvent.keyDown(trigger, { key: "Enter" })) trigger.click();
     const b = await screen.findByRole("option", { name: "B" });
     const d = screen.getByRole("option", { name: "D" });
     const expectHighlight = (option: HTMLElement) => waitFor(() => expect(trigger.getAttribute("aria-activedescendant")).toBe(option.id));

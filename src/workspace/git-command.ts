@@ -69,6 +69,42 @@ export async function runGit(args: readonly string[], options: GitRunOptions = {
   return result.stdout;
 }
 
+/** Require a receipt for this branch even when the remote has not advanced. */
+export async function fetchOriginBranch(source: string, git: (args: string[], network?: boolean) => Promise<string>): Promise<string> {
+  const ref = `refs/heads/${source}`,
+    tracking = `refs/remotes/origin/${source}`;
+  // Override the configured wildcard refmap. Only the selected tracking ref may move, including when
+  // the server rewound it. A failed fetch never authorizes using its previous value.
+  // Even a full fetch source can match a different ref by Git's shorthand rules. Exclude those
+  // expansions; a filtered fetch succeeds with no updates, so require a record even if unchanged.
+  const fetched = await git(
+    [
+      "-c",
+      "remote.origin.followRemoteHEAD=never",
+      "fetch",
+      "--atomic",
+      "--verbose",
+      "--porcelain",
+      "--no-tags",
+      "--no-recurse-submodules",
+      "--no-write-fetch-head",
+      "--refmap=",
+      "--",
+      "origin",
+      `${ref}:${tracking}`,
+      `^refs/${ref}`,
+      `^refs/tags/${ref}`,
+      `^refs/heads/${ref}`,
+      `^refs/remotes/${ref}`,
+      `^refs/remotes/${ref}/HEAD`,
+    ],
+    true,
+  );
+  const remoteTip = (await git(["show-ref", "--verify", "--hash", "--", tracking])).trim();
+  if (!/^[a-f0-9]{40}$/.test(remoteTip) || !fetched.endsWith(` ${remoteTip} ${tracking}\n`)) throw new Error("workspace_git_remote_ref_invalid");
+  return remoteTip;
+}
+
 interface GitIndexOptions {
   executor?: CommandExecutor;
   gitExecutable?: string;

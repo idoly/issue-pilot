@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import type { Readable } from "node:stream";
 
 import { issuePilotConfig } from "../issue-pilot.config.ts";
 
@@ -8,7 +9,10 @@ export interface CommandExecutionOptions {
   signal?: AbortSignal;
   environment?: Readonly<Record<string, string>>;
   maxOutputBytes?: number | null;
-  input?: Uint8Array;
+  /** One value, or a producer which retains stdin for a sequence of requests. */
+  input?: Uint8Array | Readable;
+  /** For protocols that report errors on stdout, never retain a second unbounded log. */
+  ignoreStderr?: boolean;
   /** Reject malformed stdout instead of replacing invalid UTF-8 bytes. */
   strictStdoutUtf8?: boolean;
   /** Consume stdout as it arrives instead of retaining it in the result. */
@@ -34,7 +38,7 @@ export async function executeLocalCommand(command: string, args: string[], optio
       ...(options.cwd ? { cwd: options.cwd } : {}),
       ...(options.environment ? { env: { ...options.environment } } : {}),
       detached: usesProcessGroup,
-      stdio: [options.input ? "pipe" : "ignore", "pipe", "pipe"],
+      stdio: [options.input ? "pipe" : "ignore", "pipe", options.ignoreStderr ? "ignore" : "pipe"],
     });
     let stdout = "";
     let stderr = "";
@@ -105,11 +109,17 @@ export async function executeLocalCommand(command: string, args: string[], optio
       }
       append(chunk);
     };
+    const input = options.input;
+    const streaming = input && !(input instanceof Uint8Array);
     child.stdin?.on("error", (error: NodeJS.ErrnoException) => {
-      if (error.code !== "EPIPE" && error.code !== "ERR_STREAM_DESTROYED") fail(error);
+      if (streaming ? !killed : error.code !== "EPIPE" && error.code !== "ERR_STREAM_DESTROYED") fail(error);
     });
-    if (options.input) child.stdin?.end(options.input);
-    child.stderr!.setEncoding("utf8");
+    if (streaming) {
+      input.on("error", fail);
+      child.once("close", () => input.off("error", fail));
+      input.pipe(child.stdin!);
+    } else if (input) child.stdin?.end(input);
+    child.stderr?.setEncoding("utf8");
     const captureStdout = capture((chunk) => {
       if (!options.onStdout) {
         stdout += chunk;
@@ -140,14 +150,14 @@ export async function executeLocalCommand(command: string, args: string[], optio
       child.stdout!.setEncoding("utf8");
       child.stdout!.on("data", captureStdout);
     }
-    child.stderr!.on(
+    child.stderr?.on(
       "data",
       capture((chunk) => {
         stderr += chunk;
       }),
     );
     child.stdout!.on("error", fail);
-    child.stderr!.on("error", fail);
+    child.stderr?.on("error", fail);
     child.on("error", (error) => {
       failure ??= error;
       if (child.pid !== undefined) terminate();

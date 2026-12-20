@@ -1,5 +1,5 @@
 import { OperationError } from "../operation-error.ts";
-import { access, lstat, mkdir, readdir, realpath, rmdir } from "node:fs/promises";
+import { access, lstat, mkdir, readdir, readFile, realpath, rmdir } from "node:fs/promises";
 import path from "node:path";
 import { normalizeIssueKey } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
@@ -91,8 +91,28 @@ export function repositoriesRoot(stateRoot: string): string {
   return path.join(gitRoot(stateRoot), "repositories");
 }
 
-export function sharedCheckoutsRoot(stateRoot: string): string {
-  return path.join(gitRoot(stateRoot), "checkouts");
+export function sharedCheckoutsRoot(stateRoot: string, kind: "checkouts" | "bases" = "checkouts"): string {
+  return path.join(gitRoot(stateRoot), kind);
+}
+
+/** Git control files are regular files owned by this store. */
+export async function readGitPointer(file: string): Promise<string> {
+  const metadata = await lstat(file);
+  if (!metadata.isFile() || metadata.nlink !== 1) throw new Error("workspace_git_binding_invalid");
+  return readFile(file, "utf8");
+}
+
+/** Cheap structural check; the offline audit compares content.  */
+export async function assertSharedCheckout(checkout: string, commit: string, cachePath: string): Promise<void> {
+  const gitDirectory = path.resolve(checkout, ".git");
+  const [root, git] = await Promise.all([lstat(checkout), lstat(gitDirectory)]).catch((error: unknown) => {
+    throw new Error("shared_checkout_changed", { cause: error });
+  });
+  if (!root.isDirectory() || !git.isDirectory() || (await realpath(checkout)) !== checkout) throw new Error("shared_checkout_changed");
+  const [head, common] = await Promise.all([readGitPointer(path.resolve(gitDirectory, "HEAD")), readGitPointer(path.resolve(gitDirectory, "commondir"))]).catch((error: unknown) => {
+    throw new Error("shared_checkout_changed", { cause: error });
+  });
+  if (head !== `${commit}\n` || path.resolve(gitDirectory, common.trim()) !== cachePath) throw new Error("shared_checkout_changed");
 }
 
 function isMissing(error: unknown): boolean {
@@ -108,8 +128,8 @@ async function directoryEntries(directory: string) {
   }
 }
 
-export async function listSharedCheckouts(stateRoot: string): Promise<Array<{ checkout: string; commit: string; commonDirectory: string }>> {
-  const checkoutRoot = sharedCheckoutsRoot(stateRoot);
+export async function listSharedCheckouts(stateRoot: string, kind: "checkouts" | "bases" = "checkouts"): Promise<Array<{ checkout: string; commit: string; commonDirectory: string }>> {
+  const checkoutRoot = sharedCheckoutsRoot(stateRoot, kind);
   const checkouts = [];
   for (const repositoryEntry of (await directoryEntries(checkoutRoot)) ?? []) {
     if (!repositoryEntry.isDirectory() || !/^[0-9a-f]{20}$/.test(repositoryEntry.name)) throw new Error("shared_checkout_changed");

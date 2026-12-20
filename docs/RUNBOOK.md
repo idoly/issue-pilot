@@ -32,7 +32,7 @@ tail -n 100 /home/idoly/.local/state/issue-pilot-host/application.log
 | 现象 | 最小排查 |
 | --- | --- |
 | 网页打不开 | 先查 status、health 和 Web 构建，不先重建数据 |
-| 模型不可用 | 核对运行用户的模型目录、应用模型选择和 Key；全局 Pi 登录不替代应用凭证 |
+| 模型不可用 | 核对模型选择和 Key。XHGJ 还需确认团队网关连通、目录已授权该模型，其他提供方检查运行用户的模型目录 |
 | 没有回复 | 查看排队状态、工单错误与最后一段对话，区分准备失败和模型失败 |
 | Git 失败 | 核对工单 owner 的个人 SSH、仓库 URL 和 known_hosts，不换身份试探 |
 | 查询失败 | 分别核对目标、所选凭证、权限、超时和结果完整性，不把失败当作空结果 |
@@ -87,7 +87,7 @@ HTTP 200 只说明 SSE 连接已建立。先看当前连接有没有收到 `snap
 ```bash
 root=/home/idoly/issue-pilot
 candidate=/absolute/path/to/release-checkout   # HEAD 为已发布的版本
-previous=<上一版本>; revision=<已发布版本>
+previous='<上一版本>'; revision='<已发布版本>'
 git -C "$candidate" revert --no-edit "$previous..$revision"
 git -C "$candidate" diff --quiet "$previous" HEAD
 deps=()
@@ -102,7 +102,7 @@ fi
 
 ```bash
 root=/home/idoly/issue-pilot
-previous=<上一版本>; revision=<已发布版本>; checkpoint=<检查点目录>   # 目录内有 database.sqlite
+previous='<上一版本>'; revision='<已发布版本>'; checkpoint='<检查点目录>'   # 目录内有 database.sqlite
 db=$(python3 "$root/scripts/host/runner.py" --root "$root" config | python3 -c 'import json, sys; print(json.load(sys.stdin)["databaseFile"])')
 # 1. 停机前在独立 worktree 提交回退并构建 Web。安装输入未变时硬链接复用运行目录的依赖，变了就安装上一版本的依赖
 rollback=$(mktemp -d /home/idoly/issue-pilot-rollback.XXXXXXXX)
@@ -164,9 +164,19 @@ PY
 
 删除会在会话关闭后校验工作树，再把工单根目录连同私有 Git 整体暂存。数据库失败时原样移回，不重建工作树；不要在暂存目录运行 Git，原有路径关系只在记录的位置有效。
 
+## 开发仓库挂载与恢复
+
+新开发检出按仓库和提交复用 `git/bases/<仓库哈希>/<提交>`。私有 Git 旁边的 `<仓库哈希>.overlay/` 保存 `base`、`upper/` 和 `work/`。停服时卸载已打开的视图，重启后首次访问才恢复，离线检查不挂载。未挂载时仓库入口是空目录，请勿在其中写文件。
+
+- 卸载返回 `workspace_mount_busy` 时先退出该目录、关闭占用程序再重试。不要强制卸载。遇到异常退出，先用 `findmnt --mountpoint <仓库绝对路径>` 确认挂载类型和位置。
+- 基础目录、差异层或指针缺失时停止操作，保留现场。不要找最新分支替代旧提交，不能只保留 Git 分支就删除差异层。上层含未提交文件、删除标记和扩展属性。
+- 盘点时用 `du -x` 跳过合并视图。`--shared-git` 校验分析快照和开发基础文件，`--development-git` 检查私有分支、指针和差异层绑定。旧工作树按原登记核对。已创建差异层的实例不能直接回退到不识别这种布局的程序。
+
 ## 首次开发准备中断
 
-首次准备开发代码时，如果进程在 `git worktree add` 之后、数据库保存仓库记录之前退出，重试会返回 `workspace_path_already_exists`。系统不会自动接管这个目录，需要停止写入后人工确认。在 Issue 工作树执行核对命令时，加与代码一致的只读安全参数：`git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c submodule.recurse=false ...`；这些命令只读核对，不执行工作树 hooks 或子模块递归。
+先辨别[存储格式](ai/STORAGE.md#git-and-workspaces)。新检出的 `.git` 直接指向工单私有仓，私有仓的 `gitdir` 指回该文件，索引是私有仓下的 `index`。**不要对这种布局执行 git worktree remove/prune**。发现未登记目录、指针或索引不全、遗留 `prepare-*` 或 `release-*` 时，停止写入，保留整个工单根及暂存现场，核对数据库、HEAD、私有分支、未提交捕获和发布引用后再制定恢复方案，不能只删除目录重试。
+
+以下步骤仅适用于旧私有裸仓及其已登记的 linked worktree。进程在 `git worktree add` 之后、数据库保存仓库记录之前退出，重试可能返回 `workspace_path_already_exists`。系统不会自动接管这个目录，需要停止写入后人工确认。在 Issue 工作树执行核对命令时，加与代码一致的只读安全参数：`git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c submodule.recurse=false ...`；这些命令只读核对，不执行工作树 hooks 或子模块递归。
 
 1. 只读查询数据库，确认该工单该仓库没有 `issue_repositories.local_path` 记录。
 2. `workspaces/<key>/<仓库名>` 是 `workspaces/<key>/.issue-git/<仓库哈希>` 私有仓登记的工作树，当前分支是该工单的 `hotfix-`/`feature-` 分支，没有超出基线的提交，`git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c submodule.recurse=false -C <工作区> status --porcelain --ignored` 输出为空。
@@ -210,6 +220,8 @@ PY
 5. 重启后再次执行发布，应返回 `alreadyReleased: true`；运行 `--development-git` 审计核对 refs 与工作树。只有部分工作区已移除或提交不一致时不要补状态，保留现场人工确认。
 
 ### 重开/转开发：创建工作树之后、数据库提交之前中断
+
+先按[首次开发准备中断](#首次开发准备中断)区分检出格式。下面第 3–4 步仅适用于旧私有裸仓的 linked worktree；独立检出保留现场，不使用登记清理命令。
 
 1. 停止写入者，先判断事务是否已提交：若 `issue_workspaces.released_at` 已清空、`issue_repositories.local_path` 已写入、`issues.status` 为 open（转开发则已有开发仓库记录），说明已提交，刷新页面即可，不重复操作。
 2. 未提交时数据库仍是旧状态（重开：resolved、released_at 非空、local_path 为空；转开发：read_only 记录），但工作区目录已存在。重试会报 `workspace_path_already_exists`，系统不会自动接管。

@@ -8,7 +8,6 @@ import { issueCredentialOwner, loadSharedCapabilityCredentials, loadSharedCreden
 import { readSnapshot, type Database } from "../db/client.ts";
 import { environments, issues, services } from "../db/schema.ts";
 import { ENVIRONMENT_KINDS, type EnvironmentKind } from "../domain/contracts.ts";
-import { versionPromptContext } from "../issues/version.ts";
 import { issueServiceIds, listEnvironmentServices } from "../workspace/issue-services.ts";
 import { loadRelatedIssues } from "../workspace/project.ts";
 
@@ -70,13 +69,11 @@ export function loadRoundInputs(database: Database, issueId: string) {
     }));
     const sharedCredentials = loadSharedCapabilityCredentials(reader);
     const enabledCapabilities = loadEnabledCapabilities(reader);
-    const version = versionPromptContext(reader, issue);
     const relatedIssues = loadRelatedIssues(reader, issue.id);
     const fingerprint = {
-      issue: { id: issue.id, key: issue.key, type: issue.type, serviceId: issue.serviceId, environmentId: issue.environmentId, versionName: issue.versionName, parentIssueId: issue.parentIssueId },
+      issue: { id: issue.id, key: issue.key, type: issue.type, serviceId: issue.serviceId, environmentId: issue.environmentId },
       includedServiceIds,
       service,
-      version: version ?? null,
       owner: {
         subject: owner.user.subject,
         role: owner.user.role,
@@ -132,7 +129,6 @@ export function loadRoundInputs(database: Database, issueId: string) {
       mcpConfigurations,
       sharedCredentials,
       enabledCapabilities,
-      version,
       key: createHash("sha256").update(JSON.stringify(fingerprint)).digest("base64url"),
     };
   });

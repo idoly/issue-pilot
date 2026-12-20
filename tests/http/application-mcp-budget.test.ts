@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { test } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { createApiFixture, createService } from "./fixture.ts";
 
 test("rejects oversized MCP JSON before dispatch with declared and streamed request sizes", async () => {
@@ -48,7 +47,7 @@ test("checks the entire MCP attachment budget before decoding and accepts the ex
   try {
     await createService(fixture.app, "MCP Total Budget", ["test"]);
     const address = await fixture.app.listen({ host: "127.0.0.1", port: 0 });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)) as Parameters<Client["connect"]>[0]);
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/mcp`)));
     const part = Buffer.alloc(10 * 1024 * 1024, "x").toString("base64");
     const fields = {
       title: "Attachment total boundary",

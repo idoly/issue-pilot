@@ -9,8 +9,84 @@ import { AgentEventBus, type RunEvent } from "../../src/agent/events.ts";
 import { createPrivateSessionManager } from "../../src/agent/pi-session.ts";
 import { openDatabase } from "../../src/db/client.ts";
 import { agentSessions } from "../../src/db/schema.ts";
+import { sessionBindingVersion } from "../../src/agent/session-file.ts";
 import { issueRoot } from "../../src/workspace/state.ts";
 import { createApiFixture, createIssue, createService } from "./fixture.ts";
+
+for (const phase of ["buffered", "buffered fallback", "live", "reset first", "disconnect first"] as const) {
+  test(`an unbound Agent stream announces only its first binding before the live frame (${phase})`, { timeout: 5_000 }, async (context) => {
+    const events = new AgentEventBus();
+    const fixture = await createApiFixture({ events });
+    const database = openDatabase(fixture.databaseFile);
+    try {
+      await createService(fixture.app, "Binding");
+      const issue = await createIssue(fixture.app, "binding");
+      const issueId = fixture.engine.enqueued[0]!;
+      const root = issueRoot(fixture.root, String(issue.id));
+      const file = (await createPrivateSessionManager(root, root)).getSessionFile()!;
+      const replacement = (await createPrivateSessionManager(root, root)).getSessionFile()!;
+      const publish = (id: string, event: RunEvent["event"]) => events.publish({ issueId, id, createdAt: new Date().toISOString(), event });
+      const bind = () => {
+        publish("queued", { type: "issue_run_state", state: "queued" });
+        database.db.insert(agentSessions).values({ issueId, sessionFile: file }).run();
+        if (phase === "buffered" || phase === "live") publish("binding", { type: "session_bound", sessionVersion: sessionBindingVersion(issueId, file) });
+        if (phase !== "reset first") publish("first", { type: "issue_user", message: "hello" });
+      };
+      const subscribe = events.subscribe.bind(events);
+      let subscriptions = 0;
+      context.mock.method(events, "subscribe", (...args: Parameters<typeof subscribe>) => {
+        const stop = subscribe(...args);
+        if (++subscriptions === 2 && phase.startsWith("buffered")) bind();
+        return () => {
+          subscriptions--;
+          stop();
+        };
+      });
+      const closed = Promise.withResolvers<void>();
+      fixture.app.server.once("request", (_request, response) => response.once("close", closed.resolve));
+      const origin = await fixture.app.listen({ host: "127.0.0.1", port: 0 });
+      const response = await fetch(`${origin}/api/issues/${issue.id}/agent-stream`, { signal: context.signal });
+      assert.equal(response.status, 200);
+      let wire = "";
+      let ready = false;
+      for await (const chunk of response.body!) {
+        wire += new TextDecoder().decode(chunk);
+        if (!ready && wire.includes("event: snapshot_ready\n")) {
+          ready = true;
+          if (phase === "disconnect first") break;
+          if (!phase.startsWith("buffered")) bind();
+          database.db.update(agentSessions).set({ sessionFile: replacement }).run();
+          publish("reset", { type: "session_reset" });
+          publish("late-binding", { type: "session_bound", sessionVersion: sessionBindingVersion(issueId, replacement) });
+          publish("replacement", { type: "agent_start" });
+        }
+        if (wire.includes("id: replacement\n")) break;
+      }
+      await closed.promise;
+      assert.equal(subscriptions, 0);
+      const frames = wire.split("\n\n");
+      assert.match(frames[0]!, /^event: snapshot_ready\ndata: .*"sessionVersion":"unbound"/);
+      if (phase === "disconnect first") {
+        bind();
+        assert.equal(subscriptions, 0);
+        return;
+      }
+      assert.match(frames[1]!, /^id: queued\n/);
+      const notices = frames.filter((frame) => frame.startsWith("event: session_bound\n"));
+      if (phase === "reset first") assert.deepEqual(notices, []);
+      else {
+        assert.deepEqual(notices, [`event: session_bound\ndata: ${JSON.stringify({ sessionVersion: sessionBindingVersion(issueId, file) })}`]);
+        assert.equal(frames[2], notices[0]);
+        assert.match(frames[3]!, /^id: first\n/);
+      }
+      assert.doesNotMatch(wire, /"type":"session_bound"/);
+      assert.ok(wire.includes("id: replacement\n"));
+    } finally {
+      await database.close();
+      await fixture.cleanup();
+    }
+  });
+}
 
 test("a large live result arriving during replay is bounded before entering the SSE buffer", { timeout: 10_000 }, async (context) => {
   const events = new AgentEventBus();
@@ -104,7 +180,10 @@ test("SSE replay, live results and history pages bound display text without rewr
     let replayed = false;
     for (;;) {
       const frame = await readFrame();
-      if (frame.startsWith("event: snapshot_ready\n")) break;
+      if (frame.startsWith("event: snapshot_ready\n")) {
+        assert.equal(JSON.parse(frame.slice(frame.indexOf("data: ") + 6)).sessionVersion, sessionBindingVersion(issueId, file));
+        break;
+      }
       const event = JSON.parse(
         frame
           .split("\n")

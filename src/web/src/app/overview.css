@@ -114,7 +114,7 @@
   grid-auto-flow: column;
   gap: 14px;
 }
-/* Each count opens the queue (or the version tree) showing what it counts. */
+/* Each count opens the queue showing what it counts. */
 .dashboard-kpi {
   display: grid;
   min-width: 0;
@@ -459,6 +459,23 @@
   gap: 10px;
   color: var(--text-3);
   font-size: 12px;
+}
+.workspace-artifact {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.workspace-artifact code {
+  overflow-wrap: anywhere;
+}
+.workspace-artifact span {
+  color: var(--text-2);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .workspace-status {
   margin: 10px 16px 0;

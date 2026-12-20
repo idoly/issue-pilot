@@ -21,13 +21,21 @@ export class AgentBusyError extends DomainError {
 export interface AgentController {
   messageReceipt(issue: { id: string; key: string }, request: AgentMessageRequest, authorize: () => Promise<unknown>): Promise<{ state: string }>;
   enqueue(issueId: string, message?: string): void;
-  send(issueId: string, message: string, gitIdentity?: GitCommitIdentity, images?: ImageContent[], authorize?: () => Promise<unknown>, request?: AgentMessageRequest): Promise<void>;
+  send(
+    issueId: string,
+    message: string,
+    gitIdentity?: GitCommitIdentity,
+    images?: ImageContent[],
+    authorize?: () => Promise<unknown>,
+    request?: AgentMessageRequest,
+    expectedSessionVersion?: string,
+  ): Promise<void>;
   isRunning(issueId: string): boolean;
   getRunState(issueId: string): AgentRunState;
   /** Issues whose round holds an execution slot, and Issues with other admitted or queued work; counts only. */
   activityCounts(): { running: number; queued: number };
   runExclusive<T>(issueIds: string[], operation: (reservation: AgentReservation) => Promise<T>): Promise<T>;
-  abort(issueId: string, authorize?: () => Promise<unknown>): Promise<void>;
+  abort(issueId: string, authorize?: () => Promise<unknown>, expectedSessionVersion?: string): Promise<void>;
   setMaxConcurrentIssues(maxConcurrentIssues: number): void;
   close?(): Promise<void>;
 }

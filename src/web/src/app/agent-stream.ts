@@ -1,5 +1,5 @@
 import { AGENT_RUN_STATES, ISSUE_STATUSES, type AgentCostSource, type AgentRunState, type AgentFooterStats, type IssueStatus, type RunEvent } from "../data/client";
-import { activityForEvent, ConversationProjection, type AgentActivity, type ConversationEntry } from "./conversation";
+import { activityForEvent, ConversationProjection, type AgentActivity } from "./conversation";
 
 interface AgentStreamSnapshot {
   agent: { provider: string; model: string; thinkingLevel: string };
@@ -7,17 +7,21 @@ interface AgentStreamSnapshot {
   runState: AgentRunState;
   issueStatus: IssueStatus;
   issueRevision: string;
+  sessionVersion: string;
 }
 
 const costSources: Record<AgentCostSource, true> = { provider: true, estimated: true, unknown: true, mixed: true };
 const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const isNumber = (value: unknown) => typeof value === "number";
 
-/** The snapshot replaces the whole projection, so every field is required; anything else is a protocol error. */
+const isBoundVersion = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+
+/** The snapshot replaces the whole projection, so every core field is required; anything else is a protocol error. */
 function parseSnapshot(data: string): AgentStreamSnapshot {
   const value = JSON.parse(data) as unknown;
   if (!isRecord(value)) throw new Error("agent_event_protocol_error");
-  const { agent, footer, runState, issueStatus, issueRevision } = value;
+  const { agent, footer, runState, issueStatus, issueRevision, sessionVersion } = value;
+  if (sessionVersion !== "unbound" && !isBoundVersion(sessionVersion)) throw new Error("agent_event_protocol_error");
   if (!isRecord(agent) || ![agent.provider, agent.model, agent.thinkingLevel].every((field) => typeof field === "string")) throw new Error("agent_event_protocol_error");
   if (
     !isRecord(footer) ||
@@ -32,7 +36,7 @@ function parseSnapshot(data: string): AgentStreamSnapshot {
 }
 
 interface AgentStreamReplay {
-  entries: ConversationEntry[];
+  projection: ConversationProjection;
   activity: AgentActivity | null;
 }
 
@@ -41,6 +45,7 @@ interface AgentStreamCallbacks {
   onConnection(connected: boolean): void;
   onError(error: "" | "agent_event_connection_failed" | "agent_event_protocol_error"): void;
   onSnapshot(snapshot: AgentStreamSnapshot, replay: AgentStreamReplay, generation: number): void;
+  onSessionBound?(version: string): void;
   onEvent(event: RunEvent, generation: number): void;
 }
 
@@ -93,7 +98,7 @@ export class AgentStreamController {
     // Hidden tabs must not occupy the origin's limited HTTP/1 connections, including during backoff.
     if (!this.visible) return;
 
-    let replayComplete = false;
+    let sessionVersion: string | undefined;
     const replay = new ConversationProjection();
     let replayActivity: AgentActivity | null = null;
     const source = this.createEventSource(this.streamUrl(issueId));
@@ -129,14 +134,27 @@ export class AgentStreamController {
       if (!this.isCurrent(generation)) return;
       touch();
       try {
+        if (sessionVersion !== undefined) throw new Error("agent_event_protocol_error");
         const snapshot = parseSnapshot(event.data);
-        this.callbacks.onSnapshot(snapshot, { entries: replay.snapshot(), activity: replayActivity }, generation);
-        replayComplete = true;
+        this.callbacks.onSnapshot(snapshot, { projection: replay, activity: replayActivity }, generation);
+        sessionVersion = snapshot.sessionVersion;
         this.failures = 0;
         this.callbacks.onConnection(true);
         this.callbacks.onError("");
       } catch {
         // Without a trustworthy snapshot the stream cannot deliver live events; reconnect for a fresh replay.
+        recover("agent_event_protocol_error");
+      }
+    });
+    source.addEventListener("session_bound", (event) => {
+      if (!this.isCurrent(generation)) return;
+      touch();
+      try {
+        const value = JSON.parse(event.data) as unknown;
+        if (sessionVersion !== "unbound" || !isRecord(value) || !isBoundVersion(value.sessionVersion)) throw new Error("agent_event_protocol_error");
+        sessionVersion = value.sessionVersion;
+        this.callbacks.onSessionBound?.(sessionVersion);
+      } catch {
         recover("agent_event_protocol_error");
       }
     });
@@ -154,7 +172,7 @@ export class AgentStreamController {
           });
           return;
         }
-        if (!replayComplete) {
+        if (sessionVersion === undefined) {
           replay.apply(envelope);
           const nextActivity = activityForEvent(envelope.event);
           if (nextActivity !== undefined) replayActivity = nextActivity;

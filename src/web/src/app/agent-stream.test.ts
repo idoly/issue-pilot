@@ -14,8 +14,17 @@ class ClosingErrorEventSource extends EventTarget {
 }
 
 const footer = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, costSource: null, latestCacheHitRate: null, contextPercent: null, contextWindow: 0, autoCompact: true };
+const boundVersion = "ab".repeat(32);
 const snapshot = (fields: Record<string, unknown> = {}) =>
-  JSON.stringify({ agent: { provider: "test", model: "model", thinkingLevel: "medium" }, footer, runState: "idle", issueStatus: "open", issueRevision: "revision-1", ...fields });
+  JSON.stringify({
+    agent: { provider: "test", model: "model", thinkingLevel: "medium" },
+    footer,
+    runState: "idle",
+    issueStatus: "open",
+    issueRevision: "revision-1",
+    sessionVersion: "unbound",
+    ...fields,
+  });
 
 describe("AgentStreamController", () => {
   it.each<[string, Record<string, unknown>]>([
@@ -31,6 +40,10 @@ describe("AgentStreamController", () => {
     ["missing issueStatus", { issueStatus: undefined }],
     ["unknown issueStatus", { issueStatus: "closed" }],
     ["missing issueRevision", { issueRevision: undefined }],
+    ["missing sessionVersion", { sessionVersion: undefined }],
+    ["non-string sessionVersion", { sessionVersion: [boundVersion] }],
+    ["uppercase sessionVersion", { sessionVersion: boundVersion.toUpperCase() }],
+    ["short sessionVersion", { sessionVersion: boundVersion.slice(1) }],
   ])("rejects a snapshot with %s and validates the fresh stream", async (_label, invalid) => {
     vi.useFakeTimers();
     try {
@@ -60,7 +73,9 @@ describe("AgentStreamController", () => {
         await vi.advanceTimersByTimeAsync(1000);
         expect(sources).toHaveLength(2);
         const second = sources[1]!;
+        first.dispatchEvent(new MessageEvent("snapshot_ready", { data: snapshot({ runState: "idle" }) }));
         second.dispatchEvent(new MessageEvent("snapshot_ready", { data: snapshot({ runState: "queued" }) }));
+        expect(onSnapshot.mock.lastCall![0].runState).toBe("queued");
         expect(onSnapshot).toHaveBeenCalledTimes(1);
         second.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id: "bad", event: { type: "issue_run_state", state: "unknown" } }) }));
         expect(onEvent).not.toHaveBeenCalled();
@@ -71,13 +86,66 @@ describe("AgentStreamController", () => {
         expect(onEvent).not.toHaveBeenCalled();
         await vi.advanceTimersByTimeAsync(1000);
         const third = sources[2]!;
+        expect(controller.isCurrent(onSnapshot.mock.lastCall![2])).toBe(false);
         third.dispatchEvent(new MessageEvent("snapshot_ready", { data: snapshot({ runState: "running" }) }));
+        expect(onSnapshot.mock.lastCall![0].runState).toBe("running");
         third.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id: "good", event: { type: "issue_run_state", state: "running" } }) }));
         expect(onEvent).toHaveBeenCalledTimes(1);
       } finally {
         controller.dispose();
       }
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each<[string, string | undefined, string]>([
+    ["before snapshot", undefined, JSON.stringify({ sessionVersion: boundVersion })],
+    ["bound snapshot", boundVersion, JSON.stringify({ sessionVersion: boundVersion })],
+    ["invalid JSON", "unbound", "{"],
+    ["missing version", "unbound", "{}"],
+    ["unbound version", "unbound", JSON.stringify({ sessionVersion: "unbound" })],
+    ["invalid digest", "unbound", JSON.stringify({ sessionVersion: "g".repeat(64) })],
+  ])("recovers from session_bound with %s and accepts only one binding on reconnect", async (_label, sessionVersion, data) => {
+    vi.useFakeTimers();
+    const sources: ClosingErrorEventSource[] = [];
+    const onSessionBound = vi.fn<(version: string) => void>(),
+      onError = vi.fn<ConstructorParameters<typeof AgentStreamController>[3]["onError"]>(),
+      onSnapshot = vi.fn<ConstructorParameters<typeof AgentStreamController>[3]["onSnapshot"]>();
+    const controller = new AgentStreamController(
+      (id) => `/stream/${id}`,
+      1000,
+      45000,
+      { onConnection() {}, onError, onSnapshot, onSessionBound, onEvent() {} },
+      (url) => {
+        const source = new ClosingErrorEventSource(url);
+        sources.push(source);
+        return source as unknown as EventSource;
+      },
+    );
+    try {
+      controller.connect("ISSUE-20261030-001");
+      const first = sources[0]!;
+      if (sessionVersion !== undefined) first.dispatchEvent(new MessageEvent("snapshot_ready", { data: snapshot({ sessionVersion }) }));
+      expect(onSnapshot.mock.lastCall?.[0].sessionVersion).toBe(sessionVersion);
+      first.dispatchEvent(new MessageEvent("session_bound", { data }));
+      expect(first.closeCalls).toBe(1);
+      expect(onError).toHaveBeenLastCalledWith("agent_event_protocol_error");
+      await vi.advanceTimersByTimeAsync(1000);
+      const second = sources[1]!;
+      const bind = () => new MessageEvent("session_bound", { data: JSON.stringify({ sessionVersion: boundVersion }) });
+      first.dispatchEvent(bind());
+      expect(onSessionBound).not.toHaveBeenCalled();
+      second.dispatchEvent(new MessageEvent("snapshot_ready", { data: snapshot() }));
+      second.dispatchEvent(bind());
+      expect(onSessionBound).toHaveBeenCalledWith(boundVersion);
+      expect(second.closeCalls).toBe(0);
+      second.dispatchEvent(bind());
+      expect(onSessionBound).toHaveBeenCalledTimes(1);
+      expect(second.closeCalls).toBe(1);
+      expect(onError).toHaveBeenLastCalledWith("agent_event_protocol_error");
+    } finally {
+      controller.dispose();
       vi.useRealTimers();
     }
   });
@@ -118,9 +186,9 @@ describe("AgentStreamController", () => {
         expect(sources).toHaveLength(2);
         sources[1]!.dispatchEvent(new MessageEvent("message", { data: userMessage }));
         sources[1]!.dispatchEvent(new MessageEvent("snapshot_ready", { data: snapshot() }));
-        const replay = onSnapshot.mock.lastCall![1];
-        expect(replay.entries).toHaveLength(1);
-        expect(JSON.stringify(replay.entries)).toContain("persisted message");
+        const entries = onSnapshot.mock.lastCall![1].projection.snapshot();
+        expect(entries).toHaveLength(1);
+        expect(JSON.stringify(entries)).toContain("persisted message");
       } finally {
         controller.dispose();
         vi.useRealTimers();

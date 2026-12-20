@@ -95,7 +95,6 @@ test("personal model requests omit provider and model Operator headers", async (
         codemode: "off",
         model: { provider: "test-provider", modelId: "model", thinkingLevel: "off" },
         capabilities: [],
-        canModifyCode: false,
       },
       deploymentConfig: {},
       systemPrompt: "Fixture",

@@ -6,13 +6,14 @@ import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { getAgentDir, ModelRuntime } from "@earendil-works/pi-coding-agent";
 
 import { AGENT_THINKING_LEVELS, type AgentModelDefinition, type AgentThinkingLevel } from "../domain/contracts.ts";
+import { registerXhgj, usesTeamXhgj, xhgjChats } from "./xhgj.ts";
 
 export interface AgentModelCatalog {
   list(): Promise<AgentModelDefinition[]>;
 }
 
 export interface PiModelRuntime {
-  load(): Promise<ModelRuntime>;
+  load(signal?: AbortSignal): Promise<ModelRuntime>;
   close(): Promise<void>;
 }
 
@@ -51,17 +52,18 @@ export function createPiModelRuntime(agentDir = getAgentDir(), credential?: { pr
     // Failed initialization may retry cleanup during close; ownership ends only after removal succeeds.
     privateDirectory = undefined;
   };
-  const load = () => {
+  const load = (signal?: AbortSignal) => {
     if (closing) return Promise.reject(new Error("pi_model_runtime_closed"));
     runtime ??= (async () => {
       const directory = await mkdtemp(join(tmpdir(), "issue-pilot-pi-"));
       privateDirectory = directory;
       try {
         await chmod(directory, 0o700);
-        await copyPrivateFile(join(agentDir, "models-store.json"), join(directory, "models-store.json"));
-        let modelsPath = join(agentDir, "models.json");
-        if (credential) {
-          const models = await readOperatorModels(agentDir);
+        const models = credential && (await readOperatorModels(agentDir));
+        const team = credential?.provider === "xhgj" && usesTeamXhgj(models?.providers);
+        if (!team) await copyPrivateFile(join(agentDir, "models-store.json"), join(directory, "models-store.json"));
+        let modelsPath: string | null = team ? null : join(agentDir, "models.json");
+        if (credential && !team) {
           modelsPath = join(directory, "models.json");
           if (models) await writeFile(modelsPath, JSON.stringify(models), { mode: 0o600 });
         }
@@ -72,6 +74,7 @@ export function createPiModelRuntime(agentDir = getAgentDir(), credential?: { pr
           allowModelNetwork: false,
           refreshOnCreate: false,
         });
+        if (team) await registerXhgj(modelRuntime, credential.apiKey, signal);
         if (credential) await modelRuntime.setRuntimeApiKey(credential.provider, credential.apiKey);
         return modelRuntime;
       } catch (error) {
@@ -134,16 +137,19 @@ export class PiAgentModelCatalog implements AgentModelCatalog {
   private async load(): Promise<AgentModelDefinition[]> {
     const runtime = await this.runtime.load();
     await runtime.refresh({ allowNetwork: false });
-    // Candidates are the Operator models.json providers; SQLite keys make them usable, so host authentication is not a filter.
-    const providers = Object.keys((await readOperatorModels(this.agentDir))?.providers ?? {});
-    return providers
+    // Preserve existing Operator defaults. The team preset can also bootstrap a fresh installation offline.
+    const providers = (await readOperatorModels(this.agentDir))?.providers ?? {};
+    const team = usesTeamXhgj(providers);
+    const models = Object.keys(providers)
+      .filter((name) => !team || name !== "xhgj")
       .flatMap((provider) => runtime.getModels(provider).filter((model) => model.provider === provider))
-      .map((model) => ({
-        provider: model.provider,
-        id: model.id,
-        contextWindow: model.contextWindow,
-        thinkingLevels: getSupportedThinkingLevels(model).filter((level): level is AgentThinkingLevel => AGENT_THINKING_LEVELS.includes(level as AgentThinkingLevel)),
-      }))
       .sort((left, right) => left.provider.localeCompare(right.provider) || left.id.localeCompare(right.id));
+    if (team) models.push(...xhgjChats);
+    return models.map((model) => ({
+      provider: model.provider,
+      id: model.id,
+      contextWindow: model.contextWindow,
+      thinkingLevels: getSupportedThinkingLevels(model).filter((level): level is AgentThinkingLevel => AGENT_THINKING_LEVELS.includes(level as AgentThinkingLevel)),
+    }));
   }
 }

@@ -22,6 +22,9 @@ export interface IssueFilesystemPolicy {
   /** Pi agent directory whose resource subpaths are readable; defaults to getAgentDir(). */
   agentDirectory?: string;
 }
+/** Never treat an incomplete sandbox release as a recoverable tool result or clean cancellation. */
+export class SandboxCleanupFailure extends AggregateError {}
+
 export interface PreparedIssueCommand {
   argv: string[];
   cleanup(): Promise<void>;
@@ -191,7 +194,7 @@ async function acquireIssueSandbox(): Promise<() => Promise<void>> {
         try {
           await SandboxManager.reset();
         } catch (cleanup) {
-          throw new AggregateError([error, cleanup], "issue_sandbox_start_cleanup_failed");
+          throw new SandboxCleanupFailure([error, cleanup], "issue_sandbox_start_cleanup_failed");
         }
         throw error;
       }
@@ -353,7 +356,7 @@ export async function prepareIssueCommand(policy: IssueFilesystemPolicy, command
           denyWrite.push(file);
           continue;
         }
-        for (const control of ["HEAD", "config", "hooks", "issue-pilot-published.json", "objects/info/alternates"]) denyWrite.push(path.join(file, control));
+        for (const control of ["HEAD", "config", "hooks", "gitdir", "issue-pilot-published.json", "objects/info/alternates"]) denyWrite.push(path.join(file, control));
         for (const worktree of await readdir(path.join(file, "worktrees")).catch((error: NodeJS.ErrnoException) => {
           if (error.code === "ENOENT") return [];
           throw error;
@@ -414,7 +417,7 @@ export async function prepareIssueCommand(policy: IssueFilesystemPolicy, command
     try {
       await cleanup();
     } catch (failure) {
-      throw new AggregateError([error, failure], "issue_sandbox_prepare_cleanup_failed");
+      throw new SandboxCleanupFailure([error, failure], "issue_sandbox_prepare_cleanup_failed");
     }
     throw error;
   }
