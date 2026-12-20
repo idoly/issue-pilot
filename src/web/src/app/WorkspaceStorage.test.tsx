@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
 import { afterEach, expect, test, vi } from "vitest";
 
-import { previewWorkspaceArtifacts, cleanWorkspaceArtifacts, loadWorkspaceStats, type IssueListItem, type WorkspaceStats } from "../data/client";
+import { previewWorkspaceArtifacts, cleanWorkspaceArtifacts, loadWorkspaceUsage, loadWorkspaceStats, type IssueListItem, type WorkspaceStats } from "../data/client";
 import { WorkspaceStorage } from "./WorkspaceStorage";
 import { fakeStream } from "../test-stream";
 import { settle } from "../test-settle";
@@ -11,6 +11,7 @@ vi.mock("../data/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../data/client")>()),
   previewWorkspaceArtifacts: vi.fn<typeof previewWorkspaceArtifacts>(),
   cleanWorkspaceArtifacts: vi.fn<typeof cleanWorkspaceArtifacts>(),
+  loadWorkspaceUsage: vi.fn<typeof loadWorkspaceUsage>(),
   loadWorkspaceStats: vi.fn<typeof import("../data/client").loadWorkspaceStats>(),
 }));
 
@@ -231,6 +232,39 @@ test("retention starts at resolution and old Issue keys do not imply eligibility
   expect(await screen.findByText("保留至 2026/11/23")).toBeTruthy();
 });
 
+test("usage details show totals without a cleanup preview or selection", async () => {
+  const key = "ISSUE-20261220-100";
+  vi.mocked(loadWorkspaceStats).mockResolvedValue({
+    sampling: false,
+    error: null,
+    snapshot: {
+      sampledAt: "2026-12-20T08:00:00.000Z",
+      totalBytes: 8192,
+      sharedGitBytes: 0,
+      policy: { retentionHours: null, highWaterBytes: 0, targetBytes: 0, maintenanceIntervalMinutes: 15 },
+      workspaces: [{ issueKey: key, issueStatus: "open", workspaceStatus: "ready", resolvedAt: null, bytes: 8192, releasable: false, blockedReason: "workspace_not_development" }],
+    },
+  });
+  vi.mocked(loadWorkspaceUsage).mockRejectedValueOnce(new Error("stats_unavailable")).mockResolvedValue({ files: 6144, packages: 2048, git: 0, attachments: 0, sessions: 0, code: 0 });
+  render(() => <WorkspaceStorage issues={[]} />);
+  const trigger = await screen.findByRole("button", { name: /查看 ISSUE-20261220-100 的占用明细/ });
+  fireEvent.click(trigger);
+  expect((await screen.findByRole("alert")).textContent).toContain("stats_unavailable");
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const signal = vi.mocked(loadWorkspaceUsage).mock.calls[0]![1];
+  expect(signal.aborted).toBe(true);
+  fireEvent.click(trigger);
+  const dialog = within(await screen.findByRole("dialog"));
+  expect((await dialog.findByText("工作文件及其他")).parentElement?.textContent).toContain("6.0 KB");
+  expect(dialog.getByText("依赖与缓存").parentElement?.textContent).toContain("2.0 KB");
+  expect(dialog.queryByText("附件")).toBeNull();
+  expect(dialog.queryByRole("checkbox")).toBeNull();
+  expect(loadWorkspaceUsage).toHaveBeenCalledWith(key, expect.any(AbortSignal));
+  expect(previewWorkspaceArtifacts).not.toHaveBeenCalled();
+  expect(cleanWorkspaceArtifacts).not.toHaveBeenCalled();
+});
+
 test("one storage action previews all Issues, allows selective cleanup and all selections after a conflict", async () => {
   const key = "ISSUE-20261220-100";
   const stats: WorkspaceStats = {
@@ -252,9 +286,10 @@ test("one storage action previews all Issues, allows selective cleanup and all s
   render(() => <WorkspaceStorage issues={[]} />);
   await screen.findByText(key);
   const actions = screen.getByRole("button", { name: "重新采样" }).parentElement!;
-  expect(screen.getAllByRole("button", { name: /清理产物/ })).toHaveLength(1);
-  fireEvent.click(within(actions).getByRole("button", { name: "清理产物" }));
+  expect(screen.getAllByRole("button", { name: /清理空间/ })).toHaveLength(1);
+  fireEvent.click(within(actions).getByRole("button", { name: "清理空间" }));
   await screen.findByText("orders/target");
+  expect(screen.getByText(/可清理约 8.0 KB/).textContent).toContain("保留工作文件");
   expect(screen.getByRole("button", { name: "清理所选" })).toHaveProperty("disabled", true);
   expect(cleanWorkspaceArtifacts).not.toHaveBeenCalled();
   expect(screen.getByText("已跳过 1 张工单")).toBeTruthy();

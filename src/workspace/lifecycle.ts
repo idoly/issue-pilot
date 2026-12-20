@@ -1,4 +1,6 @@
-import { cleanWorkspaceArtifacts, workspaceArtifacts } from "./build-artifacts.ts";
+import type { WorkspaceUsage } from "../http/contracts.ts";
+import { isManagedIssueFile } from "./work-files.ts";
+import { cleanWorkspaceArtifacts, packageCacheKind, workspaceArtifacts } from "./build-artifacts.ts";
 import { OperationError } from "../operation-error.ts";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath, rename, rm } from "node:fs/promises";
@@ -124,6 +126,48 @@ export async function directoryBytes(candidate: string): Promise<number> {
   const kibibytes = Number(stdout.trim().split(/\s+/, 1)[0]);
   if (!Number.isSafeInteger(kibibytes) || kibibytes < 0) throw new Error("invalid_workspace_disk_usage");
   return kibibytes * 1024;
+}
+
+/** Use the same allocated blocks and filesystem boundary as the capacity card.
+ * du emits directory totals after children. Only charge a subtree once. */
+async function workspaceUsage(root: string, repositories: IssueRepository[], signal: AbortSignal) {
+  const usage: WorkspaceUsage = { code: 0, git: 0, sessions: 0, attachments: 0, packages: 0, files: 0 };
+  const { diskUsageMs, diskUsageOutputBytes } = issuePilotConfig.limits.process;
+  const result = await executeLocalCommand("du", ["-akx", "--max-depth=2", "--null", "--", "."], { cwd: root, timeout: diskUsageMs, maxOutputBytes: diskUsageOutputBytes, signal });
+  if (result.code !== 0 || result.killed) throw new Error("workspace_disk_usage_failed");
+  const names = new Set(issueRepositoryWorkspaceNames(repositories).values());
+  const isPackageDirectory = (name: string) => name === "node_modules" || name === ".maven-cache" || (name !== "store" && packageCacheKind(name) !== undefined);
+  // A generic "store" is ambiguous. Count only the v3 subtree or a sibling of a tool install.
+  const tools = new Set(result.stdout.split("\0").flatMap((row) => row.match(/^\d+\t\.\/(\.[^/]+)\/node_modules$/)?.slice(1) ?? []));
+  let total = 0;
+  for (const row of result.stdout.split("\0").filter(Boolean)) {
+    const tab = row.indexOf("\t");
+    if (tab <= 0) throw new Error("invalid_workspace_disk_usage");
+    const bytes = Number(row.slice(0, tab)) * 1024;
+    if (!Number.isSafeInteger(bytes) || bytes < 0) throw new Error("invalid_workspace_disk_usage");
+    const file = row.slice(tab + 1);
+    if (file === ".") {
+      total = bytes;
+      continue;
+    }
+    const [top, sub] = file.slice(2).split("/");
+    if (!top) throw new Error("invalid_workspace_disk_usage");
+    if (sub) {
+      if (top === ".issue-git" && sub.endsWith(".overlay")) {
+        usage.git -= bytes;
+        usage.code += bytes;
+      } else if (!names.has(top) && !isManagedIssueFile(top) && !isPackageDirectory(top)) {
+        if (isPackageDirectory(sub) || (top === "store" && sub === "v3") || (sub === "store" && tools.has(top))) usage.packages += bytes;
+      }
+    } else if (top === ".issue-git") usage.git += bytes;
+    else if (names.has(top)) usage.code += bytes;
+    else if (top.startsWith(".attachment-")) usage.attachments += bytes;
+    else if (top.startsWith(".session-")) usage.sessions += bytes;
+    else if (isPackageDirectory(top)) usage.packages += bytes;
+  }
+  usage.files = total - Object.values(usage).reduce((n, b) => n + b, 0);
+  if (!total || usage.files < 0 || usage.git < 0) throw new Error("invalid_workspace_disk_usage");
+  return usage;
 }
 
 export class WorkspaceLifecycleManager {
@@ -329,11 +373,23 @@ export class WorkspaceLifecycleManager {
     this.statisticsError = null;
   }
 
-  private async scanArtifacts(issueId: string, subject: string) {
+  async usage(issueId: string, authorize: () => Promise<string>, signal: AbortSignal) {
+    return this.exclusive(async () => {
+      const subject = await authorize();
+      const { issue } = await this.issueRow(issueId);
+      const repositories = await this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issueId));
+      const root = await assertIssueRoot(this.stateRoot, issue.key);
+      const usage = await workspaceUsage(root, repositories, signal);
+      if ((await authorize()) !== subject) throw new DomainError("configuration_changed", "conflict");
+      return usage;
+    });
+  }
+
+  private async scanArtifacts(issueId: string, subject: string, signal: AbortSignal) {
     const { issue, workspace } = await this.issueRow(issueId);
     if (isWorkspaceBusy(workspace.status)) throw new DomainError("workspace_busy", "conflict");
     const repositories = await this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issueId));
-    return workspaceArtifacts(this.stateRoot, issue.key, repositories, subject);
+    return workspaceArtifacts(this.stateRoot, issue.key, repositories, subject, signal);
   }
 
   async previewArtifacts(authorize: () => Promise<string>, signal: AbortSignal) {
@@ -345,7 +401,7 @@ export class WorkspaceLifecycleManager {
         if (signal.aborted) return [];
         try {
           return await this.engine.runExclusive([issue.id], async () => {
-            const found = await this.scanArtifacts(issue.id, subject);
+            const found = await this.scanArtifacts(issue.id, subject, signal);
             return found.map(({ summary }) => ({ issueKey: issue.key, ...summary }));
           });
         } catch (error) {
@@ -373,10 +429,10 @@ export class WorkspaceLifecycleManager {
             if (isWorkspaceBusy(workspace.status)) throw new DomainError("workspace_busy", "conflict");
             await reservation.closeSession(issueId);
             const subject = await authorize();
-            const groups = await this.scanArtifacts(issueId, subject);
+            const groups = await this.scanArtifacts(issueId, subject, signal);
             if ((await authorize()) !== subject) throw new DomainError("configuration_changed", "conflict");
             signal.throwIfAborted();
-            return cleanWorkspaceArtifacts(groups, tokens);
+            return cleanWorkspaceArtifacts(groups, tokens, signal);
           },
           (error) => {
             throw error;

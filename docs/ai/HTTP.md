@@ -47,6 +47,7 @@ Native browser EventSource does not send the page-selected subject header. In "g
 | GET .../files?path=... | Directory entries; managed files list-only; active current user |
 | GET .../files/download?path=... | Authorized ordinary file download; active current user |
 | GET .../attachments/:attachmentId | Original verified for mode, size, hash and path; active current user |
+| GET /api/issues/:key/workspace/usage | Admin only. Measure one Issue on demand and return allocated bytes grouped by code, private Git, sessions, attachments, packages and other files. No paths or cleanup selections. |
 | POST /api/workspaces/artifacts/preview | Admin only. Scan all Issues in batches, report skipped Issues separately and return issueKey, relative path, fileCount, estimated bytes and a selection token for each [artifact group](STORAGE.md#build-artifacts). |
 | POST /api/workspaces/artifacts/clean | Admin only. Accept a nonempty `selections` array of distinct { issueKey, token } pairs from preview. Recheck under each Issue reservation. A stale selection before any deletion returns 409. Stop on failure and flag a partial cleanup if earlier files were removed. On uncertain delivery or partial cleanup, inspect a new preview before retrying. |
 | GET /api/workspaces/stats | Last sampled statistics without waiting |

@@ -114,10 +114,24 @@ import type {
   ManagedUser,
   Person,
   WorkspaceArtifact,
+  WorkspaceUsage,
   WorkspaceStats,
   WorkspaceStatsState,
 } from "../../../http/contracts";
-export type { CurrentUser, IssueDetail, IssueExecutionItem, IssueListItem, IssueScopeTransitionPlan, ManagedRepository, ManagedUser, Person, WorkspaceArtifact, WorkspaceStats, WorkspaceStatsState };
+export type {
+  CurrentUser,
+  IssueDetail,
+  IssueExecutionItem,
+  IssueListItem,
+  IssueScopeTransitionPlan,
+  ManagedRepository,
+  ManagedUser,
+  Person,
+  WorkspaceArtifact,
+  WorkspaceUsage,
+  WorkspaceStats,
+  WorkspaceStatsState,
+};
 import type { UserRole } from "../../../domain/contracts";
 interface DmsScopeResolution {
   instanceId: string;
@@ -379,6 +393,7 @@ export const issueWorkFileUrl = (key: string, path: string) => issuePath(key, `/
 export async function fetchIssueWorkFile(key: string, path: string, signal?: AbortSignal): Promise<Blob> {
   return previewBlob(issueWorkFileUrl(key, path), signal);
 }
+export const loadWorkspaceUsage = (key: string, signal: AbortSignal) => request<WorkspaceUsage>(issuePath(key, "/workspace/usage"), { signal });
 export const previewWorkspaceArtifacts = (signal: AbortSignal) =>
   request<{ artifacts: WorkspaceArtifact[]; skipped: { issueKey: string; reason: string }[] }>("/api/workspaces/artifacts/preview", { method: "POST", signal });
 export const cleanWorkspaceArtifacts = (selections: Pick<WorkspaceArtifact, "issueKey" | "token">[], signal: AbortSignal) =>

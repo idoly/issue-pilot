@@ -6,6 +6,7 @@ import type { issueRepositories } from "../db/schema.ts";
 import { DomainError } from "../domain/errors.ts";
 import { OperationError } from "../operation-error.ts";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
+import { isManagedIssueFile } from "./work-files.ts";
 import { runGit } from "./git-command.ts";
 import { issueRepositoryWorkspaceNames } from "./git.ts";
 import { resolveRecordedRepository } from "./runtime.ts";
@@ -73,13 +74,28 @@ async function buildOutputs(directory: string, groups: Map<string, ArtifactFile[
   }
 }
 
-// A Maven local repository can also contain unpublished artifacts. Only admit downloads that
-// Resolver attributes to a remote repository and whose bytes match the accompanying checksum.
-async function mavenDownloads(directory: string, files: ArtifactFile[], budget: { remaining: number }) {
+type ScanBudget = { remaining: number; device: number; signal: AbortSignal };
+
+async function entriesIn(directory: string, budget: ScanBudget) {
+  budget.signal.throwIfAborted();
+  if ((await realpath(directory)) !== directory || (await lstat(directory)).dev !== budget.device) return [];
   const entries = await readdir(directory, { withFileTypes: true });
-  if (entries.some((entry) => entry.name === ".git")) return;
   budget.remaining -= entries.length;
   if (budget.remaining < 0) throw new DomainError("workspace_artifact_scan_limit", "conflict");
+  return entries.some((entry) => entry.name === ".git") ? [] : entries;
+}
+
+async function matchesChecksum(file: string, algorithm: "sha1" | "sha512", expected: string, signal: AbortSignal) {
+  const hash = createHash(algorithm);
+  await using handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  for await (const chunk of handle.createReadStream({ autoClose: false, signal })) hash.update(chunk);
+  return hash.digest("hex") === expected;
+}
+
+// A Maven local repository can also contain unpublished artifacts. Only admit downloads that
+// Resolver attributes to a remote repository and whose bytes match the accompanying checksum.
+async function mavenDownloads(directory: string, files: ArtifactFile[], budget: ScanBudget) {
+  const entries = await entriesIn(directory, budget);
   for (const entry of entries) {
     if (entry.isDirectory() && !entry.name.startsWith(".")) await mavenDownloads(path.join(directory, entry.name), files, budget);
   }
@@ -94,23 +110,119 @@ async function mavenDownloads(directory: string, files: ArtifactFile[], budget: 
     const file = await inspectFile(path.join(directory, entry.name));
     if (!file || !(await inspectFile(file.file + ".sha1")) || (await lstat(file.file + ".sha1")).size > 1024) continue;
     const expected = (await readFile(file.file + ".sha1", "utf8")).trim().split(/\s/)[0];
-    const hash = createHash("sha1");
-    await using handle = await open(file.file, constants.O_RDONLY | constants.O_NOFOLLOW);
-    for await (const chunk of handle.createReadStream({ autoClose: false })) hash.update(chunk);
-    if (hash.digest("hex") === expected) files.push(file);
+    if (expected && (await matchesChecksum(file.file, "sha1", expected, budget.signal))) files.push(file);
   }
 }
 
-export async function workspaceArtifacts(stateRoot: string, issueKey: string, repositories: Repository[], subject: string) {
+export function packageCacheKind(name: string) {
+  if ([".npm-cache", "npm-cache", ".npm"].includes(name)) return "npm";
+  if (name === "store" || name === ".pnpm-store") return "pnpm";
+}
+
+// npm and pnpm split each digest across two or one prefix directories.
+async function* hashEntries(dir: string, depth: number, budget: ScanBudget, prefix = ""): AsyncGenerator<{ file: string; key: string }> {
+  for (const entry of await entriesIn(dir, budget)) {
+    budget.signal.throwIfAborted();
+    const file = path.join(dir, entry.name);
+    if (depth && entry.isDirectory() && /^[a-f0-9]{2}$/.test(entry.name)) yield* hashEntries(file, depth - 1, budget, prefix + entry.name);
+    else if (!depth && entry.isFile()) yield { file, key: prefix + entry.name };
+  }
+}
+
+function integrityHash(integrity: unknown) {
+  if (typeof integrity === "string" && /^sha512-[a-zA-Z0-9+/]{86}==$/.test(integrity)) return Buffer.from(integrity.slice(7), "base64").toString("hex");
+}
+
+// A missing npm blob can break the next install. Only remove intact registry
+// fetch records together with all their blobs. pnpm can refill its store in place.
+async function packageIndex(directory: string, npm: boolean, budget: ScanBudget, files: ArtifactFile[]) {
+  const expected = new Set<string>();
+  for await (const { file, key } of hashEntries(directory, npm ? 2 : 1, budget)) {
+    if (!(npm ? /^[a-f0-9]{64}$/ : /^[a-f0-9]{128}-index\.json$/).test(key)) continue;
+    const info = await inspectFile(file);
+    if (!info || (await lstat(file)).size > 1024 * 1024) return;
+    const text = await readFile(file, "utf8");
+    try {
+      if (npm) {
+        const rows = text.split("\n").filter(Boolean);
+        if (!rows.length) return;
+        for (const row of rows) {
+          const body = row.slice(41);
+          if (row[40] !== "\t" || createHash("sha1").update(body).digest("hex") !== row.slice(0, 40)) return;
+          const record: unknown = JSON.parse(body);
+          if (!record || typeof record !== "object" || !("key" in record) || !("integrity" in record)) return;
+          if (typeof record.key !== "string" || !record.key.startsWith("make-fetch-happen:request-cache:https://") || createHash("sha256").update(record.key).digest("hex") !== key) return;
+          const digest = integrityHash(record.integrity);
+          if (!digest) return;
+          expected.add(digest);
+        }
+        files.push(info);
+      } else {
+        const index: unknown = JSON.parse(text);
+        if (!index || typeof index !== "object" || !("files" in index) || !index.files || typeof index.files !== "object") return;
+        for (const entry of Object.values(index.files) as unknown[]) {
+          if (!entry || typeof entry !== "object" || !("integrity" in entry)) continue;
+          const digest = integrityHash(entry.integrity);
+          if (digest) expected.add(digest);
+        }
+      }
+    } catch (error) {
+      if (error instanceof SyntaxError) return;
+      throw error;
+    }
+  }
+  return expected;
+}
+
+async function packageDownloads(directory: string, kind: "npm" | "pnpm", budget: ScanBudget, groups: Map<string, ArtifactFile[]>) {
+  const npm = kind === "npm";
+  for (const segment of npm ? ["_cacache", "content-v2", "sha512"] : ["v3", "files"]) {
+    const entries = await entriesIn(directory, budget);
+    if (!entries.some((e) => e.isDirectory() && e.name === segment)) return;
+    if (segment === "content-v2" && !entries.some((e) => e.isDirectory() && e.name === "index-v5")) return;
+    directory = path.join(directory, segment);
+  }
+  const group = npm ? path.resolve(directory, "../..") : directory;
+  const files: ArtifactFile[] = [];
+  const expected = await packageIndex(npm ? path.join(group, "index-v5") : group, npm, budget, files);
+  if (!expected?.size) return;
+  for await (const { file, key } of hashEntries(directory, npm ? 2 : 1, budget)) {
+    const digest = npm ? key : key.replace(/-exec$/, "");
+    if (!expected.has(digest)) continue;
+    const info = await inspectFile(file);
+    if (info && (await matchesChecksum(file, "sha512", digest, budget.signal))) {
+      files.push(info);
+      if (npm) expected.delete(digest);
+    }
+  }
+  if (files.length && (!npm || !expected.size)) groups.set(group, files);
+}
+
+async function collectCaches(root: string, groups: Map<string, ArtifactFile[]>, budget: ScanBudget, repositories?: Set<string>) {
+  const entries = await entriesIn(root, budget);
+  // Only look one level down, alongside an existing Issue-local tool installation.
+  if (!repositories && !entries.some((entry) => entry.isDirectory() && entry.name === "node_modules")) return;
+  for (const entry of entries) {
+    if (!entry.isDirectory() || repositories?.has(entry.name) || isManagedIssueFile(entry.name) || entry.name.startsWith(".related-issue-")) continue;
+    const dir = path.join(root, entry.name);
+    const kind = packageCacheKind(entry.name);
+    if (repositories && entry.name === ".maven-cache") {
+      const files: ArtifactFile[] = [];
+      await mavenDownloads(dir, files, budget);
+      if (files.length) groups.set(dir, files);
+    } else if (kind) {
+      await packageDownloads(dir, kind, budget, groups);
+    } else if (repositories && entry.name.startsWith(".")) {
+      await collectCaches(dir, groups, budget);
+    }
+  }
+}
+
+export async function workspaceArtifacts(stateRoot: string, issueKey: string, repositories: Repository[], subject: string, signal: AbortSignal) {
   const root = await assertIssueRoot(stateRoot, issueKey);
   const groups = new Map<string, ArtifactFile[]>();
   const names = issueRepositoryWorkspaceNames(repositories);
-  const cache = path.join(root, ".maven-cache");
-  if (![...names.values()].includes(".maven-cache") && (await readdir(root, { withFileTypes: true })).some((entry) => entry.name === ".maven-cache" && entry.isDirectory())) {
-    const downloads: ArtifactFile[] = [];
-    await mavenDownloads(cache, downloads, { remaining: issuePilotConfig.workspace.artifactScanEntries });
-    if (downloads.length) groups.set(cache, downloads);
-  }
+  await collectCaches(root, groups, { remaining: issuePilotConfig.workspace.artifactScanEntries, device: (await lstat(root)).dev, signal }, new Set(names.values()));
   if (classifyRepositoryState(repositories) === "development_workspace") {
     for (const repository of repositories) {
       const checkout = await resolveRecordedRepository(stateRoot, issueKey, repository, names.get(repository.url)!, "development_workspace");
@@ -118,7 +230,8 @@ export async function workspaceArtifacts(stateRoot: string, issueKey: string, re
     }
   }
   return [...groups].map(([directory, files]) => {
-    files.sort((a, b) => a.file.localeCompare(b.file));
+    // Drop npm index-v5 entries before content-v2 so interruption leaves cache misses.
+    files.sort((a, b) => b.file.localeCompare(a.file));
     const token = createHash("sha256")
       .update(JSON.stringify([subject, issueKey, directory, files]))
       .digest("hex");
@@ -130,7 +243,7 @@ export async function workspaceArtifacts(stateRoot: string, issueKey: string, re
   });
 }
 
-export async function cleanWorkspaceArtifacts(groups: Awaited<ReturnType<typeof workspaceArtifacts>>, tokens: string[]) {
+export async function cleanWorkspaceArtifacts(groups: Awaited<ReturnType<typeof workspaceArtifacts>>, tokens: string[], signal: AbortSignal) {
   const selected = groups.filter(({ summary }) => tokens.includes(summary.token));
   if (!selected.length || selected.length !== tokens.length) throw stale();
   let releasedBytes = 0;
@@ -139,6 +252,7 @@ export async function cleanWorkspaceArtifacts(groups: Awaited<ReturnType<typeof 
     for (const { files, directory } of selected) {
       const parents = new Set<string>();
       for (const { file, identity, bytes } of files) {
+        signal.throwIfAborted();
         const parent = path.dirname(file);
         await using handle = await open(parent, constants.O_DIRECTORY | constants.O_NOFOLLOW);
         const pinned = `/proc/self/fd/${handle.fd}`;

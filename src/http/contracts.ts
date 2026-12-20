@@ -79,6 +79,15 @@ export interface IssueDetail extends IssueExecutionItem {
 
 export interface IssueScopeTransitionPlan extends ScopeTransitionPlan {}
 
+export interface WorkspaceUsage {
+  code: number;
+  git: number;
+  sessions: number;
+  attachments: number;
+  packages: number;
+  files: number;
+}
+
 export interface WorkspaceArtifact {
   issueKey: string;
   path: string;

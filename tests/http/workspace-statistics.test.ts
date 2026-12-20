@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { directoryBytes } from "../../src/workspace/lifecycle.ts";
+import { issueRoot } from "../../src/workspace/state.ts";
 import { test } from "node:test";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
-import { createApiFixture, workspaceStatistics } from "./fixture.ts";
+import { createApiFixture, createIssue, createService, workspaceStatistics } from "./fixture.ts";
 
 test("workspace statistics expose a sampled snapshot and explicit refresh bypasses it", async (context) => {
   const fixture = await createApiFixture();
@@ -28,10 +32,8 @@ test("workspace statistics expose a sampled snapshot and explicit refresh bypass
 });
 
 test("an unreadable Issue subtree preserves the last complete workspace statistics", { skip: process.getuid?.() === 0 }, async (context) => {
-  const { chmod, mkdir } = await import("node:fs/promises");
+  const { chmod } = await import("node:fs/promises");
   const path = await import("node:path");
-  const { createIssue, createService } = await import("./fixture.ts");
-  const { issueRoot } = await import("../../src/workspace/state.ts");
   context.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const fixture = await createApiFixture();
   const locked = { path: "" };
@@ -64,4 +66,35 @@ test("an unreadable Issue subtree preserves the last complete workspace statisti
     if (locked.path) await chmod(locked.path, 0o700);
     await fixture.cleanup();
   }
+});
+
+test("on-demand usage returns only category sizes and counts the overlay once while the Issue is busy", async (t) => {
+  const f = await createApiFixture();
+  t.after(() => f.cleanup());
+  await createService(f.app, "Usage");
+  const { id } = await createIssue(f.app, "usage", "test");
+  const root = issueRoot(f.root, String(id));
+  const overlay = join(root, ".issue-git/123.overlay");
+  const packages = join(root, ".tools/node_modules");
+  for (const dir of [overlay, packages]) {
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "example"), "contents");
+  }
+  await writeFile(join(root, ".issue-git/history"), "history");
+  await writeFile(join(root, ".session-test.jsonl"), "session");
+  await writeFile(join(root, ".attachment-test"), "original");
+  await writeFile(join(root, "private\nreport.csv"), "work");
+  const result = await f.app.inject("/api/issues/" + id + "/workspace/usage");
+  assert.equal(result.statusCode, 200, result.body);
+  const usage = result.json();
+  assert.deepEqual(Object.keys(usage).sort(), ["attachments", "code", "files", "git", "packages", "sessions"]);
+  assert.equal(usage.code, await directoryBytes(overlay));
+  assert.equal(usage.git, (await directoryBytes(join(root, ".issue-git"))) - usage.code);
+  assert.equal(usage.packages, await directoryBytes(packages));
+  assert.equal(usage.attachments, await directoryBytes(join(root, ".attachment-test")));
+  assert.ok(usage.files > 0 && usage.sessions > 0);
+  assert.equal(
+    (Object.values(usage) as number[]).reduce((sum, value) => sum + value, 0),
+    await directoryBytes(root),
+  );
 });

@@ -578,6 +578,20 @@
   font: 600 15px / 22px var(--app-font);
   font-variant-numeric: tabular-nums;
 }
+.workspace-tiles.workspace-usage {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.workspace-size {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.workspace-size:hover {
+  text-decoration: underline;
+}
 .workspace-table {
   max-height: 320px;
   min-width: 0;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { link, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { eq } from "drizzle-orm";
 import { openDatabase } from "../../src/db/client.ts";
@@ -34,6 +34,8 @@ test("admin cleans only selected ignored build output after rechecking the check
     const denied = await f.app.inject({ method: "POST", url: url + action, headers: { "x-issue-pilot-subject": "ordinary" } });
     assert.equal(denied.statusCode, 403);
   }
+  const forbidden = await f.app.inject({ url: "/api/issues/" + id + "/workspace/usage", headers: { "x-issue-pilot-subject": "ordinary" } });
+  assert.equal(forbidden.statusCode, 403);
   assert.deepEqual((await preview()).json(), { artifacts: [], skipped: [{ issueKey: id, reason: "issue_already_running" }] });
   f.engine.running.clear();
   const issue = db.db
@@ -171,4 +173,87 @@ test("one preview skips busy Issues and cleanup rechecks each selected Issue wit
   assert.equal(done.statusCode, 200);
   assert.equal(done.json().removed, 2);
   assert.deepEqual(await select(), []);
+});
+
+test("package cleanup removes only verified cache content and keeps work files, installs, nested repos and links", async (t) => {
+  const f = await createApiFixture();
+  t.after(() => f.cleanup());
+  await createService(f.app, "Tools");
+  const { id } = await createIssue(f.app, "tools", "test");
+  f.engine.running.clear();
+  const root = issueRoot(f.root, String(id));
+  const write = async (relative: string, body: string) => {
+    const file = join(root, relative);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, body);
+    return file;
+  };
+  const npm = ".tools/npm-cache/_cacache";
+  const pnpm = ".tools/store/v3/files";
+  const sha = (value: string) => createHash("sha512").update(value).digest("hex");
+  const blob = (value: string) => sha(value).slice(0, 2) + "/" + sha(value).slice(2);
+  const tarball = (value: string) => "content-v2/sha512/" + sha(value).slice(0, 2) + "/" + sha(value).slice(2, 4) + "/" + sha(value).slice(4);
+  await write(".tools/node_modules/tool/index.js", "installed");
+  const npmFile = await write(npm + "/" + tarball("download"), "download");
+  const pnpmFile = await write(pnpm + "/" + blob("script") + "-exec", "script");
+  const preview = async () => {
+    const r = await f.app.inject({ method: "POST", url: "/api/workspaces/artifacts/preview" });
+    assert.equal(r.statusCode, 200, r.body);
+    assert.deepEqual(r.json().skipped, []);
+    return r.json().artifacts as WorkspaceArtifact[];
+  };
+  assert.deepEqual(await preview(), []);
+  const key = "make-fetch-happen:request-cache:https://registry.example.test/a.tgz";
+  const record = JSON.stringify({ key, integrity: "sha512-" + Buffer.from(sha("download"), "hex").toString("base64") });
+  const address = createHash("sha256").update(key).digest("hex");
+  const indexPath = npm + "/index-v5/" + address.slice(0, 2) + "/" + address.slice(2, 4) + "/" + address.slice(4);
+  const index = await write(indexPath, "damaged");
+  assert.deepEqual(await preview(), []);
+  await writeFile(index, "\n" + createHash("sha1").update(record).digest("hex") + "\t" + record);
+  const keep = [
+    await write(npm + "/index-v5/metadata", "index"),
+    await write(pnpm + "/" + blob("pkg") + "-index.json", JSON.stringify({ files: { "index.js": { integrity: "sha512-" + Buffer.from(sha("script"), "hex").toString("base64") } } })),
+    await write(pnpm + "/" + blob("changed"), "modified"),
+    await write(pnpm + "/" + blob("unindexed"), "unindexed"),
+    await write(pnpm + "/aa/report.csv", "user"),
+    await write(npm + "/" + tarball("modified"), "locally modified"),
+    join(root, ".tools/node_modules/tool/index.js"),
+    await write("result.json", "user"),
+    await write(".issue-git/npm-cache/_cacache/index-v5/index", "private"),
+    await write(".issue-git/npm-cache/_cacache/" + tarball("history"), "history"),
+    await write(".nested/.git/config", "nested"),
+    await write(".nested/node_modules/example", "nested"),
+    await write(".nested/npm-cache/_cacache/index-v5/index", "nested"),
+    await write(".nested/npm-cache/_cacache/" + tarball("nested"), "nested"),
+  ];
+  const linked = await write(pnpm + "/" + blob("linked"), "linked");
+  await link(linked, join(root, "linked.xlsx"));
+  const outside = await write("work.csv", "user");
+  const pointer = join(root, pnpm, blob("user"));
+  await mkdir(dirname(pointer), { recursive: true });
+  await symlink(outside, pointer);
+  await symlink(join(root, ".nested/npm-cache"), join(root, ".npm-cache"));
+  const groups = await preview();
+  assert.deepEqual(groups.map((g) => [g.path, g.fileCount]).sort(), [
+    [npm, 2],
+    [pnpm, 1],
+  ]);
+  const clean = (artifacts: WorkspaceArtifact[]) =>
+    f.app.inject({ method: "POST", url: "/api/workspaces/artifacts/clean", payload: { selections: artifacts.map(({ issueKey, token }) => ({ issueKey, token })) } });
+  await writeFile(npmFile, "corrupt");
+  assert.deepEqual(
+    (await preview()).map((g) => g.path),
+    [pnpm],
+  );
+  await writeFile(npmFile, "download");
+  await writeFile(pnpmFile, "modified");
+  assert.equal((await clean(groups)).statusCode, 409);
+  assert.equal(await readFile(npmFile, "utf8"), "download");
+  await writeFile(pnpmFile, "script");
+  const result = await clean(await preview());
+  assert.equal(result.statusCode, 200, result.body);
+  assert.equal(result.json().removed, 3);
+  assert.deepEqual(await preview(), []);
+  for (const file of [index, npmFile, pnpmFile]) await assert.rejects(readFile(file), { code: "ENOENT" });
+  for (const file of [...keep, linked, pointer, outside]) assert.ok((await readFile(file)).length > 0);
 });

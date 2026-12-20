@@ -2,12 +2,62 @@ import { Button, Modal, Skeleton } from "../ui";
 import { Meter, MeterTrack, MeterIndicator, MeterValue } from "@ui-sdk/solid/meter";
 import { createMemo, createSignal, For, onSettled, Show } from "solid-js";
 
-import { cleanWorkspaceArtifacts, previewWorkspaceArtifacts, type WorkspaceArtifact, loadWorkspaceStats, type IssueListItem, type WorkspaceStats } from "../data/client";
+import {
+  cleanWorkspaceArtifacts,
+  previewWorkspaceArtifacts,
+  type WorkspaceArtifact,
+  loadWorkspaceUsage,
+  type WorkspaceUsage,
+  loadWorkspaceStats,
+  type IssueListItem,
+  type WorkspaceStats,
+} from "../data/client";
 import { createLatestTask } from "../data/latest";
 import type { ApplicationStream } from "./application-stream";
 import { useApplicationResources } from "./ApplicationResources";
 import { errorText } from "./error-text";
 import { environmentName, fileSize, localDate, localDateTime, statusLabel } from "./model";
+
+const usageLabels = { code: "代码", git: "私有 Git 历史", attachments: "附件", sessions: "会话", packages: "依赖与缓存", files: "工作文件及其他" } satisfies Record<keyof WorkspaceUsage, string>;
+
+function WorkspaceUsageDialog(props: { issueKey: string; onClose: () => void }) {
+  const [usage, setUsage] = createSignal<WorkspaceUsage>();
+  const [error, setError] = createSignal("");
+  onSettled(() => {
+    const controller = new AbortController();
+    void loadWorkspaceUsage(props.issueKey, controller.signal).then(
+      (result) => {
+        if (!controller.signal.aborted) setUsage(result);
+      },
+      (reason) => {
+        if (!controller.signal.aborted) setError(errorText(reason));
+      },
+    );
+    return () => controller.abort();
+  });
+  return (
+    <Modal open title={`占用明细 · ${props.issueKey}`} width={420} onOk={props.onClose} onCancel={props.onClose} footer={<Button onClick={props.onClose}>关闭</Button>}>
+      <Show when={!error()} fallback={<p role="alert">{error()}</p>}>
+        <Show when={usage()} fallback={<p role="status">正在统计…</p>}>
+          {(totals) => (
+            <div class="workspace-tiles workspace-usage">
+              <For each={(Object.keys(usageLabels) as (keyof WorkspaceUsage)[]).sort((a, b) => totals()[b] - totals()[a])}>
+                {(key) => (
+                  <Show when={totals()[key] > 0}>
+                    <div>
+                      <span>{usageLabels[key]}</span>
+                      <strong>{fileSize(totals()[key])}</strong>
+                    </div>
+                  </Show>
+                )}
+              </For>
+            </div>
+          )}
+        </Show>
+      </Show>
+    </Modal>
+  );
+}
 
 /** Workspace disk use and what automatic reclamation will do with each Issue's files. */
 export function WorkspaceStorage(props: { issues: IssueListItem[]; stream?: ApplicationStream | undefined }) {
@@ -19,6 +69,7 @@ export function WorkspaceStorage(props: { issues: IssueListItem[]; stream?: Appl
   const [sampleError, setSampleError] = createSignal("");
   const latest = createLatestTask();
   const cleanupTask = createLatestTask();
+  const [usageKey, setUsageKey] = createSignal("");
   const [cleanupOpen, setCleanupOpen] = createSignal(false);
   const [skipped, setSkipped] = createSignal<{ issueKey: string; reason: string }[]>([]);
   const [candidates, setCandidates] = createSignal<WorkspaceArtifact[]>([]);
@@ -187,7 +238,7 @@ export function WorkspaceStorage(props: { issues: IssueListItem[]; stream?: Appl
             重新采样
           </Button>
           <Button size="small" disabled={scanning() || cleaning()} onClick={() => void preview()}>
-            清理产物
+            清理空间
           </Button>
         </div>
       </header>
@@ -196,9 +247,12 @@ export function WorkspaceStorage(props: { issues: IssueListItem[]; stream?: Appl
           {receipt()}
         </p>
       </Show>
+      <Show when={usageKey()} keyed>
+        {(key) => <WorkspaceUsageDialog issueKey={key} onClose={() => setUsageKey("")} />}
+      </Show>
       <Modal
         open={cleanupOpen()}
-        title="清理产物"
+        title="清理空间"
         okText={selected().length ? `清理约 ${fileSize(selectedBytes())}` : "清理所选"}
         confirmLoading={cleaning()}
         okButtonProps={{ danger: true, disabled: !selected().length || scanning() }}
@@ -233,7 +287,7 @@ export function WorkspaceStorage(props: { issues: IssueListItem[]; stream?: Appl
             </details>
           </Show>
           <Show when={candidates().length} fallback={<p>已检查的工单中未发现可清理的构建产物或下载缓存。</p>}>
-            <p>只清理所选目录中识别出的编译、打包文件或 Maven 下载缓存。清理后无法撤销，下次构建可能需要重新下载依赖。</p>
+            <p>可清理约 {fileSize(candidates().reduce((sum, item) => sum + item.bytes, 0))}。只清理构建产物和下载缓存，保留工作文件和已安装的依赖。清理后无法撤销。</p>
             <div class="workspace-selection">
               <Button size="small" disabled={cleaning()} onClick={() => setSelected(allSelected() ? [] : candidates().map((item) => item.token))}>
                 {allSelected() ? "取消全选" : "全选"}
@@ -364,7 +418,16 @@ export function WorkspaceStorage(props: { issues: IssueListItem[]; stream?: Appl
                             <code>{workspace.issueKey}</code>
                           </th>
                           <td>{scope(workspace)}</td>
-                          <td>{fileSize(workspace.bytes)}</td>
+                          <td>
+                            <button
+                              type="button"
+                              class="workspace-size"
+                              aria-label={`查看 ${workspace.issueKey} 的占用明细，${fileSize(workspace.bytes)}`}
+                              onClick={() => setUsageKey(workspace.issueKey)}
+                            >
+                              {fileSize(workspace.bytes)}
+                            </button>
+                          </td>
                           <td>
                             <small
                               class={scheduled(workspace) ? "workspace-release scheduled" : "workspace-release"}

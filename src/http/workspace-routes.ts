@@ -94,6 +94,12 @@ export function registerWorkspaceRoutes(context: ApiRouteContext): void {
     return workspaceStats(true);
   });
 
+  app.get<{ Params: { key: string } }>("/api/issues/:key/workspace/usage", async (request) => {
+    const authorize = () => requireAdmin(database, request);
+    await authorize();
+    return workspaces.usage(requireIssue(database, request.params.key).id, authorize, request.signal);
+  });
+
   app.post("/api/workspaces/artifacts/preview", async (request) => {
     const authorize = () => requireAdmin(database, request);
     await authorize();
