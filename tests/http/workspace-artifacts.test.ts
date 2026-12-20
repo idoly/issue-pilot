@@ -25,16 +25,16 @@ test("admin cleans only selected ignored build output after rechecking the check
   db.client.exec("PRAGMA foreign_keys = ON");
   await db.db.update(repositories).set({ url: remote });
   const { id } = await createIssue(f.app, "build", "dev");
-  const url = `/api/issues/${id}/workspace/artifacts/`;
+  const url = "/api/workspaces/artifacts/";
   const headers = { "x-issue-pilot-subject": db.db.select().from(subjects).get()!.subject };
   const preview = () => f.app.inject({ method: "POST", headers, url: url + "preview" });
-  const clean = (tokens: string[]) => f.app.inject({ method: "POST", headers, url: url + "clean", payload: { tokens } });
+  const clean = (tokens: string[]) => f.app.inject({ method: "POST", headers, url: url + "clean", payload: { selections: tokens.map((token) => ({ issueKey: id, token })) } });
   await db.db.insert(subjects).values({ subject: "ordinary", role: "product" });
   for (const action of ["preview", "clean"]) {
     const denied = await f.app.inject({ method: "POST", url: url + action, headers: { "x-issue-pilot-subject": "ordinary" } });
     assert.equal(denied.statusCode, 403);
   }
-  assert.equal((await preview()).statusCode, 409);
+  assert.deepEqual((await preview()).json(), { artifacts: [], skipped: [{ issueKey: id, reason: "issue_already_running" }] });
   f.engine.running.clear();
   const issue = db.db
     .select()
@@ -111,15 +111,64 @@ test("Maven cleanup retains local builds, damaged downloads, links, working file
     await writeFile(join(dir, name + ".jar.sha1"), sha);
   }
   await writeFile(join(dir, "_remote.repositories"), "download.jar>central=\nlocal.jar>=\nbroken.jar>central=\nlinked.jar>central=\n");
-  const url = `/api/issues/${id}/workspace/artifacts/`;
+  const url = "/api/workspaces/artifacts/";
   const preview = await f.app.inject({ method: "POST", url: url + "preview" });
   assert.equal(preview.statusCode, 200, preview.body);
   const [cache] = preview.json().artifacts;
   assert.equal(cache.path, ".maven-cache");
   assert.equal(cache.fileCount, 1);
-  const clean = await f.app.inject({ method: "POST", url: url + "clean", payload: { tokens: [cache.token] } });
+  const clean = await f.app.inject({ method: "POST", url: url + "clean", payload: { selections: [{ issueKey: id, token: cache.token }] } });
   assert.equal(clean.statusCode, 200, clean.body);
   await assert.rejects(readFile(join(dir, "download.jar")), { code: "ENOENT" });
   for (const name of ["local", "broken", "linked", "unknown"]) assert.ok(await readFile(join(dir, name + ".jar")));
   assert.equal(await readFile(join(root, "archive.jar"), "utf8"), "unique");
+});
+
+test("one preview skips busy Issues and cleanup rechecks each selected Issue without replaying partial success", async (t) => {
+  const f = await createApiFixture();
+  t.after(() => f.cleanup());
+  await createService(f.app, "Batch");
+  const url = "/api/workspaces/artifacts/";
+  const preview = async () => (await f.app.inject({ method: "POST", url: url + "preview" })).json();
+  const clean = (selections: unknown[]) => f.app.inject({ method: "POST", url: url + "clean", payload: { selections } });
+  const make = async () => {
+    const { id } = await createIssue(f.app, "batch", "test");
+    const dir = join(issueRoot(f.root, String(id)), ".maven-cache/repo");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "_remote.repositories"), "example.jar>central=\n");
+    await writeFile(join(dir, "example.jar"), "download");
+    await writeFile(join(dir, "example.jar.sha1"), createHash("sha1").update("download").digest("hex"));
+    return { key: id, file: join(dir, "example.jar") };
+  };
+  const first = await make();
+  f.engine.running.clear();
+  const second = await make();
+  const partial = await preview();
+  assert.deepEqual(
+    partial.artifacts.map((x: WorkspaceArtifact) => x.issueKey),
+    [first.key],
+  );
+  assert.equal(partial.skipped[0].issueKey, second.key);
+  f.engine.running.clear();
+  const select = async () => ((await preview()).artifacts as WorkspaceArtifact[]).sort((a, b) => a.issueKey.localeCompare(b.issueKey)).map(({ issueKey, token }) => ({ issueKey, token }));
+  const choices = await select();
+  assert.equal(choices.length, 2);
+  assert.equal((await clean([])).statusCode, 400);
+  assert.equal((await clean([choices[0], choices[0]])).statusCode, 400);
+  assert.equal((await clean([{ ...choices[0], issueKey: second.key }])).statusCode, 409);
+  assert.equal((await clean([choices[0], { ...choices[1], path: "/outside" }])).statusCode, 400);
+  assert.equal(await readFile(first.file, "utf8"), "download");
+  await writeFile(second.file, "changed");
+  const result = await clean(choices);
+  assert.equal(result.statusCode, 500);
+  assert.match(result.body, /workspace_artifact_cleanup_incomplete/);
+  await assert.rejects(readFile(first.file), { code: "ENOENT" });
+  assert.equal(await readFile(second.file, "utf8"), "changed");
+  assert.deepEqual(await select(), []);
+  await writeFile(first.file, "download");
+  await writeFile(second.file, "download");
+  const done = await clean(await select());
+  assert.equal(done.statusCode, 200);
+  assert.equal(done.json().removed, 2);
+  assert.deepEqual(await select(), []);
 });

@@ -329,29 +329,67 @@ export class WorkspaceLifecycleManager {
     this.statisticsError = null;
   }
 
-  async artifacts(issueId: string, authorize: () => Promise<string>, tokens?: string[]) {
-    const run = async (reservation: AgentReservation) => {
-      await authorize();
-      const { issue, workspace } = await this.issueRow(issueId);
-      if (isWorkspaceBusy(workspace.status)) throw new DomainError("workspace_busy", "conflict");
-      if (tokens) await reservation.closeSession(issueId);
-      const repositories = await this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issueId));
+  private async scanArtifacts(issueId: string, subject: string) {
+    const { issue, workspace } = await this.issueRow(issueId);
+    if (isWorkspaceBusy(workspace.status)) throw new DomainError("workspace_busy", "conflict");
+    const repositories = await this.database.select().from(issueRepositories).where(eq(issueRepositories.issueId, issueId));
+    return workspaceArtifacts(this.stateRoot, issue.key, repositories, subject);
+  }
+
+  async previewArtifacts(authorize: () => Promise<string>, signal: AbortSignal) {
+    return this.background(async () => {
       const subject = await authorize();
-      const groups = await workspaceArtifacts(this.stateRoot, issue.key, repositories, subject);
+      const rows = await this.queue.run(() => this.issueRows());
+      const skipped: { issueKey: string; reason: string }[] = [];
+      const groups = await this.inBatches(rows, this.policy.taskConcurrency, async ({ issue }) => {
+        if (signal.aborted) return [];
+        try {
+          return await this.engine.runExclusive([issue.id], async () => {
+            const found = await this.scanArtifacts(issue.id, subject);
+            return found.map(({ summary }) => ({ issueKey: issue.key, ...summary }));
+          });
+        } catch (error) {
+          skipped.push({ issueKey: issue.key, reason: stableErrorReason(error, "workspace_inspection_failed") });
+          return [];
+        }
+      });
+      signal.throwIfAborted();
       if ((await authorize()) !== subject) throw new DomainError("configuration_changed", "conflict");
-      if (!tokens) return { artifacts: groups.map(({ summary }) => summary) };
-      return cleanWorkspaceArtifacts(groups, tokens);
-    };
-    if (!tokens) return this.exclusive(() => this.engine.runExclusive([issueId], run));
+      return { artifacts: groups.flat(), skipped };
+    });
+  }
+
+  async cleanArtifacts(selections: Map<string, string[]>, authorize: () => Promise<string>, signal: AbortSignal) {
+    let removed = 0;
+    let releasedBytes = 0;
     try {
-      return await this.withIssueReservation(
-        issueId,
-        run,
-        (error) => {
-          throw error;
-        },
-        authorize,
-      );
+      for (const [issueId, tokens] of selections) {
+        signal.throwIfAborted();
+        const result = await this.withIssueReservation(
+          issueId,
+          async (reservation) => {
+            signal.throwIfAborted();
+            const { workspace } = await this.issueRow(issueId);
+            if (isWorkspaceBusy(workspace.status)) throw new DomainError("workspace_busy", "conflict");
+            await reservation.closeSession(issueId);
+            const subject = await authorize();
+            const groups = await this.scanArtifacts(issueId, subject);
+            if ((await authorize()) !== subject) throw new DomainError("configuration_changed", "conflict");
+            signal.throwIfAborted();
+            return cleanWorkspaceArtifacts(groups, tokens);
+          },
+          (error) => {
+            throw error;
+          },
+          authorize,
+        );
+        removed += result.removed;
+        releasedBytes += result.releasedBytes;
+      }
+      return { removed, releasedBytes };
+    } catch (error) {
+      if (removed) throw new OperationError("workspace_artifact_cleanup_incomplete", "unknown", { cause: error });
+      throw error;
     } finally {
       if (!this.stopping) void this.sampleStats().catch(() => undefined);
     }

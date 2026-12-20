@@ -5,7 +5,7 @@ import { issueRoot } from "../workspace/state.ts";
 import { listIssueWorkFiles, openIssueWorkFile } from "../workspace/work-files.ts";
 import { ISSUE_WORK_MODES, relatedIssueEntryName } from "../domain/contracts.ts";
 import { errorDiagnostic } from "../diagnostics.ts";
-import { choice, closedRecord, record, strings, text } from "../domain/input.ts";
+import { choice, closedRecord, record, text } from "../domain/input.ts";
 import { authorizeWorkMode, requireAdmin, requireCurrentUser, requireIssue, type ApiRouteContext } from "./route-context.ts";
 import type { IdentityRequest } from "../configuration/access.ts";
 import { DomainError } from "../domain/errors.ts";
@@ -94,17 +94,27 @@ export function registerWorkspaceRoutes(context: ApiRouteContext): void {
     return workspaceStats(true);
   });
 
-  app.post<{ Params: { key: string } }>("/api/issues/:key/workspace/artifacts/preview", async (request) => {
+  app.post("/api/workspaces/artifacts/preview", async (request) => {
     const authorize = () => requireAdmin(database, request);
     await authorize();
-    return workspaces.artifacts(requireIssue(database, request.params.key).id, authorize);
+    return workspaces.previewArtifacts(authorize, request.signal);
   });
-  app.post<{ Params: { key: string } }>("/api/issues/:key/workspace/artifacts/clean", async (request) => {
+  app.post("/api/workspaces/artifacts/clean", async (request) => {
     const authorize = () => requireAdmin(database, request);
     await authorize();
-    const tokens = strings(closedRecord(request.body, ["tokens"], "invalid_artifact_cleanup").tokens, "artifact_tokens");
-    if (!tokens.length || tokens.some((token) => !/^[a-f0-9]{64}$/.test(token))) throw new DomainError("invalid_artifact_cleanup", "bad_request");
-    return workspaces.artifacts(requireIssue(database, request.params.key).id, authorize, tokens);
+    const { selections } = closedRecord(request.body, ["selections"], "invalid_artifact_cleanup");
+    if (!Array.isArray(selections) || !selections.length) throw new DomainError("invalid_artifact_cleanup", "bad_request");
+    const groups = new Map<string, string[]>();
+    for (const selection of selections) {
+      const item = closedRecord(selection, ["issueKey", "token"], "invalid_artifact_cleanup");
+      const { id } = requireIssue(database, text(item.issueKey, "issue_key"));
+      const token = item.token;
+      const tokens = groups.get(id) ?? [];
+      if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token) || tokens.includes(token)) throw new DomainError("invalid_artifact_cleanup", "bad_request");
+      tokens.push(token);
+      groups.set(id, tokens);
+    }
+    return workspaces.cleanArtifacts(groups, authorize, request.signal);
   });
 
   const transitionTarget = (body: unknown) => {

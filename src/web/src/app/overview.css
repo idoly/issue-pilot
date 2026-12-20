@@ -453,12 +453,28 @@
 .workspace-storage {
   grid-area: storage;
 }
-.workspace-storage-actions {
+.workspace-storage-actions,
+.workspace-selection {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   color: var(--text-3);
   font-size: 12px;
+}
+.workspace-artifacts,
+.workspace-skipped {
+  max-height: 40dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.workspace-skipped summary {
+  cursor: pointer;
+}
+.workspace-artifact strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
 }
 .workspace-artifact {
   display: grid;
@@ -621,6 +637,10 @@
   }
 }
 @media (max-width: 600px) {
+  .workspace-storage-actions > span {
+    width: 100%;
+    order: 1;
+  }
   .overview-layout {
     gap: 12px;
     padding: 14px 12px 20px;

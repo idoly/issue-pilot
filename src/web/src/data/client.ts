@@ -379,9 +379,10 @@ export const issueWorkFileUrl = (key: string, path: string) => issuePath(key, `/
 export async function fetchIssueWorkFile(key: string, path: string, signal?: AbortSignal): Promise<Blob> {
   return previewBlob(issueWorkFileUrl(key, path), signal);
 }
-export const previewWorkspaceArtifacts = (key: string, signal: AbortSignal) => request<{ artifacts: WorkspaceArtifact[] }>(issuePath(key, "/workspace/artifacts/preview"), { method: "POST", signal });
-export const cleanWorkspaceArtifacts = (key: string, tokens: string[], signal: AbortSignal) =>
-  jsonRequest<{ releasedBytes: number; removed: number }>(issuePath(key, "/workspace/artifacts/clean"), "POST", { tokens }, signal);
+export const previewWorkspaceArtifacts = (signal: AbortSignal) =>
+  request<{ artifacts: WorkspaceArtifact[]; skipped: { issueKey: string; reason: string }[] }>("/api/workspaces/artifacts/preview", { method: "POST", signal });
+export const cleanWorkspaceArtifacts = (selections: Pick<WorkspaceArtifact, "issueKey" | "token">[], signal: AbortSignal) =>
+  jsonRequest<{ releasedBytes: number; removed: number }>("/api/workspaces/artifacts/clean", "POST", { selections }, signal);
 export const loadWorkspaceStats = (signal?: AbortSignal, refresh = false) =>
   request<WorkspaceStatsState>(refresh ? "/api/workspaces/stats/refresh" : "/api/workspaces/stats", { ...(refresh ? { method: "POST" } : {}), ...(signal ? { signal } : {}) });
 

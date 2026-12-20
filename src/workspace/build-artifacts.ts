@@ -43,6 +43,7 @@ async function buildOutputs(directory: string, groups: Map<string, ArtifactFile[
   const nested = new Map<string, boolean>();
   const insideRepository = async (dir: string): Promise<boolean> => {
     if (dir === directory) return false;
+    if (!dir.startsWith(directory + path.sep)) return true;
     const known = nested.get(dir);
     if (known !== undefined) return known;
     const result =

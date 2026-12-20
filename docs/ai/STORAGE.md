@@ -207,7 +207,7 @@ Everything written after the checkpoint is lost. JSONL conversations, attachment
 
 ## Build artifacts
 
-[Artifact cleanup](../../src/workspace/build-artifacts.ts) runs under the lifecycle queue and the Issue reservation. It rejects busy workspaces, closes the session before removal, and rechecks admin access after waits. The server enumerates files again and compares the selected groups with their preview tokens before unlinking any files. An interrupted cleanup can be partial. Never replay after an unknown outcome.
+[Artifact cleanup](../../src/workspace/build-artifacts.ts) previews all workspaces in bounded batches. Each batch joins the lifecycle queue and each Issue has its own reservation. Report skipped or busy Issues to the administrator. Cleanup only processes selected Issues, one reservation at a time, closes the session before removal, rechecks admin access after waits and requests one fresh capacity sample after the batch. The server enumerates files again and compares the selected groups with their preview tokens before unlinking any files. An interrupted cleanup can be partial. Never replay after an unknown outcome.
 
 Use project Git ignores, a tracked build manifest, the output path and file type together. Exclude HEAD/index files, nested repositories, symlinks and shared files. Maven cache downloads require both Maven Resolver remote attribution and a matching checksum. Keep locally installed artifacts, metadata and all unclassified files. Only remove specifically enumerated files and empty subdirectories. No tool controlled by a model invokes this operation. See [HTTP coverage](../../tests/http/workspace-artifacts.test.ts).
 

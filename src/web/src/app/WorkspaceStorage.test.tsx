@@ -231,7 +231,7 @@ test("retention starts at resolution and old Issue keys do not imply eligibility
   expect(await screen.findByText("保留至 2026/11/23")).toBeTruthy();
 });
 
-test("artifact cleanup previews one Issue and sends only explicit selections, with a fresh preview after a conflict", async () => {
+test("one storage action previews all Issues, allows selective cleanup and all selections after a conflict", async () => {
   const key = "ISSUE-20261220-100";
   const stats: WorkspaceStats = {
     sampledAt: "2026-12-20T08:00:00.000Z",
@@ -242,27 +242,45 @@ test("artifact cleanup previews one Issue and sends only explicit selections, wi
   };
   vi.mocked(loadWorkspaceStats).mockResolvedValue({ snapshot: stats, sampling: false, error: null });
   vi.mocked(previewWorkspaceArtifacts).mockResolvedValue({
+    skipped: [{ issueKey: "ISSUE-20261220-102", reason: "issue_already_running" }],
     artifacts: [
-      { path: "orders/target", fileCount: 1, bytes: 4096, token: "output" },
-      { path: ".maven-cache", fileCount: 3, bytes: 4096, token: "cache" },
+      { issueKey: key, path: "orders/target", fileCount: 1, bytes: 4096, token: "output" },
+      { issueKey: "ISSUE-20261220-101", path: ".maven-cache", fileCount: 3, bytes: 4096, token: "cache" },
     ],
   });
-  vi.mocked(cleanWorkspaceArtifacts).mockRejectedValueOnce(new Error("workspace_artifacts_changed")).mockResolvedValue({ releasedBytes: 4096, removed: 1 });
+  vi.mocked(cleanWorkspaceArtifacts).mockRejectedValueOnce(new Error("workspace_artifacts_changed")).mockResolvedValue({ releasedBytes: 8192, removed: 4 });
   render(() => <WorkspaceStorage issues={[]} />);
-  fireEvent.click(await screen.findByRole("button", { name: "清理产物 " + key }));
+  await screen.findByText(key);
+  const actions = screen.getByRole("button", { name: "重新采样" }).parentElement!;
+  expect(screen.getAllByRole("button", { name: /清理产物/ })).toHaveLength(1);
+  fireEvent.click(within(actions).getByRole("button", { name: "清理产物" }));
   await screen.findByText("orders/target");
   expect(screen.getByRole("button", { name: "清理所选" })).toHaveProperty("disabled", true);
   expect(cleanWorkspaceArtifacts).not.toHaveBeenCalled();
+  expect(screen.getByText("已跳过 1 张工单")).toBeTruthy();
+  expect(screen.getByText("ISSUE-20261220-101")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "全选" }));
+  await waitFor(() => expect(screen.getAllByRole("checkbox").every((el) => (el as HTMLInputElement).checked)).toBe(true));
+  fireEvent.click(screen.getByRole("button", { name: "取消全选" }));
+  await waitFor(() => expect(screen.getAllByRole("checkbox").some((el) => (el as HTMLInputElement).checked)).toBe(false));
   const choose = async () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: /orders\/target/ }));
     fireEvent.click(await screen.findByRole("button", { name: /清理约/ }));
   };
   await choose();
   await screen.findByText(/文件或工单已变化/);
-  expect(cleanWorkspaceArtifacts).toHaveBeenCalledWith(key, ["output"], expect.any(AbortSignal));
+  expect(cleanWorkspaceArtifacts).toHaveBeenCalledWith([{ issueKey: key, token: "output" }], expect.any(AbortSignal));
   fireEvent.click(screen.getByRole("button", { name: "重新预览" }));
-  await choose();
-  await screen.findByText(/已清理 1 个文件/);
+  fireEvent.click(await screen.findByRole("button", { name: "全选" }));
+  fireEvent.click(await screen.findByRole("button", { name: /清理约/ }));
+  await screen.findByText(/已清理 4 个文件/);
+  expect(cleanWorkspaceArtifacts).toHaveBeenLastCalledWith(
+    [
+      { issueKey: key, token: "output" },
+      { issueKey: "ISSUE-20261220-101", token: "cache" },
+    ],
+    expect.any(AbortSignal),
+  );
   expect(previewWorkspaceArtifacts).toHaveBeenCalledTimes(2);
   expect(loadWorkspaceStats).toHaveBeenCalledTimes(2);
 });

@@ -80,6 +80,7 @@ export interface IssueDetail extends IssueExecutionItem {
 export interface IssueScopeTransitionPlan extends ScopeTransitionPlan {}
 
 export interface WorkspaceArtifact {
+  issueKey: string;
   path: string;
   fileCount: number;
   bytes: number;

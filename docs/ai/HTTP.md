@@ -47,8 +47,8 @@ Native browser EventSource does not send the page-selected subject header. In "g
 | GET .../files?path=... | Directory entries; managed files list-only; active current user |
 | GET .../files/download?path=... | Authorized ordinary file download; active current user |
 | GET .../attachments/:attachmentId | Original verified for mode, size, hash and path; active current user |
-| POST /api/issues/:key/workspace/artifacts/preview | Admin only. Return relative path, fileCount, estimated bytes and a selection token for each [artifact group](STORAGE.md#build-artifacts). |
-| POST /api/issues/:key/workspace/artifacts/clean | Admin only. Accept a nonempty `tokens` array from preview. Recheck inside the Issue reservation. Stale selection returns 409. On uncertain delivery or partial cleanup, inspect a new preview before retrying. |
+| POST /api/workspaces/artifacts/preview | Admin only. Scan all Issues in batches, report skipped Issues separately and return issueKey, relative path, fileCount, estimated bytes and a selection token for each [artifact group](STORAGE.md#build-artifacts). |
+| POST /api/workspaces/artifacts/clean | Admin only. Accept a nonempty `selections` array of distinct { issueKey, token } pairs from preview. Recheck under each Issue reservation. A stale selection before any deletion returns 409. Stop on failure and flag a partial cleanup if earlier files were removed. On uncertain delivery or partial cleanup, inspect a new preview before retrying. |
 | GET /api/workspaces/stats | Last sampled statistics without waiting |
 | POST /api/workspaces/stats/refresh | Requires an active current user and, like every write, passes the cross-site check; starts a full scan at most once per root `http.workspaceStatisticsRefreshIntervalMs` (30 s) and returns the same envelope. Earlier refreshes return 429 workspace_statistics_refresh_too_frequent |
 
