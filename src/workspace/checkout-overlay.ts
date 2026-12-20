@@ -61,14 +61,18 @@ async function command(command: "fuse-overlayfs" | "fusermount3", args: string[]
 }
 
 async function mounted(workspace: string, upper: string) {
-  if ((await lstat(workspace)).dev === (await lstat(dirname(workspace))).dev) return false;
+  const root = await lstat(workspace);
+  if (root.dev === (await lstat(dirname(workspace))).dev) return false;
   const records = await readFile("/proc/self/mountinfo", "utf8");
   if (
     !records.split("\n").some((line) => line.includes(" - fuse.fuse-overlayfs ") && line.split(" ")[4]?.replace(/\\([0-7]{3})/g, (_, octal) => String.fromCharCode(parseInt(octal, 8))) === workspace)
   )
     throw new Error("workspace_overlay_invalid");
-  const [visible, original] = await Promise.all([lstat(join(workspace, ".git")), lstat(join(upper, ".git"))]);
-  if (!visible.isFile() || !original.isFile() || visible.ino !== original.ino) throw new Error("workspace_overlay_invalid");
+  // A file hiding the lower .git directory may report that directory's inode after readdir.
+  // Identify the mounted upper by the root inode, then verify the visible private pointer.
+  if (root.ino !== (await lstat(upper)).ino) throw new Error("workspace_overlay_invalid");
+  const [visible, original] = await Promise.all([readGitPointer(join(workspace, ".git")), readGitPointer(join(upper, ".git"))]);
+  if (visible !== original) throw new Error("workspace_overlay_invalid");
   return true;
 }
 

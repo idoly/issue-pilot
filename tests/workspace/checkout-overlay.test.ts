@@ -161,6 +161,25 @@ test("two Issues at one commit reuse a single base alongside a dirty main-branch
   assert.deepEqual(await readdir(left.workspacePath), []);
   await rename(join(bases, "missing"), join(bases, tip));
   await Promise.all([check(left), check(right), manager.prepare({ ...legacy!, workingBranch: branch, existingWorkspacePath: original.workspacePath, existingBaseCommit: tip })]);
+  // Both Issues have identical relative .git pointers. A directory scan may expose the
+  // lower .git inode, but a different upper directory must never pass the mount check.
+  await readdir(left.workspacePath, { withFileTypes: true });
+  await check(left);
+  const upper = join(checkoutOverlay(left.cachePath), "upper");
+  const other = join(checkoutOverlay(right.cachePath), "upper");
+  assert.equal(await readFile(join(upper, ".git"), "utf8"), await readFile(join(other, ".git"), "utf8"));
+  await rename(upper, upper + ".saved");
+  try {
+    await rename(other, upper);
+    try {
+      await assert.rejects(check(left), /workspace_overlay_invalid/);
+    } finally {
+      await rename(upper, other);
+    }
+  } finally {
+    await rename(upper + ".saved", upper);
+  }
+  await check(left);
   assert.equal(await readFile(join(original.workspacePath, ".git"), "utf8"), pointer);
   assert.equal(await readFile(join(original.workspacePath, "file"), "utf8"), "not staged");
   assert.equal(await git(["-C", original.workspacePath, "show", ":file"]), "staged");
