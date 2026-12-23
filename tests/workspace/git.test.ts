@@ -14,6 +14,7 @@ import {
   WorktreeManager,
   WorktreeRemovalFailure,
 } from "../../src/workspace/git.ts";
+import { fetchOriginBranch, runGit } from "../../src/workspace/git-command.ts";
 import { publishIssueBranch } from "../../src/workspace/issue-git.ts";
 import { claimIssueRoot, issueRoot, sharedCheckoutsRoot } from "../../src/workspace/state.ts";
 import { createBareRemote, git } from "../helpers/git.ts";
@@ -840,6 +841,45 @@ test("refuses to create a shared checkout through a redirected parent", async ()
     assert.deepEqual(await readdir(preserved), []);
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("fetch refreshes only the selected tracking ref after the remote branch is recreated", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "issue-pilot-rewritten-branch-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { remote } = await createBareRemote(root, { extraBranches: ["test"] });
+  const repo = join(root, "checkout");
+  await git(["clone", remote, repo]);
+  const head = await git(["-C", repo, "rev-parse", "HEAD"]);
+  const replacement = await git(["-C", remote, "commit-tree", "HEAD^{tree}", "-m", "new root"]);
+  await git(["-C", remote, "update-ref", "refs/heads/test", replacement, head]);
+  await git(["-C", remote, "update-ref", "refs/heads/main", replacement, head]);
+  await writeFile(join(repo, "README.md"), "local edits\n");
+  const index = await readFile(join(repo, ".git/index"));
+  const fetchTest = () => fetchOriginBranch("test", (args) => runGit(["-C", repo, ...args]));
+  assert.equal(await fetchTest(), replacement);
+  assert.equal(await fetchTest(), replacement);
+  assert.equal(await git(["-C", repo, "rev-parse", "refs/remotes/origin/test"]), replacement);
+  assert.equal(await git(["-C", repo, "rev-parse", "refs/remotes/origin/main"]), head);
+  assert.equal(await git(["-C", repo, "rev-parse", "HEAD"]), head);
+  assert.deepEqual(await readFile(join(repo, ".git/index")), index);
+  assert.equal(await readFile(join(repo, "README.md"), "utf8"), "local edits\n");
+});
+
+test("fetch refuses a tracking ref redirected to an existing or missing local branch", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "issue-pilot-indirect-ref-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { source, remote } = await createBareRemote(root, { extraBranches: ["test"] });
+  await git(["-C", source, "remote", "add", "origin", remote]);
+  await git(["-C", source, "commit", "--allow-empty", "-m", "local"]);
+  const heads = await git(["-C", source, "show-ref", "--heads"]);
+  for (const branch of ["main", "missing"]) {
+    await git(["-C", source, "symbolic-ref", "refs/remotes/origin/test", "refs/heads/" + branch]);
+    await assert.rejects(
+      fetchOriginBranch("test", (args) => runGit(["-C", source, ...args])),
+      /workspace_git_remote_ref_invalid/,
+    );
+    assert.equal(await git(["-C", source, "show-ref", "--heads"]), heads);
   }
 });
 

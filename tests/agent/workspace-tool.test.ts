@@ -64,7 +64,7 @@ test("workspace rejects retired selectors and preserves the recorded diff baseli
     const runGit = async (args: string[], network = false, allowExitOne = false) => {
       if (network) networkCalls++;
       const result = await executeLocalCommand("git", trustedGitArgs(args), { cwd: workspacePath, environment: trustedGitEnvironment({ ...process.env, ...commitEnvironment }) });
-      if (result.code !== 0 && !(allowExitOne && result.code === 1)) throw new Error(result.stderr);
+      if (result.code !== 0 && !(allowExitOne && result.code === 1)) throw Object.assign(new Error(result.stderr), { code: result.code });
       return result;
     };
     const sync = (input: Parameters<typeof syncBoundBranch>[0]) => syncBoundBranch(input, repository, runGit, new AbortController().signal);

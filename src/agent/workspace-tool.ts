@@ -106,7 +106,8 @@ async function updateBoundBranch(database: Database, issue: Issue, input: GitInp
       });
       signal?.throwIfAborted();
       if (result.killed) throw new Error("workspace_git_operation_timeout");
-      if (result.code !== 0 && !(allowExitOne && result.code === 1)) throw new Error(`workspace_git_${input.operation}_failed: ${result.stderr.trim() || result.stdout.trim() || result.code}`);
+      if (result.code !== 0 && !(allowExitOne && result.code === 1))
+        throw Object.assign(new Error(`workspace_git_${input.operation}_failed: ${result.stderr.trim() || result.stdout.trim() || result.code}`), { code: result.code });
       if (input.operation === "stage") await assertNoEmbeddedRepository(root);
       return result;
     } catch (error) {

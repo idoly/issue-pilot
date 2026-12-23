@@ -73,6 +73,13 @@ export async function runGit(args: readonly string[], options: GitRunOptions = {
 export async function fetchOriginBranch(source: string, git: (args: string[], network?: boolean) => Promise<string>): Promise<string> {
   const ref = `refs/heads/${source}`,
     tracking = `refs/remotes/origin/${source}`;
+  // Fetch follows symbolic destinations, including dangling ones. Never let it
+  // move or create a local branch through a redirected tracking ref.
+  const target = await git(["symbolic-ref", "--quiet", "--no-recurse", "--", tracking]).catch((error: unknown) => {
+    if ((error as { code?: number })?.code === 1) return null; // Direct or absent.
+    throw error;
+  });
+  if (target !== null) throw new Error("workspace_git_remote_ref_invalid");
   // Override the configured wildcard refmap. Only the selected tracking ref may move, including when
   // the server rewound it. A failed fetch never authorizes using its previous value.
   // Even a full fetch source can match a different ref by Git's shorthand rules. Exclude those
@@ -91,7 +98,7 @@ export async function fetchOriginBranch(source: string, git: (args: string[], ne
       "--refmap=",
       "--",
       "origin",
-      `${ref}:${tracking}`,
+      `+${ref}:${tracking}`,
       `^refs/${ref}`,
       `^refs/tags/${ref}`,
       `^refs/heads/${ref}`,
