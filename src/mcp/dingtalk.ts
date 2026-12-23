@@ -1,7 +1,7 @@
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { DomainError, type DomainErrorCategory } from "../domain/errors.ts";
 import type { McpSession } from "./client.ts";
-import { DINGTALK_COLUMNS, type DingtalkTable, type DingtalkField, type DingtalkColumns, type DingtalkRecord, type DingtalkIssueRecord } from "./dingtalk-contracts.ts";
+import { DINGTALK_COLUMNS, type DingtalkTable, type DingtalkField, type DingtalkColumns, type DingtalkRecord, type DingtalkIssueRecord, type DingtalkImportResponse } from "./dingtalk-contracts.ts";
 
 const limits = issuePilotConfig.limits.capability.dingtalk;
 /** DingTalk gateway failures default to upstream errors; input, missing-record and snapshot refusals declare their own category. */
@@ -35,7 +35,7 @@ export function parseDingtalkTable(value: string): DingtalkTable {
     throw new DingtalkError("invalid_dingtalk_record_url", "bad_request");
   }
 }
-async function read(session: McpSession, name: "get_tables" | "query_records", input: Record<string, unknown>) {
+async function read(session: McpSession, name: "get_tables" | "query_records" | "query_stats", input: Record<string, unknown>) {
   if (!session.call) throw new DingtalkError("dingtalk_read_not_supported");
   let result: Record<string, unknown>;
   try {
@@ -60,7 +60,9 @@ async function read(session: McpSession, name: "get_tables" | "query_records", i
       throw new DingtalkError("invalid_dingtalk_response");
     }
   }
-  if (result.isError || payload.status !== "success") {
+  // query_stats also returns a status-less envelope. Its group data is validated separately.
+  const stats = name === "query_stats" && payload.status === undefined && !payload.error && payload.data;
+  if (result.isError || (!stats && payload.status !== "success")) {
     const error = payload.error && typeof payload.error === "object" ? object(payload.error) : {};
     if (["INVALID_CURSOR", "CURSOR_SNAPSHOT_CHANGED", "CURSOR_SNAPSHOT_UNAVAILABLE", "NON_RESUMABLE_ERROR_CURSOR", "CURSOR_OFFSET_LIMIT"].includes(String(error.code)))
       throw new DingtalkError("dingtalk_snapshot_changed", "conflict");
@@ -190,6 +192,73 @@ function decodeDingtalkAttachments(record: DingtalkRecord, field: string | undef
 }
 export function dingtalkAttachments(record: DingtalkRecord, field: string | undefined): DingtalkAttachment[] {
   return decodeDingtalkAttachments(record, field).files;
+}
+
+/** query_records can omit entire files. Group metadata is evidence only, never a source of download URLs. */
+export async function checkDingtalkAttachments(
+  session: McpSession,
+  table: DingtalkTable,
+  fields: DingtalkField[],
+  columns: DingtalkColumns,
+  record: DingtalkRecord,
+): Promise<DingtalkImportResponse["attachmentWarning"]> {
+  const field = columns.attachments;
+  if (!field) return;
+  const unknown = { status: "unverified" } as const;
+  const key = columns.number || columns.title;
+  const value = record.cells[key];
+  if (typeof value !== "string" || !value.trim() || record.recordId !== table.recordId) return unknown;
+  const filters = { operator: "and", operands: [{ operator: "eq", operands: [key, value] }] };
+  const { baseId, tableId } = table;
+  const { files, links } = decodeDingtalkAttachments(record, field);
+  try {
+    // Statistics cannot take recordIds. A custom text key must identify just this row.
+    if (!fields.some((f) => f.id === key && f.type === "autoNumber")) {
+      const match = await read(session, "query_records", { baseId, tableId, filters, fieldIds: [key], limit: 2 });
+      if (match.nextCursor || !Array.isArray(match.records) || match.records.length !== 1 || object(match.records[0]).recordId !== table.recordId) return unknown;
+    }
+    const stats = await read(session, "query_stats", {
+      baseId,
+      tableId,
+      filters,
+      group: JSON.stringify([{ fieldId: field, groupType: "FIELD" }]),
+      stats: [{ fieldId: key, statsType: "COUNT" }],
+      limit: limits.attachmentGroups,
+    });
+    if (!Array.isArray(stats.results) || !stats.results.length || stats.results.length >= limits.attachmentGroups || stats.nextCursor || stats.hasMore) return unknown;
+    const missing: string[] = [];
+    for (const group of stats.results) {
+      const keys = object(group).groupKeys;
+      if (!Array.isArray(keys) || keys.length !== 1) return unknown;
+      const entry = object(keys[0]);
+      if (entry.fieldId !== field || entry.recordCount !== 1) return unknown;
+      const encoded = object(object(entry.value).value).data;
+      if (typeof encoded !== "string") return unknown;
+      const items: unknown = JSON.parse(encoded);
+      if (!Array.isArray(items) || !items.length) return unknown;
+      for (const item of items) {
+        const { name, resourceId, size, isLink, type } = object(item);
+        // An empty attachment cell groups as one null-valued item.
+        if (name === null && resourceId === null && size === null && items.length === 1 && stats.results.length === 1) continue;
+        if (typeof name !== "string" || !name.trim() || name.length > limits.labelCharacters || /[/\\]|\p{Cc}/u.test(name)) return unknown;
+        if (isLink === true || type === "link") {
+          const index = links.findIndex((link) => link.fileName === name);
+          if (index < 0) return unknown;
+          links.splice(index, 1);
+          continue;
+        }
+        if (typeof resourceId !== "string" || !resourceId || !Number.isSafeInteger(size) || Number(size) < 0) return unknown;
+        const index = files.findIndex((file) => file.id === resourceId && file.fileName === name && file.size === size);
+        if (index < 0) missing.push(name);
+        else files.splice(index, 1);
+      }
+    }
+    if (files.length || links.length) return unknown;
+    return missing.length ? { status: "incomplete", missing } : undefined;
+  } catch (error) {
+    if (error instanceof DingtalkError || error instanceof SyntaxError) return unknown;
+    throw error;
+  }
 }
 
 export function dingtalkIssueRecord(record: DingtalkRecord, columns: DingtalkColumns): DingtalkIssueRecord {

@@ -20,11 +20,13 @@ const fields = [
   ["module", "对应模块"],
   ["number", "序号"],
   ["attachments", "附件"],
-].map(([fieldId, fieldName]) => ({ fieldId, fieldName, type: "text" }));
+].map(([fieldId, fieldName]) => ({ fieldId, fieldName, type: fieldId === "number" ? "autoNumber" : fieldId === "attachments" ? "attachment" : "text" }));
 async function fixture() {
   const state = {
     row: { recordId: "one", cells: { title: "Task", description: "Description", owner: "Other Person", status: { name: "待处理" }, module: "Orders", number: "EXT-one" } } as DingtalkRecord,
     fields,
+    stats: undefined as unknown,
+    beforeStats: undefined as (() => void) | undefined,
     calls: [] as Array<{ name: string; input: Record<string, unknown> }>,
     configurations: [] as McpConfiguration[],
     closed: 0,
@@ -43,6 +45,10 @@ async function fixture() {
       },
       call: async (name, input) => {
         state.calls.push({ name, input });
+        if (name === "query_stats") {
+          state.beforeStats?.();
+          return { structuredContent: state.stats };
+        }
         assert.ok(["get_tables", "query_records"].includes(name));
         if (name === "get_tables") return { structuredContent: { status: "success", data: { tables: [{ tableId: "table", fields: state.fields }] } } };
         await state.beforeRecords?.(signal);
@@ -273,6 +279,7 @@ test("field mappings come from shared and personal database settings and support
     const query = f.state.calls.find((call) => call.name === "query_records")!;
     assert.ok((query.input.fieldIds as string[]).includes("custom-title"));
     assert.ok(!(query.input.fieldIds as string[]).includes("runtime-status"));
+    assert.ok(!f.state.calls.some((entry) => entry.name === "query_stats"));
   } finally {
     await f.cleanup();
   }
@@ -411,6 +418,79 @@ test("a different record sharing a title with an imported Issue is imported sepa
     assert.notEqual(second.json().issueKey, first.json().issueKey);
     assert.deepEqual((await f.database.db.select().from(dingtalkIssueImports)).map((row) => row.recordId).sort(), ["one", "two"]);
   } finally {
+    await f.cleanup();
+  }
+});
+
+test("DingTalk reports a file missing from the record without downloading statistics URLs or restarting a duplicate", async (t) => {
+  const f = await fixture();
+  const url = "https://alidocs2.oss-cn-zhangjiakou.aliyuncs.com/card.md";
+  const download = t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
+    assert.equal(String(input), url);
+    return new Response("card");
+  });
+  try {
+    f.state.row.cells.attachments = [{ resourceId: "card", filename: "card.md", size: 4, url }];
+    const group = (resourceId: string, name: string, size: number) => ({
+      groupKeys: [
+        { fieldId: "attachments", recordCount: 1, value: { dataType: "OBJECT", value: { data: JSON.stringify([{ resourceId, name, size, url: "/core/api/resources/fixture-private/detail" }]) } } },
+      ],
+    });
+    f.state.stats = { data: { results: [group("prototype", "demo.html", 321), group("card", "card.md", 4)] } };
+    const response = await f.submit({ startAgent: true });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(response.json().attachmentWarning, { status: "incomplete", missing: ["demo.html"] });
+    assert.doesNotMatch(response.body, /fixture-private|prototype|aliyuncs/);
+    const stats = f.state.calls.find((entry) => entry.name === "query_stats")!.input;
+    assert.deepEqual(stats.filters, { operator: "and", operands: [{ operator: "eq", operands: ["number", "EXT-one"] }] });
+    assert.deepEqual(JSON.parse(String(stats.group)), [{ fieldId: "attachments", groupType: "FIELD" }]);
+    const detail = (await f.app.inject({ method: "GET", url: "/api/issues/" + response.json().issueKey })).json();
+    assert.deepEqual(
+      detail.attachments.map((a: { fileName: string }) => a.fileName),
+      ["card.md"],
+    );
+    const calls = f.state.calls.length;
+    assert.equal((await f.submit({ startAgent: true })).json().status, "existing");
+    assert.equal(f.state.calls.length, calls);
+    assert.equal(download.mock.callCount(), 1);
+    assert.equal(f.engine.enqueued.length, 1);
+  } finally {
+    download.mock.restore();
+    await f.cleanup();
+  }
+});
+
+test("an unavailable attachment inventory warns on creation without losing the connection cleanup receipt", async () => {
+  const f = await fixture();
+  try {
+    f.state.closeError = true;
+    f.state.beforeStats = () => {
+      throw new Error("fixture-private-permission");
+    };
+    const result = await f.submit();
+    assert.equal(result.statusCode, 200);
+    assert.equal(result.json().status, "created");
+    assert.equal(result.json().connectionCleanup, "failed");
+    assert.deepEqual(result.json().attachmentWarning, { status: "unverified" });
+    assert.doesNotMatch(result.body, /fixture-private/);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+test("cancelling the inventory check cannot turn into an import with a warning", async (t) => {
+  const f = await fixture();
+  const controller = new AbortController();
+  t.mock.method(AbortSignal, "timeout", () => controller.signal);
+  try {
+    f.state.beforeStats = () => controller.abort();
+    const response = await f.submit({ startAgent: true });
+    assert.equal(response.statusCode, 408);
+    assert.equal(f.state.closed, 1);
+    assert.equal(f.engine.enqueued.length, 0);
+    assert.deepEqual(await f.database.db.select().from(issues), []);
+  } finally {
+    t.mock.restoreAll();
     await f.cleanup();
   }
 });

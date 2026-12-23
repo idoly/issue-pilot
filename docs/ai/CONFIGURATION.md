@@ -163,7 +163,9 @@ Global connection management, private reads, stdio tests and testing are admin-o
 
 DingTalk preferences hold only source and field mappings; personal values override shared values, not gateway credentials. The optional reporterNote mapping defaults only to a unique column named 提单人备注; nonempty text is appended under that heading to the description of a newly created Issue and counts toward the import description limit. Import deduplicates exact source records first. A valid new record may match a manual same-title or external-number Issue only in the requested service and work mode environment. Multiple matching manual Issues return dingtalk_manual_match_ambiguous (409) without choosing one. An invalid service/work mode target cannot succeed through manual matching.
 
-Attachments require allowed HTTPS hosts, no redirects and no forwarded MCP key. Stream/staging cleanup failures must not become ordinary cancellation. Start defaults are documented in [Protocols](HTTP.md#dingtalk-import). Owners: [dingtalk-routes.ts](../../src/http/dingtalk-routes.ts), [dingtalk-attachments.ts](../../src/http/dingtalk-attachments.ts).
+Only files from the exact `query_records` row may be downloaded. Compare the mapped attachment cell, even when empty, with `query_stats` groups by resource ID, name and size. Filter by the mapped number or title. For a key other than an auto number, first verify a unique match to the requested record ID. Group data may contain private paths and identifiers. Never use those as download URLs or expose them in warnings. Unavailable, ambiguous or inconsistent evidence yields an unverified warning. Cancellation still stops the import.
+
+Attachments require allowed HTTPS hosts, no redirects and no forwarded MCP key. Stream/staging cleanup failures must not become ordinary cancellation. Start defaults and warnings are documented in [Protocols](HTTP.md#dingtalk-import). Owners: [dingtalk.ts](../../src/mcp/dingtalk.ts), [dingtalk-routes.ts](../../src/http/dingtalk-routes.ts), [dingtalk-attachments.ts](../../src/http/dingtalk-attachments.ts).
 
 ## Pi resources
 

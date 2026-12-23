@@ -6,7 +6,16 @@ import { loadDingtalkUserSettings } from "../configuration/user-preferences.ts";
 import { dingtalkIssueImports, issues, mcpServices, subjects } from "../db/schema.ts";
 import { ISSUE_PRIORITIES, ISSUE_WORK_MODES } from "../domain/contracts.ts";
 import { connectMcp, type McpConnector, type McpSession } from "../mcp/client.ts";
-import { DingtalkError, dingtalkIssueRecord, dingtalkAttachments, parseDingtalkTable, readDingtalkFields, readDingtalkRecord, resolveDingtalkColumns } from "../mcp/dingtalk.ts";
+import {
+  DingtalkError,
+  checkDingtalkAttachments,
+  dingtalkIssueRecord,
+  dingtalkAttachments,
+  parseDingtalkTable,
+  readDingtalkFields,
+  readDingtalkRecord,
+  resolveDingtalkColumns,
+} from "../mcp/dingtalk.ts";
 import type { DingtalkImportResponse, DingtalkSourceResponse } from "../mcp/dingtalk-contracts.ts";
 import { downloadDingtalkAttachments } from "./dingtalk-attachments.ts";
 import { choice, closedRecord, text } from "../domain/input.ts";
@@ -135,6 +144,8 @@ export function registerDingtalkRoutes(context: ApiRouteContext, connect: McpCon
         if (manualMatches[0]) outcome = await result("existing", manualMatches[0].key, manualMatches[0].assigneeSubject);
         else {
           signal.throwIfAborted();
+          const warning = await checkDingtalkAttachments(session, table, fields, columns, row);
+          signal.throwIfAborted();
           const pending = await downloadDingtalkAttachments(stateRoot, dingtalkAttachments(row, columns.attachments), signal);
           const created = await createIssue(
             context,
@@ -151,6 +162,7 @@ export function registerDingtalkRoutes(context: ApiRouteContext, connect: McpCon
           );
           try {
             outcome = await result(created.created ? "created" : "existing", created.issue.key, created.issue.assigneeSubject);
+            if (created.created && warning) outcome.attachmentWarning = warning;
           } catch (cause) {
             if (created.created) throw new IssueCreatedError("issue_created_summary_unavailable", created.issue.key, { cause });
             throw cause;

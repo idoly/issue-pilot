@@ -53,4 +53,5 @@ export interface DingtalkImportResponse {
   issueKey: string;
   assignee?: DingtalkUser;
   connectionCleanup?: "failed";
+  attachmentWarning?: { status: "incomplete"; missing: string[] } | { status: "unverified" };
 }

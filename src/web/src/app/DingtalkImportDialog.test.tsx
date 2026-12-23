@@ -101,6 +101,25 @@ test("keeps the imported Issue available when navigation is declined", async () 
   expect(opened).toHaveBeenCalledTimes(2);
   expect(importDingtalkRecords).toHaveBeenCalledOnce();
 });
+test.each([
+  [{ status: "incomplete", missing: ["mobile.html", "invoice.xlsx"] }, "mobile.html、invoice.xlsx"],
+  [{ status: "unverified" }, "未能核对钉钉附件"],
+] as const)("keeps the created Issue and its attachment warning visible (%s)", async (warning, text) => {
+  const { opened } = await open();
+  fireEvent.input(screen.getByRole("textbox", { name: "钉钉记录链接" }), { target: { value: url } });
+  const attachmentWarning = warning.status === "incomplete" ? { ...warning, missing: [...warning.missing] } : warning;
+  vi.mocked(importDingtalkRecords).mockResolvedValueOnce({ user, status: "created", issueKey: "ISSUE-20261022-001", attachmentWarning });
+  const submit = screen.getByRole("button", { name: "导入工单" });
+  await waitFor(() => expect(submit).toHaveProperty("disabled", false));
+  fireEvent.click(submit);
+  expect((await screen.findByRole("alert")).textContent).toContain(text);
+  expect(opened).not.toHaveBeenCalled();
+  expect(submit).toHaveProperty("disabled", true);
+  fireEvent.click(screen.getByRole("button", { name: "ISSUE-20261022-001" }));
+  expect(opened).toHaveBeenCalledOnce();
+  expect(importDingtalkRecords).toHaveBeenCalledOnce();
+});
+
 test("shows connection cleanup failure without hiding the committed Issue", async () => {
   const { opened } = await open();
   fireEvent.input(screen.getByRole("textbox", { name: "钉钉记录链接" }), { target: { value: url } });

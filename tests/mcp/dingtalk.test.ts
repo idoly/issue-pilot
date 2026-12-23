@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseDingtalkTable, readDingtalkRecord, resolveDingtalkColumns } from "../../src/mcp/dingtalk.ts";
+import { checkDingtalkAttachments, parseDingtalkTable, readDingtalkRecord, resolveDingtalkColumns } from "../../src/mcp/dingtalk.ts";
 
 test("single-record links retain row selection and omit views and credentials", () => {
   assert.deepEqual(parseDingtalkTable("https://alidocs.dingtalk.com/notable/record?dentryUuid=base&rowId=row&sheetId=table&viewId=view&token=private"), {
@@ -65,4 +65,55 @@ test("an explicitly cleared column is skipped instead of falling back to auto-de
   assert.equal(resolveDingtalkColumns(fields, { description: "", attachments: "" }).description, "");
   assert.equal(resolveDingtalkColumns(fields, { description: "", attachments: "" }).attachments, "");
   assert.equal(resolveDingtalkColumns(fields, { description: "", attachments: "" }).title, "title");
+});
+
+test("DingTalk checks even empty cells, handles links, and compares files by identity regardless of order", async () => {
+  const table = parseDingtalkTable("https://alidocs.dingtalk.com/notable/record?dentryUuid=base&sheetId=sheet&rowId=row");
+  const fields = [{ id: "n", name: "序号", type: "autoNumber" }];
+  const columns = { number: "n", title: "n", description: "", attachments: "a" };
+  const group = (item: unknown) => ({ groupKeys: [{ fieldId: "a", recordCount: 1, value: { value: { data: JSON.stringify([item]) } } }] });
+  const check = (attachments: unknown[], results: unknown[]) =>
+    checkDingtalkAttachments(
+      { list: async () => [], close: async () => {}, call: async () => ({ content: [{ type: "text", text: JSON.stringify({ data: { results } }) }] }) },
+      table,
+      fields,
+      columns,
+      { recordId: "row", cells: { n: "123", a: attachments } },
+    );
+  const file = { resourceId: "doc", name: "card.md", size: 8 };
+  const other = { ...file, resourceId: "another" };
+  const link = { isLink: true, name: "guide" };
+  const files = [file, link].map((entry) => ({ ...entry, filename: entry.name, url: "https://example.test/doc" }));
+  assert.equal(await check([], [group({ resourceId: null, name: null, size: null })]), undefined);
+  assert.deepEqual(await check([], [group(file)]), { status: "incomplete", missing: ["card.md"] });
+  assert.equal(await check(files, [group(link), group(file)]), undefined);
+  assert.deepEqual(await check(files, [group(other), group(link), group(file)]), { status: "incomplete", missing: ["card.md"] });
+  for (const groups of [
+    [],
+    [group(other)],
+    [group({ ...file, size: 99 })],
+    [group({ ...file, name: "../private" })],
+    [group({})],
+    [{ groupKeys: [{ fieldId: "a", recordCount: 1, value: { value: { data: "invalid" } } }] }],
+  ])
+    assert.deepEqual(await check(files, groups), { status: "unverified" });
+});
+
+test("custom fields cannot attribute another record's attachment groups to the selected record", async () => {
+  const table = parseDingtalkTable("https://alidocs.dingtalk.com/notable/record?dentryUuid=base&sheetId=sheet&rowId=row");
+  const columns = { number: "", title: "title", description: "", attachments: "a" };
+  const record = { recordId: "row", cells: { title: "A title" } };
+  const calls: string[] = [];
+  const session = {
+    list: async () => [],
+    close: async () => {},
+    call: async (name: string) => {
+      calls.push(name);
+      return { structuredContent: { status: "success", data: { records: [{ recordId: "other" }] } } };
+    },
+  };
+  assert.equal(await checkDingtalkAttachments(session, table, [], { ...columns, attachments: "" }, record), undefined);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await checkDingtalkAttachments(session, table, [], columns, record), { status: "unverified" });
+  assert.deepEqual(calls, ["query_records"]);
 });

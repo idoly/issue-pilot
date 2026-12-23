@@ -36,6 +36,8 @@ const errors: ErrorTexts = {
   developer_role_required: "当前用户无权使用所选处理方式。",
 };
 const message = (error: unknown) => (error instanceof Error ? errorText(error, errors, "导入失败，请检查配置后重试。") : "导入失败，请重试。");
+const attachmentNotice = (warning: NonNullable<DingtalkImportResponse["attachmentWarning"]>) =>
+  warning.status === "incomplete" ? `以下附件未导入，请打开工单补传原件：${warning.missing.join("、")}` : "未能核对钉钉附件，请打开工单与原记录核对。";
 
 /**
  * The DingTalk import dialog for the "新建" menu. The caller owns `open`; an identity change closes it so
@@ -111,7 +113,7 @@ export function DingtalkImportDialog(props: { user: Person; onClose: () => void;
       setResults((values) => [...values.filter((row) => row.issueKey !== response.issueKey), response]);
       setUrl("");
       if (response.connectionCleanup === "failed") setError("工单结果已确认，但钉钉连接关闭失败；请联系管理员检查连接。");
-      if (response.status === "created" && response.connectionCleanup !== "failed" && props.onOpenIssue(response.issueKey)) props.onClose();
+      if (response.status === "created" && !response.attachmentWarning && response.connectionCleanup !== "failed" && props.onOpenIssue(response.issueKey)) props.onClose();
     } catch (error) {
       if (!current(task)) return;
       if (error instanceof IssueCreatedError) {
@@ -184,7 +186,7 @@ export function DingtalkImportDialog(props: { user: Person; onClose: () => void;
             <Select aria-label="导入工单优先级" value={priority()} disabled={Boolean(busy())} options={priorityOptions} onChange={setPriority} />
           </label>
         </div>
-        <p class="dingtalk-note">直接导入这一条记录及其附件，不按人员或状态过滤，已有工单不会重复创建。</p>
+        <p class="dingtalk-note">导入这条记录和可下载的附件。重复导入只显示已有工单，不会补传附件。</p>
         <For each={results()}>
           {(row) => (
             <p role="status">
@@ -197,6 +199,13 @@ export function DingtalkImportDialog(props: { user: Person; onClose: () => void;
               >
                 {row.issueKey}
               </Button>
+              <Show when={row.attachmentWarning}>
+                {(warning) => (
+                  <span role="alert" class="form-error">
+                    {attachmentNotice(warning())}
+                  </span>
+                )}
+              </Show>
             </p>
           )}
         </For>

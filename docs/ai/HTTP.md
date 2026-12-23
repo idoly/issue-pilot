@@ -174,6 +174,8 @@ POST /api/dingtalk/import requires url/serviceKey/workMode/priority; assigneeSub
 
 The response includes created/existing status and issueKey. A successful import with connectionCleanup: "failed" means the Issue result is committed or confirmed but MCP connection closure failed; inspect connection diagnostics without retrying creation solely for cleanup. If closure and import both fail, the server retains both causes and returns dingtalk_connection_close_failed. Source deduplication/manual matching rules are in [Configuration](CONFIGURATION.md#service-mcp-and-dingtalk).
 
+With an attachment mapping, a created response may include `attachmentWarning` with `status: "incomplete"` and `missing` (file names), or `status: "unverified"` when the inventory cannot be confirmed. Both keep the created Issue and its requested start behavior. The dialog keeps the Issue link visible for manual edits. An existing match never reruns the import or reports a new inventory check.
+
 Each import shares its start-time timeout signal, with client disconnect cancellation. Cancellation is not an immediate bound on all queues/cleanup. Ordinary timeout is 408; staging/stream cleanup failure remains a 500, not ordinary cancellation. Read existing Issues after uncertain outcomes.
 
 ## MCP connections

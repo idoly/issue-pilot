@@ -1853,6 +1853,11 @@ textarea {
 .dingtalk-import {
   gap: 12px;
 }
+.dingtalk-import .form-error {
+  display: block;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
 .dingtalk-note {
   margin: 0;
   color: var(--text-2);

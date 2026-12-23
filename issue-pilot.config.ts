@@ -85,7 +85,7 @@ const limits = deepFreeze({
     resultBytes: 1024 * 1024,
     // Native service_query rows returned to the model; larger evidence must be narrowed or exported.
     inlineResultBytes: 128 * 1024,
-    dingtalk: { tableFields: 200, descriptionCharacters: 8000, labelCharacters: 512 },
+    dingtalk: { tableFields: 200, attachmentGroups: 1000, descriptionCharacters: 8000, labelCharacters: 512 },
     mcp: { tools: 200 },
     dms: { databases: 20, scriptChars: 64 * 1024, firstHandshakeMs: 12_000, retryDelayMs: 1_000, maxRetryDelayMs: 5_000 },
     // In-process MySQL/PostgreSQL queries: each holds its own connection; an export streams into one Issue work file.
