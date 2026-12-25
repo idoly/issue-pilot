@@ -88,6 +88,8 @@ async function entriesIn(directory: string, budget: ScanBudget) {
 async function matchesChecksum(file: string, algorithm: "sha1" | "sha512", expected: string, signal: AbortSignal) {
   const hash = createHash(algorithm);
   await using handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+  // The request can end during open(). Passing an already-aborted signal to ReadStream can leave its error event unhandled.
+  signal.throwIfAborted();
   for await (const chunk of handle.createReadStream({ autoClose: false, signal })) hash.update(chunk);
   return hash.digest("hex") === expected;
 }

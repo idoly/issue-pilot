@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { link, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -126,6 +127,47 @@ test("Maven cleanup retains local builds, damaged downloads, links, working file
   assert.equal(await readFile(join(root, "archive.jar"), "utf8"), "unique");
 });
 
+async function createMavenDownload(root: string) {
+  const dir = join(root, ".maven-cache/repo");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "_remote.repositories"), "example.jar>central=\n");
+  await writeFile(join(dir, "example.jar"), "download");
+  await writeFile(join(dir, "example.jar.sha1"), createHash("sha1").update("download").digest("hex"));
+  return join(dir, "example.jar");
+}
+
+test("disconnecting after the cleanup body was read stops revalidation before deletion", async (t) => {
+  const f = await createApiFixture();
+  t.after(() => f.cleanup());
+  await createService(f.app, "Cache");
+  const { id } = await createIssue(f.app, "cache", "test");
+  f.engine.running.clear();
+  await createMavenDownload(issueRoot(f.root, String(id)));
+  const url = (await f.app.listen({ host: "127.0.0.1", port: 0 })) + "/api/workspaces/artifacts/";
+  const preview = async () => {
+    const response = await fetch(url + "preview", { method: "POST" });
+    assert.equal(response.status, 200);
+    return (await response.json()).artifacts;
+  };
+  const [artifact] = await preview();
+  const body = JSON.stringify({ selections: [{ issueKey: id, token: artifact.token }] });
+  const controller = new AbortController();
+  f.app.server.once("request", (_request, response) => {
+    f.engine.closeSessionHook = async () => {
+      const closed = once(response, "close", { signal: AbortSignal.timeout(5000) });
+      controller.abort();
+      await closed;
+    };
+  });
+  const clean = (signal: AbortSignal | null = null) => fetch(url + "clean", { method: "POST", headers: { "content-type": "application/json" }, body, signal });
+  await assert.rejects(clean(controller.signal), { name: "AbortError" });
+  await t.waitFor(() => assert.equal(f.engine.reservations.size, 0));
+  f.engine.closeSessionHook = undefined;
+  assert.deepEqual(await preview(), [artifact]);
+  const result = await clean();
+  assert.equal((await result.json()).removed, 1);
+});
+
 test("one preview skips busy Issues and cleanup rechecks each selected Issue without replaying partial success", async (t) => {
   const f = await createApiFixture();
   t.after(() => f.cleanup());
@@ -135,12 +177,7 @@ test("one preview skips busy Issues and cleanup rechecks each selected Issue wit
   const clean = (selections: unknown[]) => f.app.inject({ method: "POST", url: url + "clean", payload: { selections } });
   const make = async () => {
     const { id } = await createIssue(f.app, "batch", "test");
-    const dir = join(issueRoot(f.root, String(id)), ".maven-cache/repo");
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, "_remote.repositories"), "example.jar>central=\n");
-    await writeFile(join(dir, "example.jar"), "download");
-    await writeFile(join(dir, "example.jar.sha1"), createHash("sha1").update("download").digest("hex"));
-    return { key: id, file: join(dir, "example.jar") };
+    return { key: id, file: await createMavenDownload(issueRoot(f.root, String(id))) };
   };
   const first = await make();
   f.engine.running.clear();

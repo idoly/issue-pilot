@@ -211,6 +211,8 @@ Everything written after the checkpoint is lost. JSONL conversations, attachment
 
 Use project Git ignores, a tracked build manifest, the output path and file type together. Exclude HEAD/index files, nested repositories, symlinks and shared files. Maven cache downloads require both Maven Resolver remote attribution and a matching checksum. For npm and pnpm v3, match each single-link blob against both its index integrity and SHA-512 content address. Check only the Issue root and its direct hidden tool directories containing a local node_modules. Remove verified npm HTTPS fetch records before their content, only if the group is complete. Stale npm hits can break subsequent installs. Keep pnpm indexes, locally installed dependencies, Maven metadata and all unclassified files. Only remove specifically enumerated files and empty subdirectories. No tool controlled by a model invokes this operation. See [HTTP coverage](../../tests/http/workspace-artifacts.test.ts).
 
+[Checksum cancellation](../../tests/workspace/build-artifacts.test.ts) must close the file even when the request ends during open. Check cancellation after opening the descriptor and pass the signal to the stream for cancellation during reads.
+
 The read-only [usage breakdown](../../src/workspace/lifecycle.ts) uses the same allocated-block and filesystem boundary as the capacity sample. Charge private overlay data to code and exclude mounted checkout views. Directory names are estimates for display only. The remaining bytes include ordinary work files and directory metadata. Usage never authorizes deletion.
 
 ## Retention and cleanup

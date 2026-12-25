@@ -100,10 +100,11 @@ export function registerWorkspaceRoutes(context: ApiRouteContext): void {
     return workspaces.usage(requireIssue(database, request.params.key).id, authorize, request.signal);
   });
 
+  // Node's signal tracks the socket even after Fastify has consumed the request body.
   app.post("/api/workspaces/artifacts/preview", async (request) => {
     const authorize = () => requireAdmin(database, request);
     await authorize();
-    return workspaces.previewArtifacts(authorize, request.signal);
+    return workspaces.previewArtifacts(authorize, request.raw.signal ?? request.signal);
   });
   app.post("/api/workspaces/artifacts/clean", async (request) => {
     const authorize = () => requireAdmin(database, request);
@@ -120,7 +121,7 @@ export function registerWorkspaceRoutes(context: ApiRouteContext): void {
       tokens.push(token);
       groups.set(id, tokens);
     }
-    return workspaces.cleanArtifacts(groups, authorize, request.signal);
+    return workspaces.cleanArtifacts(groups, authorize, request.raw.signal ?? request.signal);
   });
 
   const transitionTarget = (body: unknown) => {
