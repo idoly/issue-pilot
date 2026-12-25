@@ -210,7 +210,7 @@ export async function checkDingtalkAttachments(
   if (typeof value !== "string" || !value.trim() || record.recordId !== table.recordId) return unknown;
   const filters = { operator: "and", operands: [{ operator: "eq", operands: [key, value] }] };
   const { baseId, tableId } = table;
-  const { files, links } = decodeDingtalkAttachments(record, field);
+  let { files, links } = decodeDingtalkAttachments(record, field);
   try {
     // Statistics cannot take recordIds. A custom text key must identify just this row.
     if (!fields.some((f) => f.id === key && f.type === "autoNumber")) {
@@ -231,25 +231,32 @@ export async function checkDingtalkAttachments(
       const keys = object(group).groupKeys;
       if (!Array.isArray(keys) || keys.length !== 1) return unknown;
       const entry = object(keys[0]);
-      if (entry.fieldId !== field || entry.recordCount !== 1) return unknown;
-      const encoded = object(object(entry.value).value).data;
+      const count = entry.recordCount;
+      if (entry.fieldId !== field || typeof count !== "number" || !Number.isSafeInteger(count) || count < 1) return unknown;
+      const { data: encoded, identifier } = object(object(entry.value).value);
       if (typeof encoded !== "string") return unknown;
       const items: unknown = JSON.parse(encoded);
       if (!Array.isArray(items) || !items.length) return unknown;
       for (const item of items) {
         const { name, resourceId, size, isLink, type } = object(item);
         // An empty attachment cell groups as one null-valued item.
-        if (name === null && resourceId === null && size === null && items.length === 1 && stats.results.length === 1) continue;
+        if (name === null && resourceId === null && size === null && count === 1 && items.length === 1 && stats.results.length === 1) continue;
         if (typeof name !== "string" || !name.trim() || name.length > limits.labelCharacters || /[/\\]|\p{Cc}/u.test(name)) return unknown;
         if (isLink === true || type === "link") {
           const index = links.findIndex((link) => link.fileName === name);
-          if (index < 0) return unknown;
+          if (index < 0 || count !== 1) return unknown;
           links.splice(index, 1);
           continue;
         }
         if (typeof resourceId !== "string" || !resourceId || !Number.isSafeInteger(size) || Number(size) < 0) return unknown;
         const index = files.findIndex((file) => file.id === resourceId && file.fileName === name && file.size === size);
-        if (index < 0) missing.push(name);
+        if (count > 1) {
+          // DingTalk groups equal filenames under one representative and counts all occurrences.
+          if (items.length !== 1 || identifier !== name || index < 0 || links.some((link) => link.fileName === name)) return unknown;
+          const matches = files.filter((file) => file.fileName === name);
+          if (matches.length !== count || matches.some((file) => !file.id) || new Set(matches.map((file) => file.id)).size !== count) return unknown;
+          files = files.filter((file) => file.fileName !== name);
+        } else if (index < 0) missing.push(name);
         else files.splice(index, 1);
       }
     }

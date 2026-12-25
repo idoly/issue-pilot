@@ -460,6 +460,32 @@ test("DingTalk reports a file missing from the record without downloading statis
   }
 });
 
+test("a filename group with one representative keeps both distinct attachments from the selected row", async (t) => {
+  const f = await fixture();
+  t.after(() => f.cleanup());
+  const base = "https://alidocs2.oss-cn-zhangjiakou.aliyuncs.com/";
+  const name = "image.png";
+  f.state.row.cells.attachments = [
+    { resourceId: "a", filename: name, size: 3, url: base + "one" },
+    { resourceId: "b", filename: name, size: 5, url: base + "other" },
+  ];
+  const data = JSON.stringify([{ resourceId: "b", name, size: 5 }]);
+  f.state.stats = { data: { results: [{ groupKeys: [{ fieldId: "attachments", recordCount: 2, value: { value: { identifier: name, data } } }] }] } };
+  const download = t.mock.method(globalThis, "fetch", async (input: string | URL | Request) => new Response(String(input).slice(base.length)));
+  const result = await f.submit();
+  assert.equal(result.statusCode, 200, result.body);
+  assert.equal(result.json().attachmentWarning, undefined);
+  const url = "/api/issues/" + result.json().issueKey;
+  const { attachments } = (await f.app.inject({ url })).json();
+  const contents = [];
+  for (const file of attachments) {
+    assert.equal(file.fileName, name);
+    contents.push((await f.app.inject({ url: url + "/attachments/" + file.id })).body);
+  }
+  assert.deepEqual(contents.sort(), ["one", "other"]);
+  assert.equal(download.mock.callCount(), 2);
+});
+
 test("an unavailable attachment inventory warns on creation without losing the connection cleanup receipt", async () => {
   const f = await fixture();
   try {

@@ -88,6 +88,16 @@ test("DingTalk checks even empty cells, handles links, and compares files by ide
   assert.deepEqual(await check([], [group(file)]), { status: "incomplete", missing: ["card.md"] });
   assert.equal(await check(files, [group(link), group(file)]), undefined);
   assert.deepEqual(await check(files, [group(other), group(link), group(file)]), { status: "incomplete", missing: ["card.md"] });
+  const sameName = [file, { ...other, size: 12 }].map((entry) => ({ ...entry, filename: entry.name, url: "https://example.test/doc" }));
+  const grouped = (recordCount: number, item = file, identifier = file.name) => ({
+    groupKeys: [{ fieldId: "a", recordCount, value: { value: { identifier, data: JSON.stringify([item]) } } }],
+  });
+  assert.equal(await check(sameName, [grouped(2)]), undefined);
+  assert.deepEqual(await check(sameName, [grouped(2), group({ ...file, name: "missing.html", resourceId: "html" })]), { status: "incomplete", missing: ["missing.html"] });
+  for (const result of [grouped(1), grouped(3), grouped(2, other), grouped(2, file, "different"), grouped(2, { ...file, resourceId: "unknown" })])
+    assert.deepEqual(await check(sameName, [result]), { status: "unverified" });
+  assert.deepEqual(await check([sameName[0], sameName[0]], [grouped(2)]), { status: "unverified" });
+  assert.deepEqual(await check(files, [grouped(2), group(link)]), { status: "unverified" });
   for (const groups of [
     [],
     [group(other)],
