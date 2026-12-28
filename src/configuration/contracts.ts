@@ -115,3 +115,8 @@ export interface ApplicationParameterUpdate {
   issueSearch?: IssueSearchConfigurationUpdate;
 }
 export type ApplicationParameterEditorState = ApplicationParameterState & { issueSearch: IssueSearchConfiguration };
+
+export interface TicketOpsCredentials {
+  baseUrl: string;
+  token: string;
+}

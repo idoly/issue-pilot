@@ -1,4 +1,4 @@
-import type { ApplicationParameterOverrides, DingtalkUserSettings } from "../configuration/contracts.ts";
+import type { TicketOpsCredentials, ApplicationParameterOverrides, DingtalkUserSettings } from "../configuration/contracts.ts";
 import type { IssueSearchSettings } from "../search/contracts.ts";
 import type { DingtalkColumns } from "../mcp/dingtalk-contracts.ts";
 import { SCOPE_TRANSITION_ACTIONS, type ScopeTransitionAction } from "../workspace/scope-contracts.ts";
@@ -59,6 +59,7 @@ export const userCredentials = sqliteTable("user_credentials", {
   subject: text("subject")
     .primaryKey()
     .references(() => subjects.subject, { onDelete: "cascade" }),
+  ticketops: json<TicketOpsCredentials>("ticketops"),
   modelCredentials: json<PersonalModelCredentials>("model_credentials"),
   productionDmsUrl: text("production_dms_url").notNull().default(""),
   productionDmsAuthorization: text("production_dms_authorization").notNull().default(""),
@@ -275,11 +276,12 @@ export const issueKeySequences = sqliteTable("issue_key_sequences", { day: text(
   check("issue_key_sequence_range", sql`${table.lastValue} between 1 and 9007199254740991`),
 ]);
 
-export const dingtalkIssueImports = sqliteTable(
-  "dingtalk_issue_imports",
+export const issueImports = sqliteTable(
+  "issue_imports",
   {
-    baseId: text("base_id").notNull(),
-    tableId: text("table_id").notNull(),
+    provider: text("provider", { enum: ["dingtalk", "ticketops"] }).notNull(),
+    namespace: text("namespace").notNull(),
+    collection: text("collection").notNull(),
     recordId: text("record_id").notNull(),
     issueId: text("issue_id")
       .notNull()
@@ -292,7 +294,7 @@ export const dingtalkIssueImports = sqliteTable(
       .notNull()
       .$defaultFn(() => new Date()),
   },
-  (table) => [primaryKey({ columns: [table.baseId, table.tableId, table.recordId] }), index("dingtalk_issue_imports_issue_idx").on(table.issueId)],
+  (table) => [primaryKey({ columns: [table.provider, table.namespace, table.collection, table.recordId] }), index("issue_imports_issue_idx").on(table.issueId)],
 );
 
 export const issueServiceScopes = sqliteTable(

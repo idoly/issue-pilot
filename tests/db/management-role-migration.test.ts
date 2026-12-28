@@ -32,13 +32,13 @@ test("grants global management only to the specified user without changing busin
     const migrated = db.client.prepare("SELECT * FROM user_credentials ORDER BY subject").all();
     // Later migrations add an empty personal model group without a global model to derive it from, 0082 removes the
     // retired per-provider keys after their offline export, and 0086 drops the personal Dgate columns that 0085 added.
-    assert.ok(migrated.every((row) => row.model_credentials === null && !("dgate_endpoint" in row) && !("dgate_token" in row)));
+    assert.ok(migrated.every((row) => row.model_credentials === null && row.ticketops === null && !("dgate_endpoint" in row) && !("dgate_token" in row)));
     assert.equal(
       migrated.some((row) => "model_api_keys" in row),
       false,
     );
     assert.deepEqual(
-      migrated.map(({ revision: _revision, model_credentials: _model, ...row }) => row),
+      migrated.map(({ revision: _revision, model_credentials: _model, ticketops: _ticketops, ...row }) => row),
       credentials,
     );
     assert.throws(() => db.client.exec("UPDATE subjects SET role='admin'"), /CHECK constraint/);

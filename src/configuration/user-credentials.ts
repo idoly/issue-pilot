@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, getColumns } from "drizzle-orm";
 import { parseDmsConnectionConfiguration, parseSlsConnectionConfiguration } from "../capabilities/registry.ts";
 import type { Database, DatabaseReader } from "../db/client.ts";
 import { credentialOwnerSubject, type CapabilityName, type DeploymentConfig, type StoredDeploymentConfig, type DmsCredentials, type SlsCredentials } from "../domain/contracts.ts";
@@ -11,17 +11,20 @@ export async function loadIssueCredentialOwner(database: Database, issueId: stri
   return issueCredentialOwner(database, issue);
 }
 
+// TicketOps belongs only to the importing caller. Keep the token out of Agent round inputs.
+const { ticketops: _ticketops, ...roundCredentials } = getColumns(userCredentials);
+
 /** The active credential owner of an Issue row and their personal credentials, read synchronously within the caller's snapshot. */
 export function issueCredentialOwner(reader: DatabaseReader, issue: Pick<typeof issues.$inferSelect, "reporterSubject" | "assigneeSubject">) {
   const subject = credentialOwnerSubject(issue);
   const [user] = reader.select().from(subjects).where(eq(subjects.subject, subject)).limit(1).all();
   if (!user?.active) throw new Error("issue_credential_owner_inactive");
-  const [credentials] = reader.select().from(userCredentials).where(eq(userCredentials.subject, subject)).limit(1).all();
+  const [credentials] = reader.select(roundCredentials).from(userCredentials).where(eq(userCredentials.subject, subject)).limit(1).all();
   return { user, credentials };
 }
 
 type CredentialGroup<Value> = { ok: true; value: Value } | { ok: false; error: string };
-type PersonalCredentials = typeof userCredentials.$inferSelect;
+type PersonalCredentials = Omit<typeof userCredentials.$inferSelect, "ticketops">;
 type ConfiguredCapabilities = Pick<StoredDeploymentConfig, "dms" | "sls">;
 export type SharedCredentials = { dms?: DmsCredentials | null; sls?: SlsCredentials | null };
 
@@ -163,9 +166,10 @@ export function resolveIssueCapabilities(configuration: ConfiguredCapabilities, 
   return { configuration: resolved, errors };
 }
 
-export function credentialStatus(credentials?: PersonalCredentials) {
+export function credentialStatus(credentials?: typeof userCredentials.$inferSelect) {
   const model = credentials?.modelCredentials;
   return {
+    ...(credentials?.ticketops ? { ticketops: credentials.ticketops } : {}),
     model: model ? { ...model } : null,
     gitSshConfigured: Boolean(credentials?.gitPrivateKey),
     gitPrivateKey: credentials?.gitPrivateKey ?? "",

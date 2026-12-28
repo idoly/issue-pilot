@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { AgentController } from "../agent/contracts.ts";
 import type { DatabaseConnection, DatabaseReader } from "../db/client.ts";
-import { dingtalkIssueImports, environments, issues, serviceDeployments, services } from "../db/schema.ts";
+import { issueImports, environments, issues, serviceDeployments, services } from "../db/schema.ts";
 import { credentialOwnerSubject, issueScopeForWorkMode, ISSUE_WORK_MODES, requiresDeveloperOwner, type IssueWorkMode } from "../domain/contracts.ts";
 import { DomainError } from "../domain/errors.ts";
 import { choice, closedRecord, text } from "../domain/input.ts";
 import { IssueCreatedError } from "./creation-receipt.ts";
-import { createIssueRecord, type DingtalkImportClaim } from "./create.ts";
+import { createIssueRecord, type IssueImportClaim } from "./create.ts";
 import { ISSUE_FORM_FIELDS, parseIssueMetadataInput, parseRelatedIssueKeys, requireDevelopmentOwner, validateRelatedIssues } from "./form-input.ts";
 import { removePendingAttachments, type PendingAttachment } from "../workspace/attachments.ts";
 
@@ -25,6 +25,15 @@ export async function resolveCreationScope(db: DatabaseReader, workMode: IssueWo
   return { type: scope.issueType, environment, serviceId: service.id };
 }
 
+export function findImportedIssue(db: DatabaseReader, source: IssueImportClaim) {
+  return db
+    .select({ issue: issues })
+    .from(issueImports)
+    .innerJoin(issues, eq(issues.id, issueImports.issueId))
+    .where(and(eq(issueImports.provider, source.provider), eq(issueImports.namespace, source.namespace), eq(issueImports.collection, source.collection), eq(issueImports.recordId, source.recordId)))
+    .get()?.issue;
+}
+
 export async function createIssue(
   context: { database: DatabaseConnection; engine: AgentController; stateRoot: string; runScopeExclusive<T>(operation: () => Promise<T>): Promise<T> },
   input: Record<string, unknown>,
@@ -32,7 +41,7 @@ export async function createIssue(
     authorize: (mode: IssueWorkMode) => Promise<string>;
     attachments: PendingAttachment[];
     onCleanupError: (error: unknown) => void;
-    dingtalk?: DingtalkImportClaim;
+    importSource?: IssueImportClaim;
     startAgent?: boolean;
     signal?: AbortSignal;
     now?: () => Date;
@@ -46,15 +55,10 @@ export async function createIssue(
     return await context.runScopeExclusive(async () => {
       await options.authorize(mode);
       options.signal?.throwIfAborted();
-      const source = options.dingtalk;
+      const source = options.importSource;
       if (source) {
-        const [existing] = await db
-          .select({ issue: issues })
-          .from(dingtalkIssueImports)
-          .innerJoin(issues, eq(issues.id, dingtalkIssueImports.issueId))
-          .where(and(eq(dingtalkIssueImports.baseId, source.baseId), eq(dingtalkIssueImports.tableId, source.tableId), eq(dingtalkIssueImports.recordId, source.recordId)))
-          .limit(1);
-        if (existing) return { created: false, issue: existing.issue };
+        const existing = findImportedIssue(db, source);
+        if (existing) return { created: false, issue: existing };
       }
       if (Object.hasOwn(input, "environmentKey") || Object.hasOwn(input, "type")) throw new DomainError("issue_create_scope_contract_invalid", "bad_request");
       closedRecord(input, [...ISSUE_FORM_FIELDS, "serviceKey", "workMode"], "invalid_issue");
@@ -75,7 +79,7 @@ export async function createIssue(
           attachments: options.attachments,
           values: { ...metadata, environmentId: environment.id, type, serviceId },
           now: options.now?.() ?? new Date(),
-          ...(source ? { dingtalk: source } : {}),
+          ...(source ? { importSource: source } : {}),
         });
         // Once the record returns, neither scheduling nor assembling a response can undo creation.
         try {

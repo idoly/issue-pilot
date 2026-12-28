@@ -1,5 +1,3 @@
-import type { EnvironmentKind, IssuePriority, IssueWorkMode, UserRole } from "../domain/contracts.ts";
-
 export interface DingtalkTable {
   baseId: string;
   tableId: string;
@@ -25,33 +23,4 @@ export interface DingtalkIssueRecord {
   attachments?: Array<{ id: string; fileName: string; size: number }>;
   creatable: boolean;
   reason?: string;
-}
-interface DingtalkUser {
-  subject: string;
-  name: string;
-  email: string;
-  role: UserRole;
-  isAdmin?: boolean;
-}
-export interface DingtalkSourceResponse {
-  user: DingtalkUser;
-  url: string;
-  environment?: EnvironmentKind;
-  connection: { available: boolean; name: string };
-}
-export interface DingtalkImportInput {
-  url: string;
-  workMode: IssueWorkMode;
-  serviceKey: string;
-  priority: IssuePriority;
-  startAgent: boolean;
-  assigneeSubject?: string | null;
-}
-export interface DingtalkImportResponse {
-  user: DingtalkUser;
-  status: "created" | "existing";
-  issueKey: string;
-  assignee?: DingtalkUser;
-  connectionCleanup?: "failed";
-  attachmentWarning?: { status: "incomplete"; missing: string[] } | { status: "unverified" };
 }

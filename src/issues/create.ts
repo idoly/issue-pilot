@@ -3,12 +3,12 @@ import { sql } from "drizzle-orm";
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { OperationError } from "../operation-error.ts";
 import type { Database } from "../db/client.ts";
-import { dingtalkIssueImports, issueCcRecipients, issueKeySequences, issueRelations, issueWorkspaces, issues } from "../db/schema.ts";
+import { issueImports, issueCcRecipients, issueKeySequences, issueRelations, issueWorkspaces, issues } from "../db/schema.ts";
 import type { IssuePriority, IssueType } from "../domain/contracts.ts";
 import { claimIssueRoot, removeEmptyIssueRoot } from "../workspace/state.ts";
 import { insertPublishedAttachments, publishPendingAttachments, removeWrittenAttachments, type PendingAttachment } from "../workspace/attachments.ts";
 
-export type DingtalkImportClaim = Pick<typeof dingtalkIssueImports.$inferInsert, "baseId" | "tableId" | "recordId" | "sourceUrl">;
+export type IssueImportClaim = Pick<typeof issueImports.$inferInsert, "provider" | "namespace" | "collection" | "recordId" | "sourceUrl">;
 
 export interface NewIssueValues {
   title: string;
@@ -30,7 +30,7 @@ export interface CreateIssueRecordInput {
   reporterSubject: string;
   relatedIssueIds: string[];
   attachments: PendingAttachment[];
-  dingtalk?: DingtalkImportClaim;
+  importSource?: IssueImportClaim;
   now?: Date;
 }
 
@@ -89,10 +89,10 @@ export async function createIssueRecord(input: CreateIssueRecordInput): Promise<
       const relations = input.relatedIssueIds.map((relatedIssueId) => ({ issueId, relatedIssueId }));
       if (relations.length) transaction.insert(issueRelations).values(relations).run();
       transaction.insert(issueWorkspaces).values({ issueId: insertedIssue!.id }).run();
-      if (input.dingtalk)
+      if (input.importSource)
         transaction
-          .insert(dingtalkIssueImports)
-          .values({ ...input.dingtalk, issueId: insertedIssue!.id, importedBy: input.reporterSubject })
+          .insert(issueImports)
+          .values({ ...input.importSource, issueId: insertedIssue!.id, importedBy: input.reporterSubject })
           .run();
       insertPublishedAttachments(transaction, insertedIssue!.id, input.reporterSubject, publishedAttachments);
       return insertedIssue!;

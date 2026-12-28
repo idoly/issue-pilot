@@ -161,10 +161,16 @@ GET /api/config returns each deployment's database target identity (field `dbhub
 
 | Route | Access and behavior |
 | --- | --- |
-| GET /api/me/credentials | Active current user; stored personal values: model selection with key, gitSshConfigured and gitPrivateKey (empty for non-developers), DMS/SLS values with configured flags, and `revision` |
-| PUT /api/me/credentials | `{expectedRevision, model?, git?, production?}`; at least one group; an omitted group keeps its stored values. Every save advances the one personal revision. `git` requires the developer role; the other groups are open to every role |
+| GET /api/me/credentials | Active current user; stored personal values: model selection with key, gitSshConfigured and gitPrivateKey (empty for non-developers), DMS/SLS values with configured flags, optional `ticketops` with `baseUrl` and `token`, and `revision` |
+| PUT /api/me/credentials | `{expectedRevision, model?, git?, production?, ticketops?}`; at least one group; an omitted group keeps its stored values. Every save advances the one personal revision. `git` requires the developer role; the other groups are open to every role |
 
 `invalid_credential_update` (unknown mode or fields) is 400 and a stale personal revision is `configuration_changed` (409); a refused PUT writes nothing. Rules: [Configuration](CONFIGURATION.md#secret-mutation-and-projection). Owner: [user-routes.ts](../../src/http/user-routes.ts).
+
+## TicketOps import
+
+`PUT /api/me/credentials` accepts `ticketops: {mode:"replace", baseUrl, token}` or `ticketops: {mode:"clear"}`. [Identity verification](CONFIGURATION.md#ticketops-import) happens outside the scope queue. Saving checks the personal revision inside the queue.
+
+`GET /api/ticketops/source` reports the caller and availability without contacting TicketOps or returning credentials. `POST /api/ticketops/import` and the inbound `ticketops_import` tool share [DingTalk import](#dingtalk-import) fields, start defaults, duplicate handling, cancellation and creation receipts. The `url` field accepts a same-site `/tickets/{ticket_no}` or `/bugs/{id}` link, a ticket number or a BUG-prefixed number. Match a Bug number exactly in paged results and verify the detail identity. Strip query and fragment from stored links. Missing download identifiers produce an incomplete attachment warning. Failed downloads and size mismatches abort creation.
 
 ## DingTalk import
 
@@ -233,7 +239,7 @@ History offsets count visible events on the selected branch, not raw JSONL entri
 
 /mcp supports stateless Streamable HTTP POST only; GET/DELETE return 405. It uses HTTP-selected identity. The Web endpoint configuration page generates the client entry (`mcpServers.issue-pilot`, `type: http`, with the `X-Issue-Pilot-Subject` header) for Pi, Cursor, Claude Code, VS Code and Codex.
 
-Tools: services_list, users_list, issues_search, issue_get, issue_create, issue_message, issue_conversation, dingtalk_import, attachment_read, work_files, work_file_read. Discover users/services first. Success JSON is in content[].text; HTTP 200 can still carry isError=true.
+Tools: services_list, users_list, issues_search, issue_get, issue_create, issue_message, issue_conversation, dingtalk_import, ticketops_import, attachment_read, work_files, work_file_read. Discover users/services first. Success JSON is in content[].text; HTTP 200 can still carry isError=true.
 
 - Base64 has no data prefix. Root default: at most 20 attachments, 20 MiB each and decoded aggregate.
 - Raw JSON request budget is 32 MiB, enforced before parsing; tool-level budget failures can be isError. Do not split/repeat creation on failure.
@@ -258,7 +264,7 @@ Ordinary errors usually return {"error":"stable_code"}; framework routing errors
 | 500 missing/invalid root or session | Preserve state, inspect; do not recreate |
 | Rollback/finalize/post-commit failure | Do not assume complete rollback or safe retry |
 
-After ordinary creation commits, failure to confirm enqueue or read the summary returns HTTP 500 with `{error, outcome:"committed", issueKey}`. `issue_created_enqueue_unconfirmed` does not mean the Agent definitely did or did not start. `issue_created_summary_unavailable` means the response projection failed. Open the returned key; never repeat creation to repair its receipt. Inbound MCP preserves these receipts as JSON text in an error result. Ordinary creation has no generic client idempotency key; Agent messages use the scoped admission IDs above. Lost responses do not prove no effect. Read Issues/conversations/files first. DingTalk source deduplication does not generalize to other mutations.
+After ordinary creation commits, failure to confirm enqueue or read the summary returns HTTP 500 with `{error, outcome:"committed", issueKey}`. `issue_created_enqueue_unconfirmed` does not mean the Agent definitely did or did not start. `issue_created_summary_unavailable` means the response projection failed. Open the returned key; never repeat creation to repair its receipt. Inbound MCP preserves these receipts as JSON text in an error result. Ordinary creation has no generic client idempotency key; Agent messages use the scoped admission IDs above. Lost responses do not prove no effect. Read Issues/conversations/files first. Source deduplication applies only to DingTalk and TicketOps imports.
 
 Configuration revisions, source hashes and Git CAS protect different facts. Do not apply one retry/locking rule everywhere. Fixture tests do not prove comprehensive real-model/external-service safety.
 

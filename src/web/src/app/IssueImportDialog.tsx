@@ -1,11 +1,12 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js";
 import { Button, Input, Modal, Select } from "../ui";
 import {
-  importDingtalkRecords,
+  importIssueRecord,
   issueScopeForWorkMode,
-  loadDingtalkSource,
-  type DingtalkImportResponse,
-  type DingtalkSourceResponse,
+  loadImportSource,
+  type ImportProvider,
+  type IssueImportResponse,
+  type ImportSourceResponse,
   type IssuePriority,
   type IssueWorkMode,
   type Person,
@@ -18,6 +19,19 @@ import { availableWorkModes, priorityOptions, servicesForWorkMode } from "./mode
 import { errorText, type ErrorTexts } from "./error-text";
 
 const errors: ErrorTexts = {
+  invalid_ticketops_url: "请粘贴本人配置站点的工单或 Bug 详情链接，或输入编号。",
+  configuration_changed: "导入期间个人凭证已更改，请核对后重新导入。",
+  ticketops_read_failed: "TicketOps 读取失败，请检查网络和记录访问权限。",
+  ticketops_record_not_found: "未找到对应的 TicketOps 记录，请核对编号和访问权限。",
+  ticketops_bug_ambiguous: "有多个匹配的 Bug，请使用详情链接。",
+  ticketops_record_too_long: "内容超出工单长度限制，请核对原记录后手工创建。",
+  ticketops_response_too_large: "TicketOps 返回的内容过大，请核对原记录。",
+  invalid_ticketops_response: "TicketOps 返回的记录与输入不符或内容不完整，请核对原记录。",
+  ticketops_manual_match_ambiguous: "同一服务和环境中有多个匹配的手工工单，请先核对工单再导入。",
+  ticketops_attachment_download_failed: "附件下载失败，工单未创建，可重试。",
+  ticketops_attachment_size_changed: "附件大小已变化，请重试。",
+  invalid_ticketops_attachments: "TicketOps 附件信息不完整或超出大小限制，请核对原记录。",
+  ticketops_request_cancelled_or_timed_out: "导入已取消或超时，请先核对是否已有工单。",
   invalid_dingtalk_record_url: "请输入包含 dentryUuid、sheetId 和 rowId 的钉钉单条记录链接。",
   dingtalk_configuration_invalid: "钉钉配置无效，请检查钉钉偏好配置。",
   dingtalk_connection_failed: "钉钉连接失败，请检查连接和凭证。",
@@ -36,14 +50,14 @@ const errors: ErrorTexts = {
   developer_role_required: "当前用户无权使用所选处理方式。",
 };
 const message = (error: unknown) => (error instanceof Error ? errorText(error, errors, "导入失败，请检查配置后重试。") : "导入失败，请重试。");
-const attachmentNotice = (warning: NonNullable<DingtalkImportResponse["attachmentWarning"]>) =>
+const attachmentNotice = (warning: NonNullable<IssueImportResponse["attachmentWarning"]>) =>
   warning.status === "incomplete" ? `以下附件未导入，请打开工单补传原件：${warning.missing.join("、")}` : "未能核对钉钉附件，请打开工单与原记录核对。";
 
 /**
- * The DingTalk import dialog for the "新建" menu. The caller owns `open`; an identity change closes it so
+ * The shared import dialog for the "新建" menu. The caller selects the provider; an identity change closes it so
  * no import is started or reported under the previous identity.
  */
-export function DingtalkImport(props: { open: boolean; onClose: () => void; onOpenIssue: (key: string) => boolean }) {
+export function IssueImport(props: { provider: ImportProvider | null; onClose: () => void; onOpenIssue: (key: string) => boolean }) {
   const { currentUser } = useApplicationResources();
   createEffect(
     () => currentUser()?.subject,
@@ -51,17 +65,20 @@ export function DingtalkImport(props: { open: boolean; onClose: () => void; onOp
       if (previous !== undefined && subject !== previous) props.onClose();
     },
   );
-  return <Show when={props.open && currentUser()}>{(user) => <DingtalkImportDialog user={user()} onClose={props.onClose} onOpenIssue={props.onOpenIssue} />}</Show>;
+  return <Show when={props.provider && currentUser()}>{(user) => <IssueImportDialog provider={props.provider!} user={user()} onClose={props.onClose} onOpenIssue={props.onOpenIssue} />}</Show>;
 }
 
-export function DingtalkImportDialog(props: { user: Person; onClose: () => void; onOpenIssue: (key: string) => boolean }) {
+function IssueImportDialog(props: { provider: ImportProvider; user: Person; onClose: () => void; onOpenIssue: (key: string) => boolean }) {
   const { catalog } = useApplicationResources(),
-    subject = untrack(() => props.user.subject);
-  const [source, setSource] = createSignal<DingtalkSourceResponse | null>(null);
+    subject = untrack(() => props.user.subject),
+    provider = untrack(() => props.provider);
+  const ticketops = provider === "ticketops";
+  const label = ticketops ? "TicketOps 工单或 Bug（链接或编号）" : "钉钉记录链接";
+  const [source, setSource] = createSignal<ImportSourceResponse | null>(null);
   const [url, setUrl] = createSignal("");
   const [busy, setBusy] = createSignal<"defaults" | "import" | "">("defaults");
   const [error, setError] = createSignal("");
-  const [results, setResults] = createSignal<DingtalkImportResponse[]>([]);
+  const [results, setResults] = createSignal<IssueImportResponse[]>([]);
   const [workMode, setWorkMode] = createSignal<IssueWorkMode>("production_analysis");
   const [service, setService] = createSignal("");
   const [priority, setPriority] = createSignal<IssuePriority>("p2");
@@ -85,13 +102,13 @@ export function DingtalkImportDialog(props: { user: Person; onClose: () => void;
   const defaults = async () => {
     const task = begin();
     try {
-      const response = await loadDingtalkSource(task.signal);
+      const response = await loadImportSource(provider, task.signal);
       if (!current(task)) return;
       if (response.user.subject !== subject) throw new Error("invalid_current_subject");
       setSource(response);
       setUrl(response.url);
       // An unavailable connection has no import path; say why instead of leaving the button disabled silently.
-      setError(response.connection.available ? "" : "尚未配置可用的钉钉导入连接，请联系管理员在全局 MCP 连接中配置。");
+      setError(response.connection.available ? "" : ticketops ? errorText(new Error("ticketops_not_configured")) : "尚未配置可用的钉钉导入连接，请联系管理员在全局 MCP 连接中配置。");
       if (response.environment) setWorkMode(modes().find((mode) => issueScopeForWorkMode(mode.value).environmentKind === response.environment)?.value ?? workMode());
     } catch (error) {
       if (current(task)) setError(message(error));
@@ -107,7 +124,7 @@ export function DingtalkImportDialog(props: { user: Person; onClose: () => void;
     setBusy("import");
     setError("");
     try {
-      const response = await importDingtalkRecords({ url: url().trim(), serviceKey: service(), workMode: workMode(), priority: priority(), startAgent: true }, task.signal);
+      const response = await importIssueRecord(provider, { url: url().trim(), serviceKey: service(), workMode: workMode(), priority: priority(), startAgent: true }, task.signal);
       if (!current(task)) return;
       if (response.user.subject !== subject) throw new Error("invalid_current_subject");
       setResults((values) => [...values.filter((row) => row.issueKey !== response.issueKey), response]);
@@ -135,14 +152,14 @@ export function DingtalkImportDialog(props: { user: Person; onClose: () => void;
   return (
     <Modal
       open
-      title="导入"
+      title={ticketops ? "从 TicketOps 导入" : "导入"}
       width={800}
       onOk={() => {
         void submit();
       }}
       onCancel={requestClose}
       footer={
-        <div class="dingtalk-footer">
+        <div class="issue-import-footer">
           <Button onClick={requestClose}>关闭</Button>
           <Button
             type="primary"
@@ -157,14 +174,14 @@ export function DingtalkImportDialog(props: { user: Person; onClose: () => void;
         </div>
       }
     >
-      <div class="dingtalk-import user-form">
+      <div class="issue-import user-form">
         <label>
-          <span>钉钉记录链接</span>
+          <span>{label}</span>
           <Input
-            aria-label="钉钉记录链接"
+            aria-label={label}
             value={url()}
             disabled={Boolean(busy())}
-            placeholder="https://alidocs.dingtalk.com/notable/record?dentryUuid=…&rowId=…&sheetId=…"
+            placeholder={ticketops ? "粘贴详情链接，或输入工单号、Bug 编号" : "https://alidocs.dingtalk.com/notable/record?dentryUuid=…&rowId=…&sheetId=…"}
             onValueChange={(value) => {
               setUrl(value);
               // Keep the unavailable-connection explanation (and its retry) while the user edits the link.
@@ -172,7 +189,7 @@ export function DingtalkImportDialog(props: { user: Person; onClose: () => void;
             }}
           />
         </label>
-        <div class="dingtalk-fields">
+        <div class="issue-import-fields">
           <label>
             <span>入口服务</span>
             <Select aria-label="导入工单服务" value={service()} disabled={Boolean(busy())} options={services().map((service) => ({ value: service.key, label: service.name }))} onChange={setService} />
@@ -186,7 +203,7 @@ export function DingtalkImportDialog(props: { user: Person; onClose: () => void;
             <Select aria-label="导入工单优先级" value={priority()} disabled={Boolean(busy())} options={priorityOptions} onChange={setPriority} />
           </label>
         </div>
-        <p class="dingtalk-note">导入这条记录和可下载的附件。重复导入只显示已有工单，不会补传附件。</p>
+        <p class="issue-import-note">导入这条记录和可下载的附件。重复导入只显示已有工单，不会补传附件。</p>
         <For each={results()}>
           {(row) => (
             <p role="status">

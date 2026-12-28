@@ -3,7 +3,8 @@ import { parseDmsConnectionConfiguration, parseSlsConnectionConfiguration } from
 import { and, asc, desc, eq } from "drizzle-orm";
 
 import { subjects, userCredentials } from "../db/schema.ts";
-import { CAPABILITY_CREDENTIAL_FIELDS } from "../configuration/contracts.ts";
+import { openTicketOps, ticketOpsCredentials } from "../configuration/ticketops.ts";
+import { type TicketOpsCredentials, CAPABILITY_CREDENTIAL_FIELDS } from "../configuration/contracts.ts";
 import {
   clearSharedCredentialUpdate,
   credentialStatus,
@@ -120,8 +121,18 @@ export function registerUserRoutes(context: Pick<ApiRouteContext, "app" | "datab
     const input = record(request.body);
     // Personal model groups are open to every role; SSH identities serve development Issues only.
     if (input.git) await requireDeveloper(database, request);
-    if (Object.keys(input).some((key) => !["model", "git", "production", "expectedRevision"].includes(key)) || (!input.model && !input.git && !input.production))
+    if (Object.keys(input).some((key) => !["model", "git", "production", "ticketops", "expectedRevision"].includes(key)) || (!input.model && !input.git && !input.production && !input.ticketops))
       throw new DomainError("invalid_user_credentials", "bad_request");
+    let ticketops: TicketOpsCredentials | null | undefined;
+    if (input.ticketops !== undefined) {
+      const update = closedRecord(input.ticketops, ["mode", "baseUrl", "token"], "invalid_credential_update");
+      if (update.mode === "clear" && Object.keys(update).length === 1) ticketops = null;
+      else if (update.mode === "replace") {
+        ticketops = ticketOpsCredentials(update);
+        // Do not hold the scope queue while waiting on a remote identity check.
+        await openTicketOps(ticketops);
+      } else throw new DomainError("invalid_credential_update", "bad_request");
+    }
     let modelUpdate: { selection: AgentModelSelection; apiKey?: string } | null | undefined;
     if (input.model) {
       const model = record(input.model);
@@ -138,6 +149,7 @@ export function registerUserRoutes(context: Pick<ApiRouteContext, "app" | "datab
         checkRevision(input.expectedRevision, existing?.revision ?? 0);
         const values = {
           revision: (existing?.revision ?? 0) + 1,
+          ticketops: ticketops === undefined ? (existing?.ticketops ?? null) : ticketops,
           modelCredentials: existing?.modelCredentials ?? null,
           gitPrivateKey: existing?.gitPrivateKey ?? "",
           productionDmsUrl: existing?.productionDmsUrl ?? "",

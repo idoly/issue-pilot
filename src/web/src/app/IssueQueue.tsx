@@ -3,8 +3,8 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, onCleanup,
 
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/solid/menu";
 import { ChevronDown, ChevronRight, Download, Pin, Plus, Search } from "../ui/icons";
-import { DingtalkImport } from "./DingtalkImportDialog";
-import { listIssuePins, setIssuePinned } from "../data/client";
+import { IssueImport } from "./IssueImportDialog";
+import { type ImportProvider, listIssuePins, setIssuePinned } from "../data/client";
 import { CreateIssueDialog } from "./CreateIssueDialog";
 import { createLatestTask } from "../data/latest";
 import { errorText } from "./error-text";
@@ -205,7 +205,7 @@ export function IssueQueue(props: {
   });
   let openCreate: (() => void) | undefined;
   const openCreateIssue = () => openCreate?.();
-  const [dingtalkOpen, setDingtalkOpen] = createSignal(false);
+  const [importProvider, setImportProvider] = createSignal<ImportProvider | null>(null);
   const emptyQueue = () => (
     <Show when={allScopeCount()} fallback={<div class="queue-empty">没有匹配的工单</div>}>
       {(count) => (
@@ -238,9 +238,13 @@ export function IssueQueue(props: {
                 <Plus size={14} aria-hidden="true" />
                 新建工单
               </MenuItem>
-              <MenuItem value="dingtalk" onSelect={() => setDingtalkOpen(true)}>
+              <MenuItem value="dingtalk" onSelect={() => setImportProvider("dingtalk")}>
                 <Download size={14} aria-hidden="true" />
                 从钉钉导入
+              </MenuItem>
+              <MenuItem value="ticketops" onSelect={() => setImportProvider("ticketops")}>
+                <Download size={14} aria-hidden="true" />
+                从 TicketOps 导入
               </MenuItem>
             </MenuContent>
           </Menu>
@@ -397,7 +401,7 @@ export function IssueQueue(props: {
           props.onSelect(issue.id);
         }}
       />
-      <DingtalkImport open={dingtalkOpen()} onClose={() => setDingtalkOpen(false)} onOpenIssue={props.onOpenIssue} />
+      <IssueImport provider={importProvider()} onClose={() => setImportProvider(null)} onOpenIssue={props.onOpenIssue} />
     </aside>
   );
 }

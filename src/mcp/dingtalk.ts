@@ -1,7 +1,8 @@
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
 import { DomainError, type DomainErrorCategory } from "../domain/errors.ts";
+import type { IssueImportResponse } from "../http/contracts.ts";
 import type { McpSession } from "./client.ts";
-import { DINGTALK_COLUMNS, type DingtalkTable, type DingtalkField, type DingtalkColumns, type DingtalkRecord, type DingtalkIssueRecord, type DingtalkImportResponse } from "./dingtalk-contracts.ts";
+import { DINGTALK_COLUMNS, type DingtalkTable, type DingtalkField, type DingtalkColumns, type DingtalkRecord, type DingtalkIssueRecord } from "./dingtalk-contracts.ts";
 
 const limits = issuePilotConfig.limits.capability.dingtalk;
 /** DingTalk gateway failures default to upstream errors; input, missing-record and snapshot refusals declare their own category. */
@@ -201,7 +202,7 @@ export async function checkDingtalkAttachments(
   fields: DingtalkField[],
   columns: DingtalkColumns,
   record: DingtalkRecord,
-): Promise<DingtalkImportResponse["attachmentWarning"]> {
+): Promise<IssueImportResponse["attachmentWarning"]> {
   const field = columns.attachments;
   if (!field) return;
   const unknown = { status: "unverified" } as const;

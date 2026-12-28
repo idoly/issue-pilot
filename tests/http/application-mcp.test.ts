@@ -115,7 +115,7 @@ test("serves application reads over stateless Streamable HTTP without starting a
     assert.equal(endpoint.readOnly, false);
     assert.deepEqual(endpoint.tools, listed.tools);
     assert.doesNotMatch(endpointResponse.body, /authorization|accessKeySecret|credentialUpdate/);
-    assert.equal(listed.tools.length, 11);
+    assert.equal(listed.tools.length, 12);
     assert.equal(
       listed.tools.some((tool) => tool.name === "output_read"),
       false,
@@ -124,15 +124,17 @@ test("serves application reads over stateless Streamable HTTP without starting a
     assert.equal((await client.callTool({ name: "output_read", arguments: { key: issue.id, fileName: "result.csv" } })).isError, true);
     assert.ok(
       listed.tools
-        .filter((tool) => tool.name !== "issue_create" && tool.name !== "issue_message" && tool.name !== "dingtalk_import")
+        .filter((tool) => tool.name !== "issue_create" && tool.name !== "issue_message" && tool.name !== "dingtalk_import" && tool.name !== "ticketops_import")
         .every((tool) => tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint === false),
     );
     const creation = listed.tools.find((tool) => tool.name === "issue_create")!;
     assert.equal(creation.annotations?.readOnlyHint, false);
     assert.equal(creation.annotations?.idempotentHint, false);
-    const dingtalk = listed.tools.find((tool) => tool.name === "dingtalk_import")!;
-    assert.equal(dingtalk.annotations?.readOnlyHint, false);
-    assert.equal(dingtalk.annotations?.idempotentHint, false);
+    for (const name of ["dingtalk_import", "ticketops_import"]) {
+      const importer = listed.tools.find((tool) => tool.name === name)!;
+      assert.equal(importer.annotations?.readOnlyHint, false);
+      assert.equal(importer.annotations?.idempotentHint, false);
+    }
     const message = listed.tools.find((tool) => tool.name === "issue_message")!;
     assert.equal(message.annotations?.readOnlyHint, false);
     assert.equal(message.annotations?.idempotentHint, false);

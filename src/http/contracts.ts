@@ -1,4 +1,4 @@
-import type { IssuePriority, IssueStatus, IssueType, UserRole, WorkspaceStatus } from "../domain/contracts.ts";
+import type { EnvironmentKind, IssueWorkMode, IssuePriority, IssueStatus, IssueType, UserRole, WorkspaceStatus } from "../domain/contracts.ts";
 import type { ScopeTransitionHistoryItem, ScopeTransitionPlan } from "../workspace/scope-contracts.ts";
 
 /**
@@ -108,4 +108,28 @@ export interface WorkspaceStatsState {
   snapshot: WorkspaceStats | null;
   sampling: boolean;
   error: string | null;
+}
+
+export type ImportProvider = "dingtalk" | "ticketops";
+export interface ImportSourceResponse {
+  user: Person;
+  url: string;
+  environment?: EnvironmentKind;
+  connection: { available: boolean; name: string };
+}
+export interface IssueImportInput {
+  url: string;
+  workMode: IssueWorkMode;
+  serviceKey: string;
+  priority: IssuePriority;
+  startAgent: boolean;
+  assigneeSubject?: string | null;
+}
+export interface IssueImportResponse {
+  user: Person;
+  status: "created" | "existing";
+  issueKey: string;
+  assignee?: Person;
+  connectionCleanup?: "failed";
+  attachmentWarning?: { status: "incomplete"; missing: string[] } | { status: "unverified" };
 }

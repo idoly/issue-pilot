@@ -28,7 +28,20 @@ const attachment = obj({
   contentBase64: str({ description: "标准 Base64 编码的完整文件内容，不含 data: 前缀" }),
 });
 type McpAttachment = Static<typeof attachment>;
-const mutations = new Set(["issue_create", "issue_message", "dingtalk_import"]);
+const importSchema = (description: string) =>
+  obj({
+    url: str({ minLength: 1, maxLength: 4096, description }),
+    serviceKey: str({ minLength: 1, maxLength: 100, description: "目标服务 key" }),
+    workMode: oneOf(ISSUE_WORK_MODES, { description: "production_analysis 正式调查；test_analysis 测试调查；development_fix 开发修复；development_feature 功能开发" }),
+    priority: opt(oneOf(ISSUE_PRIORITIES, { description: "默认 p2" })),
+    startAgent: opt(bool({ description: "创建后立即启动 Agent，默认 false" })),
+    assigneeSubject: opt(
+      nullable(str({ minLength: 1, maxLength: 255 }), {
+        description: "处理人 subject，通过 users_list 查询；省略时为当前调用用户，null 为未分配。开发工单的实际凭证 owner 必须为活跃开发者。重复导入不改派已有工单。",
+      }),
+    ),
+  });
+const mutations = new Set(["issue_create", "issue_message", "dingtalk_import", "ticketops_import"]);
 const definitions = [
   { name: "services_list", description: "列出可选服务和环境，创建工单前据此选择 serviceKey。", inputSchema: obj({}) },
   { name: "users_list", description: "查看当前连接身份和可分配的用户，subject 用作工单处理人或抄送人；不返回凭证。", inputSchema: obj({}) },
@@ -58,18 +71,12 @@ const definitions = [
     name: "dingtalk_import",
     description:
       "从钉钉单条记录链接直接创建工单并保存记录附件，不预览、不按人员或状态筛选。字段映射来自数据库偏好，默认标题使用序号。重复导入返回已有工单。服务和处理方式由 services_list 发现，处理人由 users_list 发现，可用 assigneeSubject 指定；省略时指派给当前调用用户。",
-    inputSchema: obj({
-      url: str({ minLength: 1, maxLength: 4096, description: "钉钉 /notable/record 单条记录链接，包含 dentryUuid、sheetId、rowId" }),
-      serviceKey: str({ minLength: 1, maxLength: 100, description: "目标服务 key" }),
-      workMode: oneOf(ISSUE_WORK_MODES, { description: "production_analysis 正式调查；test_analysis 测试调查；development_fix 开发修复；development_feature 功能开发" }),
-      priority: opt(oneOf(ISSUE_PRIORITIES, { description: "默认 p2" })),
-      startAgent: opt(bool({ description: "创建后立即启动 Agent，默认 false" })),
-      assigneeSubject: opt(
-        nullable(str({ minLength: 1, maxLength: 255 }), {
-          description: "处理人 subject，通过 users_list 查询；省略时为当前调用用户，null 为未分配。开发工单的实际凭证 owner 必须为活跃开发者。重复导入不改派已有工单。",
-        }),
-      ),
-    }),
+    inputSchema: importSchema("钉钉 /notable/record 单条记录链接，包含 dentryUuid、sheetId、rowId"),
+  },
+  {
+    name: "ticketops_import",
+    description: "使用当前调用用户的 TicketOps 个人凭证读取工单或 Bug 和附件，创建本地工单。重复导入返回已有工单。只读访问 TicketOps。",
+    inputSchema: importSchema("TicketOps 工单或 Bug 详情链接、工单号或 Bug 编号"),
   },
   {
     name: "issue_message",
@@ -210,7 +217,8 @@ function createApplicationMcpServer(context: ApiRouteContext, request: Pick<Fast
         (await api("/api/issues", { description: "", priority: "p2", assigneeSubject: null, ccSubjects: [], relatedIssueKeys: [], ...fields }, attachments as McpAttachment[] | undefined)).body,
       );
     }
-    if (name === "dingtalk_import") return JSON.parse((await api("/api/dingtalk/import", { priority: "p2", startAgent: false, ...input })).body);
+    if (name === "dingtalk_import" || name === "ticketops_import")
+      return JSON.parse((await api(name === "ticketops_import" ? "/api/ticketops/import" : "/api/dingtalk/import", { priority: "p2", startAgent: false, ...input })).body);
     if (name === "issue_message") {
       // The HTTP admission owner validates the ID and deduplicates retries of an admitted message.
       await api(`/api/issues/${encodeURIComponent(key)}/agent-messages`, { message: input.message }, [], typeof input.messageId === "string" ? { "x-issue-pilot-message-id": input.messageId } : {});

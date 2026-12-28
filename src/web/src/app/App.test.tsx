@@ -130,12 +130,12 @@ vi.mock("../data/client", async (importOriginal) => {
     })),
     updateApplicationParameters: vi.fn<typeof actual.updateApplicationParameters>(),
     searchIssues: vi.fn<typeof actual.searchIssues>(),
-    loadDingtalkSource: vi.fn<typeof actual.loadDingtalkSource>(async () => ({
+    loadImportSource: vi.fn<typeof actual.loadImportSource>(async () => ({
       user: { subject: "fixture-user", name: "严欣", email: "owner@example.test", role: "developer" },
       url: "",
       connection: { available: true, name: "dingtalk" },
     })),
-    importDingtalkRecords: vi.fn<typeof actual.importDingtalkRecords>(),
+    importIssueRecord: vi.fn<typeof actual.importIssueRecord>(),
     loadPersonalMcpConnections: vi.fn<typeof actual.loadPersonalMcpConnections>(async () => []),
     loadServiceMcpConnections: vi.fn<typeof actual.loadServiceMcpConnections>(async () => []),
     loadApplicationEndpoints: vi.fn<typeof import("../data/client").loadApplicationEndpoints>(async () => ({
@@ -587,6 +587,31 @@ describe("issue pilot workspace", () => {
     expect(window.location.pathname).toBe("/");
   });
 
+  test("imports a TicketOps number with the same service, work mode, priority and Agent defaults", async () => {
+    const client = await import("../data/client");
+    vi.mocked(client.importIssueRecord).mockResolvedValueOnce({
+      user: { subject: "fixture-user", name: "严欣", email: "owner@example.test", role: "developer" },
+      status: "existing",
+      issueKey: "ISSUE-20260810-038",
+    });
+    render(() => <App initialView="issues" />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "更多新建方式" })).toHaveProperty("disabled", false));
+    fireEvent.click(screen.getByRole("button", { name: "更多新建方式" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "从 TicketOps 导入" }));
+    const link = await screen.findByRole("textbox", { name: /TicketOps 工单/ });
+    await waitFor(() => expect(link).toHaveProperty("disabled", false));
+    fireEvent.input(link, { target: { value: " BUG-27 " } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "导入工单" })).toHaveProperty("disabled", false));
+    fireEvent.click(screen.getByRole("button", { name: "导入工单" }));
+    await screen.findByText(/工单已存在/);
+    expect(client.loadImportSource).toHaveBeenCalledWith("ticketops", expect.any(AbortSignal));
+    expect(client.importIssueRecord).toHaveBeenCalledWith(
+      "ticketops",
+      { url: "BUG-27", serviceKey: expect.any(String), workMode: expect.any(String), priority: "p2", startAgent: true },
+      expect.any(AbortSignal),
+    );
+  });
+
   test("reveals a DingTalk-imported Issue assigned to someone else by widening the queue scope without changing identity", async () => {
     const client = await import("../data/client");
     const base = (await client.getIssue("ISSUE-20260810-038"))!;
@@ -598,7 +623,7 @@ describe("issue pilot workspace", () => {
     let created = false;
     issueFeed.summaries.mockImplementation(async () => structuredClone(created ? [...existing, imported] : existing));
     vi.mocked(client.getIssue).mockImplementation(async (id: string) => (id === imported.id ? structuredClone(imported) : getIssue(id)));
-    vi.mocked(client.importDingtalkRecords).mockImplementationOnce(async () => {
+    vi.mocked(client.importIssueRecord).mockImplementationOnce(async () => {
       created = true;
       queueMicrotask(() => pushIssues([imported]));
       return { user: { subject: "fixture-user", name: "严欣", email: "owner@example.test", role: "developer" }, status: "created", issueKey: imported.id };
@@ -616,7 +641,7 @@ describe("issue pilot workspace", () => {
       fireEvent.click(screen.getByRole("button", { name: "导入工单" }));
       await screen.findByRole("heading", { name: imported.title });
       await waitFor(() => expect(screen.queryByRole("dialog", { name: "导入" })).toBeNull());
-      expect(client.importDingtalkRecords).toHaveBeenCalledOnce();
+      expect(client.importIssueRecord).toHaveBeenCalledOnce();
       expect(client.currentUserSubject()).toBe("fixture-user");
       expect(accountTrigger().getAttribute("title")).toContain("owner@example.test");
       await waitFor(() => expect(queueScope().textContent).toContain("我报告的"));
@@ -1896,7 +1921,7 @@ describe("issue pilot workspace", () => {
     await waitFor(() => expect(client.loadRepositories).toHaveBeenCalledTimes(2));
   });
 
-  test("shows four personal credentials followed by personnel management", async () => {
+  test("shows personal credentials followed by personnel management", async () => {
     render(() => <App initialView="configuration" />);
     const tabs = await screen.findByRole("tablist", { name: "配置分类" });
     expect(
@@ -1908,6 +1933,7 @@ describe("issue pilot workspace", () => {
     await within(credentials).findByText("模型 API Key");
     expect(within(credentials).getByText("SSH Key")).toBeTruthy();
     expect(within(credentials).getByText("SLS")).toBeTruthy();
+    expect(within(credentials).getByText("TicketOps")).toBeTruthy();
     expect(within(credentials).getByText("DMS")).toBeTruthy();
     expect(within(credentials).queryByText("钉钉")).toBeNull();
     expect(screen.getByRole("region", { name: "人员管理" })).toBeTruthy();

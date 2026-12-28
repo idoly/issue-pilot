@@ -27,7 +27,7 @@ import { registerAgentRoutes } from "./agent-routes.ts";
 import { registerAttachmentRoutes } from "./attachment-routes.ts";
 import { registerConfigurationRoutes } from "./configuration-routes.ts";
 import { DomainError, OPERATIONAL_FAILURE_CODES } from "../domain/errors.ts";
-import { registerDingtalkRoutes } from "./dingtalk-routes.ts";
+import { registerImportRoutes } from "./import-routes.ts";
 import type { McpConnector } from "../mcp/client.ts";
 import { registerApplicationEvents } from "./application-events.ts";
 import { registerCompression } from "./compression.ts";
@@ -309,7 +309,7 @@ export async function buildApi(options: ApiOptions = {}): Promise<FastifyInstanc
     registerConfigurationRoutes(routeContext, cancelActiveSearches, options.applyIssueSandboxNetwork);
     registerIssueRoutes(routeContext, options.now);
     registerApplicationEvents(routeContext);
-    registerDingtalkRoutes(routeContext, options.dingtalkConnector, options.now);
+    registerImportRoutes(routeContext, options.dingtalkConnector, options.now);
     registerAttachmentRoutes(routeContext);
     registerAgentRoutes(routeContext);
     registerSourceBrowserRoutes(routeContext);

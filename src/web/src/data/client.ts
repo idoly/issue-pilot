@@ -4,8 +4,9 @@ import type { MutationOutcome } from "../../../operation-error";
 import type { IssueSearchHit } from "../../../search/contracts";
 export type { IssueSearchHit } from "../../../search/contracts";
 import { sharedConfig } from "../../../../issue-pilot.config.ts";
-import type { DingtalkSourceResponse, DingtalkImportInput, DingtalkImportResponse } from "../../../mcp/dingtalk-contracts";
-export type { DingtalkSourceResponse, DingtalkImportResponse } from "../../../mcp/dingtalk-contracts";
+import type { TicketOpsCredentials } from "../../../configuration/contracts";
+import type { ImportProvider, ImportSourceResponse, IssueImportInput, IssueImportResponse } from "../../../http/contracts";
+export type { ImportProvider, ImportSourceResponse, IssueImportResponse } from "../../../http/contracts";
 
 import { SOURCE_COMMIT_FILE_STATUSES, SOURCE_WORKSPACE_FILE_VERSIONS } from "../../../workspace/source-contracts";
 import type {
@@ -155,6 +156,7 @@ interface ManagedUserUpdate {
   expectedRevision: number;
 }
 export interface PersonalCredentialUpdate {
+  ticketops?: ({ mode: "replace" } & TicketOpsCredentials) | { mode: "clear" };
   expectedRevision: number;
   model?: ({ mode: "replace"; apiKey?: string } & AgentModelSelection) | { mode: "clear" };
   git?: { mode: "replace"; type: "ssh"; privateKey: string } | { mode: "clear" };
@@ -179,6 +181,7 @@ type SharedSlsCredentialUpdate = { expectedRevision: number } & ({ mode: "replac
 export const loadSharedSlsCredentials = () => request<SharedSlsCredentialStatus>("/api/config/shared-sls-credentials");
 export const updateSharedSlsCredentials = (input: SharedSlsCredentialUpdate) => jsonRequest<SharedSlsCredentialStatus>("/api/config/shared-sls-credentials", "PUT", input);
 export interface PersonalCredentialStatus {
+  ticketops?: TicketOpsCredentials;
   revision: number;
   model: (AgentModelSelection & { apiKey: string }) | null;
   gitSshConfigured: boolean;
@@ -354,9 +357,9 @@ export const loadCatalog = (signal?: AbortSignal) => request<ConfigCatalog>("/ap
 export const loadConfig = (signal?: AbortSignal) => request<Config>("/api/config", { signal });
 export const loadApplicationParameters = (signal?: AbortSignal) => request<ApplicationParameterEditorState>("/api/config/parameters?include=issueSearch", { signal });
 export const updateApplicationParameters = (input: ApplicationParameterUpdate) => jsonRequest<ApplicationParameterEditorState>("/api/config/parameters", "PUT", input);
-export const loadDingtalkSource = (signal?: AbortSignal) => request<DingtalkSourceResponse>("/api/dingtalk/source", { signal });
-export const importDingtalkRecords = (input: DingtalkImportInput, signal?: AbortSignal) =>
-  request<DingtalkImportResponse>("/api/dingtalk/import", { method: "POST", body: JSON.stringify(input), signal });
+export const loadImportSource = (provider: ImportProvider, signal?: AbortSignal) => request<ImportSourceResponse>("/api/" + provider + "/source", { signal });
+export const importIssueRecord = (provider: ImportProvider, input: IssueImportInput, signal?: AbortSignal) =>
+  request<IssueImportResponse>("/api/" + provider + "/import", { method: "POST", body: JSON.stringify(input), signal });
 
 export const listIssuePins = (signal?: AbortSignal) => request<string[]>("/api/issue-pins", signal ? { signal } : undefined);
 export const setIssuePinned = (key: string, pinned: boolean) => request<void>(issuePath(key, "/pin"), { method: pinned ? "PUT" : "DELETE" });

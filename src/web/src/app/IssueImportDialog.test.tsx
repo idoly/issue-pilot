@@ -21,17 +21,17 @@ vi.mock("../data/client", async (original) => {
         { key: "inventory", name: "Inventory", deployments: [{ environmentKey: "prod" }] },
       ],
     })),
-    loadDingtalkSource: vi.fn<typeof import("../data/client").loadDingtalkSource>(async () => ({
+    loadImportSource: vi.fn<typeof import("../data/client").loadImportSource>(async () => ({
       user: users.find((user) => user.subject === actual.currentUserSubject()) ?? users[0]!,
       url: "",
       connection: { available: true, name: "dingtalk" },
     })),
-    importDingtalkRecords: vi.fn<typeof import("../data/client").importDingtalkRecords>(),
+    importIssueRecord: vi.fn<typeof import("../data/client").importIssueRecord>(),
   };
 });
-import { importDingtalkRecords, setCurrentUserSubject, type DingtalkImportResponse } from "../data/client";
+import { importIssueRecord, setCurrentUserSubject, type IssueImportResponse } from "../data/client";
 import { ApplicationResourcesProvider, useApplicationResources } from "./ApplicationResources";
-import { DingtalkImport } from "./DingtalkImportDialog";
+import { IssueImport } from "./IssueImportDialog";
 import { settle } from "../test-settle";
 const user = { subject: "alice", name: "Alice", email: "alice@example.test", role: "developer" as const };
 const url = "https://alidocs.dingtalk.com/notable/record?dentryUuid=base&sheetId=table&rowId=one";
@@ -44,7 +44,7 @@ function Harness(props: { opened: (key: string) => boolean }) {
       <button disabled={!currentUser()} onClick={() => setOpen(true)}>
         从钉钉导入
       </button>
-      <DingtalkImport open={open()} onClose={() => setOpen(false)} onOpenIssue={props.opened} />
+      <IssueImport provider={open() ? "dingtalk" : null} onClose={() => setOpen(false)} onOpenIssue={props.opened} />
     </>
   );
 }
@@ -76,20 +76,20 @@ for (const status of ["created", "existing"] as const)
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByLabelText("钉钉标题字段")).toBeNull();
     fireEvent.input(screen.getByRole("textbox", { name: "钉钉记录链接" }), { target: { value: url } });
-    vi.mocked(importDingtalkRecords).mockResolvedValueOnce({ user, status, issueKey: "ISSUE-20261022-001", ...(status === "existing" ? { assignee: { ...user, subject: "bob", name: "Bob" } } : {}) });
+    vi.mocked(importIssueRecord).mockResolvedValueOnce({ user, status, issueKey: "ISSUE-20261022-001", ...(status === "existing" ? { assignee: { ...user, subject: "bob", name: "Bob" } } : {}) });
     await waitFor(() => expect(screen.getByRole("button", { name: "导入工单" })).toHaveProperty("disabled", false));
     fireEvent.click(screen.getByRole("button", { name: "导入工单" }));
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: "导入" }) !== null).toBe(status === "existing");
       expect(screen.queryByText(/当前处理人：Bob/) !== null).toBe(status === "existing");
     });
-    expect(importDingtalkRecords).toHaveBeenCalledWith({ url, serviceKey: "orders", workMode: "production_analysis", priority: "p2", startAgent: true }, expect.any(AbortSignal));
+    expect(importIssueRecord).toHaveBeenCalledWith("dingtalk", { url, serviceKey: "orders", workMode: "production_analysis", priority: "p2", startAgent: true }, expect.any(AbortSignal));
     expect(opened).toHaveBeenCalledTimes(status === "created" ? 1 : 0);
   });
 test("keeps the imported Issue available when navigation is declined", async () => {
   const { opened } = await open(vi.fn<(key: string) => boolean>(() => false));
   fireEvent.input(screen.getByRole("textbox", { name: "钉钉记录链接" }), { target: { value: url } });
-  vi.mocked(importDingtalkRecords).mockResolvedValueOnce({ user, status: "created", issueKey: "ISSUE-20261022-001" });
+  vi.mocked(importIssueRecord).mockResolvedValueOnce({ user, status: "created", issueKey: "ISSUE-20261022-001" });
   await waitFor(() => expect(screen.getByRole("button", { name: "导入工单" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: "导入工单" }));
   const issueLink = await screen.findByRole("button", { name: "ISSUE-20261022-001" });
@@ -99,7 +99,7 @@ test("keeps the imported Issue available when navigation is declined", async () 
   fireEvent.click(issueLink);
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "导入" })).toBeNull());
   expect(opened).toHaveBeenCalledTimes(2);
-  expect(importDingtalkRecords).toHaveBeenCalledOnce();
+  expect(importIssueRecord).toHaveBeenCalledOnce();
 });
 test.each([
   [{ status: "incomplete", missing: ["mobile.html", "invoice.xlsx"] }, "mobile.html、invoice.xlsx"],
@@ -108,7 +108,7 @@ test.each([
   const { opened } = await open();
   fireEvent.input(screen.getByRole("textbox", { name: "钉钉记录链接" }), { target: { value: url } });
   const attachmentWarning = warning.status === "incomplete" ? { ...warning, missing: [...warning.missing] } : warning;
-  vi.mocked(importDingtalkRecords).mockResolvedValueOnce({ user, status: "created", issueKey: "ISSUE-20261022-001", attachmentWarning });
+  vi.mocked(importIssueRecord).mockResolvedValueOnce({ user, status: "created", issueKey: "ISSUE-20261022-001", attachmentWarning });
   const submit = screen.getByRole("button", { name: "导入工单" });
   await waitFor(() => expect(submit).toHaveProperty("disabled", false));
   fireEvent.click(submit);
@@ -117,13 +117,13 @@ test.each([
   expect(submit).toHaveProperty("disabled", true);
   fireEvent.click(screen.getByRole("button", { name: "ISSUE-20261022-001" }));
   expect(opened).toHaveBeenCalledOnce();
-  expect(importDingtalkRecords).toHaveBeenCalledOnce();
+  expect(importIssueRecord).toHaveBeenCalledOnce();
 });
 
 test("shows connection cleanup failure without hiding the committed Issue", async () => {
   const { opened } = await open();
   fireEvent.input(screen.getByRole("textbox", { name: "钉钉记录链接" }), { target: { value: url } });
-  vi.mocked(importDingtalkRecords).mockResolvedValueOnce({ user, status: "created", issueKey: "ISSUE-20261022-001", connectionCleanup: "failed" });
+  vi.mocked(importIssueRecord).mockResolvedValueOnce({ user, status: "created", issueKey: "ISSUE-20261022-001", connectionCleanup: "failed" });
   await waitFor(() => expect(screen.getByRole("button", { name: "导入工单" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: "导入工单" }));
   expect((await screen.findByRole("alert")).textContent).toContain("连接关闭失败");
@@ -134,7 +134,7 @@ test("offers the committed key rather than resubmitting an unconfirmed enqueue",
   const { IssueCreatedError } = await import("../../../issues/creation-receipt");
   const { opened } = await open();
   fireEvent.input(screen.getByRole("textbox", { name: "钉钉记录链接" }), { target: { value: url } });
-  vi.mocked(importDingtalkRecords).mockRejectedValueOnce(new IssueCreatedError("issue_created_enqueue_unconfirmed", "ISSUE-20261022-001"));
+  vi.mocked(importIssueRecord).mockRejectedValueOnce(new IssueCreatedError("issue_created_enqueue_unconfirmed", "ISSUE-20261022-001"));
   const submit = screen.getByRole("button", { name: "导入工单" });
   await waitFor(() => expect(submit).toHaveProperty("disabled", false));
   fireEvent.click(submit);
@@ -142,20 +142,20 @@ test("offers the committed key rather than resubmitting an unconfirmed enqueue",
   expect(submit).toHaveProperty("disabled", true);
   fireEvent.click(screen.getByRole("button", { name: "ISSUE-20261022-001" }));
   expect(opened).toHaveBeenCalledOnce();
-  expect(importDingtalkRecords).toHaveBeenCalledOnce();
+  expect(importIssueRecord).toHaveBeenCalledOnce();
 });
 test("shows a useful import failure and keeps the entered link for retry", async () => {
   await open();
   fireEvent.input(screen.getByRole("textbox", { name: "钉钉记录链接" }), { target: { value: url } });
-  vi.mocked(importDingtalkRecords).mockRejectedValueOnce(new Error("dingtalk_fields_changed"));
+  vi.mocked(importIssueRecord).mockRejectedValueOnce(new Error("dingtalk_fields_changed"));
   await waitFor(() => expect(screen.getByRole("button", { name: "导入工单" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: "导入工单" }));
   expect((await screen.findByRole("alert")).textContent).toContain("个人或共享字段映射");
   expect(screen.getByRole("textbox", { name: "钉钉记录链接" })).toHaveProperty("value", url);
 });
 test("identity changes abort the old import and ignore its late result", async () => {
-  let resolve!: (value: DingtalkImportResponse) => void;
-  vi.mocked(importDingtalkRecords).mockImplementationOnce(
+  let resolve!: (value: IssueImportResponse) => void;
+  vi.mocked(importIssueRecord).mockImplementationOnce(
     () =>
       new Promise((finish) => {
         resolve = finish;
@@ -165,8 +165,8 @@ test("identity changes abort the old import and ignore its late result", async (
   fireEvent.input(screen.getByRole("textbox", { name: "钉钉记录链接" }), { target: { value: url } });
   await waitFor(() => expect(screen.getByRole("button", { name: "导入工单" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: "导入工单" }));
-  await waitFor(() => expect(importDingtalkRecords).toHaveBeenCalledOnce());
-  const signal = vi.mocked(importDingtalkRecords).mock.calls[0]![1]!;
+  await waitFor(() => expect(importIssueRecord).toHaveBeenCalledOnce());
+  const signal = vi.mocked(importIssueRecord).mock.calls[0]![2]!;
   fireEvent.click(screen.getByRole("button", { name: "切换为 Bob" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(signal.aborted).toBe(true);
@@ -176,8 +176,8 @@ test("identity changes abort the old import and ignore its late result", async (
 });
 
 test("retries a failed source load until the import form is usable", async () => {
-  const { loadDingtalkSource } = await import("../data/client");
-  vi.mocked(loadDingtalkSource)
+  const { loadImportSource } = await import("../data/client");
+  vi.mocked(loadImportSource)
     .mockRejectedValueOnce(new Error("dingtalk_source_failed"))
     .mockResolvedValueOnce({ user, url: "", connection: { available: true, name: "dingtalk" } });
   render(() => (
@@ -188,14 +188,14 @@ test("retries a failed source load until the import form is usable", async () =>
   await waitFor(() => expect(screen.getByRole("button", { name: "从钉钉导入" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: "从钉钉导入" }));
   fireEvent.click(await screen.findByRole("button", { name: "重新加载" }));
-  await waitFor(() => expect(vi.mocked(loadDingtalkSource)).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(vi.mocked(loadImportSource)).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(screen.queryByRole("button", { name: "重新加载" })).toBeNull());
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("explains an unavailable import connection instead of leaving the button silently disabled", async () => {
-  const { loadDingtalkSource } = await import("../data/client");
-  vi.mocked(loadDingtalkSource).mockResolvedValueOnce({ user, url: "", connection: { available: false, name: "dingtalk" } });
+  const { loadImportSource } = await import("../data/client");
+  vi.mocked(loadImportSource).mockResolvedValueOnce({ user, url: "", connection: { available: false, name: "dingtalk" } });
   render(() => (
     <ApplicationResourcesProvider>
       <Harness opened={() => true} />

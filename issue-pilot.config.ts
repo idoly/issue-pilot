@@ -34,6 +34,7 @@ const web = deepFreeze({
 });
 
 const defaults = deepFreeze({
+  ticketopsSite: "https://ticket.k3s.xhgjdev.com",
   environments: { prod: "正式", test: "测试", dev: "开发" },
   deployment: { baseBranch: "main" },
 });
@@ -55,6 +56,7 @@ const limits = deepFreeze({
   },
   agentMessageChars: 50_000,
   relatedIssues: 20,
+  ticketops: { attachmentBytes: 20 * 1024 * 1024, identityMs: 8_000, identityBytes: 256 * 1024, importMs: 120_000 },
   modelCatalog: { timeoutMs: 3_000, responseBytes: 2 * 1024 * 1024, cacheMs: 15 * 60_000 },
   agentImage: {
     fileBytes: 20 * 1024 * 1024,

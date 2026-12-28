@@ -1,5 +1,6 @@
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
-import { Button, Input, Modal, Skeleton, Tag, TextArea } from "../ui";
+import { sharedConfig } from "../../../../issue-pilot.config.ts";
+import { Button, Input, PasswordInput, Modal, Skeleton, Tag, TextArea } from "../ui";
 import { createLatestTask } from "../data/latest";
 import { hasAdministratorAccess, hasPersonalGitIdentity } from "../../../domain/contracts";
 import {
@@ -21,16 +22,18 @@ import { ModelCredentialDialog } from "./ModelCredentialDialog";
 import { errorText } from "./error-text";
 import { thinkingLevelLabel } from "./model";
 
-type Group = "model" | "git" | "dms" | "sls";
+type Group = "ticketops" | "model" | "git" | "dms" | "sls";
 const groups: Array<{ key: Group; label: string; row: string }> = [
   { key: "model", label: "API Key", row: "模型 API Key" },
   { key: "git", label: "SSH Key", row: "SSH Key" },
   { key: "dms", label: "DMS", row: "DMS" },
   { key: "sls", label: "SLS", row: "SLS" },
+  { key: "ticketops", label: "TicketOps", row: "TicketOps" },
 ];
 const sharedGroups: readonly Group[] = ["model", "dms", "sls"];
 // Personal-only groups never fall back to a shared group; say why in the shared column.
 const personalOnlyNotes: Partial<Record<Group, string>> = {
+  ticketops: "仅本人导入工单和 Bug 时使用",
   git: "不支持共享，开发 Git 只用本人身份",
 };
 
@@ -53,14 +56,21 @@ export function PersonalCredentials() {
   const [saving, setSaving] = createSignal(false);
   const latest = createLatestTask();
   const isAdmin = () => hasAdministratorAccess(currentUser());
-  const configured = (group: Group) =>
-    group === "model"
-      ? Boolean(status()?.model)
-      : group === "git"
-        ? status()?.gitSshConfigured === true
-        : group === "dms"
-          ? status()?.productionDmsConfigured === true
-          : status()?.productionSlsConfigured === true;
+  const configured = (group: Group) => {
+    const personal = status();
+    switch (group) {
+      case "ticketops":
+        return Boolean(personal?.ticketops);
+      case "model":
+        return Boolean(personal?.model);
+      case "git":
+        return personal?.gitSshConfigured === true;
+      case "dms":
+        return personal?.productionDmsConfigured === true;
+      case "sls":
+        return personal?.productionSlsConfigured === true;
+    }
+  };
   const sharedConfigured = (group: Group) => (group === "model" ? configuration().agent.apiKeyConfigured : group === "dms" ? sharedDms()?.configured === true : sharedSls()?.configured === true);
   const targetConfigured = (group: Group) => (shared() ? sharedConfigured(group) : configured(group));
   const sharedModel = (): AgentModelSelection => {
@@ -72,21 +82,15 @@ export function PersonalCredentials() {
   const dmsUrl = (sharedTarget = shared()) => (sharedTarget ? (sharedDms()?.url ?? "") : (status()?.productionDmsUrl ?? ""));
   // Signal writes are not readable until the next flush, so callers pass the new group and target explicitly.
   const resetDrafts = (group: Group | null, sharedTarget: boolean) => {
-    setSecret(
-      group === "git"
-        ? (status()?.gitPrivateKey ?? "")
-        : group === "dms"
-          ? sharedTarget
-            ? (sharedDms()?.authorization ?? "")
-            : (status()?.productionDmsAuthorization ?? "")
-          : group === "sls"
-            ? sharedTarget
-              ? (sharedSls()?.accessKeySecret ?? "")
-              : (status()?.productionSlsAccessKeySecret ?? "")
-            : "",
-    );
-    setAccessKeyId(group === "sls" ? (sharedTarget ? (sharedSls()?.accessKeyId ?? "") : (status()?.productionSlsAccessKeyId ?? "")) : "");
-    setUrl(group === "dms" ? dmsUrl(sharedTarget) : "");
+    const personal = group ? status() : null;
+    let credential: string | undefined;
+    if (group === "ticketops") credential = personal?.ticketops?.token;
+    if (group === "git") credential = personal?.gitPrivateKey;
+    if (group === "dms") credential = sharedTarget ? sharedDms()?.authorization : personal?.productionDmsAuthorization;
+    if (group === "sls") credential = sharedTarget ? sharedSls()?.accessKeySecret : personal?.productionSlsAccessKeySecret;
+    setSecret(credential ?? "");
+    setAccessKeyId(group === "sls" ? (sharedTarget ? (sharedSls()?.accessKeyId ?? "") : (personal?.productionSlsAccessKeyId ?? "")) : "");
+    setUrl(group === "ticketops" ? (personal?.ticketops?.baseUrl ?? sharedConfig.defaults.ticketopsSite) : group === "dms" ? dmsUrl(sharedTarget) : "");
     setSaveError("");
     setConflict(false);
   };
@@ -229,6 +233,10 @@ export function PersonalCredentials() {
     const supplied = Boolean(secret() || accessKeyId());
     if (!clear && !supplied) {
       // An unchanged group is retained by sending nothing; a changed address needs the secret again.
+      if (group === "ticketops" && url().trim() !== credentials.ticketops?.baseUrl) {
+        setSaveError("请填写此站点的 Access Token");
+        return;
+      }
       if (targetConfigured(group) && (group !== "dms" || url().trim() === dmsUrl())) {
         close();
         return;
@@ -236,7 +244,7 @@ export function PersonalCredentials() {
       setSaveError(!targetConfigured(group) ? "请填写凭证" : group === "dms" ? "更换地址时请填写 Authorization" : "请填写凭证");
       return;
     }
-    if (!clear && (!secret().trim() || (group === "sls" && !accessKeyId().trim()) || (group === "dms" && !url().trim()))) {
+    if (!clear && (!secret().trim() || (group === "sls" && !accessKeyId().trim()) || ((group === "dms" || group === "ticketops") && !url().trim()))) {
       setSaveError("请填写完整凭证");
       return;
     }
@@ -250,6 +258,7 @@ export function PersonalCredentials() {
         return;
       }
       const input: PersonalCredentialUpdate = { expectedRevision: credentials.revision };
+      if (group === "ticketops") input.ticketops = clear ? { mode: "clear" } : { mode: "replace", baseUrl: url().trim(), token: secret() };
       if (group === "git") input.git = clear ? { mode: "clear" } : { mode: "replace", type: "ssh", privateKey: secret() };
       if (group === "dms") input.production = { dms: clear ? { mode: "clear" } : { mode: "replace", url: url().trim(), authorization: secret() } };
       if (group === "sls") input.production = { sls: clear ? { mode: "clear" } : { mode: "replace", accessKeyId: accessKeyId(), accessKeySecret: secret() } };
@@ -282,6 +291,7 @@ export function PersonalCredentials() {
   const clearConfirmText = (group: Group | null) => {
     const label = groups.find((row) => row.key === group)?.label ?? "";
     if (shared()) return `清除共享 ${label}？所有未配置个人 ${label} 的人员都将无法使用它。`;
+    if (group === "ticketops") return "清除 TicketOps 个人凭证？清除后无法导入新记录，已导入的工单不受影响。";
     if (group === "git") return "清除个人 SSH Key？清除后无法以你的身份执行开发 Git 操作。";
     return `清除个人 ${label}？清除后将使用共享凭证。`;
   };
@@ -290,7 +300,7 @@ export function PersonalCredentials() {
       <section class="personal-credentials" aria-label="我的凭证">
         <header class="settings-page-header">
           <h2>我的凭证</h2>
-          <span>个人凭证配齐时优先使用，否则使用共享凭证</span>
+          <span>支持共享的凭证优先使用个人配置</span>
         </header>
         <Show when={error()}>
           <div role="alert" class="settings-error">
@@ -380,6 +390,24 @@ export function PersonalCredentials() {
                 </Show>
               </div>
             </Show>
+            <Show when={selected() === "ticketops"}>
+              <label>
+                <span>站点地址（Base URL）</span>
+                <Input
+                  aria-label="TicketOps 站点地址"
+                  value={url()}
+                  onValueChange={(value) => {
+                    if (value !== url()) setSecret("");
+                    setUrl(value);
+                  }}
+                />
+              </label>
+              <label>
+                <span>Access Token</span>
+                <PasswordInput aria-label="TicketOps Access Token" value={secret()} placeholder="粘贴本人令牌，无需 Bearer 前缀" onValueChange={setSecret} />
+              </label>
+              <span class="credential-note">保存时验证本人身份。更换站点后请重新填写令牌。</span>
+            </Show>
             <Show when={selected() === "dms"}>
               <label>
                 <span>DMS 地址</span>
@@ -392,15 +420,17 @@ export function PersonalCredentials() {
                 <Input aria-label="AccessKey ID" value={accessKeyId()} placeholder={selected() && targetConfigured(selected()!) ? "留空保留原值" : ""} onValueChange={setAccessKeyId} />
               </label>
             </Show>
-            <label>
-              <span>{selected() === "git" ? "SSH 私钥" : selected() === "dms" ? "Authorization" : "AccessKey Secret"}</span>
-              <Show
-                when={selected() === "git"}
-                fallback={<Input aria-label="新凭证" value={secret()} placeholder={selected() && targetConfigured(selected()!) ? "留空保留原值" : ""} onValueChange={setSecret} />}
-              >
-                <TextArea data-agent-secret="" aria-label="SSH 私钥" value={secret()} placeholder="留空保留原值" onValueChange={setSecret} autoSize={{ minRows: 5, maxRows: 10 }} />
-              </Show>
-            </label>
+            <Show when={selected() !== "ticketops"}>
+              <label>
+                <span>{selected() === "git" ? "SSH 私钥" : selected() === "dms" ? "Authorization" : "AccessKey Secret"}</span>
+                <Show
+                  when={selected() === "git"}
+                  fallback={<Input aria-label="新凭证" value={secret()} placeholder={selected() && targetConfigured(selected()!) ? "留空保留原值" : ""} onValueChange={setSecret} />}
+                >
+                  <TextArea data-agent-secret="" aria-label="SSH 私钥" value={secret()} placeholder="留空保留原值" onValueChange={setSecret} autoSize={{ minRows: 5, maxRows: 10 }} />
+                </Show>
+              </label>
+            </Show>
             <Show when={selected() && targetConfigured(selected()!)}>
               <Button
                 danger

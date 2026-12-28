@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { eq } from "drizzle-orm";
 import { openApplicationDatabase } from "../../src/db/bootstrap.ts";
-import { applicationSettings, userPreferences, dingtalkIssueImports, issues, mcpServices, serviceDeployments, subjects } from "../../src/db/schema.ts";
+import { applicationSettings, userPreferences, issueImports, issues, mcpServices, serviceDeployments, subjects } from "../../src/db/schema.ts";
 import type { McpConfiguration, McpConnector } from "../../src/mcp/client.ts";
 import type { DingtalkRecord } from "../../src/mcp/dingtalk-contracts.ts";
 import { createApiFixture, createService } from "./fixture.ts";
@@ -175,7 +175,7 @@ test("MCP imports select an active handler while preserving caller identity and 
     const [issue] = await f.database.db.select().from(issues);
     assert.equal(issue!.assigneeSubject, "handler");
     assert.equal(issue!.reporterSubject, f.user.subject);
-    const [binding] = await f.database.db.select().from(dingtalkIssueImports);
+    const [binding] = await f.database.db.select().from(issueImports);
     assert.equal(binding!.importedBy, f.user.subject);
     assert.equal(f.engine.enqueued.length, 1);
   } finally {
@@ -204,7 +204,7 @@ test("DingTalk imports validate the requested handler with the Issue creation ru
       assert.equal(result.statusCode, 400, result.body);
     }
     assert.equal((await f.database.db.select().from(issues)).length, 0);
-    assert.equal((await f.database.db.select().from(dingtalkIssueImports)).length, 0);
+    assert.equal((await f.database.db.select().from(issueImports)).length, 0);
     assert.equal(f.engine.enqueued.length, 0);
     const unassigned = await f.submit({ assigneeSubject: null });
     assert.equal(unassigned.statusCode, 200, unassigned.body);
@@ -227,7 +227,7 @@ test("handler changes during DingTalk reads are checked again before Issue creat
     assert.equal(result.statusCode, 400, result.body);
     assert.equal(result.json().error, "invalid_subject");
     assert.equal((await f.database.db.select().from(issues)).length, 0);
-    assert.equal((await f.database.db.select().from(dingtalkIssueImports)).length, 0);
+    assert.equal((await f.database.db.select().from(issueImports)).length, 0);
   } finally {
     await f.cleanup();
   }
@@ -240,7 +240,7 @@ test("concurrent and repeated record imports return the existing Issue without r
     for (const result of results) assert.equal(result.statusCode, 200, result.body);
     assert.deepEqual(results.map((result) => result.json().status).sort(), ["created", "existing"]);
     assert.equal((await f.database.db.select().from(issues)).length, 1);
-    assert.equal((await f.database.db.select().from(dingtalkIssueImports)).length, 1);
+    assert.equal((await f.database.db.select().from(issueImports)).length, 1);
     const calls = f.state.calls.length;
     const repeated = await f.submit();
     assert.equal(repeated.json().status, "existing");
@@ -416,7 +416,7 @@ test("a different record sharing a title with an imported Issue is imported sepa
     assert.equal(second.statusCode, 200, second.body);
     assert.equal(second.json().status, "created");
     assert.notEqual(second.json().issueKey, first.json().issueKey);
-    assert.deepEqual((await f.database.db.select().from(dingtalkIssueImports)).map((row) => row.recordId).sort(), ["one", "two"]);
+    assert.deepEqual((await f.database.db.select().from(issueImports)).map((row) => row.recordId).sort(), ["one", "two"]);
   } finally {
     await f.cleanup();
   }
@@ -616,7 +616,7 @@ test("import cleanup failures take precedence over cancellation without exposing
 test("source binding failure rolls back Issue and files and permits retry", async () => {
   const f = await fixture();
   try {
-    f.database.client.exec("CREATE TRIGGER fail_dingtalk_import BEFORE INSERT ON dingtalk_issue_imports BEGIN SELECT RAISE(ABORT, 'fixture-private-failure'); END");
+    f.database.client.exec("CREATE TRIGGER fail_dingtalk_import BEFORE INSERT ON issue_imports BEGIN SELECT RAISE(ABORT, 'fixture-private-failure'); END");
     const failed = await f.submit();
     assert.equal(failed.statusCode, 500);
     assert.doesNotMatch(failed.body, /fixture-private-failure/);

@@ -1850,25 +1850,25 @@ textarea {
   font: 12px / 16px var(--mono-font);
   white-space: nowrap;
 }
-.dingtalk-import {
+.issue-import {
   gap: 12px;
 }
-.dingtalk-import .form-error {
+.issue-import .form-error {
   display: block;
   margin-top: 6px;
   overflow-wrap: anywhere;
 }
-.dingtalk-note {
+.issue-import-note {
   margin: 0;
   color: var(--text-2);
   font-size: 12px;
 }
-.dingtalk-fields {
+.issue-import-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 10px;
 }
-.dingtalk-footer {
+.issue-import-footer {
   display: flex;
   align-items: center;
   justify-content: flex-end;

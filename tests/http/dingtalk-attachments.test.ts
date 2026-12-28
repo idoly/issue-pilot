@@ -4,7 +4,7 @@ import fs, { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { downloadDingtalkAttachments } from "../../src/http/dingtalk-attachments.ts";
+import { downloadDingtalkAttachments } from "../../src/http/import-attachments.ts";
 import { removePendingAttachments } from "../../src/workspace/attachments.ts";
 import { errorChain, errorDiagnostic } from "../../src/diagnostics.ts";
 

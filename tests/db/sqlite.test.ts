@@ -84,6 +84,7 @@ test("preserves issue, CC, and session data when removing unused metadata", asyn
     "0086_personal_mcp",
     "0087_mcp_scope_guard",
     "0088_retire_issue_versions",
+    "0089_ticketops_import",
   ]);
   const database = openDatabase(file);
   const { db, client, close } = database;
@@ -110,7 +111,19 @@ test("preserves issue, CC, and session data when removing unused metadata", asyn
     assert.equal(client.prepare("select count(*) count from __drizzle_migrations").get()!.count, applied);
     client.exec("insert into issue_workspaces (issue_id, status, created_at, updated_at) values ('issue', 'failed', 1, 1)");
     client.exec("update issues set status = 'pending' where id = 'issue'");
+    await migrateBefore(database, join(root, "before-ticketops"), "0089_ticketops_import");
+    client.exec("insert into dingtalk_issue_imports values ('base','table','row','issue','original','reporter',17)");
+    client.exec("insert into user_credentials (subject,git_private_key,revision,updated_at) values ('reporter','fixture',4,17)");
     migrate(db, { migrationsFolder: migrationSource });
+    assert.deepEqual(
+      { ...client.prepare("select * from issue_imports").get() },
+      { provider: "dingtalk", namespace: "base", collection: "table", record_id: "row", issue_id: "issue", source_url: "original", imported_by: "reporter", created_at: 17 },
+    );
+    assert.deepEqual(
+      { ...client.prepare("select ticketops,revision,git_private_key from user_credentials where subject='reporter'").get() },
+      { ticketops: null, revision: 4, git_private_key: "fixture" },
+    );
+    assert.deepEqual(client.prepare("pragma foreign_key_check").all(), []);
 
     assert.deepEqual(
       client
@@ -504,11 +517,11 @@ test("creates a private SQLite database with JSON, dates, transactions, and fore
       [
         "application_settings",
         "capability_switches",
-        "dingtalk_issue_imports",
         "environments",
         "global_agent_configuration",
         "issue_attachments",
         "issue_cc_recipients",
+        "issue_imports",
         "issue_key_sequences",
         "issue_pilot_sessions",
         "issue_pins",

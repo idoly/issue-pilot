@@ -275,6 +275,26 @@ test("a new personal group starts from the shared model and switching providers 
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
+test("TicketOps is personal only, verifies a draft and clears the token when changing sites", async () => {
+  render(() => <PersonalCredentials />);
+  fireEvent.click(await screen.findByRole("button", { name: "设置我的 TicketOps" }));
+  expect(screen.queryByRole("button", { name: "编辑共享 TicketOps" })).toBeNull();
+  const dialog = within(await screen.findByRole("dialog"));
+  const site = dialog.getByLabelText("TicketOps 站点地址");
+  const token = dialog.getByLabelText("TicketOps Access Token");
+  expect(site).toHaveProperty("value", "https://ticket.k3s.xhgjdev.com");
+  expect(token).toHaveProperty("type", "password");
+  await fireEvent.input(token, { target: { value: "old-token" } });
+  await fireEvent.input(site, { target: { value: "https://ticket.example.test" } });
+  await waitFor(() => expect(token).toHaveProperty("value", ""));
+  state.saveCredentials.mockRejectedValueOnce(new Error("ticketops_identity_failed"));
+  await fireEvent.input(token, { target: { value: "new-token" } });
+  fireEvent.click(dialog.getByRole("button", { name: "保存" }));
+  expect((await dialog.findByRole("alert")).textContent).toContain("本人身份");
+  expect(state.saveCredentials).toHaveBeenCalledWith({ expectedRevision: 3, ticketops: { mode: "replace", baseUrl: "https://ticket.example.test", token: "new-token" } });
+  expect(token).toHaveProperty("value", "new-token");
+});
+
 test("clearing removes the whole personal model group", async () => {
   state.user = () => personalOnly;
   render(() => <PersonalCredentials />);
@@ -309,8 +329,8 @@ test("identity changes clear secret drafts and late credential success cannot mu
   finish();
   await settle();
   expect(screen.queryByText("old-secret")).toBeNull();
-  // Bob's own status: DMS and SLS still unset, unaffected by Alice's late SSH save.
-  expect(screen.getAllByRole("button", { name: /^设置我的 / }).map((button) => button.getAttribute("aria-label"))).toEqual(["设置我的 DMS", "设置我的 SLS"]);
+  // Bob's own status: DMS, SLS and TicketOps still unset, unaffected by Alice's late SSH save.
+  expect(screen.getAllByRole("button", { name: /^设置我的 / }).map((button) => button.getAttribute("aria-label"))).toEqual(["设置我的 DMS", "设置我的 SLS", "设置我的 TicketOps"]);
 });
 
 // The repository page opens on repositories services use; these fixtures are not used by any service.

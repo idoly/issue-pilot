@@ -18,7 +18,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-test("shows exactly four personal credential groups without revealing secret values or account management", async () => {
+test("shows personal credential groups without revealing secret values or account management", async () => {
   state.user = () => ({ subject: "alice", name: "Alice", role: "developer" });
   state.load.mockResolvedValue({
     revision: 0,
@@ -35,7 +35,7 @@ test("shows exactly four personal credential groups without revealing secret val
   render(() => <PersonalCredentials />);
   const region = screen.getByRole("region", { name: "我的凭证" });
   await within(region).findByText("模型 API Key");
-  for (const label of ["模型 API Key", "SSH Key", "SLS", "DMS"]) expect(within(region).getByText(label)).toBeTruthy();
+  for (const label of ["模型 API Key", "SSH Key", "SLS", "DMS", "TicketOps"]) expect(within(region).getByText(label)).toBeTruthy();
   expect(within(region).getAllByText("已配置")).toHaveLength(4);
   expect(within(region).queryByText("钉钉")).toBeNull();
   expect(within(region).queryByRole("textbox")).toBeNull();
@@ -86,8 +86,8 @@ test("ignores a credential response belonging to the previously selected user", 
     productionSlsAccessKeyId: "",
     productionSlsAccessKeySecret: "",
   });
-  // Bob has no role, so only the three groups anyone may hold are listed, and none is configured.
-  await waitFor(() => expect(screen.getAllByRole("button", { name: /^设置我的 / })).toHaveLength(3));
+  // Bob has no role, so only the four groups anyone may hold are listed, and none is configured.
+  await waitFor(() => expect(screen.getAllByRole("button", { name: /^设置我的 / })).toHaveLength(4));
   expect(screen.queryByRole("button", { name: /^更新我的 / })).toBeNull();
   // The SSH Key row is for developers only.
   expect(screen.queryByText("SSH Key")).toBeNull();
