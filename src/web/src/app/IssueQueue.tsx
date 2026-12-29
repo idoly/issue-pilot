@@ -234,10 +234,6 @@ export function IssueQueue(props: {
               <ChevronDown size={14} />
             </MenuTrigger>
             <MenuContent class="app-menu" side="bottom" align="end" sideOffset={6}>
-              <MenuItem value="create" onSelect={openCreateIssue}>
-                <Plus size={14} aria-hidden="true" />
-                新建工单
-              </MenuItem>
               <MenuItem value="dingtalk" onSelect={() => setImportProvider("dingtalk")}>
                 <Download size={14} aria-hidden="true" />
                 从钉钉导入

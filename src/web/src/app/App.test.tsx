@@ -597,7 +597,9 @@ describe("issue pilot workspace", () => {
     render(() => <App initialView="issues" />);
     await waitFor(() => expect(screen.getByRole("button", { name: "更多新建方式" })).toHaveProperty("disabled", false));
     fireEvent.click(screen.getByRole("button", { name: "更多新建方式" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "从 TicketOps 导入" }));
+    const ticketOps = await screen.findByRole("menuitem", { name: "从 TicketOps 导入" });
+    expect(screen.queryByRole("menuitem", { name: "新建工单" })).toBeNull();
+    fireEvent.click(ticketOps);
     const link = await screen.findByRole("textbox", { name: /TicketOps 工单/ });
     await waitFor(() => expect(link).toHaveProperty("disabled", false));
     fireEvent.input(link, { target: { value: " BUG-27 " } });
