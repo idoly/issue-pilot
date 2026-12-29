@@ -44,7 +44,7 @@ NODE
 
 [XHGJ](../../src/agent/xhgj.ts) uses a fixed team URL. When creating a keyed runtime, read `GET /v1/models` with the selected literal SQLite key, a 3-second deadline, cancellation, no redirects and a 2 MiB response limit. Cache successful grants in process for 15 minutes by key digest. A failed refresh stops startup of that session. Never try another identity or model. The private team runtime ignores Operator model files and credentials.
 
-Merge endpoint types by ID. Intersect the team list with granted IDs and Pi definitions, keeping Pi's input, context, thinking and pricing metadata. Chat uses the native Pi API for the source provider and requires a compatible endpoint when types are present. No inference probe runs. See [Codemode](AGENT.md#mcp-and-codemode) for auxiliary models and [XHGJ tests](../../tests/agent/xhgj.test.ts) for protocol and isolation coverage.
+Merge endpoint types by ID. Intersect the team list with granted IDs and Pi definitions, keeping Pi's input, context, thinking and pricing metadata. Chat uses the native Pi API for the source provider and requires a compatible endpoint when types are present. Team Responses requests omit unsupported `prompt_cache_options` and `prompt_cache_retention`, including during compaction. Pi still controls cache keys. Before binding extensions, drop queued registrations for the team provider so a global extension cannot replace the selected grants and protocol settings at load time. No inference probe runs. See [Codemode](AGENT.md#mcp-and-codemode) for auxiliary models and [XHGJ tests](../../tests/agent/xhgj.test.ts) for protocol and isolation coverage.
 
 ## Identity and permissions
 

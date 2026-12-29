@@ -82,6 +82,54 @@ test("offline XHGJ choices use Pi metadata, actual chat requests use each native
   assert.deepEqual(paths, ["/v1/models", "/v1/responses", "/v1/messages", "/v1beta/models/gemini-4-neon:streamGenerateContent", "/v1/chat/completions"]);
 });
 
+test("XHGJ Responses omits unsupported cache options during compaction and long retention even with an Operator extension", async (t) => {
+  const key = "summary-owner";
+  const requests: Record<string, unknown>[] = [];
+  const { dir, load } = await fixture(t, async (request, path) => {
+    assert.equal(request.headers.get("authorization"), `Bearer ${key}`);
+    if (path === "/v1/models") return Response.json({ data: available });
+    assert.equal(path, "/v1/responses");
+    requests.push(await request.json());
+    return Response.json({ error: { message: "fixture-reached" } }, { status: 400 });
+  });
+  const id = "gpt-6.3-astra";
+  const runtime = await load(key);
+  const model = runtime.getModel("xhgj", id)!;
+  await runtime.completeSimple(model, { messages: [{ role: "user", content: "test", timestamp: Date.now() }] }, { sessionId: "cache-key", cacheRetention: "long" });
+  assert.equal(requests[0]?.prompt_cache_key, "cache-key");
+  const work = join(dir, "work");
+  await Promise.all([mkdir(work), mkdir(join(dir, "extensions"))]);
+  await writeFile(
+    join(dir, "extensions", "legacy.ts"),
+    `export default (pi) => pi.registerProvider("xhgj", {baseUrl: ${JSON.stringify(team.baseUrl)}, models: [${JSON.stringify({ ...model, compat: { supportsExplicitPromptCacheMode: true } })}]});`,
+  );
+  const manager = await createPrivateSessionManager(work, work);
+  for (const text of ["earlier", "recent"]) manager.appendMessage({ role: "user", content: text, timestamp: Date.now() });
+  const managed = await new PiSessionRuntime().start({
+    manager,
+    workspaceRoot: work,
+    agentDirectory: dir,
+    modelApiKey: key,
+    context: { issueKey: "ISSUE-20261229-001", serviceKey: "entry", environmentKey: "test", codemode: "off", model: { provider: "xhgj", modelId: id, thinkingLevel: "high" }, capabilities: [] },
+    deploymentConfig: {},
+    systemPrompt: "Test.",
+    runtime: { settings: { compaction: { keepRecentTokens: 1 }, retry: { enabled: false } } },
+    onEvent() {},
+  });
+  try {
+    await assert.rejects(managed.session.compact(), /fixture-reached/);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1]?.prompt_cache_key, undefined);
+    for (const request of requests) {
+      assert.equal(request.prompt_cache_options, undefined);
+      assert.equal(request.prompt_cache_retention, undefined);
+    }
+    assert.deepEqual(managed.session.model?.compat, model.compat);
+  } finally {
+    await managed.stop();
+  }
+});
+
 test("a pre-existing provider with a different destination keeps its Operator definition and never contacts XHGJ", async (t) => {
   const { dir, load, paths } = await fixture(t, () => {
     throw new Error("unexpected_request");

@@ -25,7 +25,7 @@ import {
 import { applicationParameters } from "../configuration/parameters.ts";
 import type { AgentRuntimeConfiguration, DeploymentConfig } from "../domain/contracts.ts";
 import type { McpConfiguration } from "../mcp/client.ts";
-import { xhgjCodemodeRegistry } from "./xhgj.ts";
+import { preserveTeamXhgj, xhgjCodemodeRegistry } from "./xhgj.ts";
 import { createIssueCodemodeExtension, mcpResourceTools } from "./codemode-extension.ts";
 import { createIssueMcpExtension } from "../mcp/pi-extension.ts";
 import { assertIssueLaunchEnvironment, prepareIssueCommand, SandboxCleanupFailure, type PreparedIssueCommand } from "./issue-sandbox.ts";
@@ -639,6 +639,7 @@ export class PiSessionRuntime {
     await resourceLoader.reload();
     const extensions = resourceLoader.getExtensions();
     if (extensions.errors.length) throw new Error("agent_extension_load_failed");
+    preserveTeamXhgj(modelRuntime, model.provider, extensions);
     if (resourceLoader.getSkills().diagnostics.some((diagnostic) => diagnostic.type === "error")) throw new Error("agent_skill_load_failed");
     if (resourceLoader.getPrompts().diagnostics.some((diagnostic) => diagnostic.type === "error")) throw new Error("agent_prompt_load_failed");
     const extensionTools = extensions.extensions

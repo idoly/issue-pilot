@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import type { ProviderClassifier, AnyModel, AuthOperationOptions, ImageContent, ModelType, ProviderImages } from "@earendil-works/pi-ai";
+import type { Api, ProviderClassifier, AnyModel, AuthOperationOptions, ImageContent, Model, ModelType, ProviderImages } from "@earendil-works/pi-ai";
 import { parsePiUsage } from "@earendil-works/pi-ai/api/json-request";
 import { openAIDecisionsApi } from "@earendil-works/pi-ai/api/openai-decisions.lazy";
 import { getBuiltinClassifierModel, getBuiltinImageModel, getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
-import { ModelRegistry, type ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { type LoadExtensionsResult, ModelRegistry, type ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { arr, compile, int, obj, opt, str, unknown as unknownSchema } from "@earendil-works/pi-schema";
 
 import { issuePilotConfig } from "../../issue-pilot.config.ts";
@@ -27,10 +27,14 @@ export function usesTeamXhgj(providers: Record<string, unknown> = {}) {
 }
 
 export const xhgjChats = config.chat.map(([source, id]) => {
-  const model = getBuiltinModels(source).find((candidate) => candidate.id === id);
+  const models: Model<Api>[] = getBuiltinModels(source);
+  const model = models.find((candidate) => candidate.id === id);
   const route = model && routes.get(model.api);
   if (!model || !route) throw new Error(`Unknown Pi chat model: ${source}/${id}`);
-  return { ...model, provider, baseUrl: route.url };
+  // XHGJ rejects explicit cache options on summaries and long-retention Responses requests.
+  const chat = { ...model, provider, baseUrl: route.url };
+  if (model.api === "openai-responses") chat.compat = { ...model.compat, supportsExplicitPromptCacheMode: false, supportsLongCacheRetention: false };
+  return chat;
 });
 
 // Read at most the decompressed budget. Never propagate error bodies or invalid JSON containing credentials.
@@ -120,6 +124,12 @@ export async function registerXhgj(runtime: ModelRuntime, key: string, signal?: 
     ...(models.some((m) => m.type === "image") && { images: { "xhgj-image": { generateImages } } }),
     ...(models.some((m) => m.type === "classifier") && { classifiers: { "openai-decisions": { classify } } }),
   });
+}
+
+// Before binding, unregisterProvider clears only queued extension registrations. The keyed
+// runtime already owns the team's grants, endpoints and protocol compatibility settings.
+export function preserveTeamXhgj(runtime: ModelRuntime, selected: string, extensions: LoadExtensionsResult) {
+  if (selected === provider && runtime.getRegisteredProviderConfig(provider)?.baseUrl === baseUrl) extensions.runtime.unregisterProvider(provider);
 }
 
 // Pi resolves every script-supplied reference again by type/provider/id before dispatch.
