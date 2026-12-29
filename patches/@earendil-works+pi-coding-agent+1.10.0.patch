@@ -236,3 +236,111 @@ index c2f5a85..4be0c4a 100644
          },
      };
  }
+diff --git a/node_modules/@earendil-works/pi-coding-agent/dist/core/compaction/compaction.js b/node_modules/@earendil-works/pi-coding-agent/dist/core/compaction/compaction.js
+--- a/node_modules/@earendil-works/pi-coding-agent/dist/core/compaction/compaction.js
++++ b/node_modules/@earendil-works/pi-coding-agent/dist/core/compaction/compaction.js
+@@ -5,5 +5,6 @@
+  * and after compaction the session is reloaded.
+  */
+-import { contentText, getCurrentSystemMessage, normalizeContext, retryAssistantCall, uuidv7, } from "@earendil-works/pi-ai";
++import { clampMaxTokensToContext, MIN_ANSWER_TOKENS } from "@earendil-works/pi-ai/api/simple-options";
++import { contentText, isContextOverflow, getCurrentSystemMessage, normalizeContext, retryAssistantCall, uuidv7, } from "@earendil-works/pi-ai";
+ import { completeSimple } from "@earendil-works/pi-ai/compat";
+ import { convertToLlm } from "../messages.js";
+@@ -517,30 +518,40 @@
+ // Unused. Kept for existing callers; summaries use the model's output limit (#9512).
+ _reserveTokens, apiKey, headers, signal, customInstructions, previousSummary, thinkingLevel, streamFn, env, retry, callbacks, sessionId) {
+-    // Use update prompt if we have a previous summary, otherwise initial prompt
+-    let basePrompt = previousSummary ? UPDATE_SUMMARIZATION_PROMPT : SUMMARIZATION_PROMPT;
+-    if (customInstructions) {
+-        basePrompt = `${basePrompt}\n\nAdditional focus: ${customInstructions}`;
+-    }
+-    // Serialize conversation to text so model doesn't try to continue it
+-    // Convert to LLM messages first (handles custom types like bashExecution, custom, etc.)
+-    const llmMessages = convertToLlm(currentMessages);
+-    const conversationText = serializeConversation(llmMessages);
+-    // Build the prompt with conversation wrapped in tags
+-    let promptText = `<conversation>\n${conversationText}\n</conversation>\n\n`;
+-    if (previousSummary) {
+-        promptText += `<previous-summary>\n${previousSummary}\n</previous-summary>\n\n`;
+-    }
+-    promptText += basePrompt;
+-    const completionOptions = createSummarizationOptions(model, apiKey, headers, env, signal, thinkingLevel, sessionId);
+-    const response = await completeSummarization(model, buildSummarizationContext(promptText), completionOptions, streamFn, retry, callbacks);
+-    const failure = getSummarizationFailure(response, "Summarization");
+-    if (failure) {
+-        throw new Error(failure);
+-    }
+-    if (response.content.some((block) => block.type === "toolCall")) {
+-        throw new Error("Summarization attempted to call a tool");
+-    }
+-    const textContent = contentText(response.content);
+-    return { text: textContent, usage: response.usage };
++    const options = createSummarizationOptions(model, apiKey, headers, env, signal, thinkingLevel, sessionId);
++    return summarizeInParts(currentMessages, previousSummary, model, options, streamFn, retry, callbacks, "Summarization", (conversation, previous) => {
++        let prompt = `<conversation>\n${conversation}\n</conversation>\n\n`;
++        if (previous) {
++            prompt += `<previous-summary>\n${previous}\n</previous-summary>\n\n`;
++        }
++        prompt += previous ? UPDATE_SUMMARIZATION_PROMPT : SUMMARIZATION_PROMPT;
++        return customInstructions ? `${prompt}\n\nAdditional focus: ${customInstructions}` : prompt;
++    });
++}
++// Split only the summary input. Pi still publishes a single checkpoint at the original cut.
++async function summarizeInParts(messages, previousSummary, model, options, streamFn, retry, callbacks, label, prompt) {
++    const summarize = async (batch, previous) => {
++        options.signal?.throwIfAborted();
++        const context = buildSummarizationContext(prompt(serializeConversation(convertToLlm(batch)), previous));
++        const canSplit = batch.length > 1;
++        const noRoom = clampMaxTokensToContext(model, context, model.maxTokens) < Math.min(MIN_ANSWER_TOKENS, model.maxTokens);
++        const response = canSplit && noRoom ? undefined : await completeSummarization(model, context, options, streamFn, retry, callbacks);
++        options.signal?.throwIfAborted();
++        if (canSplit && (noRoom || isContextOverflow(response))) {
++            const mid = Math.floor(batch.length / 2);
++            const first = await summarize(batch.slice(0, mid), previous);
++            const last = await summarize(batch.slice(mid), first.text);
++            return { text: last.text, usage: combineUsage(first.usage, last.usage) };
++        }
++        const failure = getSummarizationFailure(response, label);
++        if (failure)
++            throw new Error(failure);
++        if (response.content.some((block) => block.type === "toolCall"))
++            throw new Error(`${label} attempted to call a tool`);
++        const text = contentText(response.content);
++        if (response.stopReason !== "stop" || !text.trim())
++            throw new Error(`${label} failed: no complete summary`);
++        return { text, usage: response.usage };
++    };
++    return summarize(messages, previousSummary);
+ }
+ function isProjectedTurnStart(entry) {
+@@ -731,22 +742,10 @@
+  */
+ async function generateTurnPrefixSummary(messages, model, apiKey, headers, env, signal, thinkingLevel, streamFn, retry, callbacks, sessionId, customInstructions) {
+-    const llmMessages = convertToLlm(messages);
+-    const conversationText = serializeConversation(llmMessages);
+-    let promptText = `# Conversation\n${conversationText}\n\n# Instructions\n${TURN_PREFIX_SUMMARIZATION_PROMPT}`;
+-    if (customInstructions) {
+-        promptText = `${promptText}\n\nAdditional focus: ${customInstructions}`;
+-    }
+-    const response = await completeSummarization(model, buildSummarizationContext(promptText), createSummarizationOptions(model, apiKey, headers, env, signal, thinkingLevel, sessionId), streamFn, retry, callbacks);
+-    const failure = getSummarizationFailure(response, "Turn prefix summarization");
+-    if (failure) {
+-        throw new Error(failure);
+-    }
+-    if (response.content.some((block) => block.type === "toolCall")) {
+-        throw new Error("Turn prefix summarization attempted to call a tool");
+-    }
+-    return {
+-        text: contentText(response.content),
+-        usage: response.usage,
+-    };
++    const options = createSummarizationOptions(model, apiKey, headers, env, signal, thinkingLevel, sessionId);
++    return summarizeInParts(messages, undefined, model, options, streamFn, retry, callbacks, "Turn prefix summarization", (conversation, previous) => {
++        const earlier = previous ? `# Earlier progress\n${previous}\n\n` : "";
++        const prompt = `${earlier}# Conversation\n${conversation}\n\n# Instructions\n${TURN_PREFIX_SUMMARIZATION_PROMPT}`;
++        return customInstructions ? `${prompt}\n\nAdditional focus: ${customInstructions}` : prompt;
++    });
+ }
+ //# sourceMappingURL=compaction.js.map
+\ No newline at end of file

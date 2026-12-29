@@ -499,6 +499,96 @@ test("native Bash keeps the Git identity prepared at startup across calls", asyn
   }
 });
 
+test("automatic compaction splits a long turn prefix and resumes with its tail and one prompt", async () => {
+  const f = await fixture("off", { runtime: { settings: { compaction: { keepRecentTokens: 100 } } } });
+  const manager = f.options.manager;
+  let managed;
+  try {
+    manager.appendMessage({ role: "user", content: "start " + "x".repeat(120_000), timestamp: Date.now() });
+    manager.appendMessage(fauxAssistantMessage("middle " + "y".repeat(120_000)));
+    const tail = fauxAssistantMessage("kept " + "z".repeat(500));
+    manager.appendMessage({ ...tail, provider: "codemode-fixture", model: "fixture", usage: { ...tail.usage, input: 70_000, totalTokens: 70_000 } });
+    const requests: string[] = [];
+    f.faux.setResponses(
+      ["first summary", "combined summary", "continued"].map((text) => (context) => {
+        requests.push(JSON.stringify(context));
+        return fauxAssistantMessage(text);
+      }),
+    );
+    managed = await f.runtime.start(f.options);
+    await managed.prompt("next step");
+    assert.equal(requests.length, 3);
+    assert.match(requests[0]!, /start xxx/);
+    assert.match(requests[1]!, /first summary.*middle yyy/);
+    assert.match(requests[2]!, /combined summary.*kept zzz.*next step/);
+    assert.equal(managed.session.getLastAssistantText(), "continued");
+    assert.equal(manager.getEntries().filter((entry) => entry.type === "compaction").length, 1);
+  } finally {
+    await managed?.stop();
+    await f.close();
+  }
+});
+
+for (const outcome of ["complete", "overflow", "failure", "cancel", "denied"] as const)
+  test(`Pi folds oversized history into one durable summary: ${outcome}`, async () => {
+    const f = await fixture("off", { runtime: { settings: { compaction: { keepRecentTokens: 100 }, retry: { enabled: false } } } });
+    const manager = f.options.manager;
+    let managed;
+    try {
+      // Force two batches at the model's 64k window, or simulate an earlier limit at the provider.
+      const padding = "x".repeat(outcome === "overflow" || outcome === "denied" ? 500 : 120_000);
+      for (const marker of ["part-one", "part-two", "recent-tail"]) {
+        manager.appendMessage({ role: "user", content: marker + (marker === "recent-tail" ? "y".repeat(500) : padding), timestamp: Date.now() });
+        manager.appendMessage(fauxAssistantMessage("answer"));
+      }
+      const prompts: string[] = [];
+      const reply = (answer: ReturnType<typeof fauxAssistantMessage>) => (context: TranscriptContext) => {
+        prompts.push(JSON.stringify(context));
+        return answer;
+      };
+      const second = fauxAssistantMessage("final checkpoint");
+      managed = await f.runtime.start(f.options);
+      const session = managed.session;
+      f.faux.setResponses([
+        ...(outcome === "denied" ? [reply(fauxAssistantMessage("", { stopReason: "error", errorMessage: "unauthorized" }))] : []),
+        ...(outcome === "overflow" ? [reply(fauxAssistantMessage("", { stopReason: "error", errorMessage: "context_length_exceeded" }))] : []),
+        reply(fauxAssistantMessage("intermediate checkpoint")),
+        outcome === "cancel"
+          ? () => {
+              session.abortCompaction();
+              return second;
+            }
+          : reply(outcome === "failure" ? fauxAssistantMessage("partial", { stopReason: "length" }) : second),
+      ]);
+      const compact = session.compact("keep the handoff");
+      const succeeds = outcome === "complete" || outcome === "overflow";
+      if (succeeds) await compact;
+      else if (outcome === "denied") {
+        await assert.rejects(compact, /unauthorized/);
+        assert.equal(prompts.length, 1);
+      } else await assert.rejects(compact, outcome === "cancel" ? /abort|cancel/i : /token cap/);
+      const reopened = SessionManager.open(manager.getSessionFile()!);
+      const saved = reopened.getEntries().filter((entry) => entry.type === "compaction");
+      assert.equal(saved.length, succeeds ? 1 : 0);
+      assert.ok(JSON.stringify(reopened.getEntries()).includes("part-one"));
+      if (!succeeds) return;
+      assert.ok(saved[0]!.usage!.input >= padding.length / 2, "account for both summary requests");
+      assert.equal(prompts.length, outcome === "overflow" ? 3 : 2);
+      assert.match(prompts.at(-2)!, /part-one/);
+      assert.doesNotMatch(prompts.at(-2)!, /part-two/);
+      assert.match(prompts.at(-1)!, /part-two/);
+      assert.match(prompts.at(-1)!, /intermediate checkpoint/);
+      assert.match(prompts.at(-1)!, /keep the handoff/);
+      const visible = JSON.stringify(reopened.buildSessionContext().messages);
+      assert.match(visible, /final checkpoint/);
+      assert.match(visible, /recent-tail/);
+      assert.doesNotMatch(visible, /part-one|part-two|intermediate checkpoint/);
+    } finally {
+      await managed?.stop();
+      await f.close();
+    }
+  });
+
 for (const outcome of ["complete", "timeout", "cancel"] as const)
   test(`Pi threshold compaction has its own deadline and remains cancellable: ${outcome}`, { timeout: 8000 }, async () => {
     const f = await fixture("off", {

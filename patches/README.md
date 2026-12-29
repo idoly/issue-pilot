@@ -18,6 +18,12 @@ The same Pi patch reads timeoutMs through a getter instead of capturing it durin
 
 Pi still owns registration, connections, cancellation and shutdown. An outer AbortSignal alone cannot extend an old captured SDK timer. Verify [mcp-extension.test.ts](../tests/agent/mcp-extension.test.ts); reassess the getter chain on upgrades.
 
+## Pi compaction of oversized conversations
+
+The Pi patch uses the provider's output budget and overflow detection on each serialized history or turn-prefix request. If the estimated answer cannot fit or the provider reports context overflow, split at a message boundary and carry the first summary into the second. A single message cannot be split further. Both halves share the original cancellation and timeout, and Pi combines usage and publishes just the final checkpoint. Other errors, empty results and truncated summaries fail without publishing partial history.
+
+Verify the durable checkpoint, retained tail and failure paths in [codemode.test.ts](../tests/agent/codemode.test.ts). Remove this change when Pi supports incremental summarization of oversized input.
+
 ## Zod v3 collection limits
 
 Patch: [zod 4.6.7](zod+4.6.7.patch).
